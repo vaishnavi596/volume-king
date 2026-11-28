@@ -3614,3 +3614,8 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Signal cycle runs 3 s after each minute closes (was 8 s).
 - New server price lane: one batch of all 54 prices every ~3 s in regular hours (every 5 min when closed) -> `quotes-latest.json`, read through GET /clone-v2/snapshot/quotes. Gateway reuses the full-roster batch for 2 s in regular hours (was 20 s); the index-only rule (10 s) is unchanged.
 - Phone does not read it yet (needs the app discussion). Tests: tests/test_v3_b263_fast_lane.py.
+
+## J75 — share option-chain OI lane (B264, server only, no APK)
+- Found: server box table had O for only 1 of 54 names. Share chain calls went out back to back (Dhan allows about one per 3 s).
+- Fix: own thread `oi_loop`, one share every 3.3 s (expiry call and chain call spaced too), so the minute cycle is never delayed; full pass of 51 shares in about 6-9 minutes. OI leans are saved in stock-state.json and reloaded after a restart. The table now carries `oi_stats` {ok, fail, none, last} so a failure shows its reason.
+- Tests: tests/test_v3_b264_oi_lane.py.

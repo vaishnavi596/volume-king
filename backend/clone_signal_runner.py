@@ -71,13 +71,15 @@ def stock_state_load():
         for k in ("fut", "news"):
             if isinstance(data.get(k), dict):
                 STOCK_STATE[k] = {n: v for n, v in data[k].items() if isinstance(v, dict) and n in set(STOCK_ROSTER) | set(SYMBOLS)}
+        if isinstance(data.get("oi"), dict):
+            BOX_STATE["oi"] = {n: v for n, v in data["oi"].items() if isinstance(v, dict) and n in STOCK_ROSTER}
     except (OSError, ValueError, AttributeError):
         pass
 
 
 def stock_state_save():
     try:
-        atomic_write(STOCK_FILE, json.dumps({"fut": STOCK_STATE["fut"], "news": STOCK_STATE["news"]}, separators=(",", ":")))
+        atomic_write(STOCK_FILE, json.dumps({"fut": STOCK_STATE["fut"], "news": STOCK_STATE["news"], "oi": BOX_STATE.get("oi", {})}, separators=(",", ":")))
     except Exception:
         pass
 BOX_STATE = {"rows": {}, "cursor": 0, "oi": {}, "oi_cursor": 0}
@@ -131,7 +133,7 @@ def quote_loop(key):
 BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes-latest.json")))
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
-BOX_OI_PER_CYCLE = 2
+OI_CALL_GAP_S = 3.3
 STOCK_FUT_PER_CYCLE = 6
 STOCK_NEWS_PER_CYCLE = 4
 
@@ -261,7 +263,7 @@ def fut_snapshot(key, symbol, today_iso, futures, idx_bars):
     return out
 
 
-def oi_snapshot(key, symbol, today_iso, expiry_cache):
+def oi_snapshot(key, symbol, today_iso, expiry_cache, gap_s=0):
     """Nearest-expiry option-chain OI-change lean for one index (read-only). None on any problem."""
     if window_oi_change is None:
         return None
@@ -273,6 +275,8 @@ def oi_snapshot(key, symbol, today_iso, expiry_cache):
             return None
         exp = (today_iso, nxt)
         expiry_cache[symbol] = exp
+        if gap_s:
+            time.sleep(gap_s)
     metrics = post("/clone-v2/market/options/chain", {"symbol": symbol, "expiry": exp[1]}, key)
     share, reason = window_oi_change(metrics)
     row = {"expiry": exp[1], "pcr": metrics.get("pcr"), "max_pain": metrics.get("max_pain"), "reason": reason}
@@ -884,6 +888,35 @@ def stock_refresh(key, now, today_iso):
     stock_state_save()
 
 
+def oi_loop(key):
+    """B264: share option-chain OI leans in their own thread: one share every ~OI_CALL_GAP_S s (Dhan allows one chain call
+    per ~3 s), so the minute cycle is never delayed. A full pass over the 51 shares takes about 6-9 minutes."""
+    stats = BOX_STATE.setdefault("oi_stats", {"ok": 0, "fail": 0, "none": 0, "last": ""})
+    n = len(STOCK_ROSTER)
+    while True:
+        now = time.time()
+        name = STOCK_ROSTER[BOX_STATE["oi_cursor"] % n]
+        BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] + 1) % n
+        try:
+            today_iso = datetime.fromtimestamp(now, IST).date().isoformat()
+            snap = oi_snapshot(key, name, today_iso, OI_EXPIRY_CACHE, gap_s=OI_CALL_GAP_S)
+            if snap and type(snap.get("bullish")) in (int, float):
+                BOX_STATE["oi"][name] = dict(snap, t=int(now))
+                stats["ok"] += 1
+            else:
+                stats["none"] += 1
+                stats["last"] = ("%s: %s" % (name, (snap or {}).get("reason") or "no chain"))[:80]
+        except urllib.error.HTTPError as exc:
+            stats["fail"] += 1
+            stats["last"] = "%s: HTTP %s" % (name, exc.code)
+        except Exception as exc:
+            stats["fail"] += 1
+            stats["last"] = "%s: %s" % (name, type(exc).__name__)
+        if BOX_STATE["oi_cursor"] % 8 == 0:
+            stock_state_save()
+        time.sleep(OI_CALL_GAP_S)
+
+
 def box_refresh(key, now, today_iso, market_open, out):
     """B261: keep a server box table (T/C/M from 1m candles + F/N/O leans) for the 3 indices and 51 shares.
 
@@ -906,15 +939,7 @@ def box_refresh(key, now, today_iso, market_open, out):
         except Exception:
             continue   # one symbol failing never stops the table
     BOX_STATE["cursor"] = (start + per) % n
-    for _ in range(BOX_OI_PER_CYCLE):   # share option-chain OI lean, rotating (indices come from out["oi_lean"])
-        name = STOCK_ROSTER[BOX_STATE["oi_cursor"] % n]
-        BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] + 1) % n
-        try:
-            snap = oi_snapshot(key, name, today_iso, OI_EXPIRY_CACHE)
-            if snap and type(snap.get("bullish")) in (int, float):
-                BOX_STATE["oi"][name] = dict(snap, t=int(now))
-        except Exception:
-            continue
+    stats = BOX_STATE.setdefault("oi_stats", {"ok": 0, "fail": 0, "none": 0, "last": ""})
     futs = dict(STOCK_STATE["fut"]); futs.update(out.get("fut_lean") or {})
     news = dict(STOCK_STATE["news"]); news.update(out.get("news_cue") or {})
     oi = dict(BOX_STATE["oi"]); oi.update(out.get("oi_lean") or {})
@@ -935,7 +960,7 @@ def box_refresh(key, now, today_iso, market_open, out):
         if isinstance(o, dict) and type(o.get("bullish")) in (int, float):
             row["O"] = {"b": o["bullish"], "s": o["bearish"], "expiry": o.get("expiry"), "pcr": o.get("pcr")}
         rows[name] = row
-    table = box_table.assemble_table(rows, now, market_open)
+    table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats)})
     text = json.dumps(table, separators=(",", ":"))
     if len(text.encode("utf-8")) < 250000:
         atomic_write(BOX_FILE, text + "\n")
@@ -949,6 +974,7 @@ def main():
     if not once:
         import threading
         threading.Thread(target=quote_loop, args=(key,), daemon=True).start()
+        threading.Thread(target=oi_loop, args=(key,), daemon=True).start()
     previous, minute_index = None, 0
     while True:
         now = time.time()
