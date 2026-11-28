@@ -61,7 +61,7 @@ class RunnerRefresh(unittest.TestCase):
         self.assertEqual(table["box_base"], "1m")
         self.assertEqual(table["rows"]["NIFTY"]["O"]["b"], 30)          # index O comes from the index OI lean
         self.assertEqual(table["rows"]["INFY"]["F"]["b"], 55)
-        self.assertGreater(res["with_T"], 3)
+        self.assertEqual(res["rows"], 54)    # B268: candles come from box_fetch_loop; box_refresh only publishes
         self.assertLess(len(json.dumps(table)), 120000)
 
 

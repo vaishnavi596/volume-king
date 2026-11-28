@@ -3642,3 +3642,8 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Phone skips roster chains for shares whose O lean the server holds (indices, the open Scanner/Options symbol and shares the server lacks still load their own).
 - First server-table call happens at once; while no table is held it retries every 3 s (15 s afterwards).
 - Reasons on empty boxes: "O WAIT • OI बदलाव बहुत कम / संतुलित", "N WAIT • हेडलाइन नहीं मिली". The Doctor repair for the Scanner symbol's own chain stays (the server table does not carry Scanner option-filter data).
+
+## J79 — B268 (server only): everything the app needs lives on the server
+- Server keeps chains-latest.json (option chains: shares + indices, own 3.3 s-gap oi_loop), candles-latest.json.gz (1m candles, 800 bars/name, bulk route), quotes with per-row `t` (?since= returns only changed prices), boxes `news_tone` (GOOD/BAD/NEUTRAL colour only, not voted).
+- box_refresh now only publishes; box_fetch_loop (own thread) fetches candles. Dhan history floor 1.1 s -> 0.35 s (Data API 5/s); quote 1/s and option chain 1/3 s unchanged.
+- Gateway routes: snapshot/chains, snapshot/candles. No app change; next app build only after owner agrees.

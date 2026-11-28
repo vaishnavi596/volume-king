@@ -58,7 +58,7 @@ class DhanHistoryUpstreamPacingTests(unittest.TestCase):
             self.assertFalse(any(thread.is_alive() for thread in threads))
             self.assertEqual(errors, [])
             self.assertEqual(len(called), 2)
-            self.assertGreaterEqual(called[1][1] - called[0][1], 1.0)
+            self.assertGreaterEqual(called[1][1] - called[0][1], 0.3)   # B268: Data API floor 0.35 s (limit 5/s)
         finally:
             with DhanFeed._history_lock:
                 DhanFeed._history_next_allowed = saved

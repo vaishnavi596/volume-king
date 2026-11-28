@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import List, Optional
 from pydantic import BaseModel
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import JSONResponse, HTMLResponse
+from fastapi.responses import JSONResponse, HTMLResponse, Response
 
 KEY_ENV = "BOTKING_CLONE_V2_SSK_FILE"
 PROTOCOL = "botking-clone-v2"
@@ -1272,8 +1272,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return paper_json(data)
 
     @app.get("/clone-v2/snapshot/quotes")
-    def snapshot_quotes(x_botking_key: Optional[str] = Header(default=None)):
-        """B263: all 54 prices from the server quote lane (refreshed every ~3 s in regular hours) in ONE read-only call."""
+    def snapshot_quotes(since: Optional[float] = None, x_botking_key: Optional[str] = Header(default=None)):
+        """B263/B268: all 54 prices from the server quote lane (about every 3 s in regular hours) in ONE read-only call.
+        With ?since=<t> only the names whose price changed after that second come back (full=false)."""
         authorized(x_botking_key)
         raw = read_private_text("BOTKING_QUOTES_FILE",
             "/home/opc/botking-clone-v2-private/quotes-latest.json", 65536)
@@ -1283,7 +1284,46 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 raise ValueError
         except ValueError:
             data = {"available": False, "reason": "NO_SERVER_QUOTES"}
+        rows = data.get("rows")
+        if since is not None and isinstance(rows, dict):
+            changed = {k: v for k, v in rows.items() if isinstance(v, dict) and type(v.get("t")) in (int, float) and v["t"] > since}
+            data = dict(data, rows=changed, count=len(changed), full=False, since=since)
+        else:
+            data = dict(data, full=True)
         return paper_json(data)
+
+    @app.get("/clone-v2/snapshot/chains")
+    def snapshot_chains(symbol: Optional[str] = None, x_botking_key: Optional[str] = Header(default=None)):
+        """B268: option-chain summaries (PCR, max pain, OI totals, 7 listed strikes) for the indices and shares, kept on the
+        server so phones do not ask Dhan for them. ?symbol=SBIN returns one name."""
+        authorized(x_botking_key)
+        raw = read_private_text("BOTKING_CHAINS_FILE",
+            "/home/opc/botking-clone-v2-private/chains-latest.json", 262144)
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError
+        except ValueError:
+            data = {"available": False, "reason": "NO_SERVER_CHAINS"}
+        rows = data.get("rows")
+        if symbol is not None and isinstance(rows, dict):
+            data = dict(data, rows={symbol: rows[symbol]} if symbol in rows else {})
+        return paper_json(data)
+
+    @app.get("/clone-v2/snapshot/candles")
+    def snapshot_candles(x_botking_key: Optional[str] = Header(default=None)):
+        """B268: two sessions of 1m candles for every name, gzip-compressed JSON, in ONE read-only call."""
+        authorized(x_botking_key)
+        path = os.environ.get("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz")
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read(4_000_001)
+        except OSError:
+            data = b""
+        if not data or len(data) > 4_000_000:
+            return paper_json({"available": False, "reason": "NO_SERVER_CANDLES"})
+        return Response(content=data, media_type="application/json",
+                        headers={"Content-Encoding": "gzip", "Cache-Control": "no-store"})
 
     @app.get("/clone-v2/signals/journal")
     def signals_journal(x_botking_key: Optional[str] = Header(default=None)):

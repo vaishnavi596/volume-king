@@ -71,7 +71,9 @@ class DhanFeed:
     # this worker. App refreshers and two phones cannot bypass this per process.
     _history_lock = threading.Lock()
     _history_next_allowed = 0.0
-    HISTORY_MIN_INTERVAL_SECONDS = 1.1
+    # B268: Dhan's published limit for Data APIs is 5 requests/second (support page, Nov 2026); the old 1.1 s floor was
+    # for the 1/s Quote API. 0.35 s (about 3/s) keeps a wide margin; any 429 still starts the 30 s cooldown.
+    HISTORY_MIN_INTERVAL_SECONDS = 0.35
     _retry_after = 0.0
     _option_next_allowed = 0.0
     OPTION_CHAIN_INTERVAL_SECONDS = 3.0

@@ -28,8 +28,8 @@ class FastLane(unittest.TestCase):
                 "unavailable": ["TMCV"]}
         t = runner.quote_table(resp, 1795880000, True)
         self.assertEqual(t["count"], 2)
-        self.assertEqual(t["rows"]["SBIN"], {"ltp": 1125.5, "chg": 0.4, "ts": 1795773540})
-        self.assertEqual(t["rows"]["NIFTY"], {"ltp": 26000.0})
+        self.assertEqual(t["rows"]["SBIN"], {"ltp": 1125.5, "chg": 0.4, "ts": 1795773540, "t": 1795880000})
+        self.assertEqual(t["rows"]["NIFTY"], {"ltp": 26000.0, "t": 1795880000})
         self.assertEqual(t["unavailable"], ["TMCV"])
         self.assertTrue(t["market_open"])
 

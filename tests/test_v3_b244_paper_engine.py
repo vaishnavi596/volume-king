@@ -57,7 +57,7 @@ class PaperEngineTests(unittest.TestCase):
         for r in ("paper/heartbeat", "paper/state", "paper/open", "paper/close"):
             self.assertIn('"/clone-v2/' + r + '"', src)
         seg = src[src.index("B244: server-side PAPER"):]
-        self.assertEqual(seg.count("authorized(x_botking_key)"), 11)  # B249/B250: + open-option, preview-option; B255: + edit; B261: + snapshot/boxes; B263: + snapshot/quotes
+        self.assertEqual(seg.count("authorized(x_botking_key)"), 13)  # B249/B250: + open-option, preview-option; B255: + edit; B261: + snapshot/boxes; B263: + snapshot/quotes; B268: + snapshot/chains, snapshot/candles
         for banned in ("place_order", "/orders", "super_order", "/v2/orders"):
             self.assertNotIn(banned, seg)
 
