@@ -3636,3 +3636,9 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - v3_news_cue (server copy; the phone keeps its own): about 35 more whole-word phrases each side, same rumour/uncertainty skip, a one-sided cue is capped 90/10, two hits still needed.
 - boxes-latest.json now lists the symbols missing each box (`missing`) and the shares with headlines but no direction (`news_n_only`).
 - Tests: tests/test_v3_b266_news_lexicon.py.
+
+## J78 — B267 app v2.3.262
+- Owner reply "Ha" (28 Nov 23:22) to: server O already held for 48 shares, so the phone's own roster chain loader only fights the server for Dhan's one-chain-at-a-time slot.
+- Phone skips roster chains for shares whose O lean the server holds (indices, the open Scanner/Options symbol and shares the server lacks still load their own).
+- First server-table call happens at once; while no table is held it retries every 3 s (15 s afterwards).
+- Reasons on empty boxes: "O WAIT • OI बदलाव बहुत कम / संतुलित", "N WAIT • हेडलाइन नहीं मिली". The Doctor repair for the Scanner symbol's own chain stays (the server table does not carry Scanner option-filter data).

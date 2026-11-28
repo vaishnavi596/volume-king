@@ -2361,6 +2361,8 @@ def app_main(page:ft.Page):
                         label="O HIST "+position["position"].replace("_"," ")+" • WAIT"
                     elif prefs.get("market_display_mode")!="LIVE_ONLY":
                         label="O WAIT"
+                        if data.get("source")=="dhan":   # B267: chain loaded but no direction: say why
+                            label="O WAIT • "+("OI बदलाव बहुत कम" if "too small" in str(_why) else "OI बदलाव संतुलित" if "balanced" in str(_why) else "OI दिशा नहीं बनी")
                         try:   # B254: say WHY it is empty for a stock whose option chain never loaded
                             if sym not in ("NIFTY","BANKNIFTY","SENSEX") and roster_chain_age(sym)>=1e8:
                                 label="O WAIT • चेन नहीं मिली (शायद F&O नहीं)"
@@ -2391,6 +2393,7 @@ def app_main(page:ft.Page):
                     items=data.get("items") or []
                     valid_count=valid_news_context_count(data,now=time.time())
                     if valid_count:label="N "+str(valid_count)+" news • कोई दिशा-संकेत नहीं"  # B258: say why no B/S
+                    elif prefs.get("market_display_mode")!="LIVE_ONLY":label="N WAIT • हेडलाइन नहीं मिली"  # B267
                     # Owner choice 26 Nov: show headline phrase cues as HIST context.
                     # Experimental and unverified: displayed only, never counted in the
                     # combined vote or the 3-engine quorum.
@@ -5438,6 +5441,11 @@ def app_main(page:ft.Page):
                 due=None
                 for sym in roster_option_candidates():
                     if heavy_busy and sym not in ("NIFTY","BANKNIFTY","SENSEX"):
+                        continue
+                    # B267: the server already holds this share's O lean (and shares Dhan's one-chain-at-a-time limit):
+                    # the phone loads its own chain only for indices, the open Scanner/Options symbol, or shares the server lacks.
+                    if (sym not in ("NIFTY","BANKNIFTY","SENSEX") and sym not in (scan_symbol.value,chain_symbol.value)
+                            and (srv_box_row(sym).get("O") or {}).get("b") is not None):
                         continue
                     if time.monotonic()<top5_option_retry_until.get((generation,sym),0.0):
                         continue
@@ -12191,7 +12199,8 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception as exc:
             log_error("server_boxes_restore",exc)
         while True:
-            await asyncio.sleep(15)
+            # B267: fetch first, wait after; while no table is held yet, retry every 3 s so a fresh install fills at once
+            await asyncio.sleep(15 if server_boxes_cache.get("table") else 3)
             if not app_active[0] or lifecycle_background[0] or not clone_v2_gateway.connected:
                 continue
             try:

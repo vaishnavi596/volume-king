@@ -70,6 +70,21 @@ class AppContract(unittest.TestCase):
         self.assertIn('"server_table":srv_table_summary()', MAIN)
         self.assertIn('"code":"BK-DOC-SRVTBL-001"', MAIN)
 
+    def test_b267_first_call_at_once_and_share_chains_skipped(self):
+        self.assertIn('await asyncio.sleep(15 if server_boxes_cache.get("table") else 3)', MAIN)
+        block = MAIN[MAIN.index("async def roster_option_poll"):MAIN.index("def selected_option_rows")]
+        self.assertIn('(srv_box_row(sym).get("O") or {}).get("b") is not None', block)
+        self.assertIn("scan_symbol.value,chain_symbol.value", block)       # the open symbol still loads its own chain
+        self.assertIn('("NIFTY","BANKNIFTY","SENSEX") and sym not in', block)  # indices always load their own
+
+    def test_b267_reasons_on_empty_boxes(self):
+        self.assertIn("OI बदलाव बहुत कम", MAIN)
+        self.assertIn("OI बदलाव संतुलित", MAIN)
+        self.assertIn("N WAIT • हेडलाइन नहीं मिली", MAIN)
+
+    def test_scanner_chain_repair_untouched(self):
+        self.assertIn('"id":"BK-DOC-OPTCHAIN-MISSING"', MAIN)
+
     def test_no_order_path_added(self):
         block = MAIN[MAIN.index("async def server_boxes_poll"):MAIN.index("async def paper_heartbeat_poll")]
         self.assertNotIn("paper_open", block)
