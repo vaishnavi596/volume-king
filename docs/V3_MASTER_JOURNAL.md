@@ -3630,3 +3630,9 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Doctor: `server_overview.server_table` (count, age, filled per box, oi_stats, quotes count/age).
 - Not in this build: PIN/fingerprint login, per-device paper accounts, writing filters.json to the server, Scanner 17-filter table on the server. The Home "5m • directional votes" line is the 5m ranking scan's own frame and stays.
 - Tests: tests/test_v3_b265_server_boxes_app.py.
+
+## J77 — server news lexicon + missing-box list (B266, server only, no APK)
+- Doctor of v2.3.261 showed the server table received (54, usable) but N filled only 42 and O 48. News cue needed two hits from a 14+14 phrase list, so most shares got no direction.
+- v3_news_cue (server copy; the phone keeps its own): about 35 more whole-word phrases each side, same rumour/uncertainty skip, a one-sided cue is capped 90/10, two hits still needed.
+- boxes-latest.json now lists the symbols missing each box (`missing`) and the shares with headlines but no direction (`news_n_only`).
+- Tests: tests/test_v3_b266_news_lexicon.py.

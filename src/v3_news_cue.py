@@ -6,9 +6,20 @@ from datetime import timezone
 
 NEWS_QUERIES = {"NIFTY": "Nifty India markets", "BANKNIFTY": "Indian bank stocks", "SENSEX": "Sensex India markets"}
 _POSITIVE = ("profit rises", "profit jumps", "profit surges", "raises guidance", "record profit", "wins contract",
-             "upgrade", "beats estimates", "loss narrows", "rally", "rallies", "surges", "record high", "gains")
+             "upgrade", "beats estimates", "loss narrows", "rally", "rallies", "surges", "record high", "gains",
+             # B266: wider list; a phrase must match as whole words, rumour/uncertainty words still skip the headline
+             "rises", "jumps", "climbs", "soars", "all-time high", "52-week high", "outperform", "buy rating",
+             "raises target", "target raised", "strong results", "strong q", "bags order", "bags contract",
+             "wins order", "order win", "bullish", "positive outlook", "profit up", "profit grows", "profit climbs",
+             "net profit up", "revenue up", "top gainer", "buyback", "turnaround", "stake hike")
 _NEGATIVE = ("profit falls", "profit drops", "cuts guidance", "fraud", "downgrade", "misses estimates", "loss widens",
-             "default on", "sell-off", "selloff", "slumps", "plunges", "tumbles", "crash")
+             "default on", "sell-off", "selloff", "slumps", "plunges", "tumbles", "crash",
+             "falls", "drops", "declines", "slips", "sinks", "hits low", "52-week low", "bearish", "sell rating",
+             "cuts target", "target cut", "weak results", "profit down", "net profit falls", "profit slumps",
+             "revenue falls", "penalty", "probe", "raid", "lawsuit", "resigns", "top loser", "negative outlook",
+             "tax demand", "stake sale", "outflow", "outflows")
+_POS_RE = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in _POSITIVE) + r")\b")
+_NEG_RE = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in _NEGATIVE) + r")\b")
 
 
 def parse_news_rss(raw, source, now):
@@ -38,8 +49,8 @@ def headline_signal(items):
         text = str(item.get("title", "")).lower()
         if re.search(r"\b(not|denies|denied|rumour|rumor|may|could)\b", text):
             continue
-        up = any(t in text for t in _POSITIVE)
-        down = any(t in text for t in _NEGATIVE)
+        up = bool(_POS_RE.search(text))
+        down = bool(_NEG_RE.search(text))
         if up and not down:
             pos += 1
         elif down and not up:
@@ -47,6 +58,6 @@ def headline_signal(items):
     bias = "POSITIVE" if pos >= 2 and neg == 0 else "NEGATIVE" if neg >= 2 and pos == 0 else "MIXED" if pos and neg else "UNCLASSIFIED"
     out = {"bias": bias, "positive": pos, "negative": neg, "n": len(items or ())}
     if pos + neg >= 2:
-        out["bullish"] = round(100 * pos / (pos + neg))
+        out["bullish"] = min(90, max(10, round(100 * pos / (pos + neg))))   # B266: a few headlines are never certainty
         out["bearish"] = 100 - out["bullish"]
     return out

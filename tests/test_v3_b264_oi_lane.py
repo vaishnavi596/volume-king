@@ -52,7 +52,7 @@ class OiLane(unittest.TestCase):
 
     def test_table_reports_oi_counters(self):
         src = (ROOT / "backend" / "clone_signal_runner.py").read_text()
-        self.assertIn('{"oi_stats": dict(stats)}', src)
+        self.assertIn('{"oi_stats": dict(stats)', src)
         self.assertIn("target=oi_loop", src)
 
 

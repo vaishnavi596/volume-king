@@ -966,7 +966,8 @@ def box_refresh(key, now, today_iso, market_open, out):
         if isinstance(o, dict) and type(o.get("bullish")) in (int, float):
             row["O"] = {"b": o["bullish"], "s": o["bearish"], "expiry": o.get("expiry"), "pcr": o.get("pcr")}
         rows[name] = row
-    table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats)})
+    table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats), "missing": {b: [k for k in rows if not rows[k].get(b)] for b in "TCMFNO"},
+                                                    "news_n_only": [k for k in rows if isinstance(rows[k].get("N"), dict) and "b" not in rows[k]["N"]]})
     text = json.dumps(table, separators=(",", ":"))
     if len(text.encode("utf-8")) < 250000:
         atomic_write(BOX_FILE, text + "\n")
