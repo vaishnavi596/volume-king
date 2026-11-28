@@ -81,6 +81,53 @@ def stock_state_save():
     except Exception:
         pass
 BOX_STATE = {"rows": {}, "cursor": 0, "oi": {}, "oi_cursor": 0}
+QUOTES_FILE = Path(os.environ.get("BOTKING_QUOTES_OUT", str(OUT_FILE.parent / "quotes-latest.json")))
+QUOTE_EVERY_S = 3           # B263: server price lane, regular hours
+QUOTE_CLOSED_EVERY_S = 300
+CYCLE_DELAY_S = 3           # B263: run the signal cycle 3 s after each minute closes (was 8 s)
+
+
+def in_session(now):
+    ist = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
+    return ist.weekday() < 5 and (9, 14) <= (ist.hour, ist.minute) < (15, 32)
+
+
+def quote_table(resp, now, market_open):
+    """One compact table of every price the gateway returned."""
+    rows = {}
+    for sym, q in ((resp or {}).get("quotes") or {}).items():
+        if isinstance(q, dict) and type(q.get("ltp")) in (int, float):
+            row = {"ltp": q["ltp"]}
+            if type(q.get("change_pct")) in (int, float):
+                row["chg"] = q["change_pct"]
+            if type(q.get("exchange_trade_timestamp")) in (int, float):
+                row["ts"] = int(q["exchange_trade_timestamp"])
+            rows[sym] = row
+    return {"v": 1, "at": int(now), "market_open": bool(market_open), "count": len(rows), "rows": rows,
+            "unavailable": list((resp or {}).get("unavailable") or [])[:20]}
+
+
+def quote_once(key, now):
+    symbols = list(SYMBOLS) + list(STOCK_ROSTER)
+    resp = post("/clone-v2/market/quotes", {"symbols": symbols}, key, timeout=10)
+    table = quote_table(resp, now, in_session(now))
+    if table["count"]:
+        atomic_write(QUOTES_FILE, json.dumps(table, separators=(",", ":")) + "\n")
+    return table["count"]
+
+
+def quote_loop(key):
+    """B263: separate lane so prices stay a few seconds old while the signal cycle runs once a minute."""
+    while True:
+        now = time.time()
+        live = in_session(now)
+        try:
+            quote_once(key, now)
+        except Exception:
+            pass   # the lane never stops; the phone falls back to its own quotes
+        time.sleep(QUOTE_EVERY_S if live else QUOTE_CLOSED_EVERY_S)
+
+
 BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes-latest.json")))
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
@@ -899,6 +946,9 @@ def main():
     key = SSK_FILE.read_bytes().strip().decode("ascii")
     once = "--once" in sys.argv
     stock_state_load()
+    if not once:
+        import threading
+        threading.Thread(target=quote_loop, args=(key,), daemon=True).start()
     previous, minute_index = None, 0
     while True:
         now = time.time()
@@ -969,7 +1019,7 @@ def main():
         minute_index += 1
         if once:
             return 0
-        time.sleep(max(5, 60 - (time.time() % 60) + 8))
+        time.sleep(max(5, 60 - (time.time() % 60) + CYCLE_DELAY_S))
 
 
 if __name__ == "__main__":

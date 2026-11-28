@@ -566,6 +566,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             # older than the newest completed bar, so reuse is capped at 10 s.
             if full_index_batch and regular_session_now():
                 cache_ttl = min(cache_ttl, 10)
+            # B263: the full roster batch (server quote lane, phones) is reused for 2 s in regular hours, not 20 s.
+            if len(selection) >= 50 and regular_session_now():
+                cache_ttl = min(cache_ttl, 2)
             if cache and 0 <= now - cache[0] < cache_ttl:
                 return JSONResponse(cache[1], headers={"Cache-Control": "no-store"})
             if quota_remaining() > 0:
@@ -1266,6 +1269,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 raise ValueError
         except ValueError:
             data = {"available": False, "reason": "NO_SERVER_BOX_TABLE"}
+        return paper_json(data)
+
+    @app.get("/clone-v2/snapshot/quotes")
+    def snapshot_quotes(x_botking_key: Optional[str] = Header(default=None)):
+        """B263: all 54 prices from the server quote lane (refreshed every ~3 s in regular hours) in ONE read-only call."""
+        authorized(x_botking_key)
+        raw = read_private_text("BOTKING_QUOTES_FILE",
+            "/home/opc/botking-clone-v2-private/quotes-latest.json", 65536)
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError
+        except ValueError:
+            data = {"available": False, "reason": "NO_SERVER_QUOTES"}
         return paper_json(data)
 
     @app.get("/clone-v2/signals/journal")

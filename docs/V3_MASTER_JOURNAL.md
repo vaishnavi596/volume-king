@@ -3609,3 +3609,8 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Index futures (NIFTY/BANKNIFTY/SENSEX) join the share rotation, so F shows the last session's lean when the market is closed.
 - Share F/N leans are saved to `stock-state.json` next to signals-latest.json and reloaded at start, so a runner restart no longer empties them.
 - Tests: tests/test_v3_b262_server_polish.py.
+
+## J74 — server fast lane (B263, server only, no APK)
+- Signal cycle runs 3 s after each minute closes (was 8 s).
+- New server price lane: one batch of all 54 prices every ~3 s in regular hours (every 5 min when closed) -> `quotes-latest.json`, read through GET /clone-v2/snapshot/quotes. Gateway reuses the full-roster batch for 2 s in regular hours (was 20 s); the index-only rule (10 s) is unchanged.
+- Phone does not read it yet (needs the app discussion). Tests: tests/test_v3_b263_fast_lane.py.
