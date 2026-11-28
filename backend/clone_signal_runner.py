@@ -134,7 +134,9 @@ BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
 OI_CALL_GAP_S = 3.3
-OI_BACKOFF_S = 12
+OI_BACKOFF_S = 31           # gateway cools down 30 s after any Dhan 429
+OI_STEADY_COUNT = 40
+OI_STEADY_GAP_S = 12        # once most shares have an O lean, refresh slowly and leave Dhan quota to the phones
 STOCK_FUT_PER_CYCLE = 6
 STOCK_NEWS_PER_CYCLE = 4
 
@@ -918,7 +920,7 @@ def oi_loop(key):
             stats["last"] = "%s: %s" % (name, type(exc).__name__)
         if BOX_STATE["oi_cursor"] % 8 == 0:
             stock_state_save()
-        time.sleep(OI_CALL_GAP_S)
+        time.sleep(OI_CALL_GAP_S if len(BOX_STATE["oi"]) < OI_STEADY_COUNT else OI_STEADY_GAP_S)
 
 
 def box_refresh(key, now, today_iso, market_open, out):

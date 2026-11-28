@@ -47,6 +47,8 @@ class OiLane(unittest.TestCase):
         self.assertIn("if exc.code == 429:", src)
         self.assertIn("time.sleep(OI_BACKOFF_S)", src)
         self.assertGreater(runner.OI_BACKOFF_S, runner.OI_CALL_GAP_S)
+        self.assertGreaterEqual(runner.OI_BACKOFF_S, 30)          # gateway quota cooldown
+        self.assertGreater(runner.OI_STEADY_GAP_S, runner.OI_CALL_GAP_S)
 
     def test_table_reports_oi_counters(self):
         src = (ROOT / "backend" / "clone_signal_runner.py").read_text()

@@ -3620,3 +3620,4 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Fix: own thread `oi_loop`, one share every 3.3 s (expiry call and chain call spaced too), so the minute cycle is never delayed; full pass of 51 shares in about 6-9 minutes. OI leans are saved in stock-state.json and reloaded after a restart. The table now carries `oi_stats` {ok, fail, none, last} so a failure shows its reason.
 - Tests: tests/test_v3_b264_oi_lane.py.
 - 429 on a share chain call: the same share is retried after a 12 s pause (the Dhan limit is shared with phones).
+- OI lane: 31 s pause after a 429 (gateway cools down 30 s); once 40 shares have an O lean the lane slows to one share per 12 s so Dhan quota stays free for phones.
