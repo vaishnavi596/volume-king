@@ -226,6 +226,10 @@ class SnapshotStore:
         elif kind=="fusion":
             if not all(isinstance(p.get(k),dict) for k in ("candle","options","news")):return False
             if not all(k in p for k in ("overall","coverage","reason","headlines","global_headlines","news_status","global_status")):return False
+        elif kind=="server_boxes":
+            rows=p.get("rows")
+            if (not isinstance(rows,dict) or not rows or len(rows)>80
+                    or type(p.get("at")) not in (int,float) or not math.isfinite(p["at"])):return False
         elif kind=="news":
             if not isinstance(p.get("items"),list) or not isinstance(p.get("fetched"),(int,float)):return False
             if any(not isinstance(r,dict) or not all(k in r for k in ("title","url","published","source")) for r in p["items"]):return False

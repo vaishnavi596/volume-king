@@ -3621,3 +3621,12 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Tests: tests/test_v3_b264_oi_lane.py.
 - 429 on a share chain call: the same share is retried after a 12 s pause (the Dhan limit is shared with phones).
 - OI lane: 31 s pause after a 429 (gateway cools down 30 s); once 40 shares have an O lean the lane slows to one share per 12 s so Dhan quota stays free for phones.
+
+## J76 — B265 app v2.3.261: the phone reads the server box table
+- Owner approved on 28 Nov 22:34 after the server work (J72-J75) was checked on the live server.
+- App polls GET /clone-v2/snapshot/boxes every 15 s (one small read-only call) and /clone-v2/snapshot/quotes every 4 s in market hours (60 s otherwise). The table is saved on the phone (SnapshotStore kind `server_boxes`) and restored at start, so a fresh open or an update shows filled boxes at once.
+- The server number only FILLS an empty box (T, C, N, F, O, M): the phone's own number always wins. Every filled box shows "सर्वर HH:MM". A table older than 5 min in market hours (6 h when closed) is not used.
+- A share with no futures shows "F&O/फ़्यूचर्स नहीं मिला" once the server table is loaded. Prices: server price only when the phone has no price of its own (30 s window in market hours).
+- Doctor: `server_overview.server_table` (count, age, filled per box, oi_stats, quotes count/age).
+- Not in this build: PIN/fingerprint login, per-device paper accounts, writing filters.json to the server, Scanner 17-filter table on the server. The Home "5m • directional votes" line is the 5m ranking scan's own frame and stays.
+- Tests: tests/test_v3_b265_server_boxes_app.py.

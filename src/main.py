@@ -318,6 +318,31 @@ def app_main(page:ft.Page):
     dhan_feed=CloneDhanReadOnly(clone_v2_gateway)  # B3 Dhan read-only data, clone routes only.
     renewal_health_cache={}
     paper_hb_cache={}  # B246: defined early; Home renders before the late workers are defined
+    server_boxes_cache={}   # B265: server box table (T/C/M/F/N/O); fills EMPTY boxes only, never overrides the phone's own numbers
+    server_quotes_cache={}  # B265: server prices, display fallback only
+    def srv_table():
+        """The server box table when it is fresh enough: 5 min in market hours, 6 h otherwise."""
+        t=server_boxes_cache.get("table")
+        if not isinstance(t,dict) or not isinstance(t.get("rows"),dict):return {}
+        at=t.get("at")
+        if type(at) not in (int,float) or not math.isfinite(at):return {}
+        age=time.time()-at
+        return t if 0<=age<=(300 if t.get("market_open") else 21600) else {}
+    def srv_box_row(sym):
+        row=(srv_table().get("rows") or {}).get(sym)
+        return row if isinstance(row,dict) else {}
+    def srv_tag():
+        at=srv_table().get("at")
+        if type(at) not in (int,float):return ""
+        return " • सर्वर "+datetime.fromtimestamp(at,timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M")
+    def srv_price(sym):
+        q=server_quotes_cache.get("table") or {}
+        at=q.get("at")
+        row=(q.get("rows") or {}).get(sym) if isinstance(q.get("rows"),dict) else None
+        if (isinstance(row,dict) and type(row.get("ltp")) in (int,float) and math.isfinite(row["ltp"]) and row["ltp"]>0
+                and type(at) in (int,float) and 0<=time.time()-at<=(30 if q.get("market_open") else 21600)):
+            return f'{row["ltp"]:,.2f}'
+        return None
     area_stamps={"scan_done":None,"top5":None,"wl_progress":None}
     clone_v2_connect_busy=[False]
     broker_retry=[0.0]
@@ -885,7 +910,7 @@ def app_main(page:ft.Page):
     def quote_price(sym):
         if not dhan_offline():
             q=quotes.get(sym)
-            return f'{q["price"]:,.2f}' if q and q.get("price") is not None else "—"
+            return f'{q["price"]:,.2f}' if q and q.get("price") is not None else (srv_price(sym) or "—")
         # B242: feed off (after close / SSK-only): show the LAST KNOWN Dhan LTP, else the
         # last HIST close. Screens label it (age / HIST / NOT LIVE); it is never LIVE proof.
         q=quotes.get(sym) or {}
@@ -893,7 +918,7 @@ def app_main(page:ft.Page):
         if (q.get("source")=="Dhan" and type(price) in (int,float) and math.isfinite(price) and price>0):
             return f"{price:,.2f}"
         shown=hist_close_for_display(sym)
-        return shown[0] if shown else "—"
+        return shown[0] if shown else (srv_price(sym) or "—")
     def watch_price_and_status(sym):
         """Keep LTP and historical close distinct across SSK-only closed sessions."""
         q=quotes.get(sym) or {}
@@ -2381,6 +2406,17 @@ def app_main(page:ft.Page):
                         if type(_sc.get("bullish")) in (int,float):
                             label="N HIST B"+str(_sc["bullish"])+"/S"+str(_sc["bearish"])+" • server headline cue • not voted"
                             color=GREEN if _sc["bullish"]>50 else RED if _sc["bullish"]<50 else GOLD
+            # B265: the phone's own number always wins; the server table only fills a box that is still empty.
+            if (not valid and prefs.get("market_display_mode")!="LIVE_ONLY"
+                    and (label.startswith(short+" WAIT") or (short=="N" and "कोई दिशा" in label)
+                         or (short=="O" and label.endswith("• WAIT")))):
+                _sv=srv_box_row(sym).get(short) or {}
+                if type(_sv.get("b")) in (int,float) and type(_sv.get("s")) in (int,float):
+                    label=short+" HIST B"+str(round(_sv["b"]))+"/S"+str(round(_sv["s"]))+(" • OI change" if short=="O" else "")+srv_tag()
+                    color=GREEN if _sv["b"]>_sv["s"] else RED if _sv["s"]>_sv["b"] else GOLD
+                elif (short=="F" and srv_table() and srv_box_row(sym) and srv_table().get("count",0)>=50
+                        and sym not in ("NIFTY","BANKNIFTY","SENSEX") and label.startswith("F WAIT")):
+                    label="F WAIT • इस शेयर का F&O/फ़्यूचर्स नहीं मिला"
             # A missing engine remains WAIT regardless of calendar date.
             # The last valid technical/candle historical vote remains visible;
             # do not replace its evidence status with an inferred holiday OFF.
@@ -2414,6 +2450,15 @@ def app_main(page:ft.Page):
                     m_color=m_border=GREEN if _ml["lean"]=="BULLISH" else RED if _ml["lean"]=="BEARISH" else GOLD
         except Exception as exc:
             log_error("m_forward",exc)
+        try:   # B265: server M only when the phone has no 1m candles of its own
+            if m_text=="6  —" and prefs.get("market_display_mode")!="LIVE_ONLY":
+                _sm=srv_box_row(sym).get("M") or {}
+                _a=_sm.get("h30");_b=_sm.get("h60")
+                if isinstance(_a,dict) and type(_a.get("b")) in (int,float) and type(_a.get("s")) in (int,float):
+                    m_text="M HIST 30m B"+str(_a["b"])+"/S"+str(_a["s"])+(" • 60m B"+str(_b["b"])+"/S"+str(_b["s"]) if isinstance(_b,dict) and type(_b.get("b")) in (int,float) else "")+srv_tag()
+                    m_color=m_border=GREEN if _a.get("lean")=="BULLISH" else RED if _a.get("lean")=="BEARISH" else GOLD
+        except Exception as exc:
+            log_error("m_server",exc)
         cards.append(ft.Container(
             content=ft.Text(m_text,size=10,color=m_color,weight=ft.FontWeight.BOLD,
                             text_align=ft.TextAlign.CENTER),
@@ -2854,6 +2899,19 @@ def app_main(page:ft.Page):
             doctor_research.append({"error":sig,"suggestions":titles,"applied":False,
                 "note":"सुझाव मात्र — ऐप ख़ुद लागू नहीं करता; अगली बिल्ड में जाँचकर डाला जाएगा"})
             del doctor_research[:-10]
+    def srv_table_summary():
+        """B265: what the phone received from the server box table and price lane (for the Doctor report)."""
+        t=server_boxes_cache.get("table") or {}
+        rows=t.get("rows") if isinstance(t.get("rows"),dict) else {}
+        q=server_quotes_cache.get("table") or {}
+        now=time.time()
+        return {"code":"BK-DOC-SRVTBL-001","boxes_received":bool(rows),"count":len(rows),
+            "table_age_seconds":(round(now-t["at"],1) if type(t.get("at")) in (int,float) else None),
+            "usable_now":bool(srv_table()),"market_open":t.get("market_open"),"filters":t.get("filters"),
+            "filled":{b:sum(1 for r in rows.values() if isinstance(r,dict) and r.get(b)) for b in "TCMFNO"},
+            "oi_stats":t.get("oi_stats"),
+            "quotes_count":q.get("count"),"quotes_age_seconds":(round(now-q["at"],1) if type(q.get("at")) in (int,float) else None),
+            "provider_requests":0,"orders_sent":0}
     def doctor_server_overview():
         """B256: server-side box facts inside EVERY Doctor (Master too), so one report is enough."""
         try:
@@ -2868,6 +2926,7 @@ def app_main(page:ft.Page):
                 "autoupdate":{"last_run":au.get("at"),"applied_at":au.get("applied_at"),"sha":str(au.get("sha") or "")[:7],"result":au.get("result")},
                 "replay":{"at":rp.get("at"),"days":len(rp.get("days") or []),"next_day_symbols":sorted((rp.get("next_day") or {}).keys())},
                 "leans_present":{k:sorted((srv.get(k) or {}).keys()) for k in ("oi_lean","fut_lean","heavy_lean","news_cue","m_lean")},
+                "server_table":srv_table_summary(),
                 "vote_gate":{k:{"eligible":v.get("eligible"),"n":v.get("n"),"hit":v.get("hit_rate"),"weight":v.get("weight"),"horizon":v.get("horizon")}
                              for k,v in gate.items() if isinstance(v,dict) and "eligible" in v}}
         except Exception as exc:
@@ -12120,6 +12179,48 @@ console.log('BOT KING Lightweight Charts ready');
     srv_paper_sl=ft.TextField(label="Stop-loss %",value="2",width=110,keyboard_type=ft.KeyboardType.NUMBER)
     srv_paper_tg=ft.TextField(label="Target %",value="4",width=110,keyboard_type=ft.KeyboardType.NUMBER)
     srv_paper_status=txt("Server paper • no real orders",12,MUTED)
+    async def server_boxes_poll():
+        """B265: server box table every 15 s (one small read-only call); saved on the phone so a fresh open is filled at once."""
+        try:
+            saved=await asyncio.to_thread(market_store.get,"server_boxes","latest")
+            if saved and not server_boxes_cache:
+                server_boxes_cache.update(table=saved,got=time.monotonic())
+                request_view_refresh(current[0])
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log_error("server_boxes_restore",exc)
+        while True:
+            await asyncio.sleep(15)
+            if not app_active[0] or lifecycle_background[0] or not clone_v2_gateway.connected:
+                continue
+            try:
+                table=await asyncio.to_thread(clone_v2_gateway.server_boxes)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log_error("server_boxes",exc);table=None
+            if table:
+                changed=table.get("at")!=(server_boxes_cache.get("table") or {}).get("at")
+                server_boxes_cache.update(table=table,got=time.monotonic())
+                if changed:
+                    try:await asyncio.to_thread(market_store.put,"server_boxes",("latest",),dict(table))
+                    except Exception as exc:log_error("server_boxes_save",exc)
+                    request_view_refresh(current[0])
+    async def server_quotes_poll():
+        """B265: server price table every 4 s in market hours (60 s otherwise); display fallback only."""
+        while True:
+            q=server_quotes_cache.get("table") or {}
+            await asyncio.sleep(4 if q.get("market_open") else 60)
+            if not app_active[0] or lifecycle_background[0] or not clone_v2_gateway.connected:
+                continue
+            try:
+                table=await asyncio.to_thread(clone_v2_gateway.server_quotes)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log_error("server_quotes",exc);table=None
+            if table:server_quotes_cache.update(table=table,got=time.monotonic())
     async def paper_heartbeat_poll():
         # B244: read-only server paper-engine heartbeat every 60 s; no Dhan quota.
         while True:
@@ -12325,6 +12426,8 @@ console.log('BOT KING Lightweight Charts ready');
     page.run_task(ssk_auto_login)
     page.run_task(renewal_metadata_poll)
     page.run_task(paper_heartbeat_poll)
+    page.run_task(server_boxes_poll)
+    page.run_task(server_quotes_poll)
     page.run_task(verified_foreground_alert_poll)
     page.run_task(super_five_minute_refresh)
     page.run_task(option_poll)

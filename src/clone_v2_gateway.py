@@ -105,10 +105,10 @@ class CloneV2Gateway:
         """B244/B245: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal"):
+        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes"):
             raise ValueError("Unsupported paper path")
         origin,key=self._origin,self._key
-        url=origin+"/clone-v2/"+("signals/"+path.split("/")[1] if path.startswith("signals/") else "paper/"+path)
+        url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/")) else "paper/"+path)
         data=None if body is None else json.dumps(body).encode("utf-8")
         headers={"X-BotKing-Key":key,"Accept":"application/json","Cache-Control":"no-store"}
         if data is not None:headers["Content-Type"]="application/json"
@@ -190,6 +190,18 @@ class CloneV2Gateway:
         return {"latest":latest if latest.get("ok") else None,
                 "events":journal.get("events",[]) if journal.get("ok") else [],
                 "ok":bool(latest.get("ok") or journal.get("ok"))}
+
+    def server_boxes(self):
+        """B265: the server box table (T/C/M/F/N/O for 3 indices + 51 shares) in one read-only call."""
+        out=self._paper_call("GET","snapshot/boxes")
+        rows=out.get("rows") if out.get("ok") else None
+        return out if isinstance(rows,dict) and rows else None
+
+    def server_quotes(self):
+        """B265: all 54 server prices (refreshed about every 3 s in regular hours); display fallback only."""
+        out=self._paper_call("GET","snapshot/quotes")
+        rows=out.get("rows") if out.get("ok") else None
+        return out if isinstance(rows,dict) and rows else None
 
     def paper_open_option(self, underlying, expiry, strike, side, lots, stop, target, levels=None, target_avg=None, stop_avg=None):
         """B249: server paper BUY of one option contract; the server uses its OWN live premium as entry."""
