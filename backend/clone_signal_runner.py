@@ -134,6 +134,7 @@ BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
 OI_CALL_GAP_S = 3.3
+OI_BACKOFF_S = 12
 STOCK_FUT_PER_CYCLE = 6
 STOCK_NEWS_PER_CYCLE = 4
 
@@ -909,6 +910,9 @@ def oi_loop(key):
         except urllib.error.HTTPError as exc:
             stats["fail"] += 1
             stats["last"] = "%s: HTTP %s" % (name, exc.code)
+            if exc.code == 429:   # shared Dhan limit (phones, index lane): retry the same share after a longer pause
+                BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] - 1) % n
+                time.sleep(OI_BACKOFF_S)
         except Exception as exc:
             stats["fail"] += 1
             stats["last"] = "%s: %s" % (name, type(exc).__name__)

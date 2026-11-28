@@ -42,6 +42,12 @@ class OiLane(unittest.TestCase):
                 runner.STOCK_FILE = old_file
                 runner.BOX_STATE["oi"] = old_oi
 
+    def test_429_retries_same_share_after_backoff(self):
+        src = (ROOT / "backend" / "clone_signal_runner.py").read_text()
+        self.assertIn("if exc.code == 429:", src)
+        self.assertIn("time.sleep(OI_BACKOFF_S)", src)
+        self.assertGreater(runner.OI_BACKOFF_S, runner.OI_CALL_GAP_S)
+
     def test_table_reports_oi_counters(self):
         src = (ROOT / "backend" / "clone_signal_runner.py").read_text()
         self.assertIn('{"oi_stats": dict(stats)}', src)
