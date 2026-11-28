@@ -1310,6 +1310,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             data = dict(data, rows={symbol: rows[symbol]} if symbol in rows else {})
         return paper_json(data)
 
+    @app.get("/clone-v2/snapshot/scanner")
+    def snapshot_scanner(x_botking_key: Optional[str] = Header(default=None)):
+        """B269: the Scanner table (17 owner filters on 1m and 5m candles for every name) and the Super Five ranking, read-only."""
+        authorized(x_botking_key)
+        raw = read_private_text("BOTKING_SCANNER_FILE",
+            "/home/opc/botking-clone-v2-private/scanner-latest.json", 262144)
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError
+        except ValueError:
+            data = {"available": False, "reason": "NO_SERVER_SCANNER"}
+        return paper_json(data)
+
     @app.get("/clone-v2/snapshot/candles")
     def snapshot_candles(x_botking_key: Optional[str] = Header(default=None)):
         """B268: two sessions of 1m candles for every name, gzip-compressed JSON, in ONE read-only call."""

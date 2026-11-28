@@ -22,7 +22,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from scanner_engine import analyze, DEFAULT_FILTERS, server_filters  # noqa: E402
+from scanner_engine import analyze, DEFAULT_FILTERS, server_filters, rank_candidates  # noqa: E402
 from v3_live_candle_bridge import completed_live_history  # noqa: E402
 from v3_equity_session_calendar import regular_equity_hours  # noqa: E402
 try:
@@ -139,6 +139,8 @@ def quote_loop(key):
         time.sleep(QUOTE_EVERY_S if live else QUOTE_CLOSED_EVERY_S)
 
 
+SCANNER_FILE = Path(os.environ.get("BOTKING_SCANNER_OUT", str(OUT_FILE.parent / "scanner-latest.json")))
+SCANNER_BARS = 300
 BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes-latest.json")))
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
@@ -997,6 +999,10 @@ def box_fetch_loop(key):
                 box_publish(time.time())
         box_publish(time.time())
         candles_save()
+        try:
+            scanner_publish(time.time())
+        except Exception:
+            pass
         market_open = bool((BOX_STATE.get("last_out") or {}).get("market_open"))
         time.sleep(2 if market_open else 300)
 
@@ -1054,6 +1060,53 @@ def box_publish(now):
     if len(text.encode("utf-8")) < 250000:
         atomic_write(BOX_FILE, text + "\n")
     return {"rows": len(rows), "with_T": sum(1 for r in rows.values() if r.get("T"))}
+
+
+def agg_bars(bars, minutes, now):
+    """B269: completed N-minute candles built from 1m bars (epoch seconds); the still-forming bucket is dropped."""
+    size = minutes * 60
+    out, cur = [], None
+    for b in bars:
+        key = int(b[0]) // size * size
+        if cur is None or cur[0] != key:
+            if cur is not None:
+                out.append(cur)
+            cur = [key, b[1], b[2], b[3], b[4], b[5]]
+        else:
+            cur[2] = max(cur[2], b[2]); cur[3] = min(cur[3], b[3]); cur[4] = b[4]; cur[5] += b[5]
+    if cur is not None:
+        out.append(cur)
+    return [b for b in out if b[0] + size <= now]
+
+
+def scanner_publish(now):
+    """B269: Scanner table + Super Five on the server: the owner's 17 filters over the stored 1m candles (1m and 5m frames)."""
+    market_open = bool((BOX_STATE.get("last_out") or {}).get("market_open"))
+    filters = server_filters()
+    rows, ranked_in = {}, {"1m": {}, "5m": {}}
+    for name, bars in list(BOX_STATE["bars"].items()):
+        one = [b for b in bars if b[0] + 60 <= now][-SCANNER_BARS:]
+        row = {}
+        for tf, series, fresh_s in (("1m", one, 180), ("5m", agg_bars(one, 5, now), 600)):
+            try:
+                res = analyze(series, filters, tf) if len(series) >= 30 else None
+            except Exception:
+                res = None
+            if not res:
+                continue
+            row[tf] = {"bias": res["bias"], "score": res["score"], "count": res["count"], "ts": res.get("timestamp"),
+                       "price": res.get("price"), "votes": [[v.get("name"), v.get("vote")] for v in res["votes"]]}
+            if market_open and res.get("timestamp") and now - res["timestamp"] <= fresh_s:
+                ranked_in[tf][name] = dict(res, source="server", freshness="verified_live", live_verified=True)
+        if row:
+            rows[name] = row
+    top = {tf: [{"symbol": r["symbol"], "bias": r["bias"], "score": r["score"], "ts": r["timestamp"]}
+                for r in rank_candidates(ranked_in[tf], 5, 180 if tf == "1m" else 600)] for tf in ("1m", "5m")}
+    table = {"v": 1, "at": int(now), "market_open": market_open, "filters": filters, "count": len(rows), "rows": rows, "top5": top}
+    text = json.dumps(table, separators=(",", ":"))
+    if len(text.encode("utf-8")) < 250000:
+        atomic_write(SCANNER_FILE, text + "\n")
+    return {"rows": len(rows), "top5": {k: len(v) for k, v in top.items()}}
 
 
 def main():

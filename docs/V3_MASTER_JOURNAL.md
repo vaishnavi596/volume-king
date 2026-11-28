@@ -3647,3 +3647,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Server keeps chains-latest.json (option chains: shares + indices, own 3.3 s-gap oi_loop), candles-latest.json.gz (1m candles, 800 bars/name, bulk route), quotes with per-row `t` (?since= returns only changed prices), boxes `news_tone` (GOOD/BAD/NEUTRAL colour only, not voted).
 - box_refresh now only publishes; box_fetch_loop (own thread) fetches candles. Dhan history floor 1.1 s -> 0.35 s (Data API 5/s); quote 1/s and option chain 1/3 s unchanged.
 - Gateway routes: snapshot/chains, snapshot/candles. No app change; next app build only after owner agrees.
+
+## J80 — B269 (server only): Scanner table + Super Five on the server
+- scanner_publish (after each candle pass): owner's 17 filters over stored 1m candles, frames 1m and 5m (5m built from 1m, forming bucket dropped); writes scanner-latest.json; top5 via rank_candidates only while market is open and candle fresh (180 s / 600 s). Route snapshot/scanner. No app change.
