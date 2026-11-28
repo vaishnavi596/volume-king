@@ -11,7 +11,7 @@ import time
 from scanner_engine import analyze, server_filters
 from analysis_quality import quality_check
 from historical_session_window import historical_regular_session_bars
-from five_engine import completed_timeframe_candle_balance
+from five_engine import completed_timeframe_candle_balance, historical_candle_balance
 from filter_wiring_audit import CANDLE_FILTERS
 from v3_m_forward import m_lean
 
@@ -57,9 +57,29 @@ def tech_box(bars, now):
 
 def candle_box(raw, now):
     out = completed_timeframe_candle_balance({"source": "Dhan", "_scanner_timeframe": "1m", "bars": raw}, "1m", now=now)
-    if not isinstance(out, dict) or "bullish" not in out:
-        return None
-    return {"b": out["bullish"], "s": out["bearish"]}
+    if isinstance(out, dict) and "bullish" in out:
+        return {"b": out["bullish"], "s": out["bearish"]}
+    return wider_candle_box(raw, now)
+
+
+def wider_candle_box(raw, now):
+    """Server-only fallback (B262): quiet symbols (SENSEX) have fewer than 5 directional bodies in the last 8 candles.
+    Widen the same body-direction count to the last 12/16/20 completed, contiguous 1m candles. Still HIST, not a vote."""
+    bars = completed_session_bars(raw, now)
+    clean = quality_check(bars, 60, now=bars[-1][0] + 60)["bars"] if bars else []
+    run = []
+    for bar in reversed(clean):
+        if run and run[-1][0] - bar[0] != 60:
+            break
+        run.append(bar)
+    run.reverse()
+    for size in (12, 16, 20):
+        if len(run) < size:
+            break
+        out = historical_candle_balance(run, sample_size=size)
+        if out:
+            return {"b": out["bullish"], "s": out["bearish"], "wide": size}
+    return None
 
 
 def m_box(bars):

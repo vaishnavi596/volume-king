@@ -3603,3 +3603,9 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Server T uses the owner 17-filter set (OWNER_FILTERS); the phone still computes with the owner's own filters. Phone does not read the table yet: that is the app change to discuss with the owner BEFORE any build (rule of 28 Nov: find problems, discuss, then build).
 - Open: server Dhan token renewal (botking-clone-web-renew renews 90 min before expiry, expiry tonight 23:24 IST) must be checked after 22:00 IST.
 - (28 Nov 20:45) Owner: the server must use the SAME 17 filters as the app. scanner_engine.OWNER_FILTERS (= ALL_FILTERS[:17]: 13 candle filters vote, 4 OI are context) is now the server default for the box table, the runner frames and the replay; an optional private filters.json (written later by the phone) overrides it. Replay/gate numbers will change on the next replay run.
+
+## J73 — server polish (B262, server only, no APK)
+- Server box table: when the last 8 one-minute candles hold fewer than 5 directional bodies (quiet SENSEX), C now widens the same count to 12/16/20 contiguous candles (marked `wide`). Still HIST, not a vote.
+- Index futures (NIFTY/BANKNIFTY/SENSEX) join the share rotation, so F shows the last session's lean when the market is closed.
+- Share F/N leans are saved to `stock-state.json` next to signals-latest.json and reloaded at start, so a runner restart no longer empties them.
+- Tests: tests/test_v3_b262_server_polish.py.

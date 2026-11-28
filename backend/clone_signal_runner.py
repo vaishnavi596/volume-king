@@ -61,6 +61,25 @@ NEWS_EVERY_S = 600
 # B260: the 51 roster shares (same list as the phone); their F and N leans are rotated through a few per cycle.
 STOCK_ROSTER = ('ADANIENT', 'ADANIPORTS', 'APOLLOHOSP', 'ASIANPAINT', 'AXISBANK', 'BAJAJ-AUTO', 'BAJAJFINSV', 'BAJFINANCE', 'BEL', 'BHARTIARTL', 'BPCL', 'BRITANNIA', 'CIPLA', 'COALINDIA', 'DIVISLAB', 'DRREDDY', 'EICHERMOT', 'GRASIM', 'HCLTECH', 'HDFCBANK', 'HDFCLIFE', 'HEROMOTOCO', 'HINDALCO', 'HINDUNILVR', 'ICICIBANK', 'INDUSINDBK', 'INFY', 'ITC', 'JSWSTEEL', 'KOTAKBANK', 'LT', 'M&M', 'MARUTI', 'NESTLEIND', 'NTPC', 'ONGC', 'POWERGRID', 'RELIANCE', 'SBILIFE', 'SBIN', 'SHRIRAMFIN', 'SUNPHARMA', 'TATASTEEL', 'TCS', 'TECHM', 'TITAN', 'TMCV', 'TMPV', 'TRENT', 'ULTRACEMCO', 'WIPRO')
 STOCK_STATE = {"fut": {}, "news": {}, "cursor": 0}
+STOCK_FILE = Path(os.environ.get("BOTKING_STOCK_STATE", str(OUT_FILE.parent / "stock-state.json")))
+
+
+def stock_state_load():
+    """B262: keep the share F/N leans across runner restarts (they refill only a few per cycle)."""
+    try:
+        data = json.loads(STOCK_FILE.read_text(encoding="utf-8"))
+        for k in ("fut", "news"):
+            if isinstance(data.get(k), dict):
+                STOCK_STATE[k] = {n: v for n, v in data[k].items() if isinstance(v, dict) and n in set(STOCK_ROSTER) | set(SYMBOLS)}
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def stock_state_save():
+    try:
+        atomic_write(STOCK_FILE, json.dumps({"fut": STOCK_STATE["fut"], "news": STOCK_STATE["news"]}, separators=(",", ":")))
+    except Exception:
+        pass
 BOX_STATE = {"rows": {}, "cursor": 0, "oi": {}, "oi_cursor": 0}
 BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes-latest.json")))
 BOX_OPEN_PER_CYCLE = 10
@@ -764,7 +783,7 @@ def stock_refresh(key, now, today_iso):
                    if FUTURES_FILE.exists() else {}) or {}
     except (OSError, ValueError):
         futures = {}
-    names = [n for n in STOCK_ROSTER if n in futures]
+    names = [n for n in tuple(STOCK_ROSTER) + SYMBOLS if n in futures]   # B262: indices too (last session when closed)
     start = STOCK_STATE["cursor"]
     picked = [names[(start + k) % len(names)] for k in range(min(STOCK_FUT_PER_CYCLE, len(names)))] if names else []
     lo = (datetime.fromtimestamp(now, IST).date() - timedelta(days=4)).isoformat()
@@ -815,6 +834,7 @@ def stock_refresh(key, now, today_iso):
                 STOCK_STATE["news"][name] = row
             except Exception:
                 continue
+    stock_state_save()
 
 
 def box_refresh(key, now, today_iso, market_open, out):
@@ -878,6 +898,7 @@ def box_refresh(key, now, today_iso, market_open, out):
 def main():
     key = SSK_FILE.read_bytes().strip().decode("ascii")
     once = "--once" in sys.argv
+    stock_state_load()
     previous, minute_index = None, 0
     while True:
         now = time.time()
