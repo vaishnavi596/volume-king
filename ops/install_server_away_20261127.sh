@@ -91,13 +91,25 @@ WantedBy=multi-user.target
 U
   sudo systemctl daemon-reload
 fi
+# B288: replay as its own service (never inside the updater run)
+sudo tee /etc/systemd/system/botking-replay.service >/dev/null <<'RU'
+[Unit]
+Description=BOT KING history replay (read-only analysis, no orders)
+[Service]
+Type=oneshot
+User=opc
+WorkingDirectory=/home/opc/botking-clone-v2-runtime/signals
+ExecStart=/usr/bin/timeout 900 /usr/bin/python3.9 /home/opc/botking-clone-v2-runtime/signals/clone_replay.py
+Nice=10
+RU
+sudo systemctl daemon-reload
 sudo systemctl enable "$RUNNER" >/dev/null 2>&1 || true
 sudo systemctl restart "$SERVICE" "$RUNNER"
 sleep 5
 if test "$(systemctl is-active "$SERVICE")" = active && curl -fsS -m 8 -o /dev/null http://127.0.0.1:8002/clone-v2/health; then
   echo "SERVER_AWAY_INSTALL_OK gateway=$(systemctl is-active "$SERVICE") runner=$(systemctl is-active "$RUNNER")"
   if [ "$(TZ=Asia/Kolkata date +%H)" -ge 16 ] || [ "$(TZ=Asia/Kolkata date +%u)" -ge 6 ] || [ "$(TZ=Asia/Kolkata date +%H)" -lt 9 ]; then
-    (cd "$SIG" && timeout 600 python3.9 clone_replay.py 2>&1 | tail -2) || echo "REPLAY_SKIPPED"
+    sudo systemctl start --no-block botking-replay.service || echo "REPLAY_SKIPPED"
   fi
 else
   echo "FAILED: rolling back gateway"
