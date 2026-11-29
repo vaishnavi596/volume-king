@@ -891,19 +891,32 @@ def stock_refresh(key, now, today_iso):
         for k in range(STOCK_NEWS_PER_CYCLE):
             name = STOCK_ROSTER[(base + k) % len(STOCK_ROSTER)]
             try:
-                url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
-                    {"q": name + " share India when:1d", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 BOT KING personal headline reader"})
-                with opener.open(req, timeout=8) as resp:
-                    raw = resp.read(262_145)
-                if len(raw) > 262_144:
+                row = share_news_row(opener, name, "1d", now)
+                if row is not None and "bullish" not in row:
+                    # B281: too few clear cues in one day -> look back 3 days once; the row says so (older headlines are weaker evidence)
+                    wide = share_news_row(opener, name, "3d", now)
+                    if wide is not None and "bullish" in wide:
+                        wide["window"] = "3d"
+                        row = wide
+                if row is None:
                     continue
-                row = v3_news_cue.headline_signal(v3_news_cue.parse_news_rss(raw, "Google News RSS", now))
                 row["t"] = int(now)
                 STOCK_STATE["news"][name] = row
             except Exception:
                 continue
     stock_state_save()
+
+
+def share_news_row(opener, name, window, now):
+    """B281: headline cue row for one share over the given look-back window ("1d"/"3d"); None when the feed fails."""
+    url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+        {"q": name + " share India when:" + window, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 BOT KING personal headline reader"})
+    with opener.open(req, timeout=8) as resp:
+        raw = resp.read(262_145)
+    if len(raw) > 262_144:
+        return None
+    return v3_news_cue.headline_signal(v3_news_cue.parse_news_rss(raw, "Google News RSS", now))
 
 
 def oi_names():

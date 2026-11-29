@@ -3690,3 +3690,7 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Server control (MASTER build only): POST /clone-v2/server-action (master key, whitelist: status, update_now, restart_runner, restart_gateway, restart_all, log_runner/gateway/updater, replay_now). The gateway only writes a request file; the updater (every minute) reads it and runs the fixed case list; GET /clone-v2/server-action/result returns the output. No shell, no keys, no orders.
 - Bulk candle preload: one gzip call (/snapshot/candles) fills the 1m history of names whose own history is empty (fill-only; phone numbers still win), every 10 min.
 - Not done (honest): inverting precedence so the server number wins over the phone's own Dhan vote pipeline (needs Monday live evidence first); per-device paper accounts, PIN login, filters.json write route.
+
+## J91 — B280/B281 (server only)
+- B280: the updater's version check falls back to GitHub's public Atom feed when the API hourly limit (403) is hit (the server has no git). Cause of the stall: updater had failed since 08:34 IST (CHECK_FAILED_NO_SHA); owner installed once by hand at 11:08 IST, after which updates are automatic again.
+- B281: share news boxes with no clear direction in 1 day are re-read over 3 days once; the row carries window="3d". N box was 40/54 filled; empty ones had too few clear cue headlines, not a fault.
