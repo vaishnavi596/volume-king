@@ -92,3 +92,13 @@ def close_line(snap, slot):
 def week_line(snap):
     w = [x for x in ((snap or {}).get("week") or []) if x.get("total")]
     return "पिछले दिन (9:20 लॉक): " + " • ".join("%s %d/%d" % (str(x.get("day"))[5:], x.get("hits", 0), x["total"]) for x in w[-5:]) if w else ""
+
+
+NOISE = {"0915": "⚠ 9:15 की रीडिंग में शोर ज़्यादा: खुलते ही भाव और OI तेज़ी से बदलते हैं, इसे अकेले आधार न बनाएँ",
+         "0920": "9:20 की रीडिंग 9:15 से कुछ शांत है, फिर भी पहले 15 मिनट में उतार-चढ़ाव ज़्यादा रहता है",
+         "0925": "9:25 की रीडिंग सबसे शांत है, फिर भी यह सिर्फ़ जानकारी है, वोट नहीं"}
+
+
+def noise_note(slot):
+    """B298: caution caption under the slot buttons (display only; expiry day is not auto-detected)."""
+    return NOISE.get(slot, "")

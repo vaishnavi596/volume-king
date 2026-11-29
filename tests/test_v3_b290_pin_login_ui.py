@@ -53,7 +53,7 @@ class Wiring(unittest.TestCase):
     def test_client_routes_allowlisted_and_pin_login_sends_no_key(self):
         self.assertIn('"pin/set","pin/login"', self.g)
         self.assertIn('path not in ("devices/redeem","pin/login")', self.g)
-        self.assertNotIn("pin/revoke", self.g)       # session management stays on the server side for now
+        # B298: master-only session list + sign-out now live in the app (device control card)
 
     def test_clone_build_untouched(self):
         self.assertIn('pin_mobile=ft.TextField(label="मोबाइल नंबर"', self.m)

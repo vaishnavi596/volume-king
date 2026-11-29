@@ -108,7 +108,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action")+self._READ_ONLY_EXTRA:
+        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings")+self._READ_ONLY_EXTRA:
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -146,7 +146,7 @@ class CloneV2Gateway:
     # ---- B256: device control (master) and enrolment (clone) ----
     def _device_call(self, method, path, body=None, *, origin=None, key=None):
         """Allowlisted device-registry routes only. Returns {"ok":..} and never raises."""
-        if path not in ("whoami","devices","devices/code","devices/set","devices/redeem","pin/set","pin/login"):
+        if path not in ("whoami","devices","devices/code","devices/set","devices/redeem","pin/set","pin/login","pin/sessions","pin/revoke"):
             raise ValueError("Unsupported device path")
         origin=origin or self._origin
         key=self._key if key is None else key
@@ -193,6 +193,13 @@ class CloneV2Gateway:
         """Clone first login: one-time code -> this phone's own device key (never the master key)."""
         origin=server_origin(endpoint)
         return self._device_call("POST","devices/redeem",{"code":str(code).strip().upper()[:16]},origin=origin,key="-")
+
+    def pin_sessions(self):
+        """B298 (master): phones signed in with mobile + PIN."""
+        return self._device_call("GET","pin/sessions")
+
+    def pin_revoke(self, session_id):
+        return self._device_call("POST","pin/revoke",{"id":str(session_id)})
 
     def pin_login(self, endpoint, mobile, pin, name="Phone"):
         """B290: mobile + 6-digit PIN -> a revocable session key (master role). The server never returns the SSK."""
@@ -253,6 +260,12 @@ class CloneV2Gateway:
 
     def paper_option_entry(self, underlying, expiry, strike, side, premium=None):
         return self._paper_call("GET","option-entry",params={"underlying":underlying,"expiry":expiry,"strike":strike,"side":side,"premium":premium})
+
+    def paper_settings(self, daily_loss=None, square_off=None):
+        """B298: read (no args) or save the paper-only daily loss limit and 15:15 square-off."""
+        if daily_loss is None or square_off is None:
+            return self._paper_call("GET","settings")
+        return self._paper_call("POST","settings",body={"daily_loss":float(daily_loss),"square_off":bool(square_off)})
 
     def paper_book(self, day=None):
         return self._paper_call("GET","book",params={"day":day} if day else None,limit=262144)

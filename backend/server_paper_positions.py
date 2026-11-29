@@ -120,13 +120,49 @@ class PaperEngine:
                 tot += p["net_pnl"] if self._num(p.get("net_pnl")) else float(p.get("pnl") or 0)
         return round(tot, 2)
 
-    @staticmethod
-    def daily_loss_limit():
-        """B295: BOTKING_PAPER_DAILY_LOSS (rupees, e.g. 5000). Unset/0 = no limit."""
-        try:
-            v = float(os.environ.get("BOTKING_PAPER_DAILY_LOSS", "0"))
-        except ValueError:
-            return None
+    def _settings_file(self):
+        return (self.path + ".settings.json") if self.path else None
+
+    def get_settings(self):
+        """B298: owner settings saved from the app (file wins; else the old environment variables). daily_loss 0 = no limit."""
+        data = {}
+        sp = self._settings_file()
+        if sp and os.path.exists(sp):
+            try:
+                with open(sp, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                data = {}
+        if not isinstance(data, dict):
+            data = {}
+        if "daily_loss" in data and isinstance(data["daily_loss"], (int, float)) and not isinstance(data["daily_loss"], bool):
+            loss = float(data["daily_loss"])
+        else:
+            try:
+                loss = float(os.environ.get("BOTKING_PAPER_DAILY_LOSS", "0"))
+            except ValueError:
+                loss = 0.0
+        sq = data["square_off"] if isinstance(data.get("square_off"), bool) else os.environ.get("BOTKING_PAPER_SQUAREOFF", "") == "1"
+        return {"daily_loss": loss if loss > 0 else 0.0, "square_off": bool(sq)}
+
+    def set_settings(self, daily_loss, square_off):
+        if isinstance(daily_loss, bool) or not isinstance(daily_loss, (int, float)) or not (0 <= daily_loss <= 10_000_000):
+            raise ValueError("BAD_DAILY_LOSS")
+        if not isinstance(square_off, bool):
+            raise ValueError("BAD_SQUARE_OFF")
+        sp = self._settings_file()
+        if not sp:
+            raise ValueError("NO_STATE_FILE")
+        with self.lock:
+            tmp = sp + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"daily_loss": float(daily_loss), "square_off": square_off}, fh)
+            os.replace(tmp, sp)
+        return self.get_settings()
+
+    def daily_loss_limit(self):
+        """B295/B298: rupees per day (app setting, else BOTKING_PAPER_DAILY_LOSS). None = no limit."""
+        v = self.get_settings()["daily_loss"]
         return v if v > 0 else None
 
     def _check_daily_loss(self):
@@ -364,7 +400,7 @@ class PaperEngine:
     _level_dirty = False
 
     def _square_off_due(self):
-        if os.environ.get("BOTKING_PAPER_SQUAREOFF", "") != "1":
+        if not self.get_settings()["square_off"]:
             return False
         from datetime import datetime, timezone, timedelta
         t = datetime.fromtimestamp(self.clock(), timezone(timedelta(hours=5, minutes=30)))
@@ -402,7 +438,7 @@ class PaperEngine:
                     "closed_count": len(self.positions) - len(opens),
                     "open_symbols": sorted({p["symbol"] for p in opens}),
                     "today_net_pnl": self._today_net(), "daily_loss_limit": self.daily_loss_limit(),
-                    "square_off_1515": os.environ.get("BOTKING_PAPER_SQUAREOFF", "") == "1",
+                    "square_off_1515": self.get_settings()["square_off"],
                     "last_error": self.last_error}
 
     def window_stats(self):

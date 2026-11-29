@@ -5586,7 +5586,9 @@ def app_main(page:ft.Page):
                     if (type(current_oi) not in (int,float)
                             or type(previous_oi) not in (int,float)):
                         return "—"
-                    return cnum(current_oi-previous_oi,True)
+                    delta=current_oi-previous_oi
+                    pct=("" if previous_oi<=0 else " %+.0f%%"%(delta/previous_oi*100))   # B298: change as % of previous OI
+                    return cnum(delta,True)+pct
                 texts=(value(item["ce"],"last_price",2),value(item["ce"],"oi"),
                     oi_change(item["ce"]),value(item["ce"],"volume"),
                     f'{item["strike"]:g}',value(item["pe"],"volume"),
@@ -5961,11 +5963,54 @@ def app_main(page:ft.Page):
             actions=[ft.TextButton("कोड बनाएँ",on_click=lambda ev:page.run_task(make,ev)),
                      ft.TextButton("बंद",on_click=lambda ev:(page.close(dlg),page.run_task(devices_refresh)))])
         page.open(dlg)
+    pin_rows=ft.Column(spacing=2)
+    async def pin_sessions_refresh(e=None):
+        res=await asyncio.to_thread(clone_v2_gateway.pin_sessions)
+        pin_rows.controls.clear()
+        if not res.get("ok"):
+            pin_rows.controls.append(note("PIN फ़ोन सूची नहीं मिली ("+str(res.get("reason"))+")"))
+        else:
+            for sess in res.get("sessions",[]):
+                async def out(ev,i=sess["id"]):
+                    await asyncio.to_thread(clone_v2_gateway.pin_revoke,i);await pin_sessions_refresh()
+                pin_rows.controls.append(ft.Row([
+                    ft.Column([txt("%s • मोबाइल …%s"%(sess.get("name") or "Phone",sess.get("mobile_tail","")),13,WHITE,True),
+                               note("आख़िरी बार: "+fmt_seen(sess.get("last_seen")))],spacing=0,expand=True),
+                    ft.OutlinedButton("साइन-आउट",on_click=lambda ev,r=out:page.run_task(r,ev))],vertical_alignment=ft.CrossAxisAlignment.CENTER))
+            if not res.get("sessions"):pin_rows.controls.append(note("अभी PIN से कोई फ़ोन साइन-इन नहीं"))
+        try:page.update()
+        except Exception as exc:log_error("pin_sessions_paint",exc)
+    # ---- B298: paper-only limits saved on the server (daily loss, 15:15 square-off) ----
+    pset_loss=ft.TextField(label="रोज़ का अधिकतम घाटा ₹ (0 = सीमा नहीं)",dense=True,keyboard_type=ft.KeyboardType.NUMBER,width=250)
+    pset_sq=ft.Switch(label="3:15 पर सारे पेपर ट्रेड अपने-आप बंद",value=False)
+    pset_msg=ft.Text("",size=12,color=MUTED)
+    async def pset_load(e=None):
+        res=await asyncio.to_thread(clone_v2_gateway.paper_settings)
+        if res.get("ok"):
+            pset_loss.value=str(int(res.get("daily_loss") or 0));pset_sq.value=bool(res.get("square_off"));pset_msg.value="सर्वर पर अभी यही लागू है"
+        else:pset_msg.value="सेटिंग नहीं मिली ("+str(res.get("reason"))+")"
+        try:page.update()
+        except Exception as exc:log_error("paper_settings_paint",exc)
+    async def pset_save(e=None):
+        try:amount=float((pset_loss.value or "0").replace(",","").strip() or 0)
+        except ValueError:
+            pset_msg.value="रकम सिर्फ़ अंकों में लिखें";page.update();return
+        res=await asyncio.to_thread(clone_v2_gateway.paper_settings,amount,bool(pset_sq.value))
+        pset_msg.value=("सेव हुआ • घाटा सीमा ₹%d • 3:15 बंदी %s"%(int(res.get("daily_loss") or 0),"चालू" if res.get("square_off") else "बंद")) if res.get("ok") else "सेव नहीं हुआ: "+str(res.get("detail") or res.get("reason"))
+        try:page.update()
+        except Exception as exc:log_error("paper_settings_paint",exc)
+    def paper_settings_card():
+        page.run_task(pset_load)
+        return section("पेपर सीमा • सर्वर",ft.Column([
+            note("सिर्फ़ पेपर ट्रेड पर लागू • लाइव ऑर्डर हमेशा बंद • घाटा सीमा पार होते ही नए पेपर ट्रेड रुक जाते हैं"),
+            pset_loss,pset_sq,ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(pset_save,ev),bgcolor=GOLD,color=BG),pset_msg],spacing=4))
     def device_control_section():
         page.run_task(devices_refresh)
+        page.run_task(pin_sessions_refresh)
         return section("डिवाइस नियंत्रण • MASTER",ft.Column([
             note("यहाँ से बाक़ी क्लोन ऐप चालू/बंद कर सकते हैं। बंद ऐप को सर्वर डेटा नहीं देता।"),
             device_rows,
+            txt("PIN से साइन-इन फ़ोन",12,GOLD,True),pin_rows,
             ft.Row([ft.ElevatedButton("नया डिवाइस जोड़ें",on_click=add_device_dialog,bgcolor=GOLD,color=BG),
                     ft.OutlinedButton("सूची ताज़ा करें",on_click=lambda ev:page.run_task(devices_refresh))],wrap=True)],spacing=4))
     async def check_clone_v2_connection():
@@ -8622,6 +8667,7 @@ def app_main(page:ft.Page):
         else:
             content.append(section('Broker & Data Source', ft.Column([broker, broker_info, source, credential_column, ft.Row([pin_mobile, pin_code], spacing=6, wrap=True), ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True), connection_status, note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
             content.append(device_control_section())
+            content.append(paper_settings_card())
             content.append(server_control_card())
         content.append(update_tile())
         if clone_v2_gateway.connected:content.append(desk_report_tile())
@@ -10783,6 +10829,7 @@ console.log('BOT KING Lightweight Charts ready');
                     desk_cache["oi_slot"]=k;desk_hosts_refresh("oilock")
                 return run
             body.append(ft.Row([ft.OutlinedButton(lbl,on_click=pick_slot(k),style=ft.ButtonStyle(bgcolor=GOLD if desk_cache["oi_slot"]==k else None,color=BG if desk_cache["oi_slot"]==k else WHITE)) for k,lbl in v3_oi_lock_ui.SLOTS],spacing=6,wrap=True))
+            body.append(txt(v3_oi_lock_ui.noise_note(desk_cache["oi_slot"]),11,MUTED))
             if not snap or not (snap.get("day") or {}).get("day"):
                 body.append(note("आज का OI लॉक अभी नहीं बना • 9:15 / 9:20 / 9:25 पर बनता है" if clone_v2_gateway.connected else "सर्वर से जुड़ा नहीं"))
             else:

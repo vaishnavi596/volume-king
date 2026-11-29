@@ -1216,6 +1216,25 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         return paper_json(paper.state())
 
+    class PaperSettings(BaseModel):
+        daily_loss: float
+        square_off: bool
+    globals()['PaperSettings'] = PaperSettings
+
+    @app.get("/clone-v2/paper/settings")
+    def paper_settings_get(x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        return paper_json(paper.get_settings())
+
+    @app.post("/clone-v2/paper/settings")
+    def paper_settings_set(body: PaperSettings, x_botking_key: Optional[str] = Header(default=None)):
+        """B298: paper-only limits (daily loss, 15:15 square-off). Cannot touch live orders (permanently OFF)."""
+        authorized(x_botking_key)
+        try:
+            return paper_json(paper.set_settings(body.daily_loss, body.square_off))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
     @app.post("/clone-v2/paper/open")
     def paper_open(body: PaperOpen, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
