@@ -114,6 +114,13 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         for d in (report.get("days") or [])[:5]:
             lines.append("  रिपोर्ट %s: %s ट्रेड, जीते %s, हारे %s, लाभ-हानि %s" % (d["day"], d["trades"], d["wins"], d["losses"], d["pnl"]))
 
+    if kind in ("health", "market"):   # B293: last OI-at-9:20 test (written once a day by the gateway; absent until the first run)
+        try:
+            txt = (base / "oi-backtest.txt").read_text(encoding="utf-8")[:4000]
+            lines.extend(txt.splitlines()[:40])
+        except OSError:
+            pass
+
     bad = [c for c in checks if not c["ok"]]
     lines.append("जाँच: %d में से %d ठीक%s" % (len(checks), len(checks) - len(bad), (" • ध्यान दें: " + ", ".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else " • सब ठीक"))
     return {"text": "\n".join(lines), "checks": checks, "kind": kind, "at": int(now)}

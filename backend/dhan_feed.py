@@ -88,7 +88,7 @@ class DhanFeed:
             raise DhanFeedError("Dhan credentials are not configured")
 
     def _post(self, endpoint, payload):
-        if endpoint not in ("/marketfeed/ltp", "/marketfeed/quote", "/charts/intraday", "/charts/historical", "/optionchain", "/optionchain/expirylist"):
+        if endpoint not in ("/marketfeed/ltp", "/marketfeed/quote", "/charts/intraday", "/charts/historical", "/optionchain", "/optionchain/expirylist", "/charts/rollingoption"):
             raise DhanFeedError("Unsupported read-only endpoint")
         with self._rate_lock:
             if time.monotonic() < self._retry_after:
@@ -107,7 +107,7 @@ class DhanFeed:
         )
         try:
             is_quote = endpoint in ("/marketfeed/ltp", "/marketfeed/quote")
-            is_history = endpoint in ("/charts/intraday", "/charts/historical")
+            is_history = endpoint in ("/charts/intraday", "/charts/historical", "/charts/rollingoption")
             gate = self._quote_lock if is_quote else self._history_lock if is_history else nullcontext()
             with gate:
                 if is_quote or is_history:

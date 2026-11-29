@@ -1683,6 +1683,23 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 paper.last_error = type(exc).__name__
             brain_sync()
 
+    def oi_backtest_loop():
+        """B293: once a day after the close (or on a weekend) read last week's rolling-option OI and compare 9:20 OI change with the day and the next day.
+        Read-only analysis; the result lands in oi-backtest.json/.txt and in the server report. Never touches orders or advice."""
+        try:
+            from . import oi_backtest as ob
+        except ImportError:
+            import oi_backtest as ob
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        while True:
+            time.sleep(1800)
+            try:
+                ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+                if ist.weekday() >= 5 or ist.hour >= 16:
+                    ob.maybe_run(os.path.join(base, "oi-backtest.json"), os.path.join(base, "oi-backtest.txt"), provider)
+            except Exception as exc:
+                paper.last_error = type(exc).__name__
+
     PAPER_MAX_PHONE_GAP = 0.015
 
     quote_cache = {"mt": None, "data": {}}
@@ -1764,6 +1781,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         threading.Thread(target=paper_poll_loop, name="paper-poll", daemon=True).start()
         threading.Thread(target=paper_fast_loop, name="paper-fast", daemon=True).start()
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
+        threading.Thread(target=oi_backtest_loop, name="oi-backtest", daemon=True).start()
     app.state.paper_engine = paper
     app.state.brain_memory = brain
     app.state.paper_poll_once = paper_poll_once

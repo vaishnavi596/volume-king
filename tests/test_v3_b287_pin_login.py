@@ -144,7 +144,7 @@ class Wiring(unittest.TestCase):
     def test_installer_and_gateway(self):
         inst = open(os.path.join(ROOT, "ops", "install_server_away_20261127.sh"), encoding="utf-8").read()
         self.assertIn('py_compile "$WORK/pin_login.py"', inst)
-        self.assertIn("brain_memory.py pin_login.py; do", inst)
+        self.assertIn("brain_memory.py pin_login.py oi_backtest.py; do", inst)
         g = open(os.path.join(ROOT, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
         self.assertIn("pin_vault.check(key)", g)
 
