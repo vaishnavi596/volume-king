@@ -1423,6 +1423,18 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         from . import trade_advisor as advisor
     except ImportError:
         import trade_advisor as advisor
+    # ---- B286: memory bank (records trades, advice and outcomes; never touches an order) ----
+    brain = None
+    if os.environ.get("BOTKING_PAPER_POLL") == "1" or os.environ.get("BOTKING_BRAIN_FILE"):
+        try:
+            try:
+                from . import brain_memory
+            except ImportError:
+                import brain_memory
+            brain = brain_memory.BrainMemory(os.environ.get("BOTKING_BRAIN_FILE") or os.path.join(
+                os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "brain-memory.sqlite3"))
+        except Exception:   # the memory bank is optional: the paper engine and the advisor must run without it
+            brain = None
     advice_cache = {"mt": {}, "data": {}}
     advice_state = {"last": {}, "changes": []}
 
@@ -1464,6 +1476,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 continue
             item = advisor.assess(pos, ctx, now, paper.last_price.get(pos["symbol"]))
             items.append(item)
+            if brain is not None:
+                try:
+                    brain.record_advice(item, now)
+                except Exception as exc:
+                    brain.last_error = type(exc).__name__
             if advice_state["last"].get(pos["id"]) not in (None, item["action"]) and item["action"] != "HOLD":
                 ev = {"at": int(now), "id": pos["id"], "symbol": pos["symbol"], "action": item["action"], "title": item["title"],
                       "new_stop": item.get("new_stop"), "new_target": item.get("new_target")}
@@ -1526,7 +1543,13 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         if quote:
             spot = quote[0]
         expiry_ts = datetime(expiry.year, expiry.month, expiry.day, 15, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))).timestamp()
-        return paper_json(advisor.option_entry(side == "CE", spot, strike, expiry_ts, premium, ctx, time.time()))
+        plan = advisor.option_entry(side == "CE", spot, strike, expiry_ts, premium, ctx, time.time())
+        if brain is not None:
+            try:
+                brain.record_plan(underlying, expiry.isoformat(), strike, side, premium, plan)
+            except Exception as exc:
+                brain.last_error = type(exc).__name__
+        return paper_json(plan)
 
     @app.get("/clone-v2/server-report")
     def server_report(kind: str = "health", x_botking_key: Optional[str] = Header(default=None)):
@@ -1540,7 +1563,29 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
         orders = paper.orders() if kind in ("orders", "market") else None
         rep = paper.report(5) if kind in ("orders", "market") else None
-        return paper_json(srep.build(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind))
+        return paper_json(srep.build(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind,
+                                      memory=(brain.summary() if brain is not None else None)))
+
+    def brain_snapshot(pos):
+        name = str(pos["symbol"]).split()[0] if pos.get("kind") == "OPTION" else pos["symbol"]
+        d = (1 if "CE" in str(pos.get("symbol", "")).split() else -1) if pos.get("kind") == "OPTION" else (1 if pos.get("side") == "BUY" else -1)
+        try:
+            from . import brain_memory as bm
+        except ImportError:
+            import brain_memory as bm
+        return bm.entry_snapshot(advice_context(name), advisor.agreement, d)
+
+    def brain_sync():
+        """Every 10 s (also outside market hours): first sight of a trade -> entry context; closed -> outcome; daily backup after 16:00 IST."""
+        if brain is None:
+            return
+        try:
+            with paper.lock:
+                rows = [dict(p) for p in paper.positions[-300:]]
+            brain.sync(rows, brain_snapshot, time.time())
+            brain.backup_daily(time.time())
+        except Exception as exc:
+            brain.last_error = type(exc).__name__
 
     def advice_loop():
         while True:
@@ -1550,6 +1595,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     advise_all()
             except Exception as exc:
                 paper.last_error = type(exc).__name__
+            brain_sync()
 
     PAPER_MAX_PHONE_GAP = 0.015
 
@@ -1633,6 +1679,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         threading.Thread(target=paper_fast_loop, name="paper-fast", daemon=True).start()
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
     app.state.paper_engine = paper
+    app.state.brain_memory = brain
     app.state.paper_poll_once = paper_poll_once
     app.state.paper_fast_once = paper_fast_once
 

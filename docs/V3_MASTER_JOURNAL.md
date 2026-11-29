@@ -3712,3 +3712,8 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J94 — B284 (server only): wider news cue vocabulary
 - v3_news_cue: more positive/negative whole-word phrases (surge/fall/slide/warning/approval/order inflow etc.). Rules unchanged: rumour words skip a headline, direction needs at least 2 clear headlines. Aim: fewer empty N boxes; honest "no direction" stays when headlines are not clear.
+
+## J96 — B286 (server only): memory bank
+- backend/brain_memory.py: SQLite in the private dir (brain-memory.sqlite3, outside the code; survives app installs/logins and server updates). Tables: trades (entry snapshot of the 14 advisor checks + boxes, best/worst R, outcome, R multiple, hold minutes, full position JSON incl. owner edits), advice (every change of opinion, else one row per 5 min per trade), plans (entry plan shown before ordering, deduped).
+- Gateway: records from the existing 10 s advice loop (also outside market hours) and from option-entry; the memory bank is optional and never changes an order or an advice. Daily backup after 16:00 IST (last 7 kept). server-report shows counts only.
+- Next (not done): learning job (per-check hit rates, calibration, weights with minimum sample sizes), advisor upgrades (option-specific checks, stability, overnight decision), Doctor memory view.

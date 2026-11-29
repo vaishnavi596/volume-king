@@ -30,7 +30,7 @@ def _hm(ts):
     return datetime.fromtimestamp(ts, IST).strftime("%d %b %H:%M:%S")
 
 
-def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health"):
+def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health", memory=None):
     base = Path(base)
     lines, checks = [], []
 
@@ -92,6 +92,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         lines.append("पेपर इंजन: खुले %s • बंद %s • आख़िरी जाँच %s सेकंड पहले • त्रुटि %s" % (
             paper_heartbeat.get("open_count"), paper_heartbeat.get("closed_count"), paper_heartbeat.get("last_eval_age_seconds"), paper_heartbeat.get("last_error")))
         check("paper_error", not paper_heartbeat.get("last_error"), str(paper_heartbeat.get("last_error")))
+    if memory is not None:   # B286 memory bank: counts only, no trade detail
+        wa = memory.get("last_write_at")
+        lines.append("मेमोरी बैंक: %s सौदे (संदर्भ सहित बंद %s) • सलाह पंक्तियाँ %s • प्लान %s • %s KB • आख़िरी लिखाई %s सेकंड पहले • त्रुटि %s" % (
+            memory.get("trades"), memory.get("closed_with_context"), memory.get("advice_rows"), memory.get("plans"),
+            round((memory.get("bytes") or 0) / 1024), int(now - wa) if isinstance(wa, (int, float)) else "-", memory.get("last_error")))
+        check("brain_memory", not memory.get("last_error"), str(memory.get("last_error")))
     try:
         tail = Path(base / "advice-journal.jsonl").read_text().splitlines()[-5:]
         if tail:
