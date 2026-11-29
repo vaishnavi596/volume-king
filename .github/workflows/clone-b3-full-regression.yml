@@ -66,8 +66,8 @@ on:
       - .github/workflows/v3-b282-clone-apk.yml
       - .github/workflows/v3-b283-master-apk.yml
       - .github/workflows/v3-b283-clone-apk.yml
-      - .github/workflows/v3-b291-master-apk.yml
-      - .github/workflows/v3-b291-clone-apk.yml
+      - .github/workflows/v3-b295-master-apk.yml
+      - .github/workflows/v3-b295-clone-apk.yml
       - .github/workflows/v3-b229-side-by-side-preview-apk.yml
       - .github/workflows/v3-b217-side-by-side-preview-apk.yml
       - .github/workflows/v3-b211-side-by-side-preview-apk.yml
