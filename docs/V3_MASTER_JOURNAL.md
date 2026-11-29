@@ -3764,3 +3764,9 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - backend/oi_lock.py: for all 54 names, the first OI reading in each slot (9:15–9:19, 9:20–9:24, 9:25–9:32 IST) is locked and never changed: bullish %, lean (BULL/BEAR/NONE at 60/40), call and put ΔOI %, price. Close price captured 15:20–15:31; hit/miss scored per slot; 10 days kept.
 - Gateway: GET /clone-v2/snapshot/oi-lock (returns "vote": False). Server report shows the lock summary. Runner calls OI_LOCK.update inside oi_loop.
 - Isolation test: no vote/advice/scanner/UI source references oi_lock. App card comes in the next app build.
+
+## J106 — B295 (server + app source): gate baseline for O/N, OI-lock Home card
+- Server: morning-lean ledgers (O/N/F) now also count `un`/`up` (market direction per scored sample); vote_gate computes the drift baseline for O/N and requires an edge over it when every sample has a direction (older samples without it keep the old rule).
+- /clone-v2/snapshot/oi-lock also returns latest prices ("now").
+- App (source only, no build yet): src/v3_oi_lock_ui.py (pure text) + Home card at the very top: slot chooser 9:15/9:20/9:25, counts, 3 indices by default or typed names, hedged expectation line, day result after 15:20, week line, all 54 names in an expander. Display only; never read by vote/advice code.
+- Not done on purpose: widening 7 strikes (enforced in several places, wait for the B293 report), T/C/M dependency weighting.

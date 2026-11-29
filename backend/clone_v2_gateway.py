@@ -1475,7 +1475,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         for d in (vault.history() + ([day] if day.get("day") else []))[-6:]:
             h, n, z = ol.score(d)
             week.append({"day": d.get("day"), "hits": h, "total": n, "no_lean": z})
-        return paper_json({"available": bool(day.get("day")), "day": day, "week": week, "vote": False})
+        now_px = {}
+        try:
+            q = json.loads(read_private_text("BOTKING_QUOTES_FILE", os.path.join(base, "quotes-latest.json"), 65536))
+            for k, v in ((q or {}).get("rows") or {}).items():
+                if isinstance(v, dict) and type(v.get("ltp")) in (int, float):
+                    now_px[k] = v["ltp"]
+        except (ValueError, TypeError, AttributeError):
+            pass
+        return paper_json({"available": bool(day.get("day")), "day": day, "week": week, "now": now_px, "vote": False})
 
     @app.get("/clone-v2/snapshot/scanner")
     def snapshot_scanner(x_botking_key: Optional[str] = Header(default=None)):

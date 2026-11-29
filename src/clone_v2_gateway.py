@@ -101,7 +101,7 @@ class CloneV2Gateway:
         except (OSError,URLError,ValueError,UnicodeError,RecursionError):
             return {"reachable":False,"reason":"HEARTBEAT_UNAVAILABLE"}
 
-    _READ_ONLY_EXTRA=("snapshot/scanner","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result")
+    _READ_ONLY_EXTRA=("snapshot/oi-lock","snapshot/scanner","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result")
     _ACTIONS=("status","update_now","restart_runner","restart_gateway","restart_all","log_runner","log_gateway","log_updater","replay_now")
 
     def _paper_call(self, method, path, body=None, params=None, limit=65536):
@@ -217,6 +217,11 @@ class CloneV2Gateway:
         out=self._paper_call("GET","snapshot/boxes")
         rows=out.get("rows") if out.get("ok") else None
         return out if isinstance(rows,dict) and rows else None
+
+    def server_oi_lock(self):
+        """B295: today's OI lock (9:15/9:20/9:25) for 54 names; display only, never a vote."""
+        out=self._paper_call("GET","snapshot/oi-lock",limit=262144)
+        return out if out.get("ok") and isinstance(out.get("day"),dict) else None
 
     def server_quotes(self):
         """B265: all 54 server prices (refreshed about every 3 s in regular hours); display fallback only."""

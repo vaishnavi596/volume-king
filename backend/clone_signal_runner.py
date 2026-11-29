@@ -361,6 +361,8 @@ def oi_morning_step(ledger, out, now, field="oi_lean", book_key="oi_morning", st
                 st = stats.setdefault(symbol, {"n": 0, "hits": 0})
                 st["n"] += 1
                 st["hits"] += int((spot > rec["spot"]) == (rec["bullish"] > 50))
+                st["un"] = st.get("un", 0) + 1                      # B295: samples whose market direction is known
+                st["up"] = st.get("up", 0) + int(spot > rec["spot"])  # ... and how many of them the market rose
     return ledger
 
 
@@ -673,7 +675,12 @@ def vote_gate(ledger, replay=None):
         n, hits, _ = agg(ledger.get(field))
         if box == "F" and (out.get("F") or {}).get("n", 0) > 0:
             continue   # replay already measured F; live ledger numbers join only while the replay has none
-        out[box] = _gate_row(n, hits, None)
+        # B295: baseline = what always saying the majority direction would have scored, but only when EVERY
+        # sample knows its market direction (older samples did not record it -> no baseline, as before).
+        un = sum(int(v.get("un", 0)) for v in (ledger.get(field) or {}).values())
+        up = sum(int(v.get("up", 0)) for v in (ledger.get(field) or {}).values())
+        base = round(100 * max(up, un - up) / un, 1) if (n and un == n) else None
+        out[box] = _gate_row(n, hits, base)
     nd = (replay or {}).get("next_day") or {}
     dn = dh = du = 0
     for v in nd.values():

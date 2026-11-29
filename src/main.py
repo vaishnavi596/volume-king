@@ -39,6 +39,7 @@ import v3_capital
 import v3_inline_advice as inadv
 import v3_server_ctl
 import v3_pin_ui
+import v3_oi_lock_ui
 from datetime import datetime, date, timedelta, timezone
 from importlib.metadata import version as package_version, PackageNotFoundError
 
@@ -327,7 +328,7 @@ def app_main(page:ft.Page):
     paper_hb_cache={}  # B246: defined early; Home renders before the late workers are defined
     server_boxes_cache={}   # B265: server box table (T/C/M/F/N/O); fills EMPTY boxes only, never overrides the phone's own numbers
     server_quotes_cache={}  # B265: server prices, display fallback only
-    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{}}   # B278: server desk
+    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{},"oilock":None,"oi_slot":"0920","oi_names":""}   # B278: server desk
     def srv_table():
         """The server box table when it is fresh enough: 5 min in market hours, 6 h otherwise."""
         t=server_boxes_cache.get("table")
@@ -3140,6 +3141,7 @@ def app_main(page:ft.Page):
         # Diagnostics and news data remain available in their dedicated views.
         repair_board_signature[0]=None
         return [
+            oi_lock_card(),
             doctor_home_strip(),
             desk_positions_card(),
             desk_alert_card(),
@@ -10719,6 +10721,43 @@ console.log('BOT KING Lightweight Charts ready');
             body.append(txt(why,11,MUTED))
         body.append(note("टिकाऊपन = 9 अलग जाँचें (1m/5m/15m, VWAP, कल का बंद, 5 व 30 दिन, M60, T/C/F, न्यूज़) • अनुमान है, गारंटी नहीं"))
         return section("SUPER FIVE • सर्वर • कितनी देर टिक सकता है",ft.Column(body,spacing=2))
+    def oi_lock_card():
+        """B295: OI lock strip at the very top of Home. Display only - never counted as a vote."""
+        def build():
+            snap=desk_cache.get("oilock")
+            slots=((snap or {}).get("day") or {}).get("slots") or {}
+            body=[]
+            def pick_slot(k):
+                def run(e):
+                    desk_cache["oi_slot"]=k;desk_hosts_refresh("oilock")
+                return run
+            body.append(ft.Row([ft.OutlinedButton(lbl,on_click=pick_slot(k),style=ft.ButtonStyle(bgcolor=GOLD if desk_cache["oi_slot"]==k else None,color=BG if desk_cache["oi_slot"]==k else WHITE)) for k,lbl in v3_oi_lock_ui.SLOTS],spacing=6,wrap=True))
+            if not snap or not (snap.get("day") or {}).get("day"):
+                body.append(note("आज का OI लॉक अभी नहीं बना • 9:15 / 9:20 / 9:25 पर बनता है" if clone_v2_gateway.connected else "सर्वर से जुड़ा नहीं"))
+            else:
+                slot=desk_cache["oi_slot"]
+                rows=slots.get(slot) or {}
+                now_px=snap.get("now") or {}
+                body.append(txt(v3_oi_lock_ui.counts_line(snap,slot),12,WHITE,True))
+                names=v3_oi_lock_ui.pick_names(desk_cache.get("oi_names"),set(rows))
+                for n in names:
+                    t_,c_=v3_oi_lock_ui.row_text(n,rows.get(n),now_px.get(n))
+                    body.append(txt(t_,12,DESK_COLORS.get(c_,WHITE),True))
+                    if rows.get(n):body.append(txt(v3_oi_lock_ui.expect_line(rows[n],v3_oi_lock_ui.move_since(rows[n],now_px.get(n))),10,MUTED))
+                body.append(txt(v3_oi_lock_ui.close_line(snap,slot),11,GOLD))
+                wl=v3_oi_lock_ui.week_line(snap)
+                if wl:body.append(txt(wl,10,MUTED))
+                def set_names(e):
+                    desk_cache["oi_names"]=str(e.control.value or "");desk_hosts_refresh("oilock")
+                body.append(ft.TextField(label="नाम चुनें (जैसे SBIN, TCS) • खाली = 3 इंडेक्स",value=desk_cache.get("oi_names",""),text_size=12,dense=True,color=WHITE,border_color=BORDER,on_submit=set_names))
+                allrows=[]
+                for n in sorted(rows):
+                    t_,c_=v3_oi_lock_ui.row_text(n,rows[n],now_px.get(n))
+                    allrows.append(txt(t_,11,DESK_COLORS.get(c_,WHITE)))
+                body.append(ft.ExpansionTile(title=txt("सभी %d नाम"%len(rows),12,MUTED),controls=allrows))
+            body.append(note("OI लॉक सिर्फ़ दिखाने के लिए है • किसी वोट या सलाह में नहीं गिना जाता • अनुमान है, गारंटी नहीं"))
+            return section("OI लॉक • सुबह की स्थिति",ft.Column(body,spacing=2))
+        return desk_host("oilock",build)
     def desk_set_msg(key,text):
         desk_cache["msg"][key]=text
     async def desk_fetch(kind,*args):
@@ -11236,12 +11275,13 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_cache["scanner"]=await desk_fetch("server_scanner") or desk_cache.get("scanner")
                 desk_cache["advice"]=await desk_fetch("paper_advice") or desk_cache.get("advice")
                 desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
+                desk_cache["oilock"]=await desk_fetch("server_oi_lock") or desk_cache.get("oilock")
                 rep=await desk_fetch("paper_report",desk_cache["period"],6 if desk_cache["period"]=="day" else 4,desk_cache["mode"])
                 if rep and rep.get("ok"):desk_cache["report"]=rep
             finally:
                 desk_refresh_busy[0]=False
                 desk_cache["at"]=time.monotonic()
-            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders","positions","open_live_*")   # B279: repaint tiles in place, never the page under the keyboard
+            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders","positions","open_live_*","oilock")   # B279: repaint tiles in place, never the page under the keyboard
         page.run_task(run)
     pages=[dashboard,options,settings,scanner,watchlist,charts]
     icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]

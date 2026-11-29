@@ -1,0 +1,47 @@
+"""B295: O/N morning-lean boxes are gated against the market-drift baseline too (like M/T/C/F)."""
+import os
+import sys
+import unittest
+from datetime import datetime, timezone, timedelta
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for p in ("backend", "src"):
+    sys.path.insert(0, os.path.join(ROOT, p))
+import clone_signal_runner as r  # noqa: E402
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def at(h, m):
+    return datetime(2026, 11, 23, h, m, tzinfo=IST).timestamp()
+
+
+class Baseline(unittest.TestCase):
+    def test_morning_step_records_direction(self):
+        led = {}
+        out = {"oi_lean": {"NIFTY": {"bullish": 70}}, "spot": {"NIFTY": 100.0}}
+        r.oi_morning_step(led, out, at(9, 30))
+        out["spot"]["NIFTY"] = 99.0
+        r.oi_morning_step(led, out, at(15, 21))
+        st = led["oi_stats"]["NIFTY"]
+        self.assertEqual((st["n"], st["hits"], st["un"], st["up"]), (1, 0, 1, 0))
+
+    def test_gate_rejects_box_that_only_followed_the_drift(self):
+        led = {"oi_stats": {"NIFTY": {"n": 40, "hits": 24, "un": 40, "up": 36}}}      # 60% hit, but market rose 90% of days
+        row = r.vote_gate(led)["O"]
+        self.assertEqual(row["baseline"], 90.0)
+        self.assertFalse(row["eligible"])
+
+    def test_gate_accepts_real_edge(self):
+        led = {"oi_stats": {"NIFTY": {"n": 40, "hits": 28, "un": 40, "up": 22}}}      # 70% vs 55% baseline
+        self.assertTrue(r.vote_gate(led)["O"]["eligible"])
+
+    def test_old_samples_without_direction_keep_old_behaviour(self):
+        led = {"oi_stats": {"NIFTY": {"n": 40, "hits": 28}}}
+        row = r.vote_gate(led)["O"]
+        self.assertIsNone(row["baseline"])
+        self.assertTrue(row["eligible"])
+
+
+if __name__ == "__main__":
+    unittest.main()

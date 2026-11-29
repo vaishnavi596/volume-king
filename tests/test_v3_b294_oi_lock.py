@@ -76,8 +76,10 @@ class Isolation(unittest.TestCase):
     def test_never_part_of_votes_or_advice(self):
         names = ["trade_advisor.py", "scanner_engine.py", "five_engine.py", "server_paper_positions.py", "box_table.py", "analysis_quality.py"]
         paths = [os.path.join(ROOT, "backend", n) for n in names] + [os.path.join(ROOT, "src", n) for n in names]
+        shown = ("main.py", "v3_oi_lock_ui.py", "clone_v2_gateway.py")   # B295: only the Home card and its fetch may know the lock
         for p in glob.glob(os.path.join(ROOT, "src", "*.py")):
-            paths.append(p)
+            if os.path.basename(p) not in shown:
+                paths.append(p)
         for p in set(paths):
             if os.path.exists(p):
                 with open(p, encoding="utf-8") as fh:
