@@ -3745,3 +3745,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 ## J101 — B291 (APP v2.3.268): login hotfix
 - Owner's 14:36 screenshot on v2.3.267: "Use only your trusted server's HTTPS origin, without a path". Cause: the hidden server-address control was still bound to the saved setting `api_url` (bind_saved), whose saved/default value is empty, so connect got an empty address.
 - Fix: connect/Dhan-authorize/clone-authorize use the fixed DEFAULT_SERVER directly; `api_url` removed from the saved-setting bindings; prefs["api_url"] forced to the fixed address. Test added.
+
+## J102 — B292 (app source, build queued): C box colour
+- Owner (15:07): the C box shows data but never green/red/gold. Cause: in five_engine_chips the phone's own C branch set the label but not `color`, which stayed MUTED from the WAIT default (T/F/N/O and server-filled boxes all set it). Fixed; test added. Not built yet — waits in the next bundle with whatever else the owner finds.

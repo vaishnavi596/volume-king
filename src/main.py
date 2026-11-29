@@ -2386,6 +2386,7 @@ def app_main(page:ft.Page):
                         if balance:
                             label=("C HIST B"+str(balance["bullish"])+"/S"+
                                    str(balance["bearish"])+" • NOT live")
+                            color=GREEN if balance["bullish"]>balance["bearish"] else RED if balance["bearish"]>balance["bullish"] else GOLD   # B292: C was the only box left grey
                 elif name=="futures" and prefs.get("market_display_mode")!="LIVE_ONLY":
                     _fl=((((paper_hb_cache.get("signals") or {}).get("latest") or {}).get("fut_lean") or {}).get(sym) or {})
                     if type(_fl.get("bullish")) not in (int,float) and sym not in ("NIFTY","BANKNIFTY","SENSEX"):
