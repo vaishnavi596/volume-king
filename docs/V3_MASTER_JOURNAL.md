@@ -3780,3 +3780,5 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - B295 paper: pnl stays gross; each closed position also stores estimated costs (brokerage/STT/exchange/SEBI/stamp/GST/slippage guess, rates in COST_RATES) and net_pnl; report adds costs/net totals. BOTKING_PAPER_DAILY_LOSS (rupees) blocks new orders for the day once net loss reaches it (422 DAILY_LOSS_LIMIT -> Hindi in app); BOTKING_PAPER_SQUAREOFF=1 closes open paper positions at the last price from 15:15 IST. Both OFF unless set. Live orders remain OFF.
 - B295 signing: persistent owner keystore generated; owner adds GitHub secrets BOTKING_SIGN_KEYSTORE_B64 and BOTKING_SIGN_KEY_PASSWORD (alias botking_owner) so later builds update in place.
 - B295 app source: OI-lock preset buttons (3 index/NIFTY/BANKNIFTY/SENSEX/top5/top10/all), N box shows first server headline when no direction, Hindi refusal for DAILY_LOSS_LIMIT. Not built yet (build v2.3.270 after owner adds signing secrets).
+
+## J108 — B296 app build v2.3.270 (workflows v3-b296-*-apk.yml; b295 removed); built with the permanent owner key if the GitHub secrets exist
