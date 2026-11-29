@@ -1079,34 +1079,119 @@ def agg_bars(bars, minutes, now):
     return [b for b in out if b[0] + size <= now]
 
 
+SCAN_HIST = {}   # B271: name -> last 5m biases from recent publishes (stability check)
+DIR = {"BULLISH": 1, "BEARISH": -1}
+
+
+def lean_dir(b, s_):
+    if type(b) in (int, float) and type(s_) in (int, float):
+        return 1 if b - s_ >= 10 else -1 if s_ - b >= 10 else 0
+    return None
+
+
+def durability(name, bars, now, frames, box_row, tone):
+    """B271: how likely the lean can HOLD (60 minutes / 2 hours / 1 day): independent checks, each agrees or not. Not a probability.
+    Returns None unless the 5m frame is directional and at least 5 checks could be evaluated."""
+    f5 = frames.get("5m")
+    d = DIR.get((f5 or {}).get("bias"))
+    if not d or not bars:
+        return None
+    ist = lambda t: datetime.fromtimestamp(t, IST).date()
+    today = ist(bars[-1][0])
+    day_bars = [b for b in bars if ist(b[0]) == today]
+    prev = [b for b in bars if ist(b[0]) < today]
+    price = bars[-1][4]
+    checks = []
+    f1, f15 = frames.get("1m"), frames.get("15m")
+    checks.append(("1m=5m", None if not f1 else DIR.get(f1["bias"]) == d))
+    checks.append(("15m", None if not f15 else DIR.get(f15["bias"]) == d))
+    hist = SCAN_HIST.get(name, [])
+    checks.append(("stable", None if len(hist) < 5 else all(h == d for h in hist[-5:])))
+    vol = sum(b[5] for b in day_bars)
+    if vol > 0:
+        vwap = sum((b[2] + b[3] + b[4]) / 3 * b[5] for b in day_bars) / vol
+        checks.append(("vwap", (price > vwap) if d > 0 else (price < vwap)))
+    else:
+        checks.append(("vwap", None))
+    checks.append(("prev_close", None if not prev else ((price > prev[-1][4]) if d > 0 else (price < prev[-1][4]))))
+    h60 = agg_bars(bars, 60, now)
+    if len(h60) >= 8:
+        recent, before = sum(b[4] for b in h60[-4:]) / 4, sum(b[4] for b in h60[-8:-4]) / 4
+        checks.append(("multi_session", (recent > before) if d > 0 else (recent < before)))
+    else:
+        checks.append(("multi_session", None))
+    box_row = box_row or {}
+    m60 = ((box_row.get("M") or {}).get("h60") or {})
+    checks.append(("M60", None if not m60.get("lean") else DIR.get(m60.get("lean")) == d))
+    sides = [lean_dir((box_row.get(k) or {}).get("b"), (box_row.get(k) or {}).get("s")) for k in ("T", "C", "F")]
+    sides = [x for x in sides if x is not None]
+    checks.append(("T/C/F", None if len(sides) < 2 else sum(1 for x in sides if x == d) * 2 > len(sides)))
+    checks.append(("news", None if tone not in ("GOOD", "BAD") else (tone == "GOOD") == (d > 0)))
+    used = [(n, ok) for n, ok in checks if ok is not None]
+    if len(used) < 5:
+        return None
+    yes = [n for n, ok in used if ok]
+    score = round(100 * len(yes) / len(used))
+    ok = dict(used)
+    if ok.get("prev_close") and ok.get("multi_session") and ok.get("15m") and score >= 75:
+        horizon = "1d"
+    elif ok.get("15m") and score >= 65:
+        horizon = "2h"
+    elif score >= 55:
+        horizon = "60m"
+    else:
+        horizon = None
+    return {"score": score, "horizon": horizon, "yes": yes, "no": [n for n, v in used if not v]}
+
+
 def scanner_publish(now):
-    """B269: Scanner table + Super Five on the server: the owner's 17 filters over the stored 1m candles (1m and 5m frames)."""
+    """B269/B271: Scanner table + Super Five on the server: the owner's 17 filters over the stored 1m candles (1m, 5m, 15m frames);
+    Super Five keeps only names whose lean has durability for at least 60 minutes."""
     market_open = bool((BOX_STATE.get("last_out") or {}).get("market_open"))
     filters = server_filters()
-    rows, ranked_in = {}, {"1m": {}, "5m": {}}
+    rows, ranked_in, durs = {}, {"1m": {}, "5m": {}}, {}
     for name, bars in list(BOX_STATE["bars"].items()):
-        one = [b for b in bars if b[0] + 60 <= now][-SCANNER_BARS:]
-        row = {}
-        for tf, series, fresh_s in (("1m", one, 180), ("5m", agg_bars(one, 5, now), 600)):
+        done = [b for b in bars if b[0] + 60 <= now]
+        one = done[-SCANNER_BARS:]
+        row, frames = {}, {}
+        for tf, series, fresh_s in (("1m", one, 180), ("5m", agg_bars(one, 5, now), 600), ("15m", agg_bars(done, 15, now), 1800)):
             try:
                 res = analyze(series, filters, tf) if len(series) >= 30 else None
             except Exception:
                 res = None
             if not res:
                 continue
+            frames[tf] = res
             row[tf] = {"bias": res["bias"], "score": res["score"], "count": res["count"], "ts": res.get("timestamp"),
                        "price": res.get("price"), "votes": [[v.get("name"), v.get("vote")] for v in res["votes"]]}
-            if market_open and res.get("timestamp") and now - res["timestamp"] <= fresh_s:
+            if tf != "15m" and market_open and res.get("timestamp") and now - res["timestamp"] <= fresh_s:
                 ranked_in[tf][name] = dict(res, source="server", freshness="verified_live", live_verified=True)
+        if "5m" in frames:
+            h = SCAN_HIST.setdefault(name, [])
+            h.append(DIR.get(frames["5m"]["bias"], 0))
+            del h[:-12]
+        dur = durability(name, done, now, frames, BOX_STATE["rows"].get(name), news_tone(STOCK_STATE["news"].get(name)))
+        if dur:
+            durs[name] = dur
+            row["dur"] = {"s": dur["score"], "h": dur["horizon"]}
         if row:
             rows[name] = row
     top = {tf: [{"symbol": r["symbol"], "bias": r["bias"], "score": r["score"], "ts": r["timestamp"]}
                 for r in rank_candidates(ranked_in[tf], 5, 180 if tf == "1m" else 600)] for tf in ("1m", "5m")}
-    table = {"v": 1, "at": int(now), "market_open": market_open, "filters": filters, "count": len(rows), "rows": rows, "top5": top}
+    super5 = []
+    for r in rank_candidates(ranked_in["5m"], 60, 600):
+        d = durs.get(r["symbol"])
+        if d and d["horizon"]:
+            super5.append({"symbol": r["symbol"], "bias": r["bias"], "score": r["score"], "durability": d["score"],
+                           "horizon": d["horizon"], "combined": round((r["score"] + d["score"]) / 2),
+                           "yes": d["yes"], "no": d["no"], "ts": r["timestamp"]})
+    super5.sort(key=lambda x: (-x["combined"], -x["durability"], x["symbol"]))
+    table = {"v": 2, "at": int(now), "market_open": market_open, "filters": filters, "count": len(rows), "rows": rows,
+             "top5": top, "super5": super5[:5]}
     text = json.dumps(table, separators=(",", ":"))
     if len(text.encode("utf-8")) < 250000:
         atomic_write(SCANNER_FILE, text + "\n")
-    return {"rows": len(rows), "top5": {k: len(v) for k, v in top.items()}}
+    return {"rows": len(rows), "top5": {k: len(v) for k, v in top.items()}, "super5": len(super5[:5])}
 
 
 def main():

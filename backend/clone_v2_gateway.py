@@ -1068,6 +1068,18 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         return paper_json(paper.heartbeat())
 
+    @app.get("/clone-v2/paper/report")
+    def paper_report(days: int = 5, x_botking_key: Optional[str] = Header(default=None)):
+        """B271: per-day paper trade summary (wins, losses, stop-loss/target, net P&L)."""
+        authorized(x_botking_key)
+        return paper_json(paper.report(days))
+
+    @app.get("/clone-v2/paper/events")
+    def paper_events(since: float = 0.0, x_botking_key: Optional[str] = Header(default=None)):
+        """B271: positions closed after `since` (stop-loss / target hits) for an instant alert on the phone."""
+        authorized(x_botking_key)
+        return paper_json({"events": paper.events(since)})
+
     @app.get("/clone-v2/paper/state")
     def paper_state(x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)

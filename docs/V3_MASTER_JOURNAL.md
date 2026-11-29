@@ -3654,3 +3654,7 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 ## J81 — B270 (server only): paper orders priced and watched by the server
 - /paper/open fills at the server quote (fresh <=10 s, market open); phone price is only compared (>1.5% gap = rejected). Position keeps entry_source/entry_price_at/phone_entry.
 - paper_fast_loop (3 s) checks stop-loss/target from quotes-latest.json (no extra Dhan call); the old 20 s Dhan poll now covers only option contracts and names without a fresh server price. Live orders stay constant False.
+
+## J82 — B271 (server only): Super Five durability, paper report and events
+- scanner-latest.json v2: 15m frame added; per name `dur` {score, horizon 60m/2h/1d}. 9 independent checks (1m=5m, 15m, stable over 5 publishes, session VWAP side, previous close side, 60m slope across sessions, M60, T/C/F majority, news colour). Super Five (`super5`) = scanner-qualified names with a horizon, ranked by (scanner score + durability)/2. Not a probability.
+- /paper/report?days=N (per IST day wins/losses/stop/target/net) and /paper/events?since=ts (closed positions). Option paper BUY already fills at the server's own Dhan LTP.

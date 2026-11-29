@@ -342,6 +342,42 @@ class PaperEngine:
             return {"heartbeat": self.heartbeat(), "window_stats": self.window_stats(),
                     "positions": [dict(p) for p in self.positions[-100:]]}
 
+    # ---- B271: end-of-day report and close events (read-only views of the closed positions) ----
+    def report(self, days=5):
+        """Per IST day: trades, wins, losses, stop-loss/target counts, net P&L, best and worst trade. Never a forecast."""
+        from datetime import datetime, timezone, timedelta
+        ist = timezone(timedelta(hours=5, minutes=30))
+        days = days if type(days) is int and 1 <= days <= 30 else 5
+        out = {}
+        with self.lock:
+            closed = [p for p in self.positions if p.get("status") == "CLOSED" and self._num(p.get("closed_at"))]
+        for p in closed:
+            day = datetime.fromtimestamp(p["closed_at"], ist).date().isoformat()
+            d = out.setdefault(day, {"day": day, "trades": 0, "wins": 0, "losses": 0, "stop": 0, "target": 0,
+                                     "pnl": 0.0, "best": None, "worst": None})
+            pnl = float(p.get("pnl") or 0)
+            d["trades"] += 1
+            d["wins"] += pnl > 0
+            d["losses"] += pnl < 0
+            d["stop"] += p.get("reason") == "STOP_LOSS"
+            d["target"] += p.get("reason") == "TARGET"
+            d["pnl"] = round(d["pnl"] + pnl, 2)
+            if d["best"] is None or pnl > d["best"]["pnl"]:
+                d["best"] = {"symbol": p["symbol"], "pnl": round(pnl, 2)}
+            if d["worst"] is None or pnl < d["worst"]["pnl"]:
+                d["worst"] = {"symbol": p["symbol"], "pnl": round(pnl, 2)}
+        rows = [out[k] for k in sorted(out, reverse=True)[:days]]
+        return {"days": rows, "total_pnl": round(sum(r["pnl"] for r in rows), 2)}
+
+    def events(self, since=0.0):
+        """Positions closed after `since` (stop-loss / target / manual), oldest first, so the phone can show them at once."""
+        since = float(since) if self._num(since) else 0.0
+        with self.lock:
+            rows = [p for p in self.positions if p.get("status") == "CLOSED" and self._num(p.get("closed_at")) and p["closed_at"] > since]
+        rows.sort(key=lambda p: p["closed_at"])
+        return [{"id": p["id"], "symbol": p["symbol"], "side": p["side"], "reason": p.get("reason"),
+                 "exit": p.get("exit"), "pnl": p.get("pnl"), "closed_at": p["closed_at"]} for p in rows[-50:]]
+
 
 def scenarios(entry, lots, lot_size, levels, stop, target, target_avg, stop_avg=None):
     """B250 single source of truth for the rupee view of an option BUY with averaging.
