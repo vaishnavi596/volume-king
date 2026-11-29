@@ -1461,8 +1461,14 @@ def app_main(page:ft.Page):
                             if x not in ("OI Support","OI Resistance","OI Profile",
                                          "Dhan Max Pain","News Headlines")]
         external_wait=[x for x in filter_selected if x not in ready_from_candles]
+        head_text="Selected "+str(len(filter_selected))+"/18 • candle-computable "+str(len(ready_from_candles))+" • external evidence WAIT "+str(len(external_wait))+" ("+", ".join(external_wait)+")"
+        copy_text="\n".join([summary,head_text]+[row["symbol"]+" • "+row["status"]+" • "+row["stage"]+" • "+str(row["reason"])+" • candles "+str(row.get("candle_count",0)) for row in rows])
+        def copy_audit(e):   # B295: one tap copies the whole audit (select-all on this long page selected everything)
+            try:page.set_clipboard(copy_text);page.open(ft.SnackBar(content=ft.Text("कॉपी हुआ")))
+            except Exception as exc:log_error("audit_copy",exc)
         return ft.ExpansionTile(title=txt("54-symbol filter audit • indexes 1m / equities 5m",14,GOLD),
             subtitle=note(summary),controls=[
+                ft.OutlinedButton("पूरा ऑडिट कॉपी करें",on_click=copy_audit),
                 note("Selected "+str(len(filter_selected))+"/18 • candle-computable "+
                      str(len(ready_from_candles))+" • external evidence WAIT "+
                      str(len(external_wait))+" ("+", ".join(external_wait)+")"),

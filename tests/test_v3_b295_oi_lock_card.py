@@ -42,6 +42,7 @@ class Card(unittest.TestCase):
         m = rd("src", "main.py")
         self.assertLess(m.index("oi_lock_card(),"), m.index("doctor_home_strip(),\n            desk_positions_card"))
         self.assertIn("snapshot/oi-lock", rd("src", "clone_v2_gateway.py"))
+        self.assertIn("पूरा ऑडिट कॉपी करें", m)
         self.assertNotIn("v3_oi_lock_ui", rd("src", "v3_inline_advice.py"))
         self.assertNotIn("oilock", rd("src", "scanner_engine.py"))
 

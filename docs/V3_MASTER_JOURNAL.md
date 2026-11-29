@@ -3770,3 +3770,4 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - /clone-v2/snapshot/oi-lock also returns latest prices ("now").
 - App (source only, no build yet): src/v3_oi_lock_ui.py (pure text) + Home card at the very top: slot chooser 9:15/9:20/9:25, counts, 3 indices by default or typed names, hedged expectation line, day result after 15:20, week line, all 54 names in an expander. Display only; never read by vote/advice code.
 - Not done on purpose: widening 7 strikes (enforced in several places, wait for the B293 report), T/C/M dependency weighting.
+- Filter-audit panel got one-tap copy button (select-all selected the whole page).
