@@ -3658,3 +3658,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 ## J82 — B271 (server only): Super Five durability, paper report and events
 - scanner-latest.json v2: 15m frame added; per name `dur` {score, horizon 60m/2h/1d}. 9 independent checks (1m=5m, 15m, stable over 5 publishes, session VWAP side, previous close side, 60m slope across sessions, M60, T/C/F majority, news colour). Super Five (`super5`) = scanner-qualified names with a horizon, ranked by (scanner score + durability)/2. Not a probability.
 - /paper/report?days=N (per IST day wins/losses/stop/target/net) and /paper/events?since=ts (closed positions). Option paper BUY already fills at the server's own Dhan LTP.
+
+## J83 — B272 (server only): order book, week/month reports, 100 open paper orders
+- /paper/book?day=YYYY-MM-DD (default today): every order of that IST day plus all open ones with status (OPEN: ltp, floating P&L, % to stop / target; CLOSED: STOP_LOSS/TARGET/manual, exit, P&L). /paper/report?period=day|week|month&mode=PAPER|LIVE. MAX_OPEN raised 10 -> 100. LIVE stays empty (live orders constant False).

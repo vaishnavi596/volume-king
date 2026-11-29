@@ -7,7 +7,7 @@ separate, fail-closed module and does not exist.
 """
 import json, math, os, threading, time, uuid
 
-MAX_OPEN = 10
+MAX_OPEN = 100   # B272: the owner places many paper orders in a day
 MAX_QTY = 100000
 MAX_LEVELS = 3
 MAX_TOTAL_LOTS = 50
@@ -343,17 +343,29 @@ class PaperEngine:
                     "positions": [dict(p) for p in self.positions[-100:]]}
 
     # ---- B271: end-of-day report and close events (read-only views of the closed positions) ----
-    def report(self, days=5):
-        """Per IST day: trades, wins, losses, stop-loss/target counts, net P&L, best and worst trade. Never a forecast."""
+    @staticmethod
+    def _bucket(ts, period):
         from datetime import datetime, timezone, timedelta
-        ist = timezone(timedelta(hours=5, minutes=30))
-        days = days if type(days) is int and 1 <= days <= 30 else 5
+        d = datetime.fromtimestamp(ts, timezone(timedelta(hours=5, minutes=30))).date()
+        if period == "week":
+            y, w, _ = d.isocalendar()
+            return "%d-W%02d" % (y, w)
+        if period == "month":
+            return "%d-%02d" % (d.year, d.month)
+        return d.isoformat()
+
+    def report(self, days=5, period="day", mode=None):
+        """Per IST day / ISO week / month: trades, wins, losses, stop-loss/target counts, net P&L, best and worst trade.
+        `mode` PAPER or LIVE filters (live orders are off, so LIVE stays empty). Never a forecast."""
+        period = period if period in ("day", "week", "month") else "day"
+        days = days if type(days) is int and 1 <= days <= 60 else 5
         out = {}
         with self.lock:
-            closed = [p for p in self.positions if p.get("status") == "CLOSED" and self._num(p.get("closed_at"))]
+            closed = [p for p in self.positions if p.get("status") == "CLOSED" and self._num(p.get("closed_at"))
+                      and (mode is None or p.get("mode", "PAPER") == mode)]
         for p in closed:
-            day = datetime.fromtimestamp(p["closed_at"], ist).date().isoformat()
-            d = out.setdefault(day, {"day": day, "trades": 0, "wins": 0, "losses": 0, "stop": 0, "target": 0,
+            key = self._bucket(p["closed_at"], period)
+            d = out.setdefault(key, {"day": key, "period": key, "trades": 0, "wins": 0, "losses": 0, "stop": 0, "target": 0,
                                      "pnl": 0.0, "best": None, "worst": None})
             pnl = float(p.get("pnl") or 0)
             d["trades"] += 1
@@ -367,7 +379,38 @@ class PaperEngine:
             if d["worst"] is None or pnl < d["worst"]["pnl"]:
                 d["worst"] = {"symbol": p["symbol"], "pnl": round(pnl, 2)}
         rows = [out[k] for k in sorted(out, reverse=True)[:days]]
-        return {"days": rows, "total_pnl": round(sum(r["pnl"] for r in rows), 2)}
+        return {"period": period, "mode": mode or "ALL", "days": rows, "total_pnl": round(sum(r["pnl"] for r in rows), 2)}
+
+    def orders(self, day=None, limit=300):
+        """B272: every order of one IST day (default today) plus all still-open ones, newest first, each with a plain status:
+        OPEN (floating P&L, distance to stop-loss and target) or CLOSED (STOP_LOSS / TARGET / manual, exit, P&L)."""
+        from datetime import datetime, timezone, timedelta
+        ist = timezone(timedelta(hours=5, minutes=30))
+        day = day or datetime.fromtimestamp(self.clock(), ist).date().isoformat()
+        rows = []
+        with self.lock:
+            for p in self.positions:
+                opened = datetime.fromtimestamp(p.get("opened_at") or 0, ist).date().isoformat()
+                closed = (datetime.fromtimestamp(p["closed_at"], ist).date().isoformat() if self._num(p.get("closed_at")) else None)
+                if not (p.get("status") == "OPEN" or day in (opened, closed)):
+                    continue
+                row = {"id": p["id"], "symbol": p["symbol"], "side": p["side"], "qty": p.get("qty"), "mode": p.get("mode", "PAPER"),
+                       "entry": p.get("entry"), "stop": p.get("stop"), "target": p.get("target"), "status": p.get("status"),
+                       "opened_at": p.get("opened_at"), "entry_source": p.get("entry_source")}
+                if p.get("status") == "CLOSED":
+                    row.update(reason=p.get("reason"), exit=p.get("exit"), pnl=p.get("pnl"), closed_at=p.get("closed_at"))
+                else:
+                    px = self.last_price.get(p["symbol"])
+                    row["ltp"] = px
+                    if px is not None:
+                        sign = 1 if p["side"] == "BUY" else -1
+                        row["floating_pnl"] = round(sum((px - f["price"]) * f["qty"] for f in p["fills"]) if p.get("fills")
+                                                    else (px - p["entry"]) * p["qty"] * sign, 2)
+                        row["to_stop_pct"] = round(abs(px - p["stop"]) / px * 100, 2) if p.get("stop") else None
+                        row["to_target_pct"] = round(abs(p["target"] - px) / px * 100, 2) if p.get("target") else None
+                rows.append(row)
+        rows.sort(key=lambda r: -(r.get("opened_at") or 0))
+        return {"day": day, "count": len(rows), "open": sum(1 for r in rows if r["status"] == "OPEN"), "orders": rows[:limit]}
 
     def events(self, since=0.0):
         """Positions closed after `since` (stop-loss / target / manual), oldest first, so the phone can show them at once."""

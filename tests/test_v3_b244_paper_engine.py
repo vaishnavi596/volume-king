@@ -49,7 +49,8 @@ class PaperEngineTests(unittest.TestCase):
 
     def test_max_open_limit(self):
         e = PaperEngine()
-        for i in range(10): e.open("S%d" % i, "BUY", 1, 100, 90)
+        from server_paper_positions import MAX_OPEN
+        for i in range(MAX_OPEN): e.open("S%d" % i, "BUY", 1, 100, 90)
         with self.assertRaises(ValueError): e.open("X", "BUY", 1, 100, 90)
 
     def test_gateway_routes_are_paper_only_and_authorized(self):
@@ -57,7 +58,7 @@ class PaperEngineTests(unittest.TestCase):
         for r in ("paper/heartbeat", "paper/state", "paper/open", "paper/close"):
             self.assertIn('"/clone-v2/' + r + '"', src)
         seg = src[src.index("B244: server-side PAPER"):]
-        self.assertEqual(seg.count("authorized(x_botking_key)"), 16)  # B249/B250: + open-option, preview-option; B255: + edit; B261: + snapshot/boxes; B263: + snapshot/quotes; B268: + snapshot/chains, snapshot/candles; B269: + snapshot/scanner; B271: + paper/report, paper/events
+        self.assertEqual(seg.count("authorized(x_botking_key)"), 17)  # B249/B250: + open-option, preview-option; B255: + edit; B261: + snapshot/boxes; B263: + snapshot/quotes; B268: + snapshot/chains, snapshot/candles; B269: + snapshot/scanner; B271: + paper/report, paper/events; B272: + paper/book
         for banned in ("place_order", "/orders", "super_order", "/v2/orders"):
             self.assertNotIn(banned, seg)
 

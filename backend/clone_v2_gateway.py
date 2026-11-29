@@ -1069,10 +1069,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return paper_json(paper.heartbeat())
 
     @app.get("/clone-v2/paper/report")
-    def paper_report(days: int = 5, x_botking_key: Optional[str] = Header(default=None)):
-        """B271: per-day paper trade summary (wins, losses, stop-loss/target, net P&L)."""
+    def paper_report(days: int = 5, period: str = "day", mode: Optional[str] = None, x_botking_key: Optional[str] = Header(default=None)):
+        """B271/B272: paper trade summary per day / week / month (wins, losses, stop-loss/target, net P&L); mode=PAPER or LIVE."""
         authorized(x_botking_key)
-        return paper_json(paper.report(days))
+        return paper_json(paper.report(days, period, mode if mode in ("PAPER", "LIVE") else None))
+
+    @app.get("/clone-v2/paper/book")
+    def paper_book(day: Optional[str] = None, x_botking_key: Optional[str] = Header(default=None)):
+        """B272: the order book for one IST day (default today) plus every open order, each with its status."""
+        authorized(x_botking_key)
+        return paper_json(paper.orders(day))
 
     @app.get("/clone-v2/paper/events")
     def paper_events(since: float = 0.0, x_botking_key: Optional[str] = Header(default=None)):

@@ -94,3 +94,29 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OrderBook(unittest.TestCase):
+    def test_seventy_orders_status_and_periods(self):
+        t = [1_800_000_000.0]
+        e = PaperEngine(clock=lambda: t[0])
+        for i in range(70):
+            e.open("S%d" % i, "BUY", 1, 100.0, 95.0, 110.0)          # 70 open at once (old limit was 10)
+        e.observe({"S0": 94, "S1": 111, "S2": 102})
+        book = e.orders()
+        self.assertEqual((book["count"], book["open"]), (70, 68))
+        by = {o["symbol"]: o for o in book["orders"]}
+        self.assertEqual(by["S0"]["reason"], "STOP_LOSS")
+        self.assertEqual(by["S1"]["reason"], "TARGET")
+        self.assertEqual(by["S2"]["status"], "OPEN")
+        self.assertEqual(by["S2"]["floating_pnl"], 2.0)
+        self.assertGreater(by["S2"]["to_stop_pct"], 0)
+        for period in ("day", "week", "month"):
+            rep = e.report(5, period)
+            self.assertEqual(rep["days"][0]["trades"], 2)
+        self.assertEqual(e.report(5, "day", "LIVE")["days"], [])      # live orders are off: nothing there
+        self.assertEqual(e.orders("2001-01-01")["count"], 68)         # open orders always show
+
+    def test_route(self):
+        gw = (ROOT / "backend" / "clone_v2_gateway.py").read_text()
+        self.assertIn('"/clone-v2/paper/book"', gw)
