@@ -5544,6 +5544,7 @@ def app_main(page:ft.Page):
                 and dhan_option_metrics.get("expiry") == expiry.value
                 and context.get("available"))
         hist_chain_label=""
+        mp_value=dhan_option_metrics.get("max_pain")   # B298: Dhan's own Max Pain (full chain), marked with a star
         preview_expiry=expiry.value
         if not preview_expiry:
             remembered=str(prefs.get("option_expiry") or "")
@@ -5564,6 +5565,7 @@ def app_main(page:ft.Page):
             if (saved.get("symbol") == chain_symbol.value and saved.get("expiry") == preview_expiry
                     and saved_context.get("available")):
                 context=saved_context
+                mp_value=saved.get("max_pain")
                 live_chain=True
                 stamp=saved.get("observed_at")
                 try:
@@ -5573,6 +5575,12 @@ def app_main(page:ft.Page):
                 hist_chain_label="HIST • last saved Dhan chain • "+when+" • NOT LIVE • signals WAIT"
         if live_chain:
             display_rows=[]
+            mp_ok=type(mp_value) in (int,float) and math.isfinite(mp_value) and mp_value>0
+            mp_strike=None
+            if mp_ok and context["rows"]:
+                near=min(context["rows"],key=lambda r:abs(r["strike"]-mp_value))
+                steps=sorted({abs(x["strike"]-y["strike"]) for x in context["rows"] for y in context["rows"] if x is not y})
+                if abs(near["strike"]-mp_value)<=(steps[0]/2 if steps else 0)+1e-9:mp_strike=near["strike"]
             for item in context["rows"]:
                 def value(leg, field, decimals=0):
                     v=leg.get(field)
@@ -5591,7 +5599,7 @@ def app_main(page:ft.Page):
                     return cnum(delta,True)+pct
                 texts=(value(item["ce"],"last_price",2),value(item["ce"],"oi"),
                     oi_change(item["ce"]),value(item["ce"],"volume"),
-                    f'{item["strike"]:g}',value(item["pe"],"volume"),
+                    f'{item["strike"]:g}'+(" ★" if mp_strike is not None and item["strike"]==mp_strike else ""),value(item["pe"],"volume"),
                     oi_change(item["pe"]),value(item["pe"],"oi"),
                     value(item["pe"],"last_price",2))
                 def _tap(side,leg,strike=item["strike"]):
@@ -5605,6 +5613,7 @@ def app_main(page:ft.Page):
                     for i,v in enumerate(texts)]))
             return ft.Column([
                 txt((hist_chain_label or "Dhan • ATM ±3 • UNVERIFIED • signals WAIT")+" • "+str(chain_symbol.value)+" • live orders OFF",10,MUTED),
+                txt(("★ Max Pain "+format(mp_value,",.0f")+(" (इस टेबल की पंक्ति पर)" if mp_strike is not None else " (दिख रही 7 पंक्तियों से बाहर)")+" • Dhan की पूरी चेन से") if mp_ok else "Max Pain: Dhan से अभी नहीं मिला",11,GOLD if mp_ok else MUTED),
                 ft.Row([ft.DataTable(columns=[ft.DataColumn(txt(h,10,GOLD,True)) for h in
                     ["CE ₹","CE OI","CE ΔOI","CE Vol","Strike","PE Vol","PE ΔOI","PE OI","PE ₹"]],
                     rows=display_rows,column_spacing=5,horizontal_margin=3,data_row_min_height=30,data_row_max_height=32,
