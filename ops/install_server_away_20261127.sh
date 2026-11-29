@@ -92,7 +92,7 @@ U
   sudo systemctl daemon-reload
 fi
 # B288: replay as its own service (never inside the updater run)
-sudo tee /etc/systemd/system/botking-replay.service >/dev/null <<'RU'
+sudo tee /etc/systemd/system/botking-replay.service >/dev/null <<'RU' || echo "NOTE: replay unit not created"
 [Unit]
 Description=BOT KING history replay (read-only analysis, no orders)
 [Service]
@@ -102,7 +102,7 @@ WorkingDirectory=/home/opc/botking-clone-v2-runtime/signals
 ExecStart=/usr/bin/timeout 900 /usr/bin/python3.9 /home/opc/botking-clone-v2-runtime/signals/clone_replay.py
 Nice=10
 RU
-sudo systemctl daemon-reload
+sudo systemctl daemon-reload || echo "NOTE: daemon-reload skipped"
 sudo systemctl enable "$RUNNER" >/dev/null 2>&1 || true
 sudo systemctl restart "$SERVICE" "$RUNNER"
 sleep 5
