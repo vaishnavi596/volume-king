@@ -36,6 +36,7 @@ import v3_server_desk as desk
 import v3_doctor_summary as doctor_sum
 import v3_server_candles
 import v3_capital
+import v3_inline_advice as inadv
 from datetime import datetime, date, timedelta, timezone
 from importlib.metadata import version as package_version, PackageNotFoundError
 
@@ -4957,6 +4958,8 @@ def app_main(page:ft.Page):
             log_error("ticket_srv_schedule",exc)
         try:tk_adv_schedule()
         except Exception as exc:log_error("ticket_adv_schedule",exc)
+        try:tk_caps_render()
+        except Exception as exc:log_error("ticket_caps",exc)
     async def tk_srv_preview(gen):
         """B250: the server's own engine maths is the source of truth; the phone's is an estimate."""
         await asyncio.sleep(0.8)
@@ -5066,16 +5069,16 @@ def app_main(page:ft.Page):
         _ws=(paper_hb_cache.get("window_stats") or {}).get(_tw)
         _wtxt=_tm+" • आम अनुभव, आपके आँकड़े नहीं"+((" • आपके पेपर में यहाँ: "+str(_ws["n"])+" बंद, टारगेट "+str(_ws["target"])+", SL "+str(_ws["stop"])) if _ws else "")
         return section("ऑर्डर टिकट • PAPER (LIVE बंद)",ft.Column([
-            txt(head,15,GOLD,True),txt(_wtxt,12,{"good":GREEN,"warn":GOLD,"bad":RED}[_tl]),exp_chips,ft.Column([option_strike,option_side],horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+            txt(head,15,GOLD,True),tk_cap_entry,txt(_wtxt,12,{"good":GREEN,"warn":GOLD,"bad":RED}[_tl]),exp_chips,ft.Column([option_strike,option_side],horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             ft.Column([
-                ft.Row([tk_lots,tk_unit],spacing=10),
-                ft.Row([tk_sl_price,tk_sl_pct],spacing=10),
-                ft.Row([tk_tg_price,tk_tg_pct],spacing=10),
+                ft.Row([tk_lots,tk_unit],spacing=10),tk_cap_lots,
+                ft.Row([tk_sl_price,tk_sl_pct],spacing=10),tk_cap_sl,
+                ft.Row([tk_tg_price,tk_tg_pct],spacing=10),tk_cap_tg,
                 txt("औसत (वही CE/PE, नीचे के भाव पर और लॉट) • खाली छोड़ें तो औसत नहीं",12,MUTED),
                 ft.Row([tk_lv1_price,tk_lv1_lots],spacing=10),
                 ft.Row([tk_lv2_price,tk_lv2_lots],spacing=10),
-                ft.Row([tk_tga_price],spacing=10),ft.Row([tk_sla_price],spacing=10)],spacing=14,data="compact_group"),
-            tk_result,tk_avg_lines,tk_srv_line,tk_adv_col,
+                ft.Row([tk_tga_price],spacing=10),ft.Row([tk_sla_price],spacing=10),tk_cap_avg],spacing=14,data="compact_group"),
+            tk_result,tk_avg_lines,tk_srv_line,tk_cap_cash,
             note("Units/lot: "+str(tk.get("lot_from","हाथ से भरें"))+" • LIVE ऑर्डर हमेशा बंद • सिर्फ़ ख़रीदा हुआ CE/PE"),tk_note,
             ft.ElevatedButton("सर्वर PAPER BUY • बाज़ार खुले में",on_click=ticket_place,bgcolor=GREEN,color=BG)],spacing=8))
     option_chart_cache={}
@@ -8176,6 +8179,7 @@ def app_main(page:ft.Page):
                         "paper_fill":"SERVER_PAPER (server LTP entry, market hours only)","orders_sent":0}
                     try:   # B254: WHY is a box empty, per symbol - fixable vs not applicable
                         from v3_m_forward import m_lean as _mlean
+                        from v3_four_box_source_readiness import valid_news_context_count   # B283: was a NameError in this report block
                         _cov={"fixable":{},"not_applicable":{}}
                         _idx=("NIFTY","BANKNIFTY","SENSEX")
                         for _s in list(all_watch_symbols())[:60]:
@@ -10717,33 +10721,7 @@ console.log('BOT KING Lightweight Charts ready');
             body.append(txt(why,11,MUTED))
         body.append(note("सलाह = गणना की राय • ऑर्डर अपने आप नहीं बदलता • गारंटी नहीं"))
         return ft.Column(body,spacing=2)
-    desk_ask_symbol=ft.Dropdown(label="नाम",dense=True,width=150,value="NIFTY",options=[ft.dropdown.Option(x) for x in ["NIFTY","BANKNIFTY","SENSEX"]+[s for s in watch_symbols]])
-    desk_ask_side=ft.Dropdown(label="दिशा",dense=True,width=100,value="BUY",options=[ft.dropdown.Option("BUY"),ft.dropdown.Option("SELL")])
-    desk_opt_under=ft.Dropdown(label="इंडेक्स",dense=True,width=120,value="NIFTY",options=[ft.dropdown.Option(x) for x in ("NIFTY","BANKNIFTY","SENSEX","FINNIFTY")])
-    desk_opt_expiry=ft.TextField(label="एक्सपायरी YYYY-MM-DD",dense=True,width=170,color=WHITE,border_color=BORDER)
-    desk_opt_strike=ft.TextField(label="स्ट्राइक",dense=True,width=100,color=WHITE,border_color=BORDER)
-    desk_opt_side=ft.Dropdown(label="CE/PE",dense=True,width=90,value="CE",options=[ft.dropdown.Option("CE"),ft.dropdown.Option("PE")])
-    desk_opt_premium=ft.TextField(label="प्रीमियम (खाली=सर्वर लेगा)",dense=True,width=190,color=WHITE,border_color=BORDER)
-    desk_ask_out=ft.Column([],spacing=2)
-    def desk_typing(flag):
-        def run(e):desk_cache["typing"]=flag
-        return run
-    for _f in (desk_opt_expiry,desk_opt_strike,desk_opt_premium):
-        _f.on_focus=desk_typing(True);_f.on_blur=desk_typing(False)
-    async def desk_ask_run():
-        res=await desk_fetch("paper_suggest",desk_ask_symbol.value,desk_ask_side.value)
-        desk_ask_out.controls=[desk_text(l) for l in desk.suggest_lines(res)];page.update()
-    async def desk_opt_run():
-        try:strike=float(desk_opt_strike.value);prem=float(desk_opt_premium.value) if desk_opt_premium.value else None
-        except ValueError:
-            desk_ask_out.controls=[txt("स्ट्राइक या प्रीमियम सही संख्या में डालें",12,RED)];page.update();return
-        res=await desk_fetch("paper_option_entry",desk_opt_under.value,desk_opt_expiry.value.strip(),strike,desk_opt_side.value,prem)
-        desk_ask_out.controls=[desk_text(l) for l in desk.option_entry_lines(res)];page.update()
-    def desk_ask_body():
-        return (ft.Column([
-            ft.Row([desk_ask_symbol,desk_ask_side,ft.ElevatedButton("स्टॉप/टारगेट सलाह",on_click=lambda e:page.run_task(desk_ask_run))],wrap=True,spacing=6),
-            ft.Row([desk_opt_under,desk_opt_expiry,desk_opt_strike,desk_opt_side,desk_opt_premium,ft.ElevatedButton("प्रीमियम योजना",on_click=lambda e:page.run_task(desk_opt_run))],wrap=True,spacing=6),
-            desk_ask_out,note("सलाह सर्वर की कैंडल, दैनिक इतिहास और 6 बॉक्स से बनती है • यह अनुमान है, गारंटी नहीं • असली ऑर्डर बंद हैं")],spacing=4))
+    # B283: the separate 'ask before order' tile is gone; the ticket captions answer the same question under each field
     desk_report_box=ft.TextField(multiline=True,read_only=True,min_lines=4,max_lines=14,text_size=11,color=WHITE,border_color=BORDER,value="")
     async def desk_report_run(kind):
         desk_report_box.value="रिपोर्ट बन रही है…";page.update()
@@ -10798,8 +10776,7 @@ console.log('BOT KING Lightweight Charts ready');
         if not clone_v2_gateway.connected:
             return [note("सर्वर से जुड़ा नहीं • Settings में SSK/Oracle जोड़ें")]
         request_desk_refresh(False)
-        return [desk_tile("ask","ऑर्डर से पहले सलाह",desk_ask_body,None,False),
-                desk_tile("orders","ऑर्डर डैशबोर्ड",desk_orders_body,desk_orders_sub)]
+        return [desk_tile("orders","ऑर्डर डैशबोर्ड",desk_orders_body,desk_orders_sub)]   # B283: pre-order advice lives under each ticket field now
     def desk_report_tile():
         return desk_tile("report","सर्वर रिपोर्ट • कॉपी करें",desk_report_body,None,False)
     # ---- B279: smart Doctor (one scan, errors first) + server control (whitelisted actions) ----
@@ -11019,86 +10996,125 @@ console.log('BOT KING Lightweight Charts ready');
         await paper_server_refresh()
         request_desk_refresh(True)
     def position_live_col(pid):
+        """The SAME fields as the ticket (SL, target, average), now with live captions; closed orders show the result."""
         o=next((x for x in ((desk_cache.get("book") or {}).get("orders") or []) if x.get("id")==pid),None)
+        if o is None:o=next((x for x in (paper_hb_cache.get("positions") or []) if x.get("id")==pid),None)
         it=next((x for x in ((desk_cache.get("advice") or {}).get("items") or []) if x.get("id")==pid),None)
-        col=[]
-        if o and o.get("ltp") is not None:
-            fp=o.get("floating_pnl") or 0
-            col.append(txt("अभी ₹%s • P&L %s₹%s • टारगेट तक %s%% • SL तक %s%%"%(format(o["ltp"],",.2f"),"+" if fp>=0 else "-",format(abs(fp),",.2f"),o.get("to_target_pct","-"),o.get("to_stop_pct","-")),11,GREEN if fp>0 else RED if fp<0 else GOLD,True))
-        if it:
-            head,why,c2=desk.advice_line(it)
-            col.append(txt("सलाह: "+head.split(" • ",1)[-1],11,DESK_COLORS.get(c2,MUTED),True))
+        if o is None:return ft.Column([],spacing=1)
+        def on_chip(sett):
+            return lambda e,sv=dict(sett):page.run_task(apply_edit,pid,**sv)
+        L=inadv.order_lines(o,it)
+        col=adv_controls(L["head"],on_chip)
+        def val(k,label):
+            v=o.get(k)
+            return txt(label+(" ₹"+format(v,",.2f") if v is not None else " — (खाली)"),12,WHITE,True)
+        col.append(val("stop","SL"));col.extend(adv_controls(L["sl"],on_chip))
+        col.append(val("target","टारगेट"));col.extend(adv_controls(L["tg"],on_chip))
+        col.extend(adv_controls(L["avg"],on_chip))
+        if it is None:col.append(txt("सलाह आने में कुछ सेकंड…",10,MUTED))
+        else:
+            why=desk.advice_line(it)[1]
             if why:col.append(txt(why,10,MUTED))
-            if type(it.get("agree_pct")) in (int,float):col.append(txt("टारगेट की तरफ़ जाने की गणना-राय: %s%% (अनुमान, गारंटी नहीं)"%it["agree_pct"],10,MUTED))
-            btns=[]
-            if it.get("new_stop") is not None:btns.append(ft.TextButton("नया स्टॉप ₹%s लागू करें"%it["new_stop"],on_click=lambda e,v=it["new_stop"]:page.run_task(apply_edit,pid,stop=v)))
-            if it.get("new_target") is not None:btns.append(ft.TextButton("नया टारगेट ₹%s लागू करें"%it["new_target"],on_click=lambda e,v=it["new_target"]:page.run_task(apply_edit,pid,target=v)))
-            if btns:col.append(ft.Row(btns,wrap=True,spacing=0))
-        elif o:col.append(txt("सलाह आने में कुछ सेकंड…",10,MUTED))
         return ft.Column(col,spacing=1)
     def position_live_host(pid):
         return desk_host("open_live_"+str(pid),lambda:position_live_col(pid))
+    # ---- B283: the advice sits UNDER each field (entry, lots, SL, target, average) and follows the order after it is placed ----
     tk_adv={"gen":0}
-    tk_adv_col=ft.Column([],spacing=2)
+    tk_cap_entry=ft.Column([],spacing=1)
+    tk_cap_lots=ft.Column([],spacing=1)
+    tk_cap_sl=ft.Column([],spacing=1)
+    tk_cap_tg=ft.Column([],spacing=1)
+    tk_cap_avg=ft.Column([],spacing=1)
+    tk_cap_cash=ft.Column([],spacing=1)
+    TONE_COLOR={"good":GREEN,"warn":GOLD,"bad":RED,"muted":MUTED,"info":WHITE}
+    def tk_cols():
+        return (tk_cap_entry,tk_cap_lots,tk_cap_sl,tk_cap_tg,tk_cap_avg,tk_cap_cash)
+    def tk_adv_key():
+        return (chain_symbol.value,expiry.value,option_strike.value,option_side.value,tk["prem"])
     def tk_adv_schedule():
         tk_adv["gen"]+=1
         if tk["prem"] and clone_v2_gateway.connected and expiry.value and str(option_strike.value).strip() and tk["side"]=="BUY":
             page.run_task(tk_advice_run,tk_adv["gen"])
         else:
-            tk_adv_col.controls=[]
-    def tk_set(field,value,src):
+            for c in tk_cols():c.controls=[]
+    def tk_chip_apply(sett):
         def run(e):
-            field.value=str(value);tk_recalc(src);page.update()
+            try:
+                if "lv" in sett:
+                    i=sett["lv"]
+                    (tk_lv1_price if i==0 else tk_lv2_price).value=str(sett["price"])
+                    lots=(tk_lv1_lots if i==0 else tk_lv2_lots)
+                    if not str(lots.value).strip():lots.value=str(tk_lots.value or 1)
+                    tk_tga_price.value=str(sett["target"]);tk_sla_price.value=str(sett["stop"])
+                    tk_recalc(None)
+                elif "sl_price" in sett:
+                    tk_sl_price.value=str(sett["sl_price"]);tk_recalc("sl_price")
+                elif "tg_price" in sett:
+                    tk_tg_price.value=str(sett["tg_price"]);tk_recalc("tg_price")
+                elif "lots" in sett:
+                    tk_lots.value=str(sett["lots"]);tk_recalc(None)
+                page.update()
+            except Exception as exc:log_error("ticket_chip",exc)
         return run
-    def tk_set_level(i,pl):
-        def run(e):
-            (tk_lv1_price if i==0 else tk_lv2_price).value=str(pl["level"])
-            lots=(tk_lv1_lots if i==0 else tk_lv2_lots)
-            if not str(lots.value).strip():lots.value=str(tk_lots.value or 1)
-            tk_tga_price.value=str(pl["target"]);tk_sla_price.value=str(pl["stop"])
-            tk_recalc(None);page.update()
-        return run
-    def tk_adv_lines(res,sug):
-        if not res or not res.get("ok"):
-            return [txt("सलाह: "+str((res or {}).get("reason") or (res or {}).get("detail") or "अभी उपलब्ध नहीं"),11,MUTED)]
-        col={"NOW":GREEN,"WAIT":GOLD,"AVOID":RED}.get(res.get("plan"),GOLD)
-        lines=[txt("एंट्री सलाह: %s • %s • इससे ऊपर न दें ₹%s"%(desk.PLAN_HI.get(res.get("plan"),res.get("plan")),res.get("verdict",""),res.get("max_pay")),11,col,True)]
-        def chip(text,fn,label="लगाएँ"):
-            return ft.Row([ft.Container(content=txt(text,11,WHITE),expand=True),ft.TextButton(label,on_click=fn)],spacing=0,vertical_alignment=ft.CrossAxisAlignment.CENTER)
-        lines.append(chip("SL सलाह ₹%s"%res["stop_premium"],tk_set(tk_sl_price,res["stop_premium"],"sl_price")))
-        lines.append(chip("टारगेट सलाह ₹%s • जोखिम:इनाम 1:%s"%(res["target_premium"],res.get("rr_now")),tk_set(tk_tg_price,res["target_premium"],"tg_price")))
-        for i,pl in enumerate(v3_capital.averaging_plan(res["premium"],res["stop_premium"],res["target_premium"],res.get("wait"))):
-            lines.append(chip("औसत %d: ₹%s पर लें → औसत भाव ₹%s • औसत के बाद SL ₹%s, टारगेट ₹%s%s"%(i+1,pl["level"],pl["avg_after"],pl["stop"],pl["target"],(" • 1:%s"%pl["rr_after"]) if pl.get("rr_after") else ""),tk_set_level(i,pl),"औसत %d भरें"%(i+1)))
-        try:
-            summ,cap,rp=capital_summary()
-            sl=float(tk_sl_price.value) if str(tk_sl_price.value).strip() else res["stop_premium"]
-            sz=v3_capital.size_for_risk(cap,rp,res["premium"],sl,float(tk_unit.value or 1),free=summ["free"])
-            if sz:lines.append(txt("आपकी पूँजी ₹%s और %s%% जोखिम से अधिकतम %d लॉट (सीमा: %s) • SL पर नुकसान ₹%s"%(format(cap,",.0f"),format(rp,"g"),sz["lots"],sz["limited_by"],format(sz["loss_at_stop"],",.0f")),11,GOLD))
-        except Exception as exc:log_error("ticket_sizing",exc)
-        try:
+    def adv_controls(lines,on_chip):
+        """Spec lines (v3_inline_advice) -> small captions; a chip becomes a tap button (nothing fills by itself)."""
+        out=[]
+        for ln in lines:
+            t=txt(ln["text"],11,TONE_COLOR.get(ln["tone"],MUTED))
+            ch=ln.get("chip")
+            if ch:out.append(ft.Row([ft.Container(content=t,expand=True),ft.TextButton(ch["label"],on_click=on_chip(ch["set"]))],spacing=0,vertical_alignment=ft.CrossAxisAlignment.CENTER))
+            else:out.append(t)
+        return out
+    def tk_caps_render():
+        """Rebuild every caption from the cached advice + what is typed right now (no network; runs on each keystroke)."""
+        for c in tk_cols():c.controls=[]
+        if not tk["prem"] or not clone_v2_gateway.connected or tk["side"]!="BUY":return
+        res=tk_adv.get("res") if tk_adv.get("key")==tk_adv_key() else None
+        if res is None:
+            tk_cap_entry.controls=[txt("सलाह आ रही है…",11,MUTED)];return
+        entry=float(tk["prem"])
+        def fnum(c):
+            v=str(c.value).strip().replace(",","")
+            try:return float(v) if v else None
+            except ValueError:return None
+        lots=fnum(tk_lots) or 1;unit=fnum(tk_unit) or 1
+        qty=lots*unit
+        cap,rp=capital_values()
+        try:free=capital_summary()[0]["free"]
+        except Exception:free=None
+        sl=fnum(tk_sl_price);tg=fnum(tk_tg_price)
+        tk_cap_entry.controls=adv_controls(inadv.entry_lines(res,entry),tk_chip_apply)
+        if res.get("ok"):
+            tk_cap_sl.controls=adv_controls(inadv.sl_lines(res,entry,sl,qty,cap,rp),tk_chip_apply)
+            tk_cap_tg.controls=adv_controls(inadv.tg_lines(res,entry,sl,tg,qty),tk_chip_apply)
+            try:
+                rows=option_ticket.averaging_scenarios(entry,lots,unit,[(tk_lv1_price.value,tk_lv1_lots.value),(tk_lv2_price.value,tk_lv2_lots.value)],tk_sl_price.value,tk_tg_price.value,tk_tga_price.value,tk_sla_price.value)
+            except Exception as exc:
+                log_error("ticket_avg_caps",exc);rows=[]
+            tk_cap_avg.controls=adv_controls(inadv.avg_lines(res,entry,None,rows,cap,rp,res.get("wait")),tk_chip_apply)
+            sz=v3_capital.size_for_risk(cap,rp,entry,sl if sl is not None else res["stop_premium"],unit,free=free)
+            tk_cap_lots.controls=adv_controls(inadv.lots_lines(sz,lots,cap,rp),tk_chip_apply)
+            sug=tk_adv.get("sug")
             if sug and sug.get("ok"):
-                cv=v3_capital.cash_vs_option(sug["price"],sug["stop"],sug["target"],float(tk_unit.value or 1),res["premium"],res["stop_premium"],res["target_premium"],buy=(option_side.value=="CE"))
-                if cv:
-                    lines.append(txt("कैश बनाम ऑप्शन (1 लॉट के बराबर): कैश ₹%s लगे • मुनाफ़ा ₹%s / नुकसान ₹%s (1:%.1f) | ऑप्शन ₹%s लगे • मुनाफ़ा ₹%s / नुकसान ₹%s (1:%.1f) → %s बेहतर: %s"%(
-                        format(cv["cash"]["cost"],",.0f"),format(cv["cash"]["profit"],",.0f"),format(cv["cash"]["loss"],",.0f"),cv["cash"]["rr"],
-                        format(cv["option"]["cost"],",.0f"),format(cv["option"]["profit"],",.0f"),format(cv["option"]["loss"],",.0f"),cv["option"]["rr"],cv["pick"],cv["why"]),11,MUTED))
-        except Exception as exc:log_error("ticket_cash_vs_option",exc)
-        lines.append(txt("यह गणना का अनुमान है, गारंटी नहीं • ऑर्डर आप ही लगाते हैं",10,MUTED))
-        return lines
+                cv=v3_capital.cash_vs_option(sug["price"],sug["stop"],sug["target"],unit,res["premium"],res["stop_premium"],res["target_premium"],buy=(option_side.value=="CE"))
+                tk_cap_cash.controls=adv_controls(inadv.cash_lines(cv),tk_chip_apply)
+        tk_cap_cash.controls.append(txt("यह गणना का अनुमान है, गारंटी नहीं • ऑर्डर आप ही लगाते हैं",10,MUTED))
     async def tk_advice_run(gen):
         await asyncio.sleep(0.9)
         if gen!=tk_adv["gen"]:return
         try:
-            key=(chain_symbol.value,expiry.value,option_strike.value,option_side.value,tk["prem"])
+            key=tk_adv_key()
+            float(option_strike.value);float(tk["prem"])
             if tk_adv.get("key")!=key or time.monotonic()-tk_adv.get("at",0)>30:
                 res=await desk_fetch("paper_option_entry",chain_symbol.value,str(expiry.value).strip(),float(option_strike.value),option_side.value,float(tk["prem"]))
                 sug=await desk_fetch("paper_suggest",chain_symbol.value,"BUY" if option_side.value=="CE" else "SELL")
                 tk_adv.update(key=key,at=time.monotonic(),res=res,sug=sug)
             if gen!=tk_adv["gen"]:return
-            tk_adv_col.controls=tk_adv_lines(tk_adv.get("res"),tk_adv.get("sug"))
-            if tk_adv_col.page is not None:tk_adv_col.update()
+            tk_caps_render()
+            for c in tk_cols():
+                if c.page is not None:c.update()
         except ValueError:
-            tk_adv_col.controls=[]
+            for c in tk_cols():c.controls=[]
         except Exception as exc:log_error("ticket_advice",exc)
     desk_refresh_busy=[False]
     def request_desk_refresh(force):
@@ -12889,7 +12905,7 @@ console.log('BOT KING Lightweight Charts ready');
         for _k in [k for k in desk_hosts if k.startswith("open_live_")]:desk_hosts.pop(_k,None)   # B282: rebuilt with the rows below
         for x in opens:
             ctr.append(ft.Row([ft.Column([txt(x["symbol"]+" • "+x["side"]+" ×"+str(x["qty"]),14,GOLD,True),
-                note(("औसत ₹" if x.get("averaged") else "Entry ₹")+format(x["entry"],",.2f")+" • SL "+("— (लगाएँ)" if x.get("stop") is None else "₹"+format(x["stop"],",.2f"))+" • Target "+("—" if x.get("target") is None else "₹"+format(x["target"],",.2f"))
+                note(("औसत ₹" if x.get("averaged") else "Entry ₹")+format(x["entry"],",.2f")   # B283: SL/target values + live captions are in the host below
                      +((" • औसत पर टारगेट ₹"+format(x["target_if_averaged"],",.2f")) if x.get("target_if_averaged") else "")
                      +((" • औसत पर नया SL ₹"+format(x["stop_if_averaged"],",.2f")) if x.get("stop_if_averaged") else "")),
                 *([note("औसत बाक़ी: "+", ".join("₹"+format(l["price"],",.2f")+"×"+str(l["lots"])+" लॉट" for l in x["levels"])+" • शाम 15:30 पर रद्द")] if x.get("levels") else []),position_live_host(x["id"])],spacing=2,expand=True),
@@ -12897,7 +12913,7 @@ console.log('BOT KING Lightweight Charts ready');
                 ft.OutlinedButton("Close",on_click=lambda e,i=x["id"]:page.run_task(paper_server_close,i))]))
         if not opens:ctr.append(note("No open server paper positions"))
         for x in reversed(closed):
-            ctr.append(note("Closed "+x["symbol"]+" "+x["side"]+" • "+str(x.get("reason"))+" • P&L ₹"+format(x.get("pnl",0),",.2f")))
+            ctr.append(note("Closed "+x["symbol"]+" "+x["side"]+" • "+inadv.closed_lines(x)[0]["text"]))
         return section("Server Paper • runs when phone is off",ft.Column(ctr,spacing=6))
     def paper_heartbeat_snapshot():
         rep=paper_hb_cache.get("report")

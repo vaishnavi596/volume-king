@@ -51,8 +51,8 @@ class Wiring(unittest.TestCase):
 
     def test_settings_home_ticket_wiring(self):
         m = self.MAIN
-        for t in ("content.append(capital_card())", "desk_positions_card(),", "tk_result,tk_avg_lines,tk_srv_line,tk_adv_col,",
-                  "position_live_host(x[\"id\"])", "try:tk_adv_schedule()", "page.run_task(apply_edit,pid,stop=v)", "page.run_task(apply_edit,pid,target=v)"):
+        for t in ("content.append(capital_card())", "desk_positions_card(),", "tk_result,tk_avg_lines,tk_srv_line,tk_cap_cash,",
+                  "position_live_host(x[\"id\"])", "try:tk_adv_schedule()", "page.run_task(apply_edit,pid,**sv)"):
             self.assertIn(t, m)
         self.assertNotIn('desk_tile("advice"', m)
 

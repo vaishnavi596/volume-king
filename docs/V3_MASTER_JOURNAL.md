@@ -3702,3 +3702,10 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Open orders: live line (price, P&L, distance to target/SL), advice with reasons and "apply new stop/target" buttons (the only write is paper_edit, by button). The separate advisor tile is removed; pre-order tile for shares stays.
 - Doctor: recent error names in the finding and the full report; report text box + WhatsApp send as copy fallbacks.
 - Pure maths in src/v3_capital.py (tested).
+
+## J93 — B283 / app v2.3.266: advice under each field, same card before / during / after
+- Options ticket: captions now sit directly under each field (entry/limit under the premium, lots, SL, target, average boxes) and recompute on every keystroke from the cached server advice (no extra network). Fill only on tap (chips: SL/target/lots/average level). Typed values are judged against the advice: SL too tight/too loose, loss vs risk limit, target far/near, risk:reward and break-even hit-rate, average adds how much extra loss and whether it crosses the risk limit, lots over the limit.
+- Open order card: the same fields (SL, target, average) carry live captions: status ladder (ठीक चल रहा / दबाव में / स्टॉप के नज़दीक / अच्छा चल रहा, स्टॉप ऊपर करें / टारगेट के पास), stop-up chip from the advisor or to cost/half-profit, never lowers a stop; target chip; pending average levels. Closed orders show the result line. Only write is paper_edit by tap.
+- Removed the separate "ऑर्डर से पहले सलाह" tile; kept the cash-vs-option line and the Home "मेरी पोज़िशन" glimpse.
+- Fix: Doctor box_coverage NameError (valid_news_context_count was not imported in that block) found from the owner's 12:33 report.
+- Pure maths in src/v3_inline_advice.py (20 tests). Advice is arithmetic opinion, not a guarantee; live orders stay OFF.
