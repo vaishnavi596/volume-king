@@ -3709,3 +3709,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Removed the separate "ऑर्डर से पहले सलाह" tile; kept the cash-vs-option line and the Home "मेरी पोज़िशन" glimpse.
 - Fix: Doctor box_coverage NameError (valid_news_context_count was not imported in that block) found from the owner's 12:33 report.
 - Pure maths in src/v3_inline_advice.py (20 tests). Advice is arithmetic opinion, not a guarantee; live orders stay OFF.
+
+## J94 — B284 (server only): wider news cue vocabulary
+- v3_news_cue: more positive/negative whole-word phrases (surge/fall/slide/warning/approval/order inflow etc.). Rules unchanged: rumour words skip a headline, direction needs at least 2 clear headlines. Aim: fewer empty N boxes; honest "no direction" stays when headlines are not clear.

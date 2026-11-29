@@ -11,13 +11,21 @@ _POSITIVE = ("profit rises", "profit jumps", "profit surges", "raises guidance",
              "rises", "jumps", "climbs", "soars", "all-time high", "52-week high", "outperform", "buy rating",
              "raises target", "target raised", "strong results", "strong q", "bags order", "bags contract",
              "wins order", "order win", "bullish", "positive outlook", "profit up", "profit grows", "profit climbs",
-             "net profit up", "revenue up", "top gainer", "buyback", "turnaround", "stake hike")
+             "net profit up", "revenue up", "top gainer", "buyback", "turnaround", "stake hike",
+             # B284: more common wire phrasing (singular/other forms); still whole words, still skipped when a rumour word is present
+             "surge", "jump", "rise", "climb", "gain", "advances", "extends gains", "hits record", "hits high", "record revenue",
+             "profit beats", "beats", "upgrades", "upgraded", "order inflow", "bags orders", "wins orders", "dividend", "bonus issue",
+             "approval", "approved", "strong demand", "strong growth", "growth", "expansion", "stake buy", "buys stake", "upbeat")
 _NEGATIVE = ("profit falls", "profit drops", "cuts guidance", "fraud", "downgrade", "misses estimates", "loss widens",
              "default on", "sell-off", "selloff", "slumps", "plunges", "tumbles", "crash",
              "falls", "drops", "declines", "slips", "sinks", "hits low", "52-week low", "bearish", "sell rating",
              "cuts target", "target cut", "weak results", "profit down", "net profit falls", "profit slumps",
              "revenue falls", "penalty", "probe", "raid", "lawsuit", "resigns", "top loser", "negative outlook",
-             "tax demand", "stake sale", "outflow", "outflows")
+             "tax demand", "stake sale", "outflow", "outflows",
+             # B284
+             "fall", "drop", "decline", "slip", "slide", "slides", "plunge", "tumble", "slump", "weak demand", "weak growth", "loss",
+             "downgrades", "downgraded", "warning", "warns", "fined", "ban", "banned", "scam", "layoffs", "job cuts", "shutdown",
+             "default", "insolvency", "misses", "profit miss", "hits 52-week low", "pressure", "sell off", "stake sold", "cuts forecast")
 _POS_RE = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in _POSITIVE) + r")\b")
 _NEG_RE = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in _NEGATIVE) + r")\b")
 
