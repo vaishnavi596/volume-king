@@ -61,8 +61,8 @@ if [ "$CODE" = "200" ]; then
   case "$MSG" in *"[live-ok]"*) echo "$SHA" > "$LIVEOKF";; esac
 elif [ "$CODE" = "304" ]; then SHA="$(cat "$SEENF" 2>/dev/null)"
 else
-  # B280: the unauthenticated GitHub API has an hourly limit (403); git ls-remote has none, so use it as the fallback
-  SHA="$(timeout 25 git ls-remote "https://github.com/$REPO.git" "refs/heads/$BRANCH" 2>/dev/null | cut -f1 | tr -d '[:space:]')"
+  # B280: the unauthenticated GitHub API has an hourly limit (403); the public Atom feed has none, so use it as the fallback
+  SHA="$(curl -fsSL -m 25 "https://github.com/$REPO/commits/$BRANCH.atom" 2>/dev/null | grep -o 'Commit/[0-9a-f]\{40\}' | head -1 | cut -d/ -f2)"
   echo "$SHA" | grep -Eq '^[0-9a-f]{40}$' && echo "$SHA" > "$SEENF" || SHA=""
 fi
 rm -f "$HT" "$BT"
