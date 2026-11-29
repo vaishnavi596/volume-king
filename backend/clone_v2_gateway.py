@@ -1078,9 +1078,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         if body.symbol not in known:
             raise HTTPException(422, "Unknown symbol")
+        entry, meta = body.entry, {"entry_source": "PHONE", "phone_entry": body.entry}
+        fill = server_quote_price(body.symbol)       # B270: the SERVER price fills the order when it is fresh
+        if fill:
+            ltp, at = fill
+            if abs(body.entry - ltp) / ltp > PAPER_MAX_PHONE_GAP:
+                raise HTTPException(422, "Phone price differs from the server price by more than 1.5%; refresh and try again")
+            entry, meta = ltp, {"entry_source": "SERVER_QUOTE", "entry_price_at": at, "phone_entry": body.entry}
         try:
-            pos = paper.open(body.symbol, body.side, body.qty, body.entry,
-                             body.stop, body.target)
+            pos = paper.open(body.symbol, body.side, body.qty, entry,
+                             body.stop, body.target, meta)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         return paper_json({"position": pos})
@@ -1354,11 +1361,44 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 continue
         return paper_json({"events": events})
 
+    PAPER_MAX_PHONE_GAP = 0.015
+
+    def server_quote_price(symbol, max_age=10):
+        """B270: (price, table time) from the server quote lane when the market is open and the table is fresh, else None."""
+        raw = read_private_text("BOTKING_QUOTES_FILE", "/home/opc/botking-clone-v2-private/quotes-latest.json", 65536)
+        try:
+            data = json.loads(raw)
+            row = data["rows"][symbol]
+            ltp, at = float(row["ltp"]), float(data["at"])
+        except (ValueError, KeyError, TypeError):
+            return None
+        if not data.get("market_open") or not ltp > 0 or time.time() - at > max_age:
+            return None
+        return ltp, at
+
+    def paper_fast_once():
+        """B270: stop-loss / target check from the server quote lane (about every 3 s), no extra Dhan call."""
+        symbols = [x for x in paper.heartbeat()["open_symbols"] if x in known]
+        prices = {}
+        for sym in symbols:
+            hit = server_quote_price(sym)
+            if hit:
+                prices[sym] = hit[0]
+        return paper.observe(prices) if prices else []
+
+    def paper_fast_loop():
+        while True:
+            time.sleep(3)
+            try:
+                paper_fast_once()
+            except Exception as exc:
+                paper.last_error = type(exc).__name__
+
     def paper_poll_once():
         """Quote only the symbols of OPEN paper positions, inside the shared
         spacing/quota gates. Returns closed positions. Read-only Dhan LTP."""
         opt_inst = paper.open_instruments()
-        symbols = [x for x in paper.heartbeat()["open_symbols"] if x in known or x in opt_inst]
+        symbols = [x for x in paper.heartbeat()["open_symbols"] if (x in known and not server_quote_price(x)) or x in opt_inst]
         if not symbols or not regular_session_now() or quota_remaining() > 0:
             return []
         with market_lock:
@@ -1394,7 +1434,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     if os.environ.get("BOTKING_PAPER_POLL") == "1":
         threading.Thread(target=paper_poll_loop, name="paper-poll", daemon=True).start()
+        threading.Thread(target=paper_fast_loop, name="paper-fast", daemon=True).start()
     app.state.paper_engine = paper
     app.state.paper_poll_once = paper_poll_once
+    app.state.paper_fast_once = paper_fast_once
 
     return app

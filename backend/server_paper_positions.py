@@ -73,7 +73,7 @@ class PaperEngine:
         return [p for p in self.positions if p.get("status") == "OPEN"]
 
     # ---- commands ----
-    def open(self, symbol, side, qty, entry, stop, target=None):
+    def open(self, symbol, side, qty, entry, stop, target=None, meta=None):
         with self.lock:
             if not isinstance(symbol, str) or not symbol or len(symbol) > 32:
                 raise ValueError("symbol required")
@@ -96,6 +96,10 @@ class PaperEngine:
                    "target": None if target is None else float(target),
                    "opened_at": self.clock(), "status": "OPEN",
                    "mode": "PAPER"}
+            if isinstance(meta, dict):   # B270: where the entry price came from (audit trail)
+                for k in ("entry_source", "entry_price_at", "phone_entry"):
+                    if k in meta:
+                        pos[k] = meta[k]
             self.positions.append(pos)
             self._save()
             return dict(pos)

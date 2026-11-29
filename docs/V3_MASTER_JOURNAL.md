@@ -3650,3 +3650,7 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J80 — B269 (server only): Scanner table + Super Five on the server
 - scanner_publish (after each candle pass): owner's 17 filters over stored 1m candles, frames 1m and 5m (5m built from 1m, forming bucket dropped); writes scanner-latest.json; top5 via rank_candidates only while market is open and candle fresh (180 s / 600 s). Route snapshot/scanner. No app change.
+
+## J81 — B270 (server only): paper orders priced and watched by the server
+- /paper/open fills at the server quote (fresh <=10 s, market open); phone price is only compared (>1.5% gap = rejected). Position keeps entry_source/entry_price_at/phone_entry.
+- paper_fast_loop (3 s) checks stop-loss/target from quotes-latest.json (no extra Dhan call); the old 20 s Dhan poll now covers only option contracts and names without a fresh server price. Live orders stay constant False.
