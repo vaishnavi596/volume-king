@@ -1454,6 +1454,33 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return paper_json({"ok": False, "reason": "इस नाम का कैंडल इतिहास अभी उपलब्ध नहीं"})
         return paper_json(advisor.suggest(side, ctx))
 
+    @app.get("/clone-v2/paper/option-entry")
+    def paper_option_entry(underlying: str, expiry: date, strike: float, side: str, premium: Optional[float] = None,
+                           x_botking_key: Optional[str] = Header(default=None)):
+        """B275: for BUYING one option contract: buy now (and the most worth paying), wait for a dip (with the premium to wait for) or avoid.
+        `premium` is optional; without it the server reads the contract's LTP itself."""
+        authorized(x_botking_key)
+        if underlying not in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY") or side not in ("CE", "PE"):
+            raise HTTPException(422, "Unsupported option underlying or side")
+        contract = option_contract(underlying, expiry.isoformat(), strike, side)
+        if contract is None:
+            raise HTTPException(422, "Contract not found in server list (strike/expiry)")
+        ctx = advice_context(underlying)
+        if not ctx:
+            return paper_json({"ok": False, "reason": "अंडरलाइंग का कैंडल इतिहास अभी उपलब्ध नहीं"})
+        if premium is None:
+            if not regular_session_now():
+                raise HTTPException(409, "Market closed: the plan needs a live premium (pass premium= to test)")
+            premium = quote_one(contract["seg"], contract["sid"])
+        if not (math.isfinite(premium) and premium > 0):
+            raise HTTPException(422, "premium invalid")
+        spot = ctx["price"]
+        quote = server_quote_price(underlying)
+        if quote:
+            spot = quote[0]
+        expiry_ts = datetime(expiry.year, expiry.month, expiry.day, 15, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))).timestamp()
+        return paper_json(advisor.option_entry(side == "CE", spot, strike, expiry_ts, premium, ctx, time.time()))
+
     def advice_loop():
         while True:
             time.sleep(10)

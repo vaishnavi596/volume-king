@@ -209,3 +209,91 @@ def assess(pos, ctx, now, last_price=None):
     if pct < 55:
         return done("REVIEW", "watch", "सावधान: संकेत मिले-जुले हैं, ऑर्डर पर नज़र रखिए")
     return done("HOLD", "ok", "होल्ड कीजिए: सब ठीक चल रहा है")
+
+
+# ---- B275: option premium entry plan ("buy now, wait for a dip, or do not buy" and the most you should pay) ----
+import math
+
+
+def _cdf(x):
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def bs_price(spot, strike, years, vol, call):
+    """Black-Scholes premium (zero rate); used only to translate underlying levels into premium levels."""
+    intrinsic = max(spot - strike, 0.0) if call else max(strike - spot, 0.0)
+    if years <= 0 or vol <= 0 or spot <= 0:
+        return intrinsic
+    sd = vol * math.sqrt(years)
+    d1 = (math.log(spot / strike) + 0.5 * sd * sd) / sd
+    d2 = d1 - sd
+    return spot * _cdf(d1) - strike * _cdf(d2) if call else strike * _cdf(-d2) - spot * _cdf(-d1)
+
+
+def implied_vol(premium, spot, strike, years, call):
+    intrinsic = max(spot - strike, 0.0) if call else max(strike - spot, 0.0)
+    if premium <= intrinsic + 1e-6 or years <= 0:
+        return None
+    lo, hi = 0.01, 4.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if bs_price(spot, strike, years, mid, call) < premium:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def option_entry(call, spot, strike, expiry_ts, premium, ctx, now):
+    """Entry plan for BUYING one option contract. `ctx` is the underlying's context. Not a prediction: an arithmetic plan."""
+    years = max(expiry_ts - now, 300) / (365 * 86400.0)
+    iv = implied_vol(premium, spot, strike, years, call)
+    if iv is None:
+        return {"ok": False, "reason": "प्रीमियम से अस्थिरता (IV) नहीं निकल सकी: प्रीमियम केवल इंट्रिंसिक के बराबर है"}
+    d = 1 if call else -1
+    base = suggest("BUY" if call else "SELL", ctx)
+    if not base.get("ok"):
+        return {"ok": False, "reason": base.get("reason")}
+    price_at = lambda s: bs_price(s, strike, years, iv, call)
+    stop_p, target_p = price_at(base["stop"]), price_at(base["target"])
+    rr_now = (target_p - premium) / (premium - stop_p) if premium > stop_p else 0.0
+    max_pay = (target_p + 1.5 * stop_p) / 2.5          # above this the risk:reward falls under 1:1.5
+    delta = (price_at(spot * 1.001) - price_at(spot * 0.999)) / (spot * 0.002)
+    a5 = ctx["atr5"]
+    cands = [x for x in (ctx["sup"] if call else ctx["res"]) if 0.6 * a5 <= abs(spot - x) <= 2.5 * a5][:2]
+    wait = []
+    for lv in cands:
+        w = price_at(lv)
+        if w > stop_p:
+            wait.append({"underlying": round(lv, 2), "premium": round(w, 2),
+                         "rr": round((target_p - w) / (w - stop_p), 2) if w > stop_p else None})
+    ext = ((spot - ctx["vwap"]) * d / a5) if ctx.get("vwap") else 0.0
+    pct = base["agree_pct"]
+    days = (expiry_ts - now) / 86400.0
+    notes = []
+    if days <= 1:
+        notes.append("एक्सपायरी का दिन: समय-क्षय तेज़ है, ज़्यादा देर रुकने का नुकसान है")
+    if ext > 1.5:
+        notes.append("अंडरलाइंग VWAP से %.1f ATR आगे निकल चुका है (चढ़ा हुआ)" % ext)
+    if base["verdict"] == "न लें" or pct < 45:
+        plan = "AVOID"
+        text = "अभी न लगाएँ: बाज़ार इस दिशा में साथ नहीं (%d%% संकेत)" % pct
+    elif ext > 1.5 and wait and pct >= 55:
+        plan = "WAIT"
+        text = "रुककर लगाइए: अंडरलाइंग चढ़ा हुआ है। पुलबैक पर प्रीमियम लगभग %.2f तक आ सकता है (पक्का नहीं)" % wait[0]["premium"]
+    elif ext > 1.5 and pct >= 55:
+        plan = "WAIT"
+        text = "रुकिए: अंडरलाइंग बहुत चढ़ा हुआ है, पुलबैक का इंतज़ार कीजिए। जल्दी लेनी ही हो तो %.2f से ऊपर नहीं" % max_pay
+    elif rr_now >= 1.5 and pct >= 60:
+        plan = "NOW"
+        text = "अभी लगा सकते हैं, पर %.2f से ऊपर नहीं" % max_pay
+    elif wait and pct >= 55:
+        plan = "WAIT"
+        text = "थोड़ा रुकिए: बेहतर प्रीमियम लगभग %.2f पर मिल सकता है" % wait[0]["premium"]
+    else:
+        plan = "AVOID" if pct < 55 else "WAIT"
+        text = "सावधान: जोखिम:लाभ अभी कमज़ोर है, %.2f से नीचे का भाव मिले तभी लगाइए" % max_pay
+    return {"ok": True, "plan": plan, "text": text, "premium": round(premium, 2), "iv": round(iv, 3), "delta": round(delta, 3),
+            "stop_premium": round(stop_p, 2), "target_premium": round(target_p, 2), "rr_now": round(rr_now, 2),
+            "max_pay": round(max_pay, 2), "wait": wait, "agree_pct": pct, "verdict": base["verdict"], "yes": base["yes"], "no": base["no"],
+            "underlying_stop": base["stop"], "underlying_target": base["target"], "days_to_expiry": round(days, 2), "notes": notes}

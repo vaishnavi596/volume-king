@@ -138,3 +138,56 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OptionEntry(unittest.TestCase):
+    def test_black_scholes_basics(self):
+        c, p = ta.bs_price(100, 100, 0.1, 0.2, True), ta.bs_price(100, 100, 0.1, 0.2, False)
+        self.assertAlmostEqual(c, p, places=6)                         # zero rate, ATM: put-call parity
+        iv = ta.implied_vol(c, 100, 100, 0.1, True)
+        self.assertAlmostEqual(iv, 0.2, places=3)
+        self.assertIsNone(ta.implied_vol(5.0, 110, 100, 0.1, True))      # premium <= intrinsic: no IV
+
+    def _plan(self, call, ctx, strike_shift=0, premium=None):
+        spot = ctx["price"]
+        exp = t_now() + 3 * 86400
+        K = round(spot + strike_shift)
+        prem = premium or ta.bs_price(spot, K, 3 / 365.0, 0.18, call)
+        return ta.option_entry(call, spot, K, exp, prem, ctx, t_now()), prem
+
+    def test_max_pay_is_where_risk_reward_is_exactly_one_and_a_half(self):
+        ctx = ctx_for(t_now(), True, BULL_BOX, UP_SCAN, "GOOD")
+        out, prem = self._plan(True, ctx)
+        self.assertTrue(out["ok"])
+        x = out["max_pay"]
+        self.assertAlmostEqual((out["target_premium"] - x) / (x - out["stop_premium"]), 1.5, places=1)
+        self.assertLess(out["stop_premium"], prem)
+        self.assertGreater(out["target_premium"], prem)
+
+    def test_against_the_market_is_avoid_and_with_it_is_not(self):
+        bull = ctx_for(t_now(), True, BULL_BOX, UP_SCAN, "GOOD")
+        self.assertNotEqual(self._plan(True, bull)[0]["plan"], "AVOID")
+        self.assertEqual(self._plan(False, bull)[0]["plan"], "AVOID")    # buying a PUT while everything points up
+
+    def test_extended_underlying_waits_for_a_cheaper_premium(self):
+        ctx = ctx_for(t_now(), True, BULL_BOX, UP_SCAN, "GOOD")
+        ctx["vwap"] = ctx["price"] - 3 * ctx["atr5"]                     # price far above VWAP
+        out, prem = self._plan(True, ctx)
+        self.assertEqual(out["plan"], "WAIT")                              # never "buy now" on an extended chart
+        if out["wait"]:
+            self.assertLess(out["wait"][0]["premium"], prem)
+        self.assertTrue(any("चढ़ा" in n for n in out["notes"]))
+
+    def test_expiry_day_warning(self):
+        ctx = ctx_for(t_now(), True, BULL_BOX, UP_SCAN, "GOOD")
+        spot = ctx["price"]
+        out = ta.option_entry(True, spot, round(spot), t_now() + 6 * 3600, ta.bs_price(spot, round(spot), 6 / 24 / 365, 0.2, True), ctx, t_now())
+        self.assertTrue(any("एक्सपायरी" in n for n in out["notes"]))
+
+    def test_route_exists(self):
+        gw = (ROOT / "backend" / "clone_v2_gateway.py").read_text()
+        self.assertIn('"/clone-v2/paper/option-entry"', gw)
+
+
+def t_now():
+    return FIXED_NOW

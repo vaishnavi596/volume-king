@@ -3668,3 +3668,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 ## J85 — B274 (server only): Trade advisor (the heart of the app)
 - backend/trade_advisor.py (pure, no orders): suggest(side, ctx) = stop-loss/target from 5m ATR + nearest support/resistance (prev day H/L, day H/L, VWAP, 5m swings, 30d H/L) + 5/10/30-day average range, risk:reward, day-range-left, verdict (सही / सावधान / न लें). assess(pos, ctx) = HOLD / RAISE_STOP / EXTEND_TARGET / AVERAGE_OK / AVERAGE_NO / REVIEW / EXIT using 14 independent checks (scanner 1m/5m/15m, VWAP, prev close, 5d/30d trend, momentum, T/C/F/O, M60, news colour), R multiple, time in trade.
 - Gateway: /paper/advice (all open orders + recent changes), /paper/suggest?symbol=&side=; paper-advice thread every 10 s in market hours writes action changes to advice-journal.jsonl. Runner: daily_fetch_loop -> daily-latest.json (45 sessions/name, refreshed every 12 h).
+
+## J86 — B275 (server only): option premium entry plan
+- /paper/option-entry?underlying&expiry&strike&side=CE|PE[&premium]: IV from the contract's own premium (Black-Scholes bisection), underlying stop/target/pullback levels translated to premium levels, `max_pay` = premium above which risk:reward drops under 1:1.5, plan NOW / WAIT (premium to wait for) / AVOID, expiry-day theta warning. Arithmetic plan, not a prediction.
