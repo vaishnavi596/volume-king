@@ -3748,3 +3748,8 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J102 — B292 (app source, build queued): C box colour
 - Owner (15:07): the C box shows data but never green/red/gold. Cause: in five_engine_chips the phone's own C branch set the label but not `color`, which stayed MUTED from the WAIT default (T/F/N/O and server-filled boxes all set it). Fixed; test added. Not built yet — waits in the next bundle with whatever else the owner finds.
+
+## J103 — B292b (server only): CLONE connect handshake accepts the device key
+- Owner's 15:16 photo (other mobile, CLONE v2.3.268): "Clone V2: Clone V2 server access denied". Cause found in the gateway: `/clone-v2/status` (the app's connect handshake) compared ONLY the master key, so a CLONE phone's own device key (bkd_…) was always refused; whoami/other routes already used `authorized()`. A disabled device could also never get the DEVICE_DISABLED message.
+- Fix: status now calls `authorized()` (master key, PIN session or enabled device key). Tests: wiring + route test (device key 200, disabled -> 403 DEVICE_DISABLED, no key/wrong key 403).
+- If the clone still says denied after the server update, its key was deleted: master makes a new device code (Settings → devices) and the clone enters it.

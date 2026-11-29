@@ -637,12 +637,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     @app.get("/clone-v2/status")
     def status(x_botking_key: Optional[str] = Header(default=None)):
-        # Constant-time authorization, including unknown or malformed keys.
-        if (not isinstance(x_botking_key, str)
-                or len(x_botking_key) > 1024
-                or not (hmac.compare_digest(x_botking_key.encode("utf-8"), key_bytes)
-                        or pin_vault.check(x_botking_key) is not None)):
-            raise HTTPException(403, "Clone V2 server access denied")
+        # B292: the connect handshake accepts the master key, a PIN session AND an enabled per-device key (a CLONE phone's own key);
+        # a disabled device gets DEVICE_DISABLED so the app can say so. Unknown or malformed keys: 403.
+        authorized(x_botking_key)
         return JSONResponse(
             {"protocol": PROTOCOL, "authenticated": True, "read_only": True,
              "live_orders_enabled": False, "pipeline": "dhan-oracle-clone",
