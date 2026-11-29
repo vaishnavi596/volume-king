@@ -3786,3 +3786,9 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 ## J109 — B297 (server): history bank + holiday-list warning
 - backend/history_bank.py: per trading day, snapshots at 09:20/10:30/12:00/13:30/15:20/15:32 IST (boxes of 54 names, prices, option-chain summaries incl. 7 ATM strikes with previous OI, scanner 5m bias + Super Five, OI lock) and, after the close, the full day's 1m candles; gz files in <private>/history-bank (800 days). Never fed to votes/advice. Route GET /clone-v2/snapshot/history-bank[?day=&candles=true]; server report line 'इतिहास बैंक'. Runner calls HISTORY.tick after each cycle.
 - Calendar: src/v3_equity_session_calendar fails closed from 2027 (regular_equity_day False). Server report/Doctor warn from Dec 2026 until EQUITY_HOLIDAYS_2027 is added from the official NSE circular (only tentative lists exist now; none copied).
+
+## J110 — B298 app build v2.3.271 (workflows v3-b298-*-apk.yml): in-app update from GitHub Releases
+- src/v3_app_update.py: reads public Releases of vaishnavi596/volume-king; tag '<role>-v<version>' (master-v2.3.271 / clone-v2.3.271), picks newest APK newer than the running version for the app's own role. Display + download link only.
+- App: Home gold banner 'नया वर्ज़न आया है + डाउनलोड' (auto check once per start) and Settings card 'ऐप अपडेट' with 'अपडेट जाँचें'. Android still needs one install tap.
+- Workflows: contents: write; a Release is published ONLY when the build was signed with the persistent owner key (alias botking_owner); disposable-key builds skip the release so nobody updates onto a different signature.
+- Permanent key confirmed working in run 46267859344 attempt 5 (secrets BOTKING_SIGN_KEYSTORE_B64 + BOTKING_SIGN_KEY_PASSWORD). v2.3.270 APKs from before that are disposable-signed: one uninstall needed, then in-place updates.

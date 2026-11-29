@@ -40,6 +40,7 @@ import v3_inline_advice as inadv
 import v3_server_ctl
 import v3_pin_ui
 import v3_oi_lock_ui
+import v3_app_update
 import v3_server_scan
 from datetime import datetime, date, timedelta, timezone
 from importlib.metadata import version as package_version, PackageNotFoundError
@@ -3151,6 +3152,7 @@ def app_main(page:ft.Page):
         # Diagnostics and news data remain available in their dedicated views.
         repair_board_signature[0]=None
         return [
+            update_bar(),
             oi_lock_card(),
             doctor_home_strip(),
             desk_positions_card(),
@@ -8621,6 +8623,7 @@ def app_main(page:ft.Page):
             content.append(section('Broker & Data Source', ft.Column([broker, broker_info, source, credential_column, ft.Row([pin_mobile, pin_code], spacing=6, wrap=True), ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True), connection_status, note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
             content.append(device_control_section())
             content.append(server_control_card())
+        content.append(update_tile())
         if clone_v2_gateway.connected:content.append(desk_report_tile())
         content.append(section("FUTURES • READ ONLY",ft.Column([
             futures_symbol_input,futures_expiry_input,
@@ -10730,6 +10733,45 @@ console.log('BOT KING Lightweight Charts ready');
             body.append(txt(why,11,MUTED))
         body.append(note("टिकाऊपन = 9 अलग जाँचें (1m/5m/15m, VWAP, कल का बंद, 5 व 30 दिन, M60, T/C/F, न्यूज़) • अनुमान है, गारंटी नहीं"))
         return section("SUPER FIVE • सर्वर • कितनी देर टिक सकता है",ft.Column(body,spacing=2))
+    # ---- B298: in-app update from GitHub Releases (check + download link only; Android asks for one install tap) ----
+    upd={"res":None,"busy":False,"auto":False}
+    def update_run_check(e=None):
+        if upd["busy"]:return
+        upd["busy"]=True;desk_hosts_refresh("update","updatebar")
+        def work():
+            try:upd["res"]=v3_app_update.check(BUILD_ROLE,APP_VERSION)
+            except Exception as exc:
+                upd["res"]={"state":"error","detail":type(exc).__name__};log_error("app_update_check",exc)
+            upd["busy"]=False
+            try:desk_hosts_refresh("update","updatebar")
+            except Exception as exc:log_error("app_update_paint",exc)
+        runner=getattr(page,"run_thread",None)
+        if callable(runner):runner(work)
+        else:
+            import threading;threading.Thread(target=work,daemon=True).start()
+    def update_open(e=None):
+        res=upd["res"] or {}
+        if res.get("url"):page.launch_url(res["url"])
+    def update_body():
+        res=upd["res"];rows=[txt("अपडेट जाँच चल रही है…" if upd["busy"] else v3_app_update.status_text(res,APP_VERSION),13,GOLD if (res or {}).get("state")=="new" else WHITE,True)]
+        if (res or {}).get("state")=="new":
+            rows.append(note("साइज़ करीब %s MB • बटन दबाएँ → डाउनलोड होगा → खुली फ़ाइल पर \"इंस्टॉल\" दबाएँ। डेटा और PIN बने रहते हैं।"%res.get("size_mb")))
+            if res.get("notes"):rows.append(note(res["notes"]))
+            rows.append(ft.ElevatedButton("नया वर्ज़न %s डाउनलोड करें"%res.get("version"),on_click=update_open,bgcolor=GOLD,color=BG))
+        rows.append(ft.OutlinedButton("अपडेट जाँचें",on_click=update_run_check,disabled=upd["busy"]))
+        return ft.Column(rows,spacing=4)
+    def update_tile():
+        return desk_host("update",lambda:section("ऐप अपडेट • v"+str(APP_VERSION),update_body()))
+    def update_bar():
+        def build():
+            res=upd["res"]
+            if (res or {}).get("state")!="new":return ft.Container()
+            return ft.Container(content=ft.Row([txt("🆕 नया वर्ज़न %s आया है"%res.get("version"),13,BG,True),
+                ft.ElevatedButton("डाउनलोड",on_click=update_open,bgcolor=BG,color=GOLD)],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                bgcolor=GOLD,padding=ft.padding.symmetric(horizontal=8,vertical=4),border_radius=6)
+        if not upd["auto"]:
+            upd["auto"]=True;update_run_check()
+        return desk_host("updatebar",build)
     def oi_lock_card():
         """B295: OI lock strip at the very top of Home. Display only - never counted as a vote."""
         def build():
