@@ -40,6 +40,7 @@ import v3_inline_advice as inadv
 import v3_server_ctl
 import v3_pin_ui
 import v3_oi_lock_ui
+import v3_server_scan
 from datetime import datetime, date, timedelta, timezone
 from importlib.metadata import version as package_version, PackageNotFoundError
 
@@ -11811,6 +11812,14 @@ console.log('BOT KING Lightweight Charts ready');
                     scan_progress["state"]="Complete • market closed; next history scan on resume or reconnect"
                 await asyncio.sleep(5)
                 continue
+            if (clone_v2_gateway.connected and prefs.get("source")=="Dhan"
+                    and v3_server_scan.table_ready(desk_cache.get("scanner"),time.time(),bool(refresh_hours() and regular_hours()))):
+                # B295: the server already scanned all 54 names; skip the paced name-by-name Dhan history pass (it stays as the fallback).
+                try:server_scan_apply(desk_cache.get("scanner"))
+                except Exception as exc:log_error("server_scan_loop",exc)
+                initial=False;last_scanned_generation=current_generation
+                await asyncio.sleep(20 if refresh_hours() else 5)
+                continue
             initial=False
             # Error diagnostics are scoped to each scan cycle. Previous provider
             # failures must not survive a successful subsequent scan.
@@ -12937,6 +12946,20 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_hosts_refresh("advice","positions","open_live_*")
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("server_desk_poll",exc)
+    def server_scan_apply(table):
+        """B295: fill Watchlist/Scanner rows from the server table at once (HIST-tagged, never LIVE); newer local rows win."""
+        now_=time.time()
+        if not v3_server_scan.table_ready(table,now_,bool(refresh_hours() and regular_hours())):return False
+        used=0
+        for sym,row in v3_server_scan.rows_for(table,all_watch_symbols()+["NIFTY","BANKNIFTY","SENSEX"]).items():
+            old=watch_signal_cache.get(sym) or {}
+            if old and not old.get("from_server") and old.get("historical") is False and (old.get("timestamp") or 0)>=row["timestamp"]:continue
+            watch_signal_cache[sym]=row
+            used+=1
+            try:record_analysis(sym,"5m",result=row,stage="server scanner table",candle_count=0)
+            except Exception as exc:log_error("server_scan_audit",exc)
+        scan_progress.update(checked=used,total=used,valid=used,failed=0,cached=0,state=v3_server_scan.status_text(table,now_,used))
+        return used>0
     async def server_scanner_poll():
         """B278: the server Scanner/Super Five table (about 40 KB) every 20 s in market hours, 5 min otherwise."""
         while True:
@@ -12945,7 +12968,9 @@ console.log('BOT KING Lightweight Charts ready');
             table=await desk_fetch("server_scanner")
             if table:
                 desk_cache["scanner"]=table
-                if current[0]==0:request_view_refresh(0)
+                try:server_scan_apply(table)
+                except Exception as exc:log_error("server_scan_apply",exc)
+                if current[0] in (0,3,4):request_view_refresh(current[0])
     async def server_candles_preload_poll():
         """B279: ONE bulk call fills the 1m history of every name whose own history is empty (fill-only: the phone's own candles always win).
         The Watchlist, Scanner and Chart then open with candles at once instead of waiting for per-name Dhan requests."""
