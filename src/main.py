@@ -37,6 +37,8 @@ import v3_doctor_summary as doctor_sum
 import v3_server_candles
 import v3_capital
 import v3_inline_advice as inadv
+import v3_server_ctl
+import v3_pin_ui
 from datetime import datetime, date, timedelta, timezone
 from importlib.metadata import version as package_version, PackageNotFoundError
 
@@ -5657,7 +5659,8 @@ def app_main(page:ft.Page):
     source=ft.Dropdown(label="Data provider",dense=True,value="Dhan",options=[ft.dropdown.Option("Dhan")])
     broker_names=["Dhan"]
     broker=ft.Dropdown(label="Select Indian API broker",value="Dhan",options=[ft.dropdown.Option("Dhan")])
-    api_url=ft.TextField(label="My BOT KING server HTTPS address (optional)",value=(prefs.get("api_url") or DEFAULT_SERVER),hint_text=DEFAULT_SERVER,visible=(BUILD_ROLE=="master"))
+    # B290: the server address field is gone from the login screen (the address is fixed); the control stays hidden so older code paths keep working.
+    api_url=ft.TextField(label="server",value=DEFAULT_SERVER,visible=False)
     server_access=ft.TextField(label="Server access key (saved only if Remember is ON)",password=True,can_reveal_password=True,visible=(BUILD_ROLE=="master"))
     # B240 owner-approved auto-login: the SSK is kept ONLY when the owner turns
     # "Remember" ON, in app-private client storage under its own key (never in the
@@ -5686,6 +5689,46 @@ def app_main(page:ft.Page):
         except asyncio.CancelledError:
             raise
         except Exception as exc:log_error("ssk_store",exc)
+    pin_mobile=ft.TextField(label="मोबाइल नंबर",dense=True,width=170,max_length=16,keyboard_type=ft.KeyboardType.PHONE,visible=(BUILD_ROLE=="master"))
+    pin_code=ft.TextField(label="पिन (6 अंक)",dense=True,width=120,max_length=6,password=True,can_reveal_password=True,keyboard_type=ft.KeyboardType.NUMBER,visible=(BUILD_ROLE=="master"))
+    pin_busy=[False]
+    async def pin_connect():
+        """mobile + PIN -> server gives a revocable session key (the SSK never comes to the phone); then the normal connect runs with it."""
+        res=await asyncio.to_thread(clone_v2_gateway.pin_login,DEFAULT_SERVER,pin_mobile.value,pin_code.value,"Phone")
+        if res.get("ok") and res.get("key"):
+            api_url.value=DEFAULT_SERVER;prefs["api_url"]=DEFAULT_SERVER
+            server_access.value=res["key"];ssk_remember.value=True
+            pin_code.value="";save()
+            await check_clone_v2_connection()
+            return True
+        connection_status.value="पिन लॉगिन नहीं चला: "+v3_pin_ui.why(res);connection_status.color=RED;page.update()
+        return False
+    async def pin_login_run(e=None):
+        bad=v3_pin_ui.check_inputs(pin_mobile.value,pin_code.value)
+        if bad:connection_status.value=bad;connection_status.color=GOLD;page.update();return
+        if pin_busy[0]:return
+        pin_busy[0]=True
+        try:
+            connection_status.value="पिन जाँचा जा रहा है...";connection_status.color=GOLD;page.update()
+            await pin_connect()
+        finally:pin_busy[0]=False
+    async def pin_create_run(e=None):
+        """First time (or reset): needs the SSK typed above + mobile + a new PIN; then signs in with the PIN so the SSK is not kept."""
+        bad=v3_pin_ui.check_inputs(pin_mobile.value,pin_code.value)
+        if bad:connection_status.value=bad;connection_status.color=GOLD;page.update();return
+        ssk=(server_access.value or "").strip()
+        if not ssk:connection_status.value="पिन बनाने के लिए ऊपर Server access key (SSK) भी डालें";connection_status.color=GOLD;page.update();return
+        if pin_busy[0]:return
+        pin_busy[0]=True
+        try:
+            connection_status.value="पिन बनाया जा रहा है...";connection_status.color=GOLD;page.update()
+            res=await asyncio.to_thread(clone_v2_gateway.pin_set,DEFAULT_SERVER,ssk,pin_mobile.value,pin_code.value)
+            if not (res.get("ok") and res.get("mobile_tail")):
+                connection_status.value="पिन नहीं बना: "+v3_pin_ui.why(res);connection_status.color=RED;page.update();return
+            ok=await pin_connect()
+            if ok:
+                connection_status.value="✅ पिन बन गया • अब कभी भी सिर्फ़ मोबाइल + पिन से जुड़ें (SSK फ़ोन में नहीं रखी)";connection_status.color=GREEN;page.update()
+        finally:pin_busy[0]=False
     ssk_remember=ft.Checkbox(label="Remember SSK on this phone (auto-login) • इस फ़ोन पर SSK याद रखें",value=False)
     ssk_auto_login_done=[False]
     server_trust=ft.Checkbox(label="Dhan credentials remain on the server",value=False)
@@ -8561,7 +8604,7 @@ def app_main(page:ft.Page):
         if BUILD_ROLE=="clone":
             content.append(section('सर्वर से जुड़ें • CLONE', ft.Column([note('मालिक से मिला कोड एक बार डालें। उसके बाद ऐप अपने-आप जुड़ा रहेगा।'), device_code_field, ft.Row([ft.ElevatedButton('कोड से जुड़ें', on_click=lambda ev:page.run_task(redeem_clone_code), bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect', on_click=disconnect_clone_v2_gateway)], wrap=True), connection_status, ssk_remember])))
         else:
-            content.append(section('Broker & Data Source', ft.Column([broker, broker_info, source, credential_column, api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True), connection_status, note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
+            content.append(section('Broker & Data Source', ft.Column([broker, broker_info, source, credential_column, ft.Row([pin_mobile, pin_code], spacing=6, wrap=True), ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True), connection_status, note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
             content.append(device_control_section())
             content.append(server_control_card())
         if clone_v2_gateway.connected:content.append(desk_report_tile())
@@ -10833,20 +10876,58 @@ console.log('BOT KING Lightweight Charts ready');
                 page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट कॉपी हुई" if full else "गड़बड़ियों की छोटी रिपोर्ट कॉपी हुई")))
             except Exception as exc:log_error("doctor_copy",exc)
         return run
+    sc_state={"busy":False,"action":None,"last_action":None,"watch":0,"synced":0.0,"btns":{}}
+    def sc_refresh_buttons():
+        for act,b in list(sc_state["btns"].items()):
+            try:
+                sel=(act==sc_state["action"] if sc_state["busy"] else act==sc_state["last_action"])
+                b.disabled=bool(sc_state["busy"] and act!=sc_state["action"])
+                b.style=ft.ButtonStyle(bgcolor=GOLD,color="#000000") if sel else None
+            except Exception as exc:log_error("sc_buttons",exc)
+        try:page.update()
+        except Exception as exc:log_error("sc_buttons_update",exc)
+    async def sc_watch(action,rid):
+        """B290: wait for ONE job (queued -> running -> result). No 2-minute give-up; the server's own pending/running flags decide."""
+        sc_state["watch"]+=1;mine=sc_state["watch"]
+        sc_state.update(busy=True,action=action);sc_refresh_buttons()
+        t0=time.time();misses=0
+        while time.time()-t0<v3_server_ctl.MAX_WAIT_SECONDS:
+            if sc_state["watch"]!=mine:return
+            got=await desk_fetch("server_action_result") or {}
+            if not got:misses+=1
+            else:misses=0
+            ph=v3_server_ctl.phase(got,rid) if rid else ("running" if v3_server_ctl.busy_now(got) else "done")
+            if ph=="done":
+                server_ctl_out.value=(v3_server_ctl.done_text(action,got) if rid else "सर्वर अब खाली है — बटन चालू हैं")
+                sc_state.update(busy=False,last_action=action);sc_refresh_buttons();return
+            server_ctl_out.value=v3_server_ctl.waiting_text(action,"unknown" if misses>=3 else ph,time.time()-t0,got);page.update()
+            await asyncio.sleep(v3_server_ctl.POLL_SECONDS)
+        server_ctl_out.value="अब भी जवाब नहीं आया (40 मिनट) • थोड़ी देर बाद 'स्थिति देखें' दबाएँ"
+        sc_state.update(busy=False);sc_refresh_buttons()
     async def server_action_run(action):
+        if sc_state["busy"]:
+            server_ctl_out.value="एक काम अभी चल रहा है — उसका जवाब आने पर ही अगला बटन चलेगा";page.update();return
+        sc_state.update(busy=True,action=action);sc_refresh_buttons()
         res=await desk_fetch("server_action",action)
         if not res or not res.get("ok"):
-            reason=str((res or {}).get("reason","UNAVAILABLE"))
-            server_ctl_out.value=("यह सिर्फ़ MASTER फ़ोन से चलता है" if reason=="HTTP_403" else "अनुरोध नहीं गया: "+reason)+" "+str((res or {}).get("detail",""))
-            page.update();return
-        rid=res.get("id")
-        server_ctl_out.value="अनुरोध भेजा ("+str(action)+") • सर्वर ~1 मिनट में चलाएगा…";page.update()
-        for _ in range(24):
-            await asyncio.sleep(5)
-            got=await desk_fetch("server_action_result") or {}
-            if got.get("ok") is not None and got.get("id")==rid and not got.get("pending"):
-                server_ctl_out.value=("✅ " if got.get("ok") else "❌ ")+str(action)+"\n"+str(got.get("text",""))[:2500];page.update();return
-        server_ctl_out.value="सर्वर का जवाब अभी नहीं आया • थोड़ी देर बाद 'स्थिति देखें' दबाएँ";page.update()
+            text,srv_busy=v3_server_ctl.refusal_text(res)
+            server_ctl_out.value=text;sc_state.update(busy=False)
+            if srv_busy:
+                sc_state["action"]=None;page.run_task(sc_watch,"",None)   # wait until the server is free again; buttons stay locked meanwhile
+            sc_refresh_buttons();return
+        server_ctl_out.value="⏳ "+v3_server_ctl.label(action)+" • अनुरोध भेजा, सर्वर ~1 मिनट में उठाएगा";page.update()
+        await sc_watch(action,res.get("id"))
+    async def sc_sync_on_open():
+        """Settings opened: show the job that is still running, or the last result."""
+        if sc_state["busy"] or time.time()-sc_state["synced"]<20:return
+        sc_state["synced"]=time.time()
+        got=await desk_fetch("server_action_result") or {}
+        if v3_server_ctl.busy_now(got):
+            if not server_ctl_out.value:server_ctl_out.value="⚙ सर्वर पर काम चल रहा है: "+v3_server_ctl.label(got.get("running_action") or got.get("action"))
+            page.run_task(sc_watch,str(got.get("running_action") or got.get("action") or ""),None);return
+        if not server_ctl_out.value:
+            t=v3_server_ctl.last_text(got)
+            if t:server_ctl_out.value=t;sc_state["last_action"]=got.get("action");sc_refresh_buttons()
     def server_action_ask(action,label,confirm):
         def run(e):
             if not confirm:page.run_task(server_action_run,action);return
@@ -10860,13 +10941,21 @@ console.log('BOT KING Lightweight Charts ready');
         ("restart_gateway","गेटवे रीस्टार्ट",True),("restart_all","दोनों रीस्टार्ट",True),("log_runner","रनर लॉग",False),
         ("log_gateway","गेटवे लॉग",False),("log_updater","अपडेटर लॉग",False),("replay_now","रीप्ले अभी",True))
     server_ctl_out=ft.TextField(multiline=True,read_only=True,min_lines=3,max_lines=16,text_size=11,color=WHITE,border_color=BORDER,value="")
+    def sc_make_buttons():
+        sc_state["btns"]={}
+        out=[]
+        for action,label,confirm in SERVER_ACTION_BUTTONS:
+            b=ft.ElevatedButton(label,on_click=server_action_ask(action,label,confirm));sc_state["btns"][action]=b;out.append(b)
+        try:page.run_task(sc_sync_on_open)
+        except Exception as exc:log_error("sc_sync",exc)
+        return out
     def server_control_card():
         def copy_out(e):
             try:page.set_clipboard(server_ctl_out.value or "");page.open(ft.SnackBar(content=ft.Text("कॉपी हुआ")))
             except Exception as exc:log_error("server_ctl_copy",exc)
         return section("सर्वर कंट्रोल • MASTER",ft.Column([
             note("सिर्फ़ तय किए हुए सुरक्षित काम • खुला शेल नहीं • चाबी/ऑर्डर को नहीं छूता • सर्वर ~1 मिनट में चलाता है"),
-            ft.Row([ft.ElevatedButton(label,on_click=server_action_ask(action,label,confirm)) for action,label,confirm in SERVER_ACTION_BUTTONS],wrap=True,spacing=6),
+            ft.Row(sc_make_buttons(),wrap=True,spacing=6),
             server_ctl_out,ft.OutlinedButton("नतीजा कॉपी करें",on_click=copy_out)],spacing=4))
     def doctor_status_text():
         r=doctor_cache.get("result")
@@ -11036,7 +11125,15 @@ console.log('BOT KING Lightweight Charts ready');
         if tk["prem"] and clone_v2_gateway.connected and expiry.value and str(option_strike.value).strip() and tk["side"]=="BUY":
             page.run_task(tk_advice_run,tk_adv["gen"])
         else:
-            for c in tk_cols():c.controls=[]
+            tk_caps_render()
+    def tk_why_none():
+        """Why no market-based advice can even be asked for (shown under the fields, never silent)."""
+        if not tk["prem"]:return None
+        if not clone_v2_gateway.connected:return "सर्वर (SSK/Oracle) से जुड़े नहीं — Settings में जोड़ें"
+        if tk["side"]!="BUY":return "सलाह अभी सिर्फ़ BUY (ख़रीदा हुआ CE/PE) के लिए है"
+        if not expiry.value:return "एक्सपायरी अभी लोड नहीं हुई — चेन लोड होने दें, फिर सलाह आएगी"
+        if not str(option_strike.value).strip():return "स्ट्राइक चुनें"
+        return None
     def tk_chip_apply(sett):
         def run(e):
             try:
@@ -11068,10 +11165,15 @@ console.log('BOT KING Lightweight Charts ready');
     def tk_caps_render():
         """Rebuild every caption from the cached advice + what is typed right now (no network; runs on each keystroke)."""
         for c in tk_cols():c.controls=[]
-        if not tk["prem"] or not clone_v2_gateway.connected or tk["side"]!="BUY":return
+        if not tk["prem"]:return
+        _why=tk_why_none()
+        if _why:
+            for c in (tk_cap_entry,tk_cap_sl,tk_cap_tg,tk_cap_lots):c.controls=[txt("सलाह नहीं: "+_why,11,GOLD)]
+            return
         res=tk_adv.get("res") if tk_adv.get("key")==tk_adv_key() else None
         if res is None:
-            tk_cap_entry.controls=[txt("सलाह आ रही है…",11,MUTED)];return
+            for c in (tk_cap_entry,tk_cap_sl,tk_cap_tg,tk_cap_lots):c.controls=[txt("सलाह आ रही है…",11,MUTED)]
+            return
         entry=float(tk["prem"])
         def fnum(c):
             v=str(c.value).strip().replace(",","")
@@ -11084,7 +11186,13 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception:free=None
         sl=fnum(tk_sl_price);tg=fnum(tk_tg_price)
         tk_cap_entry.controls=adv_controls(inadv.entry_lines(res,entry),tk_chip_apply)
-        if res.get("ok"):
+        if not inadv.usable(res):   # B290: never leave a field silent; show why advice is missing + neutral facts of the typed numbers (no fixed-percentage rule)
+            sz0=v3_capital.size_for_risk(cap,rp,entry,sl if sl is not None else entry*0.75,unit,free=free)
+            G=inadv.facts_lines(entry,sl,tg,qty,cap,rp,sz0,lots)
+            tk_cap_sl.controls=adv_controls(G["sl"],tk_chip_apply)
+            tk_cap_tg.controls=adv_controls(G["tg"],tk_chip_apply)
+            tk_cap_lots.controls=adv_controls(G["lots"],tk_chip_apply)
+        if inadv.usable(res):
             tk_cap_sl.controls=adv_controls(inadv.sl_lines(res,entry,sl,qty,cap,rp),tk_chip_apply)
             tk_cap_tg.controls=adv_controls(inadv.tg_lines(res,entry,sl,tg,qty),tk_chip_apply)
             try:

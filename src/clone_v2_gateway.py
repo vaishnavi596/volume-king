@@ -146,16 +146,16 @@ class CloneV2Gateway:
     # ---- B256: device control (master) and enrolment (clone) ----
     def _device_call(self, method, path, body=None, *, origin=None, key=None):
         """Allowlisted device-registry routes only. Returns {"ok":..} and never raises."""
-        if path not in ("whoami","devices","devices/code","devices/set","devices/redeem"):
+        if path not in ("whoami","devices","devices/code","devices/set","devices/redeem","pin/set","pin/login"):
             raise ValueError("Unsupported device path")
         origin=origin or self._origin
         key=self._key if key is None else key
-        if not origin or (path!="devices/redeem" and not key):
+        if not origin or (path not in ("devices/redeem","pin/login") and not key):
             return {"ok":False,"reason":"DISCONNECTED"}
         url=origin+"/clone-v2/"+path
         data=None if body is None else json.dumps(body).encode("utf-8")
         headers={"Accept":"application/json","Cache-Control":"no-store"}
-        if path!="devices/redeem":headers["X-BotKing-Key"]=key
+        if path not in ("devices/redeem","pin/login"):headers["X-BotKing-Key"]=key
         if data is not None:headers["Content-Type"]="application/json"
         try:
             with (self._opener or direct_https_opener()).open(Request(url,data=data,method=method,headers=headers),timeout=10) as response:
@@ -193,6 +193,16 @@ class CloneV2Gateway:
         """Clone first login: one-time code -> this phone's own device key (never the master key)."""
         origin=server_origin(endpoint)
         return self._device_call("POST","devices/redeem",{"code":str(code).strip().upper()[:16]},origin=origin,key="-")
+
+    def pin_login(self, endpoint, mobile, pin, name="Phone"):
+        """B290: mobile + 6-digit PIN -> a revocable session key (master role). The server never returns the SSK."""
+        origin=server_origin(endpoint)
+        return self._device_call("POST","pin/login",{"mobile":str(mobile).strip()[:20],"pin":str(pin).strip()[:12],"name":str(name)[:24]},origin=origin,key="-")
+
+    def pin_set(self, endpoint, ssk, mobile, pin):
+        """B290: MASTER only. First time: SSK + mobile + new PIN (setting again resets the PIN)."""
+        origin=server_origin(endpoint)
+        return self._device_call("POST","pin/set",{"mobile":str(mobile).strip()[:20],"pin":str(pin).strip()[:12]},origin=origin,key=ssk)
 
     def server_signals(self):
         """B246: what the server saw while the phone was away (read-only files)."""

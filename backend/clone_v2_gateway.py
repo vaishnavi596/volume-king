@@ -586,10 +586,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         target = os.path.join(base, "server-action-request.json")
         # B289: one job at a time - a second press must not overwrite the first or run beside a restart/update
         if os.path.exists(target) and time.time() - os.path.getmtime(target) < 1200:      # an untouched request older than 20 min is dead: allow a new one
-            raise HTTPException(409, "BUSY: पिछला अनुरोध अभी सर्वर ने उठाया नहीं - उसका जवाब आने दें")
+            raise HTTPException(409, "BUSY_PENDING")
         busy = server_action_running(base)
         if busy:
-            raise HTTPException(409, "BUSY: सर्वर पर %s चल रहा है - खत्म होने पर ही अगला बटन चलेगा" % busy.get("action", "काम"))
+            raise HTTPException(409, "BUSY_RUNNING:%s" % str(busy.get("action", ""))[:30])
         try:
             with open(target + ".tmp", "w", encoding="utf-8") as fh:
                 json.dump({"id": rid, "action": body.action}, fh)
