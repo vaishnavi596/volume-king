@@ -60,7 +60,11 @@ if [ "$CODE" = "200" ]; then
   MSG="$(curl -fsSL -m 20 "https://api.github.com/repos/$REPO/commits/$SHA" 2>/dev/null | grep -m1 '"message"')"
   case "$MSG" in *"[live-ok]"*) echo "$SHA" > "$LIVEOKF";; esac
 elif [ "$CODE" = "304" ]; then SHA="$(cat "$SEENF" 2>/dev/null)"
-else SHA=""; fi
+else
+  # B280: the unauthenticated GitHub API has an hourly limit (403); git ls-remote has none, so use it as the fallback
+  SHA="$(timeout 25 git ls-remote "https://github.com/$REPO.git" "refs/heads/$BRANCH" 2>/dev/null | cut -f1 | tr -d '[:space:]')"
+  echo "$SHA" | grep -Eq '^[0-9a-f]{40}$' && echo "$SHA" > "$SEENF" || SHA=""
+fi
 rm -f "$HT" "$BT"
 echo "$SHA" | grep -Eq '^[0-9a-f]{40}$' || { status "-" "CHECK_FAILED_NO_SHA"; exit 0; }
 [ "$SHA" = "$(cat "$STATE" 2>/dev/null)" ] && { status "$SHA" "UP_TO_DATE"; [ "$MARKET" = 0 ] && replay; exit 0; }
