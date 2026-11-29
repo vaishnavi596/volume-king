@@ -35,9 +35,9 @@ curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/botking_autoupdate.sh" -o "$WORK/botk
 if systemctl cat botking-autoupdate.timer >/dev/null 2>&1; then
   sudo tee /etc/systemd/system/botking-autoupdate.timer >/dev/null <<'TIMER_U'
 [Unit]
-Description=BOT KING updater timer (every 30 min)
+Description=BOT KING updater timer (every minute, B273)
 [Timer]
-OnCalendar=*:0/30
+OnCalendar=*:*:00
 Persistent=false
 [Install]
 WantedBy=timers.target

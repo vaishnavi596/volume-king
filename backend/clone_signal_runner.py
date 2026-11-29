@@ -960,6 +960,8 @@ def oi_loop(key):
 
 def candles_save():
     """B268: two sessions of 1m candles for every name in ONE compressed file; the phone reads it once, then only deltas."""
+    if not BOX_STATE["bars"]:
+        return   # B273: never overwrite the stored candles with an empty set (e.g. right after a restart)
     try:
         import gzip
         payload = {"v": 1, "at": int(time.time()), "interval": 1,
@@ -969,6 +971,21 @@ def candles_save():
             tmp = CANDLES_FILE.with_suffix(".tmp")
             tmp.write_bytes(data)
             os.replace(str(tmp), str(CANDLES_FILE))
+    except Exception:
+        pass
+
+
+def candles_load():
+    """B273: after a restart start from the stored candles, so the box table and the Scanner never go empty while the first pass runs."""
+    try:
+        import gzip
+        data = json.loads(gzip.decompress(CANDLES_FILE.read_bytes()))
+        now = time.time()
+        for name, bars in (data.get("bars") or {}).items():
+            if isinstance(bars, list) and bars and name not in BOX_STATE["bars"]:
+                BOX_STATE["bars"][name] = [list(b[:6]) for b in bars[-CANDLE_KEEP_BARS:]]
+                if box_table is not None:
+                    BOX_STATE["rows"][name] = box_table.build_row(bars, now)
     except Exception:
         pass
 
@@ -1189,7 +1206,7 @@ def scanner_publish(now):
     table = {"v": 2, "at": int(now), "market_open": market_open, "filters": filters, "count": len(rows), "rows": rows,
              "top5": top, "super5": super5[:5]}
     text = json.dumps(table, separators=(",", ":"))
-    if len(text.encode("utf-8")) < 250000:
+    if rows and len(text.encode("utf-8")) < 250000:   # B273: an empty table never replaces a good one
         atomic_write(SCANNER_FILE, text + "\n")
     return {"rows": len(rows), "top5": {k: len(v) for k, v in top.items()}, "super5": len(super5[:5])}
 
@@ -1198,6 +1215,7 @@ def main():
     key = SSK_FILE.read_bytes().strip().decode("ascii")
     once = "--once" in sys.argv
     stock_state_load()
+    candles_load()
     if not once:
         import threading
         threading.Thread(target=quote_loop, args=(key,), daemon=True).start()

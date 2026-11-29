@@ -41,9 +41,9 @@ class Updater(unittest.TestCase):
         self.assertIn("^LIVE_ORDERS_ENABLED = False", u)                   # guard kept
         self.assertNotIn("outside night window", u)
 
-    def test_installer_moves_timer_to_every_30_minutes(self):
+    def test_installer_moves_timer_to_every_minute(self):
         i = open("ops/install_server_away_20261127.sh", encoding="utf-8").read()
-        self.assertIn("OnCalendar=*:0/30", i)
+        self.assertIn("OnCalendar=*:*:00", i)
         self.assertIn("systemctl restart botking-autoupdate.timer", i)
 
     def test_doctor_shows_when_code_was_applied(self):
@@ -60,3 +60,11 @@ class NewsWithoutLiveFeed(unittest.TestCase):
         self.assertIn("time.monotonic()-news_bootstrap_time[0]<1800", seg)     # repeats every 30 min
         self.assertNotIn("not dhan_feed.connected):\n            return", seg)
         self.assertIn("page.run_task(refresh_superfive_news)   # B254", SRC)
+
+
+class B273Updater(unittest.TestCase):
+    def test_conditional_check_and_live_ok_rule(self):
+        u = open("ops/botking_autoupdate.sh", encoding="utf-8").read()
+        for text in ("If-None-Match", '"$CODE" = "304"', "[live-ok]", "FAILED_RETRY_IN_10_MIN", "autoupdate-seen.sha",
+                     "^LIVE_ORDERS_ENABLED = False"):
+            self.assertIn(text, u)

@@ -3661,3 +3661,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J83 — B272 (server only): order book, week/month reports, 100 open paper orders
 - /paper/book?day=YYYY-MM-DD (default today): every order of that IST day plus all open ones with status (OPEN: ltp, floating P&L, % to stop / target; CLOSED: STOP_LOSS/TARGET/manual, exit, P&L). /paper/report?period=day|week|month&mode=PAPER|LIVE. MAX_OPEN raised 10 -> 100. LIVE stays empty (live orders constant False).
+
+## J84 — B273 (server only): updater every minute, applies at once
+- Timer OnCalendar=*:*:00. Check = conditional GitHub request (ETag; 304 = nothing new, no rate cost). Market closed: apply immediately. Market hours: only a commit whose message contains [live-ok] applies at once; others wait for 15:45. Failed apply: retry after 10 min (FAILED_RETRY_IN_10_MIN), rollback unchanged. Needs ONE manual run to install the new timer, then it is automatic.

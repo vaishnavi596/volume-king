@@ -109,3 +109,21 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RestartSafety(unittest.TestCase):
+    def test_empty_bars_never_overwrite_and_load_restores(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = (runner.CANDLES_FILE, dict(runner.BOX_STATE["bars"]), dict(runner.BOX_STATE["rows"]))
+            try:
+                runner.CANDLES_FILE = Path(d) / "c.json.gz"
+                runner.BOX_STATE["bars"] = {"SBIN": [[1_800_000_000 + i * 60, 1, 2, 0.5, 1.5, 10] for i in range(40)]}
+                runner.candles_save()
+                size = runner.CANDLES_FILE.stat().st_size
+                runner.BOX_STATE["bars"] = {}
+                runner.candles_save()                                  # empty set must not overwrite
+                self.assertEqual(runner.CANDLES_FILE.stat().st_size, size)
+                runner.candles_load()
+                self.assertEqual(len(runner.BOX_STATE["bars"]["SBIN"]), 40)
+            finally:
+                runner.CANDLES_FILE = old[0]; runner.BOX_STATE["bars"] = old[1]; runner.BOX_STATE["rows"] = old[2]
