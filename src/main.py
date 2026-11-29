@@ -32,6 +32,7 @@ from paper_engine import levels,pnl as paper_pnl,validate_expiry,risk_check,eval
 from paper_bot_slots import SLOTS as PAPER_BOT_SLOTS, bootstrap as bootstrap_paper_slots, save_slot as save_paper_slot, load_slot as load_paper_slot, record as record_paper_event, positions_summary as paper_positions_summary
 from scanner_engine import DEFAULT_FILTERS, OPTION_FILTERS, ALL_FILTERS, canonical_filter_selection, analyze, rank_candidates
 from shared_assessment_ui import assessment_lines
+import v3_server_desk as desk
 from datetime import datetime, date, timedelta, timezone
 from importlib.metadata import version as package_version, PackageNotFoundError
 
@@ -320,6 +321,7 @@ def app_main(page:ft.Page):
     paper_hb_cache={}  # B246: defined early; Home renders before the late workers are defined
     server_boxes_cache={}   # B265: server box table (T/C/M/F/N/O); fills EMPTY boxes only, never overrides the phone's own numbers
     server_quotes_cache={}  # B265: server prices, display fallback only
+    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{}}   # B278: server desk
     def srv_table():
         """The server box table when it is fresh enough: 5 min in market hours, 6 h otherwise."""
         t=server_boxes_cache.get("table")
@@ -3135,6 +3137,7 @@ def app_main(page:ft.Page):
             wrap_delta_section("dashboard_indices",dashboard_market_indices(),dashboard_market_indices),
             wrap_delta_section("dashboard_analysis",dashboard_index_analysis(),dashboard_index_analysis),
             server_away_section(),
+            desk_super_five_card(),
             note('Dashboard index candles: 1m • Scanner has independent timeframe (' + (scan_tf.value or '1m') + ')'),
             wrap_delta_section("dashboard_scan",lambda:section('CANDLE ANALYSIS • ' + scan_shared['direction'],
                     ft.Column([note(scan_shared['symbol'] + ' • ' + scan_shared['tf'] + ' candles'),
@@ -10628,9 +10631,145 @@ console.log('BOT KING Lightweight Charts ready');
         prefs["source"]="Dhan"
         source_previous(e);provider_changed(e)
     source.on_change=source_change
-    pages=[dashboard,options,settings,scanner,watchlist,charts]
-    icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]
-    names=["Home","Options","Settings","Scanner","Watchlist","Chart"]
+    # ---- B278: server desk (Super Five from the server, order book, reports, advisor, alerts, copyable server report) ----
+    DESK_COLORS={"green":GREEN,"red":RED,"yellow":GOLD,"muted":MUTED}
+    def desk_text(line):
+        text,color=line
+        return txt(text,12,DESK_COLORS.get(color,MUTED))
+    def desk_now_ok():
+        return app_active[0] and not lifecycle_background[0] and clone_v2_gateway.connected
+    def desk_super_five_card():
+        rows=desk.super_five_rows(desk_cache.get("scanner"),time.time())
+        sc=desk_cache.get("scanner") or {}
+        body=[]
+        if not rows:
+            body.append(note("सर्वर Super Five खाली है" + (" (बाज़ार बंद)" if not sc.get("market_open") else " • अभी कोई नाम टिकाऊपन की शर्त पर पूरा नहीं उतरा") if sc else "सर्वर Scanner टेबल अभी नहीं मिली"))
+        for sym,arrow,text,color,why in rows:
+            body.append(txt(text,13,DESK_COLORS.get(color,WHITE),True))
+            body.append(txt(why,11,MUTED))
+        body.append(note("टिकाऊपन = 9 अलग जाँचें (1m/5m/15m, VWAP, कल का बंद, 5 व 30 दिन, M60, T/C/F, न्यूज़) • अनुमान है, गारंटी नहीं"))
+        return section("SUPER FIVE • सर्वर • कितनी देर टिक सकता है",ft.Column(body,spacing=2))
+    def desk_set_msg(key,text):
+        desk_cache["msg"][key]=text
+    async def desk_fetch(kind,*args):
+        fn=getattr(clone_v2_gateway,kind)
+        try:return await asyncio.to_thread(fn,*args)
+        except asyncio.CancelledError:raise
+        except Exception as exc:
+            log_error("desk_"+kind,exc);return None
+    def desk_orders_card():
+        book=desk_cache.get("book") or {}
+        rep=desk_cache.get("report") or {}
+        period=desk_cache["period"]
+        def pick_period(value):
+            def run(e):
+                desk_cache["period"]=value;desk_cache["report"]=None;request_desk_refresh(True)
+            return run
+        def pick_mode(value):
+            def run(e):
+                desk_cache["mode"]=value;desk_cache["report"]=None;request_desk_refresh(True)
+            return run
+        bar=ft.Row([ft.TextButton(label,on_click=pick_period(v),style=ft.ButtonStyle(color=GOLD if period==v else MUTED)) for label,v in (("आज","day"),("हफ़्ता","week"),("महीना","month"))]
+                   +[ft.TextButton(label,on_click=pick_mode(v),style=ft.ButtonStyle(color=GOLD if desk_cache["mode"]==v else MUTED)) for label,v in (("सब",None),("पेपर","PAPER"),("लाइव","LIVE"))],spacing=0,wrap=True)
+        body=[bar]
+        if rep.get("days"):
+            for d in rep["days"][:6 if period=="day" else 4]:
+                body.append(txt(desk.report_line(d),12,GREEN if (d.get("pnl") or 0)>0 else RED if (d.get("pnl") or 0)<0 else GOLD))
+            body.append(txt("कुल लाभ-हानि (दिखे हुए): %+.2f"%(rep.get("total_pnl") or 0),13,WHITE,True))
+        elif rep:
+            body.append(note("इस अवधि में कोई बंद ट्रेड नहीं"+(" • असली ऑर्डर बंद हैं" if desk_cache["mode"]=="LIVE" else "")))
+        else:
+            body.append(note("रिपोर्ट आ रही है…"))
+        body.append(note("ऑर्डर बुक • आज और सारे खुले ऑर्डर: कुल %s • खुले %s"%(book.get("count","-"),book.get("open","-"))))
+        for o in (book.get("orders") or [])[:40]:
+            body.append(desk_text(desk.order_line(o)))
+        return section("ORDER DASHBOARD • पेपर/लाइव ऑर्डर और रिपोर्ट",ft.Column(body,spacing=2))
+    def desk_advice_card():
+        adv=desk_cache.get("advice") or {}
+        items=adv.get("items") or []
+        body=[]
+        if not items:
+            body.append(note("कोई खुला ऑर्डर नहीं • ऑर्डर लगते ही सलाह यहाँ लगातार अपडेट होगी"))
+        for it in items[:30]:
+            head,why,color=desk.advice_line(it)
+            body.append(txt(head,13,DESK_COLORS.get(color,WHITE),True))
+            body.append(txt(why,11,MUTED))
+        body.append(note("सलाह = गणना की राय • ऑर्डर अपने आप नहीं बदलता • गारंटी नहीं"))
+        return section("TRADE ADVISOR • खुले ऑर्डर पर लगातार सलाह",ft.Column(body,spacing=2))
+    desk_ask_symbol=ft.Dropdown(label="नाम",dense=True,width=150,value="NIFTY",options=[ft.dropdown.Option(x) for x in ["NIFTY","BANKNIFTY","SENSEX"]+[s for s in watch_symbols]])
+    desk_ask_side=ft.Dropdown(label="दिशा",dense=True,width=100,value="BUY",options=[ft.dropdown.Option("BUY"),ft.dropdown.Option("SELL")])
+    desk_opt_under=ft.Dropdown(label="इंडेक्स",dense=True,width=120,value="NIFTY",options=[ft.dropdown.Option(x) for x in ("NIFTY","BANKNIFTY","SENSEX","FINNIFTY")])
+    desk_opt_expiry=ft.TextField(label="एक्सपायरी YYYY-MM-DD",dense=True,width=170,color=WHITE,border_color=BORDER)
+    desk_opt_strike=ft.TextField(label="स्ट्राइक",dense=True,width=100,color=WHITE,border_color=BORDER)
+    desk_opt_side=ft.Dropdown(label="CE/PE",dense=True,width=90,value="CE",options=[ft.dropdown.Option("CE"),ft.dropdown.Option("PE")])
+    desk_opt_premium=ft.TextField(label="प्रीमियम (खाली=सर्वर लेगा)",dense=True,width=190,color=WHITE,border_color=BORDER)
+    desk_ask_out=ft.Column([],spacing=2)
+    def desk_typing(flag):
+        def run(e):desk_cache["typing"]=flag
+        return run
+    for _f in (desk_opt_expiry,desk_opt_strike,desk_opt_premium):
+        _f.on_focus=desk_typing(True);_f.on_blur=desk_typing(False)
+    async def desk_ask_run():
+        res=await desk_fetch("paper_suggest",desk_ask_symbol.value,desk_ask_side.value)
+        desk_ask_out.controls=[desk_text(l) for l in desk.suggest_lines(res)];page.update()
+    async def desk_opt_run():
+        try:strike=float(desk_opt_strike.value);prem=float(desk_opt_premium.value) if desk_opt_premium.value else None
+        except ValueError:
+            desk_ask_out.controls=[txt("स्ट्राइक या प्रीमियम सही संख्या में डालें",12,RED)];page.update();return
+        res=await desk_fetch("paper_option_entry",desk_opt_under.value,desk_opt_expiry.value.strip(),strike,desk_opt_side.value,prem)
+        desk_ask_out.controls=[desk_text(l) for l in desk.option_entry_lines(res)];page.update()
+    def desk_ask_card():
+        return section("ORDER से पहले सलाह • स्टॉप, टारगेट, प्रीमियम",ft.Column([
+            ft.Row([desk_ask_symbol,desk_ask_side,ft.ElevatedButton("स्टॉप/टारगेट सलाह",on_click=lambda e:page.run_task(desk_ask_run))],wrap=True,spacing=6),
+            ft.Row([desk_opt_under,desk_opt_expiry,desk_opt_strike,desk_opt_side,desk_opt_premium,ft.ElevatedButton("प्रीमियम योजना",on_click=lambda e:page.run_task(desk_opt_run))],wrap=True,spacing=6),
+            desk_ask_out,note("सलाह सर्वर की कैंडल, दैनिक इतिहास और 6 बॉक्स से बनती है • यह अनुमान है, गारंटी नहीं • असली ऑर्डर बंद हैं")],spacing=4))
+    desk_report_box=ft.TextField(multiline=True,read_only=True,min_lines=4,max_lines=14,text_size=11,color=WHITE,border_color=BORDER,value="")
+    async def desk_report_run(kind):
+        desk_report_box.value="रिपोर्ट बन रही है…";page.update()
+        res=await desk_fetch("server_report",kind)
+        desk_report_box.value=(res or {}).get("text") or "सर्वर रिपोर्ट नहीं मिली: "+str((res or {}).get("reason","UNAVAILABLE"))+" "+str((res or {}).get("detail",""))
+        page.update()
+    def desk_copy(e):
+        try:
+            page.set_clipboard(desk_report_box.value or "")
+            page.open(ft.SnackBar(content=ft.Text("रिपोर्ट कॉपी हो गई")))
+        except Exception as exc:log_error("desk_copy",exc)
+    def desk_report_card():
+        return section("SERVER REPORT • कॉपी करके भेजें",ft.Column([
+            ft.Row([ft.ElevatedButton("रोज़ की जाँच",on_click=lambda e:page.run_task(desk_report_run,"health")),
+                    ft.ElevatedButton("मार्केट जाँच",on_click=lambda e:page.run_task(desk_report_run,"market")),
+                    ft.ElevatedButton("ऑर्डर",on_click=lambda e:page.run_task(desk_report_run,"orders")),
+                    ft.OutlinedButton("कॉपी करें",on_click=desk_copy)],wrap=True,spacing=6),
+            desk_report_box,note("रिपोर्ट में कोई चाबी या टोकन नहीं होता • इसे सीधे भेज सकते हैं")],spacing=4))
+    def desk_alert_card():
+        msgs=desk_cache.get("alerts") or []
+        if not msgs:return note("सूचनाएँ: कोई नई सूचना नहीं")
+        return section("सूचनाएँ",ft.Column([desk_text(m) for m in msgs[-6:]],spacing=2))
+    def server_desk():
+        if not clone_v2_gateway.connected:
+            return [section("SERVER DESK",note("सर्वर से जुड़ा नहीं • Settings में SSK/Oracle जोड़ें"))]
+        request_desk_refresh(False)
+        return [desk_alert_card(),desk_super_five_card(),desk_orders_card(),desk_advice_card(),desk_ask_card(),desk_report_card()]
+    desk_refresh_busy=[False]
+    def request_desk_refresh(force):
+        if desk_refresh_busy[0] and not force:return
+        if not force and time.monotonic()-desk_cache.get("at",-1e9)<8:return   # a re-render must never trigger a fetch loop
+        desk_refresh_busy[0]=True
+        async def run():
+            try:
+                desk_cache["scanner"]=await desk_fetch("server_scanner") or desk_cache.get("scanner")
+                desk_cache["advice"]=await desk_fetch("paper_advice") or desk_cache.get("advice")
+                desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
+                rep=await desk_fetch("paper_report",desk_cache["period"],6 if desk_cache["period"]=="day" else 4,desk_cache["mode"])
+                if rep and rep.get("ok"):desk_cache["report"]=rep
+            finally:
+                desk_refresh_busy[0]=False
+                desk_cache["at"]=time.monotonic()
+            if not desk_cache.get("typing"):request_view_refresh(6)   # never rebuild the page under the owner's keyboard
+        page.run_task(run)
+    pages=[dashboard,options,settings,scanner,watchlist,charts,server_desk]
+    icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART,ft.Icons.SUPPORT_AGENT]
+    names=["Home","Options","Settings","Scanner","Watchlist","Chart","Desk"]
     last_scroll_monotonic=[0.0]
     def remember_scroll(e):
         prefs.setdefault("page_scroll",{})[str(current[0])]=max(0,float(e.pixels))
@@ -12224,12 +12363,25 @@ console.log('BOT KING Lightweight Charts ready');
             if not app_active[0] or lifecycle_background[0] or not clone_v2_gateway.connected:
                 continue
             try:
-                table=await asyncio.to_thread(clone_v2_gateway.server_quotes)
+                held=server_quotes_cache.get("table") or {}
+                last_t=server_quotes_cache.get("since")
+                # B278: after the first full table only the prices that CHANGED come back (e.g. 1326 -> 1327)
+                if held.get("rows") and type(last_t) in (int,float) and time.monotonic()-server_quotes_cache.get("full_got",0)<300:
+                    table=await asyncio.to_thread(clone_v2_gateway.server_quotes_since,last_t)
+                    if table is not None and table.get("full") is False:
+                        merged=dict(held.get("rows") or {});merged.update(table["rows"])
+                        table=dict(table,rows=merged,count=len(merged))
+                else:
+                    table=await asyncio.to_thread(clone_v2_gateway.server_quotes)
+                    if table:server_quotes_cache["full_got"]=time.monotonic()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 log_error("server_quotes",exc);table=None
-            if table:server_quotes_cache.update(table=table,got=time.monotonic())
+            if table:
+                ts=[v.get("t") for v in (table.get("rows") or {}).values() if isinstance(v,dict) and type(v.get("t")) in (int,float)]
+                if ts:server_quotes_cache["since"]=max(ts)
+                server_quotes_cache.update(table=table,got=time.monotonic())
     async def paper_heartbeat_poll():
         # B244: read-only server paper-engine heartbeat every 60 s; no Dhan quota.
         while True:
@@ -12239,6 +12391,38 @@ console.log('BOT KING Lightweight Charts ready');
             if 0<=time.monotonic()-paper_hb_cache.get("at",-1e9)<60:
                 continue
             await paper_server_refresh()
+    async def server_desk_poll():
+        """B278: every 10 s in market hours (60 s otherwise) refresh the desk data; on ANY page watch for closed orders and
+        advice changes and show them as an alert (SnackBar) at once."""
+        while True:
+            await asyncio.sleep(10 if (server_boxes_cache.get("table") or {}).get("market_open") else 60)
+            if not desk_now_ok():continue
+            try:
+                if current[0]==6:
+                    request_desk_refresh(True)
+                ev=await desk_fetch("paper_events",desk_cache["seen"].get("close",0)) or {}
+                adv=await desk_fetch("paper_advice") or desk_cache.get("advice")
+                desk_cache["advice"]=adv
+                first=not desk_cache["seen"]
+                alerts=desk.new_alerts(desk_cache["seen"],(ev or {}).get("events"),(adv or {}).get("changes"))
+                if first:alerts=[]   # the first fetch only sets the baseline; old events are not replayed as new alerts
+                if alerts:
+                    desk_cache["alerts"]=(desk_cache.get("alerts") or [])+alerts
+                    del desk_cache["alerts"][:-20]
+                    for text,color in alerts:
+                        page.open(ft.SnackBar(content=ft.Text(text),bgcolor=PANEL2))
+                    request_view_refresh(current[0])
+            except asyncio.CancelledError:raise
+            except Exception as exc:log_error("server_desk_poll",exc)
+    async def server_scanner_poll():
+        """B278: the server Scanner/Super Five table (about 40 KB) every 20 s in market hours, 5 min otherwise."""
+        while True:
+            await asyncio.sleep(20 if (server_boxes_cache.get("table") or {}).get("market_open") else 300)
+            if not desk_now_ok():continue
+            table=await desk_fetch("server_scanner")
+            if table:
+                desk_cache["scanner"]=table
+                if current[0] in (0,6):request_view_refresh(current[0])
     async def paper_server_refresh():
         """Fetch server paper state (heartbeat + positions); read-only."""
         try:
@@ -12437,6 +12621,8 @@ console.log('BOT KING Lightweight Charts ready');
     page.run_task(paper_heartbeat_poll)
     page.run_task(server_boxes_poll)
     page.run_task(server_quotes_poll)
+    page.run_task(server_desk_poll)
+    page.run_task(server_scanner_poll)
     page.run_task(verified_foreground_alert_poll)
     page.run_task(super_five_minute_refresh)
     page.run_task(option_poll)

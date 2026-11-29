@@ -1,0 +1,102 @@
+"""B278 phone-side helpers for the server desk (pure, no Flet): turn the server's Super Five, order book, report and advice into
+short Hindi lines and colour names, and decide which alerts are new. Nothing here talks to a broker or places an order."""
+
+ACTION_HI = {"HOLD": "होल्ड", "RAISE_STOP": "स्टॉप ऊपर करें", "EXTEND_TARGET": "टारगेट बढ़ाएँ", "AVERAGE_OK": "एवरेजिंग ठीक",
+             "AVERAGE_NO": "एवरेजिंग न करें", "REVIEW": "विचार करें", "EXIT": "निकल जाएँ", "NO_DATA": "डेटा नहीं"}
+LEVEL_COLOR = {"ok": "green", "watch": "yellow", "act": "red"}
+PLAN_HI = {"NOW": "अभी लगाएँ", "WAIT": "रुककर लगाएँ", "AVOID": "न लगाएँ"}
+VERDICT_COLOR = {"सही": "green", "सावधान": "yellow", "न लें": "red"}
+
+
+def fresh(table, now, open_s=300, closed_s=21600):
+    """A server table is usable only while it is recent."""
+    if not isinstance(table, dict) or type(table.get("at")) not in (int, float):
+        return False
+    return now - table["at"] <= (open_s if table.get("market_open") else closed_s)
+
+
+def super_five_rows(scanner, now):
+    """[(symbol, bias arrow, text, colour, reasons_text)] for the server Super Five; [] when the table is old or empty."""
+    if not fresh(scanner, now):
+        return []
+    rows = []
+    for x in (scanner.get("super5") or [])[:5]:
+        up = x.get("bias") == "BULLISH"
+        hz = {"60m": "60 मिनट", "2h": "2 घंटे", "1d": "1 दिन"}.get(x.get("horizon"), "-")
+        text = "%s %s • स्कोर %s%% • टिकाऊपन %s%% • %s" % (x["symbol"], "▲" if up else "▼", x.get("score"), x.get("durability"), hz)
+        why = "साथ: %s" % ", ".join(x.get("yes") or []) + (" • विपरीत: %s" % ", ".join(x.get("no") or []) if x.get("no") else "")
+        rows.append((x["symbol"], "▲" if up else "▼", text, "green" if up else "red", why))
+    return rows
+
+
+def order_line(o):
+    """One order -> (text, colour). Colour: green profit, red loss, yellow near the stop-loss / waiting."""
+    sym, side, qty = o.get("symbol"), o.get("side"), o.get("qty")
+    if o.get("status") == "CLOSED":
+        pnl = o.get("pnl") or 0
+        why = {"STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET": "टारगेट लगा"}.get(o.get("reason"), "बंद")
+        return "%s %s×%s • %s • निकास %s • %+.2f" % (sym, side, qty, why, o.get("exit"), pnl), "green" if pnl > 0 else "red" if pnl < 0 else "yellow"
+    fp = o.get("floating_pnl")
+    if fp is None:
+        return "%s %s×%s • खुला • भाव का इंतज़ार" % (sym, side, qty), "yellow"
+    near = o.get("to_stop_pct") is not None and o["to_stop_pct"] < 0.3
+    text = "%s %s×%s • खुला • %+.2f • स्टॉप से %s%% दूर" % (sym, side, qty, fp, o.get("to_stop_pct"))
+    return text, "yellow" if near else ("green" if fp > 0 else "red" if fp < 0 else "yellow")
+
+
+def report_line(d):
+    return "%s: %s ट्रेड • जीते %s • हारे %s • स्टॉप %s • टारगेट %s • कुल %+.2f" % (
+        d.get("day"), d.get("trades"), d.get("wins"), d.get("losses"), d.get("stop"), d.get("target"), d.get("pnl") or 0)
+
+
+def advice_line(item):
+    """(title, reasons text, colour) for one open order."""
+    act = ACTION_HI.get(item.get("action"), item.get("action"))
+    extra = ""
+    if item.get("new_stop") is not None:
+        extra += " • नया स्टॉप %s" % item["new_stop"]
+    if item.get("new_target") is not None:
+        extra += " • नया टारगेट %s" % item["new_target"]
+    head = "%s • %s%s" % (item.get("symbol"), act, extra)
+    return head, " | ".join(item.get("reasons") or []) or item.get("title", ""), LEVEL_COLOR.get(item.get("level"), "yellow")
+
+
+def suggest_lines(s):
+    """Pre-order advice from /paper/suggest -> list of (text, colour)."""
+    if not isinstance(s, dict) or not s.get("ok"):
+        return [((s or {}).get("reason") or (s or {}).get("detail") or "सलाह उपलब्ध नहीं", "yellow")]
+    out = [("%s • स्टॉप %s • टारगेट %s • जोखिम:लाभ 1:%s" % (s["verdict"], s["stop"], s["target"], s["rr"]), VERDICT_COLOR.get(s["verdict"], "yellow")),
+           ("स्टॉप का आधार: %s • टारगेट: %s" % (s["stop_basis"], s["target_basis"]), "muted"),
+           ("बाज़ार सहमति %s%% • साथ: %s" % (s["agree_pct"], ", ".join(s["yes"])) + ((" • विपरीत: " + ", ".join(s["no"])) if s["no"] else ""), "muted")]
+    out += [(n, "yellow") for n in s.get("notes") or []]
+    return out
+
+
+def option_entry_lines(o):
+    if not isinstance(o, dict) or not o.get("ok"):
+        return [((o or {}).get("reason") or (o or {}).get("detail") or "योजना उपलब्ध नहीं", "yellow")]
+    color = {"NOW": "green", "WAIT": "yellow", "AVOID": "red"}.get(o["plan"], "yellow")
+    out = [("%s • %s" % (PLAN_HI.get(o["plan"], o["plan"]), o["text"]), color),
+           ("प्रीमियम %s • स्टॉप %s • टारगेट %s • इससे ऊपर न दें: %s" % (o["premium"], o["stop_premium"], o["target_premium"], o["max_pay"]), "muted")]
+    for w in o.get("wait") or []:
+        out.append(("पुलबैक पर: अंडरलाइंग %s → प्रीमियम लगभग %s (जोखिम:लाभ 1:%s)" % (w["underlying"], w["premium"], w["rr"]), "muted"))
+    out += [(n, "yellow") for n in o.get("notes") or []]
+    out.append(("यह गणना का अनुमान है, गारंटी नहीं", "muted"))
+    return out
+
+
+def new_alerts(seen, events, advice_changes):
+    """Alerts not shown yet. `seen` is a dict {"close":ts, "advice":ts} that this function advances. Returns [(text, colour)]."""
+    out = []
+    for e in events or []:
+        if e.get("closed_at", 0) > seen.get("close", 0):
+            seen["close"] = e["closed_at"]
+            why = {"STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET": "टारगेट लगा"}.get(e.get("reason"), "ऑर्डर बंद")
+            pnl = e.get("pnl") or 0
+            out.append(("%s: %s • %+.2f" % (e.get("symbol"), why, pnl), "green" if pnl > 0 else "red"))
+    for c in advice_changes or []:
+        if c.get("at", 0) > seen.get("advice", 0):
+            seen["advice"] = c["at"]
+            if c.get("action") in ("EXIT", "RAISE_STOP", "EXTEND_TARGET", "AVERAGE_NO", "REVIEW"):
+                out.append(("सलाह • %s: %s" % (c.get("symbol"), c.get("title")), "red" if c["action"] == "EXIT" else "yellow"))
+    return out[-5:]

@@ -3677,3 +3677,8 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J88 — B277 (server only): audit fixes
 - advice now covers ALL open orders (paper.state() is capped at 100 rows and could miss older open ones); quote file parsed once per change (was once per symbol); advice-journal capped (~1500 lines); shared dicts copied with retry in box_publish (several threads write them).
+
+## J89 — B278 / app v2.3.263: server desk
+- New "Desk" page (7th bottom tab): server Super Five (durability, horizon, reasons; also a card on Home), Order dashboard (today/week/month, all/paper/live, order book with colours: green profit, red loss, yellow near stop), Trade advisor (live opinion on every open order), pre-order advice (stop/target + option premium plan), Server report (health/market/orders + copy), alerts (SnackBar for stop-loss/target hits and advice changes, baseline on first fetch).
+- Phone client: 10 read-only methods (scanner, chains, quotes since, advice, suggest, option-entry, book, report, events, server-report). Quote lane now asks only for changed prices after the first full table. Redraws never trigger fetch loops (8 s guard) and never rebuild under the keyboard.
+- Not in this build (honest list): removal of the phone's own Dhan vote pipeline (phone numbers still win; server fills empty boxes), bulk-candle preload of charts from the server, per-device paper accounts, PIN login, filters.json write route.

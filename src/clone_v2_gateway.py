@@ -101,14 +101,24 @@ class CloneV2Gateway:
         except (OSError,URLError,ValueError,UnicodeError,RecursionError):
             return {"reachable":False,"reason":"HEARTBEAT_UNAVAILABLE"}
 
-    def _paper_call(self, method, path, body=None):
-        """B244/B245: read/write the server PAPER engine only; never an order route."""
+    _READ_ONLY_EXTRA=("snapshot/scanner","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report")
+
+    def _paper_call(self, method, path, body=None, params=None, limit=65536):
+        """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes"):
+        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes")+self._READ_ONLY_EXTRA:
             raise ValueError("Unsupported paper path")
+        if path in self._READ_ONLY_EXTRA and method!="GET":
+            raise ValueError("Read-only server path")
         origin,key=self._origin,self._key
-        url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/")) else "paper/"+path)
+        if path=="server-report":
+            url=origin+"/clone-v2/server-report"
+        else:
+            url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/")) else "paper/"+path)
+        if params:
+            from urllib.parse import urlencode
+            url=url+"?"+urlencode({str(k):str(v) for k,v in params.items() if v is not None})
         data=None if body is None else json.dumps(body).encode("utf-8")
         headers={"X-BotKing-Key":key,"Accept":"application/json","Cache-Control":"no-store"}
         if data is not None:headers["Content-Type"]="application/json"
@@ -118,8 +128,8 @@ class CloneV2Gateway:
                 if (response.status!=200 or response.geturl()!=url
                         or response.headers.get_content_type()!="application/json"):
                     raise ValueError("Untrusted paper response")
-                raw=response.read(65537)
-                if len(raw)>65536:raise ValueError("Oversized paper response")
+                raw=response.read(limit+1)
+                if len(raw)>limit:raise ValueError("Oversized paper response")
                 out=json.loads(raw.decode("utf-8"))
             if not isinstance(out,dict) or out.get("live_orders_enabled") is not False:
                 raise ValueError("Invalid paper contract")
@@ -202,6 +212,44 @@ class CloneV2Gateway:
         out=self._paper_call("GET","snapshot/quotes")
         rows=out.get("rows") if out.get("ok") else None
         return out if isinstance(rows,dict) and rows else None
+
+    # ---- B278: everything the phone needs from the server, read-only ----
+    def server_scanner(self):
+        """Scanner table (17 filters, 1m/5m/15m) + Super Five with durability."""
+        out=self._paper_call("GET","snapshot/scanner",limit=262144)
+        return out if out.get("ok") and isinstance(out.get("rows"),dict) and out["rows"] else None
+
+    def server_chains(self, symbol=None):
+        out=self._paper_call("GET","snapshot/chains",params={"symbol":symbol} if symbol else None,limit=262144)
+        return out if out.get("ok") and isinstance(out.get("rows"),dict) and out["rows"] else None
+
+    def server_quotes_since(self, since):
+        """Only the prices that changed after `since` (the server's own change time)."""
+        out=self._paper_call("GET","snapshot/quotes",params={"since":since})
+        return out if out.get("ok") and isinstance(out.get("rows"),dict) else None
+
+    def paper_advice(self):
+        out=self._paper_call("GET","advice",limit=262144)
+        return out if out.get("ok") and isinstance(out.get("items"),list) else None
+
+    def paper_suggest(self, symbol, side):
+        return self._paper_call("GET","suggest",params={"symbol":symbol,"side":side})
+
+    def paper_option_entry(self, underlying, expiry, strike, side, premium=None):
+        return self._paper_call("GET","option-entry",params={"underlying":underlying,"expiry":expiry,"strike":strike,"side":side,"premium":premium})
+
+    def paper_book(self, day=None):
+        return self._paper_call("GET","book",params={"day":day} if day else None,limit=262144)
+
+    def paper_report(self, period="day", days=5, mode=None):
+        return self._paper_call("GET","report",params={"period":period,"days":days,"mode":mode})
+
+    def paper_events(self, since=0):
+        return self._paper_call("GET","events",params={"since":since})
+
+    def server_report(self, kind="health"):
+        """Plain-text server report for the copy button (never contains a key or token)."""
+        return self._paper_call("GET","server-report",params={"kind":kind},limit=131072)
 
     def paper_open_option(self, underlying, expiry, strike, side, lots, stop, target, levels=None, target_avg=None, stop_avg=None):
         """B249: server paper BUY of one option contract; the server uses its OWN live premium as entry."""
