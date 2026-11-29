@@ -3782,3 +3782,7 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - B295 app source: OI-lock preset buttons (3 index/NIFTY/BANKNIFTY/SENSEX/top5/top10/all), N box shows first server headline when no direction, Hindi refusal for DAILY_LOSS_LIMIT. Not built yet (build v2.3.270 after owner adds signing secrets).
 
 ## J108 — B296 app build v2.3.270 (workflows v3-b296-*-apk.yml; b295 removed); built with the permanent owner key if the GitHub secrets exist
+
+## J109 — B297 (server): history bank + holiday-list warning
+- backend/history_bank.py: per trading day, snapshots at 09:20/10:30/12:00/13:30/15:20/15:32 IST (boxes of 54 names, prices, option-chain summaries incl. 7 ATM strikes with previous OI, scanner 5m bias + Super Five, OI lock) and, after the close, the full day's 1m candles; gz files in <private>/history-bank (800 days). Never fed to votes/advice. Route GET /clone-v2/snapshot/history-bank[?day=&candles=true]; server report line 'इतिहास बैंक'. Runner calls HISTORY.tick after each cycle.
+- Calendar: src/v3_equity_session_calendar fails closed from 2027 (regular_equity_day False). Server report/Doctor warn from Dec 2026 until EQUITY_HOLIDAYS_2027 is added from the official NSE circular (only tentative lists exist now; none copied).

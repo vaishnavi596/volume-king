@@ -154,7 +154,7 @@ class Wiring(unittest.TestCase):
     def test_installer_ships_the_module(self):
         self.assertIn("brain_memory.py", self.inst)
         self.assertIn("py_compile \"$WORK/brain_memory.py\"", self.inst)
-        self.assertIn("server_report.py brain_memory.py pin_login.py oi_backtest.py oi_lock.py; do", self.inst)
+        self.assertIn("server_report.py brain_memory.py pin_login.py oi_backtest.py oi_lock.py history_bank.py; do", self.inst)
 
     def test_module_has_no_network_or_order_code(self):
         for bad in ("urllib", "requests", "socket", "http", "place_order", "LIVE_ORDERS_ENABLED", "paper_open", ".open("):

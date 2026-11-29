@@ -88,6 +88,15 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     lines.append("Dhan टोकन: समाप्ति %s • बचे %s घंटे" % (exp or "?", "%.1f" % left if left is not None else "?"))
     check("token", left is not None and left > 2, "hours_left=%s" % left)
 
+    try:   # B297: the static NSE holiday list only covers 2026; from 2027 the app fails closed (no LIVE analysis) until the official list is added
+        import v3_equity_session_calendar as _cal
+        t_ = datetime.fromtimestamp(now, IST)
+        have = hasattr(_cal, "EQUITY_HOLIDAYS_2027")
+        if (t_.year, t_.month) >= (2026, 12) and not have:
+            lines.append("छुट्टी सूची: 2027 की NSE सूची अभी नहीं जुड़ी • 1 जनवरी 2027 से लाइव विश्लेषण बंद रहेगा")
+            check("holiday_calendar", False, "2027 list missing")
+    except Exception:
+        pass
     if paper_heartbeat:
         lines.append("पेपर इंजन: खुले %s • बंद %s • आख़िरी जाँच %s सेकंड पहले • त्रुटि %s" % (
             paper_heartbeat.get("open_count"), paper_heartbeat.get("closed_count"), paper_heartbeat.get("last_eval_age_seconds"), paper_heartbeat.get("last_error")))
@@ -115,6 +124,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("  रिपोर्ट %s: %s ट्रेड, जीते %s, हारे %s, लाभ-हानि %s (अनुमानित ख़र्च %s, ख़र्च के बाद %s)" % (
                 d["day"], d["trades"], d["wins"], d["losses"], d["pnl"], d.get("costs", "-"), d.get("net", "-")))
 
+    if kind in ("health", "market"):   # B297: history bank size
+        try:
+            import history_bank as _hb
+            lines.extend(_hb.summary_lines(_hb.HistoryBank(str(base))))
+        except Exception:
+            pass
     if kind in ("health", "market"):   # B294: today's OI lock (display only)
         try:
             import oi_lock as _ol

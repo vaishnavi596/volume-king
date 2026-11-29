@@ -1485,6 +1485,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             pass
         return paper_json({"available": bool(day.get("day")), "day": day, "week": week, "now": now_px, "vote": False})
 
+    @app.get("/clone-v2/snapshot/history-bank")
+    def snapshot_history_bank(day: Optional[str] = None, candles: bool = False, key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
+        """B297: the history bank. No day -> the list of days kept; ?day=YYYY-MM-DD -> that day's snapshots (&candles=true -> its 1m candles)."""
+        authorized(key)
+        try:
+            from . import history_bank as hb
+        except ImportError:
+            import history_bank as hb
+        bank = hb.HistoryBank(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"))
+        if not day:
+            return paper_json({"stats": bank.stats(), "days": bank.days()[-400:]})
+        data = bank.get(day, candles=bool(candles))
+        if data is None:
+            raise HTTPException(404, "NO_SUCH_DAY")
+        return paper_json(data)
+
     @app.get("/clone-v2/snapshot/scanner")
     def snapshot_scanner(x_botking_key: Optional[str] = Header(default=None)):
         """B269: the Scanner table (17 owner filters on 1m and 5m candles for every name) and the Super Five ranking, read-only."""

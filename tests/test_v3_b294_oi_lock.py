@@ -93,7 +93,7 @@ class Isolation(unittest.TestCase):
         g = rd("backend", "clone_v2_gateway.py")
         self.assertIn('"/clone-v2/snapshot/oi-lock"', g)
         self.assertIn('"vote": False', g)
-        self.assertIn("oi_lock.py; do", rd("ops", "install_server_away_20261127.sh"))
+        self.assertIn("oi_lock.py history_bank.py; do", rd("ops", "install_server_away_20261127.sh"))
         self.assertIn("oi_lock", rd("backend", "server_report.py"))
 
 

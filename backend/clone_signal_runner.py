@@ -103,6 +103,11 @@ try:   # B294: OI lock (display only, never a vote); the runner keeps working wi
     OI_LOCK = _oi_lock.OiLock(os.environ.get("BOTKING_OI_LOCK_OUT", str(OUT_FILE.parent / "oi-lock.json")))
 except Exception:
     OI_LOCK = None
+try:   # B297: history bank (daily snapshots + full-day 1m candles); the runner keeps working without it
+    import history_bank as _history_bank
+    HISTORY = _history_bank.HistoryBank(os.environ.get("BOTKING_HISTORY_DIR", str(OUT_FILE.parent)))
+except Exception:
+    HISTORY = None
 CANDLES_FILE = Path(os.environ.get("BOTKING_CANDLES_OUT", str(OUT_FILE.parent / "candles-latest.json.gz")))
 CANDLE_KEEP_BARS = 800   # about two sessions of 1m candles per name
 QUOTES_FILE = Path(os.environ.get("BOTKING_QUOTES_OUT", str(OUT_FILE.parent / "quotes-latest.json")))
@@ -1386,6 +1391,11 @@ def main():
             except Exception:
                 pass  # box table is best-effort
             atomic_write(OUT_FILE, cap_signal_size(out) + "\n")
+            try:   # B297: keep the day's experience (reads the files written above; best-effort)
+                if HISTORY is not None:
+                    HISTORY.tick(now)
+            except Exception:
+                pass
             try:
                 append_journal(change_events(previous, out, now))
             except Exception:
