@@ -1505,10 +1505,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         """B275: for BUYING one option contract: buy now (and the most worth paying), wait for a dip (with the premium to wait for) or avoid.
         `premium` is optional; without it the server reads the contract's LTP itself."""
         authorized(x_botking_key)
-        if underlying not in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY") or side not in ("CE", "PE"):
+        index_name = underlying in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY")
+        # B284: a share's option plan is allowed when the caller passes the premium (advice only; no contract lookup, no order)
+        if side not in ("CE", "PE") or not (index_name or (underlying in known and premium is not None)):
             raise HTTPException(422, "Unsupported option underlying or side")
-        contract = option_contract(underlying, expiry.isoformat(), strike, side)
-        if contract is None:
+        contract = option_contract(underlying, expiry.isoformat(), strike, side) if index_name else None
+        if index_name and contract is None:
             raise HTTPException(422, "Contract not found in server list (strike/expiry)")
         ctx = advice_context(underlying)
         if not ctx:
