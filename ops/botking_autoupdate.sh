@@ -32,6 +32,11 @@ if [ -f "$REQ" ]; then
   RID="$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(str(d.get("id",""))[:40])' "$REQ" 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
   rm -f "$REQ"
 fi
+# B289: a marker while an action or an install runs, so the phone shows "running" and refuses a second press; removed on every exit
+RUNF="$PRIV/server-action-running.json"
+mark_running(){ printf '{"action":"%s","since":%s}\n' "$1" "$(date +%s)" > "$RUNF.tmp" && mv "$RUNF.tmp" "$RUNF"; }
+trap 'rm -f "$RUNF"' EXIT
+[ -n "$ACT" ] && mark_running "$ACT"
 act_result(){ python3 - "$RES" "$RID" "$ACT" "$1" "$2" <<'PYR'
 import json, sys, time
 path, rid, act, ok, text = sys.argv[1:6]
@@ -72,7 +77,8 @@ echo "$SHA" | grep -Eq '^[0-9a-f]{40}$' || { status "-" "CHECK_FAILED_NO_SHA"; e
 [ "$SHA" = "$(cat "$STATE" 2>/dev/null)" ] && { status "$SHA" "UP_TO_DATE"; [ "$MARKET" = 0 ] && replay; exit 0; }
 if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then status "$SHA" "NEW_CODE_WAITING_FOR_MARKET_CLOSE"; exit 0; fi
 if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
-W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+mark_running update
+W="$(mktemp -d)"; trap 'rm -rf "$W"; rm -f "$RUNF"' EXIT
 RAW="https://raw.githubusercontent.com/$REPO/$SHA"
 curl -fsSL -m 40 --retry 3 "$RAW/ops/install_server_away_20261127.sh" -o "$W/i.sh" || { status "$SHA" "BLOCKED_NO_INSTALLER"; exit 0; }
 curl -fsSL -m 40 --retry 3 "$RAW/backend/server_paper_positions.py" -o "$W/p.py" || { status "$SHA" "BLOCKED_DOWNLOAD"; exit 0; }

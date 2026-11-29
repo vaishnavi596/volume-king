@@ -3728,3 +3728,9 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Cause found from the owner's 13:47 screenshot (only "स्थिति देखें" answered, other buttons "सर्वर का जवाब अभी नहीं आया"): after every code update the updater ran the 5-25 min history replay TWICE (installer 600 s + updater `replay now` 900 s) while holding its lock, and the one-minute timer cannot start a second run of a oneshot service. Button requests waited until it ended; the app gives up after 2 min.
 - Fix: replay is its own `botking-replay.service` (created by the installer; started with `systemctl start --no-block`), so the updater finishes in seconds. Old fallback kept if the unit is missing.
 - Still open in the app (next build): single request slot (a second press overwrites the first), button highlight, waiting stages up to ~5 min.
+
+## J99 — B289 (server only): one server job at a time
+- Owner: a second/third button press while a long job runs must not be allowed; the result should be visible whenever the app is opened or the job ends.
+- Gateway `/server-action` now answers 409 BUSY while a request is still waiting (untouched >20 min counts as dead) or while the updater marks a job running (`server-action-running.json`, stale after 30 min). `/server-action/result` also returns `running`, `running_action`, `running_since` (plus the existing last result + `pending`).
+- Updater writes the marker for every action and for every install, and removes it on every exit.
+- App (next build, after agreement): disable all buttons while pending/running, highlight the pressed one, stage messages with elapsed time, no give-up timer, and on app open read the result route and show the last result / "अभी चल रहा है: …".

@@ -563,6 +563,18 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         action: str
     globals()['ServerActionBody'] = ServerActionBody
 
+    def server_action_running(base):
+        """B289: the updater writes server-action-running.json while it runs an action or an install (a stale marker older than 30 min is ignored)."""
+        path = os.path.join(base, "server-action-running.json")
+        try:
+            if time.time() - os.path.getmtime(path) > 1800:
+                return None
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else {"action": "काम"}
+        except (OSError, ValueError):
+            return None
+
     @app.post("/clone-v2/server-action")
     def server_action(body: ServerActionBody, x_botking_key: Optional[str] = Header(default=None)):
         """B279: master-only, FIXED list of server actions. Only a request file is written; the root updater runs the whitelisted command. No shell, no orders, no keys."""
@@ -572,6 +584,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
         rid = "%d" % int(time.time() * 1000)
         target = os.path.join(base, "server-action-request.json")
+        # B289: one job at a time - a second press must not overwrite the first or run beside a restart/update
+        if os.path.exists(target) and time.time() - os.path.getmtime(target) < 1200:      # an untouched request older than 20 min is dead: allow a new one
+            raise HTTPException(409, "BUSY: पिछला अनुरोध अभी सर्वर ने उठाया नहीं - उसका जवाब आने दें")
+        busy = server_action_running(base)
+        if busy:
+            raise HTTPException(409, "BUSY: सर्वर पर %s चल रहा है - खत्म होने पर ही अगला बटन चलेगा" % busy.get("action", "काम"))
         try:
             with open(target + ".tmp", "w", encoding="utf-8") as fh:
                 json.dump({"id": rid, "action": body.action}, fh)
@@ -593,6 +611,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             data = {"id": "", "action": "", "ok": False, "text": ""}
         pending = os.path.exists(os.path.join(base, "server-action-request.json"))
         data["pending"] = pending
+        run = server_action_running(base)
+        data["running"] = bool(run)
+        if run:
+            data["running_action"] = str(run.get("action", ""))[:40]
+            data["running_since"] = run.get("since")
         return paper_json(data)
 
     def provider():
