@@ -1,6 +1,7 @@
 name: BOT KING V3 B278 CLONE APK
 run-name: BOT KING V3 B278 CLONE • v2.3.263
 # B278 clone app: stable package ID; updates install over the previous B278+ clone app when the persistent owner signing key is configured.
+# B278 rebuild: navigation test now expects the 7th page (Desk)
 # Never replace the protected same-package release workflow with a temporary key.
 # B278 is an isolated current-source phone-test candidate, not final acceptance.
 # The full independent exact-head B3 gate must PASS before signing this preview.
