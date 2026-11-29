@@ -35,6 +35,7 @@ from shared_assessment_ui import assessment_lines
 import v3_server_desk as desk
 import v3_doctor_summary as doctor_sum
 import v3_server_candles
+import v3_capital
 from datetime import datetime, date, timedelta, timezone
 from importlib.metadata import version as package_version, PackageNotFoundError
 
@@ -3136,6 +3137,7 @@ def app_main(page:ft.Page):
         repair_board_signature[0]=None
         return [
             doctor_home_strip(),
+            desk_positions_card(),
             desk_alert_card(),
             wrap_delta_section("dashboard_indices",dashboard_market_indices(),dashboard_market_indices),
             wrap_delta_section("dashboard_analysis",dashboard_index_analysis(),dashboard_index_analysis),
@@ -4953,6 +4955,8 @@ def app_main(page:ft.Page):
                 tk_srv_line.value=""
         except Exception as exc:
             log_error("ticket_srv_schedule",exc)
+        try:tk_adv_schedule()
+        except Exception as exc:log_error("ticket_adv_schedule",exc)
     async def tk_srv_preview(gen):
         """B250: the server's own engine maths is the source of truth; the phone's is an estimate."""
         await asyncio.sleep(0.8)
@@ -5071,7 +5075,7 @@ def app_main(page:ft.Page):
                 ft.Row([tk_lv1_price,tk_lv1_lots],spacing=10),
                 ft.Row([tk_lv2_price,tk_lv2_lots],spacing=10),
                 ft.Row([tk_tga_price],spacing=10),ft.Row([tk_sla_price],spacing=10)],spacing=14,data="compact_group"),
-            tk_result,tk_avg_lines,tk_srv_line,
+            tk_result,tk_avg_lines,tk_srv_line,tk_adv_col,
             note("Units/lot: "+str(tk.get("lot_from","हाथ से भरें"))+" • LIVE ऑर्डर हमेशा बंद • सिर्फ़ ख़रीदा हुआ CE/PE"),tk_note,
             ft.ElevatedButton("सर्वर PAPER BUY • बाज़ार खुले में",on_click=ticket_place,bgcolor=GREEN,color=BG)],spacing=8))
     option_chart_cache={}
@@ -8539,6 +8543,7 @@ def app_main(page:ft.Page):
             connection_status.value="Broker disconnected or session expired; reconnect.";connection_status.color=GOLD
         content=[heading("Settings"),status,note("Market connection and app settings; Paper Bot controls are together in the Options trading page.")]
         content.append(doctor_card_host())   # B279: ONE smart Doctor replaces the old test/diagnostic panels
+        content.append(capital_card())       # B282
         # Old SENSEX-only probe removed; filter/engine errors now live in main Doctor.
         content.append(central_filter_settings())
         content.append(section("MARKET DISPLAY • LIVE / HIST",ft.Column([
@@ -10767,7 +10772,7 @@ console.log('BOT KING Lightweight Charts ready');
         host=ft.Container(content=factory());desk_hosts[name]=(host,factory);return host
     def desk_hosts_refresh(*only):
         for name,(host,factory) in list(desk_hosts.items()):
-            if only and name not in only:continue
+            if only and name not in only and not any(o.endswith("*") and name.startswith(o[:-1]) for o in only):continue
             if host.page is None:continue
             try:
                 host.content=factory();host.update()
@@ -10794,7 +10799,6 @@ console.log('BOT KING Lightweight Charts ready');
             return [note("सर्वर से जुड़ा नहीं • Settings में SSK/Oracle जोड़ें")]
         request_desk_refresh(False)
         return [desk_tile("ask","ऑर्डर से पहले सलाह",desk_ask_body,None,False),
-                desk_tile("advice","ट्रेड सलाहकार",desk_advice_body,desk_advice_sub),
                 desk_tile("orders","ऑर्डर डैशबोर्ड",desk_orders_body,desk_orders_sub)]
     def desk_report_tile():
         return desk_tile("report","सर्वर रिपोर्ट • कॉपी करें",desk_report_body,None,False)
@@ -10826,7 +10830,8 @@ console.log('BOT KING Lightweight Charts ready');
                 checks=res.get("checks") if res.get("ok") else [{"name":"server_report","ok":False,"detail":str(res.get("reason","UNAVAILABLE"))}]
             st=((master or {}).get("server_overview") or {}).get("server_table") or {}
             ctx={"market_open":doctor_market_open(),"server_connected":bool(clone_v2_gateway.connected),
-                 "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now"))}
+                 "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now")),
+                 "recent_errors":[str(x) for x in list(diagnostics[-10:])]}
             stamp=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
             result=doctor_sum.build(master,active,checks,ctx,stamp)
             prev=doctor_cache["prev_errors"]
@@ -10929,6 +10934,14 @@ console.log('BOT KING Lightweight Charts ready');
                         col.append(ft.TextButton("सुधारें",on_click=doctor_fix_run(f["fix"])))
                     rows.append(ft.Container(content=ft.Column(col,spacing=1),bgcolor=PANEL2,padding=8,border_radius=8))
                 if not r["errors"] and not r["warnings"]:rows.append(txt("कोई गड़बड़ी या सावधानी नहीं",12,GREEN,True))
+                def send_whatsapp(e):
+                    try:
+                        from urllib.parse import quote
+                        page.launch_url("https://wa.me/?text="+quote(r["text_short"][:1500]))
+                    except Exception as exc:log_error("doctor_whatsapp",exc)
+                rows.append(ft.Row([ft.OutlinedButton("WhatsApp से भेजें (छोटी)",on_click=send_whatsapp)],wrap=True))
+                rows.append(ft.ExpansionTile(title=txt("रिपोर्ट का टेक्स्ट (कॉपी न चले तो यहाँ से चुनें)",11,MUTED),
+                    controls=[ft.TextField(value=r["text_short"],multiline=True,read_only=True,min_lines=4,max_lines=12,text_size=11,color=WHITE,border_color=BORDER)]))
                 rows.append(ft.ExpansionTile(title=txt("✅ ठीक चल रहे (%d)"%len(r["healthy"]),12,GREEN),controls=[txt(h,11,MUTED) for h in r["healthy"]]))
             rows.append(ft.ExpansionTile(title=txt("Super Five मरम्मत बोर्ड • बाक़ी रखा",12,MUTED),controls=[repair_board()]))
             sw=ft.Switch(label="हर कुछ मिनट पर अपने-आप जाँच + घंटी",value=bool(prefs.get("doctor_bg_scan",True)),
@@ -10946,6 +10959,147 @@ console.log('BOT KING Lightweight Charts ready');
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("doctor_auto_scan_poll",exc)
             await asyncio.sleep(300 if doctor_market_open() else 1200)
+    # ---- B282: capital + risk, Home position card, ticket advice captions, live advice on open orders ----
+    cap_state={}
+    def capital_values():
+        def num(key,default):
+            try:
+                v=float(str(prefs.get(key,default)).replace(",","").strip())
+                return v if v>0 and math.isfinite(v) else float(default)
+            except ValueError:return float(default)
+        return num("paper_capital",100000),num("paper_risk_pct",1)
+    def capital_changed(key):
+        def handler(e):
+            try:
+                v=float(str(e.control.value).replace(",","").strip())
+                if v>0 and math.isfinite(v):prefs[key]=v;save()
+            except ValueError:pass   # half-typed numbers are normal
+            desk_hosts_refresh("positions")
+        return handler
+    def capital_card():
+        cap,rp=capital_values()
+        f1=ft.TextField(label="पेपर पूँजी ₹ (रोज़ इसी से शुरू)",value=(str(int(cap)) if cap==int(cap) else str(cap)),dense=True,width=210,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_capital"))
+        f2=ft.TextField(label="जोखिम % प्रति ट्रेड",value=format(rp,"g"),dense=True,width=150,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_risk_pct"))
+        return section("पूँजी और जोखिम • PAPER",ft.Column([
+            ft.Row([f1,f2],wrap=True,spacing=8),
+            note("हर नए दिन पूँजी इसी रकम से शुरू होती है (कल का नुकसान आगे नहीं जाता) • दिन के बीच में कभी भी बदल सकते हैं"),
+            note("लाइव पूँजी: जुड़ी नहीं • Dhan से जुड़ने पर ही असली रकम दिखेगी, ऐप अपने-आप नहीं पढ़ता • असली ऑर्डर बंद हैं")],spacing=4))
+    def capital_summary():
+        cap,rp=capital_values()
+        orders=(desk_cache.get("book") or {}).get("orders") or []
+        return v3_capital.day_summary(cap,orders,rp),cap,rp
+    def desk_positions_build():
+        book=desk_cache.get("book") or {}
+        orders=book.get("orders") or []
+        opens=[o for o in orders if o.get("status")=="OPEN"]
+        if not clone_v2_gateway.connected or not opens:return ft.Container()
+        summ,cap,rp=capital_summary()
+        adv={it.get("id"):it for it in ((desk_cache.get("advice") or {}).get("items") or [])}
+        act=sum(1 for it in adv.values() if it.get("level")=="act")
+        pnl=summ["day_pnl"]
+        rows=[txt("खुले %d • आज %s₹%s • %s"%(summ["open"],"+" if pnl>=0 else "-",format(abs(pnl),",.0f"),("%d पर कार्रवाई चाहिए"%act) if act else "सब ठीक चल रहा"),13,GREEN if pnl>0 else RED if pnl<0 else GOLD,True),
+              note("पूँजी ₹%s • बची ₹%s • लगी ₹%s • स्टॉप लगे तो अधिकतम नुकसान ₹%s (%s%%)"%(format(summ["capital"],",.0f"),format(summ["free"],",.0f"),format(summ["invested"],",.0f"),format(summ["max_loss"],",.0f"),format(summ["max_loss_pct"] or 0,".1f")))]
+        for w in summ["warnings"]:rows.append(txt("⚠ "+w,11,RED))
+        for o in opens[:12]:
+            text,color=desk.order_line(o)
+            col=[txt(text,12,DESK_COLORS.get(color,WHITE),True)]
+            it=adv.get(o.get("id"))
+            if it:
+                head,why,c2=desk.advice_line(it)
+                col.append(txt("सलाह: "+head.split(" • ",1)[-1],11,DESK_COLORS.get(c2,MUTED)))
+            rows.append(ft.Container(content=ft.Column(col,spacing=1),bgcolor=PANEL2,padding=6,border_radius=8,on_click=lambda e:select(1)))
+        rows.append(note("ऑर्डर पर टैप → Options में एडिट/सलाह • सलाह अनुमान है, गारंटी नहीं"))
+        return section("मेरी पोज़िशन • पूँजी",ft.Column(rows,spacing=3))
+    def desk_positions_card():
+        if clone_v2_gateway.connected:request_desk_refresh(False)
+        return desk_host("positions",desk_positions_build)
+    async def apply_edit(pid,**fields):
+        res=await asyncio.to_thread(lambda:clone_v2_gateway.paper_edit(pid,**fields))
+        page.open(ft.SnackBar(content=ft.Text("लागू हुआ" if res.get("ok") else "नहीं हुआ: "+str(res.get("detail") or res.get("reason"))[:80])))
+        await paper_server_refresh()
+        request_desk_refresh(True)
+    def position_live_col(pid):
+        o=next((x for x in ((desk_cache.get("book") or {}).get("orders") or []) if x.get("id")==pid),None)
+        it=next((x for x in ((desk_cache.get("advice") or {}).get("items") or []) if x.get("id")==pid),None)
+        col=[]
+        if o and o.get("ltp") is not None:
+            fp=o.get("floating_pnl") or 0
+            col.append(txt("अभी ₹%s • P&L %s₹%s • टारगेट तक %s%% • SL तक %s%%"%(format(o["ltp"],",.2f"),"+" if fp>=0 else "-",format(abs(fp),",.2f"),o.get("to_target_pct","-"),o.get("to_stop_pct","-")),11,GREEN if fp>0 else RED if fp<0 else GOLD,True))
+        if it:
+            head,why,c2=desk.advice_line(it)
+            col.append(txt("सलाह: "+head.split(" • ",1)[-1],11,DESK_COLORS.get(c2,MUTED),True))
+            if why:col.append(txt(why,10,MUTED))
+            if type(it.get("agree_pct")) in (int,float):col.append(txt("टारगेट की तरफ़ जाने की गणना-राय: %s%% (अनुमान, गारंटी नहीं)"%it["agree_pct"],10,MUTED))
+            btns=[]
+            if it.get("new_stop") is not None:btns.append(ft.TextButton("नया स्टॉप ₹%s लागू करें"%it["new_stop"],on_click=lambda e,v=it["new_stop"]:page.run_task(apply_edit,pid,stop=v)))
+            if it.get("new_target") is not None:btns.append(ft.TextButton("नया टारगेट ₹%s लागू करें"%it["new_target"],on_click=lambda e,v=it["new_target"]:page.run_task(apply_edit,pid,target=v)))
+            if btns:col.append(ft.Row(btns,wrap=True,spacing=0))
+        elif o:col.append(txt("सलाह आने में कुछ सेकंड…",10,MUTED))
+        return ft.Column(col,spacing=1)
+    def position_live_host(pid):
+        return desk_host("open_live_"+str(pid),lambda:position_live_col(pid))
+    tk_adv={"gen":0}
+    tk_adv_col=ft.Column([],spacing=2)
+    def tk_adv_schedule():
+        tk_adv["gen"]+=1
+        if tk["prem"] and clone_v2_gateway.connected and expiry.value and str(option_strike.value).strip() and tk["side"]=="BUY":
+            page.run_task(tk_advice_run,tk_adv["gen"])
+        else:
+            tk_adv_col.controls=[]
+    def tk_set(field,value,src):
+        def run(e):
+            field.value=str(value);tk_recalc(src);page.update()
+        return run
+    def tk_set_level(i,pl):
+        def run(e):
+            (tk_lv1_price if i==0 else tk_lv2_price).value=str(pl["level"])
+            lots=(tk_lv1_lots if i==0 else tk_lv2_lots)
+            if not str(lots.value).strip():lots.value=str(tk_lots.value or 1)
+            tk_tga_price.value=str(pl["target"]);tk_sla_price.value=str(pl["stop"])
+            tk_recalc(None);page.update()
+        return run
+    def tk_adv_lines(res,sug):
+        if not res or not res.get("ok"):
+            return [txt("सलाह: "+str((res or {}).get("reason") or (res or {}).get("detail") or "अभी उपलब्ध नहीं"),11,MUTED)]
+        col={"NOW":GREEN,"WAIT":GOLD,"AVOID":RED}.get(res.get("plan"),GOLD)
+        lines=[txt("एंट्री सलाह: %s • %s • इससे ऊपर न दें ₹%s"%(desk.PLAN_HI.get(res.get("plan"),res.get("plan")),res.get("verdict",""),res.get("max_pay")),11,col,True)]
+        def chip(text,fn,label="लगाएँ"):
+            return ft.Row([ft.Container(content=txt(text,11,WHITE),expand=True),ft.TextButton(label,on_click=fn)],spacing=0,vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        lines.append(chip("SL सलाह ₹%s"%res["stop_premium"],tk_set(tk_sl_price,res["stop_premium"],"sl_price")))
+        lines.append(chip("टारगेट सलाह ₹%s • जोखिम:इनाम 1:%s"%(res["target_premium"],res.get("rr_now")),tk_set(tk_tg_price,res["target_premium"],"tg_price")))
+        for i,pl in enumerate(v3_capital.averaging_plan(res["premium"],res["stop_premium"],res["target_premium"],res.get("wait"))):
+            lines.append(chip("औसत %d: ₹%s पर लें → औसत भाव ₹%s • औसत के बाद SL ₹%s, टारगेट ₹%s%s"%(i+1,pl["level"],pl["avg_after"],pl["stop"],pl["target"],(" • 1:%s"%pl["rr_after"]) if pl.get("rr_after") else ""),tk_set_level(i,pl),"औसत %d भरें"%(i+1)))
+        try:
+            summ,cap,rp=capital_summary()
+            sl=float(tk_sl_price.value) if str(tk_sl_price.value).strip() else res["stop_premium"]
+            sz=v3_capital.size_for_risk(cap,rp,res["premium"],sl,float(tk_unit.value or 1),free=summ["free"])
+            if sz:lines.append(txt("आपकी पूँजी ₹%s और %s%% जोखिम से अधिकतम %d लॉट (सीमा: %s) • SL पर नुकसान ₹%s"%(format(cap,",.0f"),format(rp,"g"),sz["lots"],sz["limited_by"],format(sz["loss_at_stop"],",.0f")),11,GOLD))
+        except Exception as exc:log_error("ticket_sizing",exc)
+        try:
+            if sug and sug.get("ok"):
+                cv=v3_capital.cash_vs_option(sug["price"],sug["stop"],sug["target"],float(tk_unit.value or 1),res["premium"],res["stop_premium"],res["target_premium"],buy=(option_side.value=="CE"))
+                if cv:
+                    lines.append(txt("कैश बनाम ऑप्शन (1 लॉट के बराबर): कैश ₹%s लगे • मुनाफ़ा ₹%s / नुकसान ₹%s (1:%.1f) | ऑप्शन ₹%s लगे • मुनाफ़ा ₹%s / नुकसान ₹%s (1:%.1f) → %s बेहतर: %s"%(
+                        format(cv["cash"]["cost"],",.0f"),format(cv["cash"]["profit"],",.0f"),format(cv["cash"]["loss"],",.0f"),cv["cash"]["rr"],
+                        format(cv["option"]["cost"],",.0f"),format(cv["option"]["profit"],",.0f"),format(cv["option"]["loss"],",.0f"),cv["option"]["rr"],cv["pick"],cv["why"]),11,MUTED))
+        except Exception as exc:log_error("ticket_cash_vs_option",exc)
+        lines.append(txt("यह गणना का अनुमान है, गारंटी नहीं • ऑर्डर आप ही लगाते हैं",10,MUTED))
+        return lines
+    async def tk_advice_run(gen):
+        await asyncio.sleep(0.9)
+        if gen!=tk_adv["gen"]:return
+        try:
+            key=(chain_symbol.value,expiry.value,option_strike.value,option_side.value,tk["prem"])
+            if tk_adv.get("key")!=key or time.monotonic()-tk_adv.get("at",0)>30:
+                res=await desk_fetch("paper_option_entry",chain_symbol.value,str(expiry.value).strip(),float(option_strike.value),option_side.value,float(tk["prem"]))
+                sug=await desk_fetch("paper_suggest",chain_symbol.value,"BUY" if option_side.value=="CE" else "SELL")
+                tk_adv.update(key=key,at=time.monotonic(),res=res,sug=sug)
+            if gen!=tk_adv["gen"]:return
+            tk_adv_col.controls=tk_adv_lines(tk_adv.get("res"),tk_adv.get("sug"))
+            if tk_adv_col.page is not None:tk_adv_col.update()
+        except ValueError:
+            tk_adv_col.controls=[]
+        except Exception as exc:log_error("ticket_advice",exc)
     desk_refresh_busy=[False]
     def request_desk_refresh(force):
         if desk_refresh_busy[0] and not force:return
@@ -10961,7 +11115,7 @@ console.log('BOT KING Lightweight Charts ready');
             finally:
                 desk_refresh_busy[0]=False
                 desk_cache["at"]=time.monotonic()
-            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders")   # B279: repaint tiles in place, never the page under the keyboard
+            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders","positions","open_live_*")   # B279: repaint tiles in place, never the page under the keyboard
         page.run_task(run)
     pages=[dashboard,options,settings,scanner,watchlist,charts]
     icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]
@@ -12594,7 +12748,7 @@ console.log('BOT KING Lightweight Charts ready');
             await asyncio.sleep(10 if (server_boxes_cache.get("table") or {}).get("market_open") else 60)
             if not desk_now_ok():continue
             try:
-                if current[0]==1:
+                if current[0] in (0,1):
                     request_desk_refresh(True)
                 ev=await desk_fetch("paper_events",desk_cache["seen"].get("close",0)) or {}
                 adv=await desk_fetch("paper_advice") or desk_cache.get("advice")
@@ -12608,7 +12762,7 @@ console.log('BOT KING Lightweight Charts ready');
                     for text,color in alerts:
                         page.open(ft.SnackBar(content=ft.Text(text),bgcolor=PANEL2))
                     if current[0]==0:request_view_refresh(0)
-                desk_hosts_refresh("advice")
+                desk_hosts_refresh("advice","positions","open_live_*")
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("server_desk_poll",exc)
     async def server_scanner_poll():
@@ -12732,12 +12886,13 @@ console.log('BOT KING Lightweight Charts ready');
                                ft.ElevatedButton("Server SELL "+chain_symbol.value,on_click=lambda e:page.run_task(paper_server_open,"SELL"))],wrap=True,spacing=8))
         opens=[x for x in paper_hb_cache.get("positions",[]) if x.get("status")=="OPEN"]
         closed=[x for x in paper_hb_cache.get("positions",[]) if x.get("status")=="CLOSED"][-5:]
+        for _k in [k for k in desk_hosts if k.startswith("open_live_")]:desk_hosts.pop(_k,None)   # B282: rebuilt with the rows below
         for x in opens:
             ctr.append(ft.Row([ft.Column([txt(x["symbol"]+" • "+x["side"]+" ×"+str(x["qty"]),14,GOLD,True),
                 note(("औसत ₹" if x.get("averaged") else "Entry ₹")+format(x["entry"],",.2f")+" • SL "+("— (लगाएँ)" if x.get("stop") is None else "₹"+format(x["stop"],",.2f"))+" • Target "+("—" if x.get("target") is None else "₹"+format(x["target"],",.2f"))
                      +((" • औसत पर टारगेट ₹"+format(x["target_if_averaged"],",.2f")) if x.get("target_if_averaged") else "")
                      +((" • औसत पर नया SL ₹"+format(x["stop_if_averaged"],",.2f")) if x.get("stop_if_averaged") else "")),
-                *([note("औसत बाक़ी: "+", ".join("₹"+format(l["price"],",.2f")+"×"+str(l["lots"])+" लॉट" for l in x["levels"])+" • शाम 15:30 पर रद्द")] if x.get("levels") else [])],spacing=2,expand=True),
+                *([note("औसत बाक़ी: "+", ".join("₹"+format(l["price"],",.2f")+"×"+str(l["lots"])+" लॉट" for l in x["levels"])+" • शाम 15:30 पर रद्द")] if x.get("levels") else []),position_live_host(x["id"])],spacing=2,expand=True),
                 ft.OutlinedButton("सुधारें",on_click=lambda e,p_=x:paper_edit_dialog(p_)),
                 ft.OutlinedButton("Close",on_click=lambda e,i=x["id"]:page.run_task(paper_server_close,i))]))
         if not opens:ctr.append(note("No open server paper positions"))

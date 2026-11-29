@@ -3694,3 +3694,11 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 ## J91 — B280/B281 (server only)
 - B280: the updater's version check falls back to GitHub's public Atom feed when the API hourly limit (403) is hit (the server has no git). Cause of the stall: updater had failed since 08:34 IST (CHECK_FAILED_NO_SHA); owner installed once by hand at 11:08 IST, after which updates are automatic again.
 - B281: share news boxes with no clear direction in 1 day are re-read over 3 days once; the row carries window="3d". N box was 40/54 filled; empty ones had too few clear cue headlines, not a fault.
+
+## J92 — B282 / app v2.3.265: capital, position card, ticket advice
+- Settings: paper capital + risk % per trade (every new day starts from the chosen capital; changeable any time). Live capital shows "not connected" (the app never reads the Dhan balance).
+- Home: "मेरी पोज़िशन" card appears at the TOP only while orders are open (open count, day P&L, capital/free/invested, max loss if all stops hit, warnings, one line per order with advice); old paper-risk card stays at the bottom.
+- Options ticket: captions under the fields from the server advisor (entry plan, SL, target, up to 2 average levels with the new average and post-average SL/target, max lots from capital+risk %, cash-vs-option comparison) with tap-to-fill chips; nothing is filled automatically.
+- Open orders: live line (price, P&L, distance to target/SL), advice with reasons and "apply new stop/target" buttons (the only write is paper_edit, by button). The separate advisor tile is removed; pre-order tile for shares stays.
+- Doctor: recent error names in the finding and the full report; report text box + WhatsApp send as copy fallbacks.
+- Pure maths in src/v3_capital.py (tested).

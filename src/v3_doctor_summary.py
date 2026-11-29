@@ -115,7 +115,8 @@ def phone_findings(master, active, ctx):
         if (er.get("scanner_fetch_failure_count") or 0) > 0:
             out.append(_f("warn", "Scanner", "%s बार डेटा-फ़ेच फेल" % er["scanner_fetch_failure_count"], "स्कैन के दौरान डेटा नहीं मिला", "सुधारें दबाएँ", "safe_repair", "scan_fetch"))
         if (er.get("recent_error_count") or 0) > 3:
-            out.append(_f("warn", "ऐप", "हाल की त्रुटियाँ %s" % er["recent_error_count"], "ऐप ने कई छोटी त्रुटियाँ दर्ज कीं", "रिपोर्ट कॉपी करके भेजें", None, "recent_err"))
+            names = [str(x)[:70] for x in (ctx.get("recent_errors") or [])][-3:]
+            out.append(_f("warn", "ऐप", "हाल की त्रुटियाँ %s" % er["recent_error_count"], "; ".join(names) or "ऐप ने कई छोटी त्रुटियाँ दर्ज कीं", "पूरी रिपोर्ट कॉपी करके भेजें (सब त्रुटियाँ उसमें हैं)", None, "recent_err"))
     w = (master or {}).get("local_analysis_workers") or {}
     if (w.get("failed") or 0) > 0 or (w.get("submission_failed") or 0) > 0:
         out.append(_f("warn", "गणना", "%s गणनाएँ फेल" % ((w.get("failed") or 0) + (w.get("submission_failed") or 0)), "फ़ोन की विश्लेषण-कतार में गड़बड़ी", "ऐप दोबारा खोलें", None, "workers"))
@@ -175,6 +176,7 @@ def server_findings(checks, market_open=False):
 
 def build(master=None, active=None, server_checks=None, ctx=None, now_text=""):
     ctx = dict(ctx or {})
+    errs = [str(x)[:160] for x in (ctx.get("recent_errors") or [])]
     pf, pok = phone_findings(master or {}, active or {}, ctx)
     sf, sok = server_findings(server_checks, ctx.get("market_open"))
     seen, items = set(), []
@@ -190,7 +192,7 @@ def build(master=None, active=None, server_checks=None, ctx=None, now_text=""):
     healthy = pok + sok
     summary = "❌ गड़बड़ी %d • ⚠ सावधानी %d • ✅ ठीक %d" % (len(errors), len(warns), len(healthy))
     return {"summary": summary, "errors": errors, "warnings": warns, "healthy": healthy, "counts": (len(errors), len(warns), len(healthy)),
-            "market_open": bool(ctx.get("market_open")), "text_short": short_text(summary, errors, warns, now_text), "text_full": full_text(summary, errors, warns, healthy, master, active, server_checks, now_text)}
+            "market_open": bool(ctx.get("market_open")), "text_short": short_text(summary, errors, warns, now_text), "text_full": full_text(summary, errors, warns, healthy, master, active, server_checks, now_text, errs)}
 
 
 def _line(f):
@@ -211,9 +213,11 @@ def short_text(summary, errors, warns, now_text=""):
     return "\n".join(lines)[:2000]
 
 
-def full_text(summary, errors, warns, healthy, master, active, server_checks, now_text=""):
+def full_text(summary, errors, warns, healthy, master, active, server_checks, now_text="", recent_errors=None):
     import json
     lines = [short_text(summary, errors, warns, now_text), "", "ठीक चल रहे:"] + ["✅ " + h for h in healthy]
+    if recent_errors:
+        lines += ["", "--- हाल की त्रुटियाँ (ऐप) ---"] + recent_errors
     lines += ["", "--- सर्वर जाँच (कच्चा) ---", json.dumps(server_checks or [], ensure_ascii=False)]
     lines += ["", "--- फ़ोन रिपोर्ट (कच्चा) ---", json.dumps(master or {}, ensure_ascii=False)[:60000]]
     lines += ["", "--- ऐक्टिव रिपोर्ट (कच्चा) ---", json.dumps(active or {}, ensure_ascii=False)[:30000]]
