@@ -418,10 +418,19 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     devices = DeviceRegistry(os.environ.get("BOTKING_CLONE_DEVICES_FILE",
                                             "/home/opc/botking-clone-v2-private/devices.json"))
 
+    try:
+        from .pin_login import PinVault, PinLocked, PinInvalid
+    except ImportError:
+        from pin_login import PinVault, PinLocked, PinInvalid
+    pin_vault = PinVault(os.environ.get("BOTKING_PIN_FILE",
+                                        "/home/opc/botking-clone-v2-private/pin-vault.json"))
+
     def authorized(key):
-        """Master key (SSK) or an ENABLED per-device key passes. Returns the role."""
+        """Master key (SSK), a PIN-login session (master role) or an ENABLED per-device key passes. Returns the role."""
         if (isinstance(key, str) and len(key) <= 1024
                 and hmac.compare_digest(key.encode("utf-8"), key_bytes)):
+            return "master"
+        if pin_vault.check(key) is not None:
             return "master"
         try:
             if devices.check(key) is not None:
@@ -452,6 +461,63 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def whoami(x_botking_key: Optional[str] = Header(default=None)):
         role = authorized(x_botking_key)
         return JSONResponse({"role": role, "live_orders_enabled": False}, headers={"Cache-Control": "no-store"})
+
+    class PinSetBody(BaseModel):
+        mobile: str
+        pin: str
+    globals()['PinSetBody'] = PinSetBody
+
+    class PinLoginBody(BaseModel):
+        mobile: str
+        pin: str
+        name: str = "Phone"
+    globals()['PinLoginBody'] = PinLoginBody
+
+    class PinRevokeBody(BaseModel):
+        id: Optional[str] = None
+        mobile: Optional[str] = None
+    globals()['PinRevokeBody'] = PinRevokeBody
+
+    @app.post("/clone-v2/pin/set")
+    def pin_set(body: PinSetBody, x_botking_key: Optional[str] = Header(default=None)):
+        """B287: master only. First time: SSK + mobile + new 6-digit PIN. Setting again resets the PIN and signs that mobile out."""
+        master_only(x_botking_key)
+        try:
+            return JSONResponse(dict(pin_vault.set_pin(body.mobile, body.pin), ok=True), headers={"Cache-Control": "no-store"})
+        except PinInvalid as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.post("/clone-v2/pin/login")
+    def pin_login(body: PinLoginBody):
+        """B287: mobile + PIN -> revocable session key. Never returns the SSK."""
+        try:
+            out = pin_vault.login(body.mobile, body.pin, body.name)
+        except PinLocked as exc:
+            raise HTTPException(429, "Locked; try again in %d minutes" % max(1, (exc.seconds + 59) // 60),
+                                headers={"Retry-After": str(exc.seconds)}) from None
+        if out is None:
+            raise HTTPException(403, "Mobile or PIN wrong")
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    @app.get("/clone-v2/pin/sessions")
+    def pin_sessions(x_botking_key: Optional[str] = Header(default=None)):
+        master_only(x_botking_key)
+        return JSONResponse(pin_vault.listing(), headers={"Cache-Control": "no-store"})
+
+    @app.post("/clone-v2/pin/revoke")
+    def pin_revoke(body: PinRevokeBody, x_botking_key: Optional[str] = Header(default=None)):
+        """B287: master only. Sign one session out (lost phone) or remove a mobile and all its sessions."""
+        master_only(x_botking_key)
+        try:
+            if body.id:
+                pin_vault.revoke(body.id)
+            elif body.mobile:
+                pin_vault.remove_mobile(body.mobile)
+            else:
+                raise HTTPException(422, "id or mobile required")
+        except KeyError:
+            raise HTTPException(404, "Not found") from None
+        return JSONResponse(pin_vault.listing(), headers={"Cache-Control": "no-store"})
 
     @app.post("/clone-v2/devices/code")
     def device_code(body: DeviceCodeBody, x_botking_key: Optional[str] = Header(default=None)):
@@ -551,8 +617,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         # Constant-time authorization, including unknown or malformed keys.
         if (not isinstance(x_botking_key, str)
                 or len(x_botking_key) > 1024
-                or not hmac.compare_digest(
-                    x_botking_key.encode("utf-8"), key_bytes)):
+                or not (hmac.compare_digest(x_botking_key.encode("utf-8"), key_bytes)
+                        or pin_vault.check(x_botking_key) is not None)):
             raise HTTPException(403, "Clone V2 server access denied")
         return JSONResponse(
             {"protocol": PROTOCOL, "authenticated": True, "read_only": True,
