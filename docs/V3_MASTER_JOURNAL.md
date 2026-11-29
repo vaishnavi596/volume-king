@@ -3674,3 +3674,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J87 — B276 (server only): in-app server report (no more shell commands)
 - /clone-v2/server-report?kind=health|market|orders: plain text + named auto-checks (updater, quote/box/scanner freshness, 54 names, 17 filters, chains/candles/daily counts, token hours left, paper engine error, recent advice changes; market/orders add today's order book and day report). Never contains a token or key. The app gets a "सर्वर रिपोर्ट" button with a copy button in the next app build.
+
+## J88 — B277 (server only): audit fixes
+- advice now covers ALL open orders (paper.state() is capped at 100 rows and could miss older open ones); quote file parsed once per change (was once per symbol); advice-journal capped (~1500 lines); shared dicts copied with retry in box_publish (several threads write them).

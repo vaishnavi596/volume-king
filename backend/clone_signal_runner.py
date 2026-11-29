@@ -1074,6 +1074,16 @@ def news_tone(nw):
     return "NEUTRAL"
 
 
+def _copy(d):
+    """B277: several threads write these dicts; copy with a retry so a publish never dies on 'changed size during iteration'."""
+    for _ in range(5):
+        try:
+            return dict(d)
+        except RuntimeError:
+            time.sleep(0.01)
+    return {}
+
+
 def box_publish(now):
     """Assemble the one-call table from the rows, share leans and the last cycle's index leans."""
     if box_table is None:
@@ -1081,9 +1091,9 @@ def box_publish(now):
     out = BOX_STATE.get("last_out") or {}
     market_open = bool(out.get("market_open"))
     stats = BOX_STATE.setdefault("oi_stats", {"ok": 0, "fail": 0, "none": 0, "last": ""})
-    futs = dict(STOCK_STATE["fut"]); futs.update(out.get("fut_lean") or {})
-    news = dict(STOCK_STATE["news"]); news.update(out.get("news_cue") or {})
-    oi = dict(BOX_STATE["oi"]); oi.update(out.get("oi_lean") or {})
+    futs = _copy(STOCK_STATE["fut"]); futs.update(out.get("fut_lean") or {})
+    news = _copy(STOCK_STATE["news"]); news.update(out.get("news_cue") or {})
+    oi = _copy(BOX_STATE["oi"]); oi.update(out.get("oi_lean") or {})
     rows = {}
     for name in list(SYMBOLS) + list(STOCK_ROSTER):
         base = BOX_STATE["rows"].get(name)

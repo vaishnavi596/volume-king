@@ -1414,9 +1414,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def advise_all():
         now = time.time()
         items = []
-        for pos in paper.state()["positions"]:
-            if pos.get("status") != "OPEN":
-                continue
+        with paper.lock:
+            open_now = [dict(p) for p in paper.open_positions()]
+        for pos in open_now:
             name = str(pos["symbol"]).split()[0] if pos.get("kind") == "OPTION" else pos["symbol"]
             ctx = advice_context(name)
             if not ctx:
@@ -1430,7 +1430,13 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                       "new_stop": item.get("new_stop"), "new_target": item.get("new_target")}
                 advice_state["changes"] = (advice_state["changes"] + [ev])[-100:]
                 try:
-                    with open(os.environ.get("BOTKING_ADVICE_JOURNAL", "/home/opc/botking-clone-v2-private/advice-journal.jsonl"), "a") as fh:
+                    jpath = os.environ.get("BOTKING_ADVICE_JOURNAL", "/home/opc/botking-clone-v2-private/advice-journal.jsonl")
+                    if os.path.exists(jpath) and os.path.getsize(jpath) > 400_000:   # B277: keep the last ~1500 lines
+                        with open(jpath) as fh:
+                            tail = fh.read().splitlines()[-1500:]
+                        with open(jpath, "w") as fh:
+                            fh.write("\n".join(tail) + "\n")
+                    with open(jpath, "a") as fh:
                         fh.write(json.dumps(ev, separators=(",", ":")) + "\n")
                 except OSError:
                     pass
@@ -1506,14 +1512,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     PAPER_MAX_PHONE_GAP = 0.015
 
+    quote_cache = {"mt": None, "data": {}}
+
     def server_quote_price(symbol, max_age=10):
         """B270: (price, table time) from the server quote lane when the market is open and the table is fresh, else None."""
-        raw = read_private_text("BOTKING_QUOTES_FILE", "/home/opc/botking-clone-v2-private/quotes-latest.json", 65536)
+        path = os.environ.get("BOTKING_QUOTES_FILE", "/home/opc/botking-clone-v2-private/quotes-latest.json")
         try:
-            data = json.loads(raw)
+            mt = os.stat(path).st_mtime
+            if quote_cache["mt"] != mt:   # B277: parse the file once per change, not once per symbol
+                quote_cache["data"] = json.loads(read_private_text("BOTKING_QUOTES_FILE", path, 65536))
+                quote_cache["mt"] = mt
+            data = quote_cache["data"]
             row = data["rows"][symbol]
             ltp, at = float(row["ltp"]), float(data["at"])
-        except (ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError):
             return None
         if not data.get("market_open") or not ltp > 0 or time.time() - at > max_age:
             return None
