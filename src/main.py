@@ -11036,7 +11036,15 @@ console.log('BOT KING Lightweight Charts ready');
         if tk["prem"] and clone_v2_gateway.connected and expiry.value and str(option_strike.value).strip() and tk["side"]=="BUY":
             page.run_task(tk_advice_run,tk_adv["gen"])
         else:
-            for c in tk_cols():c.controls=[]
+            tk_caps_render()
+    def tk_why_none():
+        """Why no market-based advice can even be asked for (shown under the fields, never silent)."""
+        if not tk["prem"]:return None
+        if not clone_v2_gateway.connected:return "सर्वर (SSK/Oracle) से जुड़े नहीं — Settings में जोड़ें"
+        if tk["side"]!="BUY":return "सलाह अभी सिर्फ़ BUY (ख़रीदा हुआ CE/PE) के लिए है"
+        if not expiry.value:return "एक्सपायरी अभी लोड नहीं हुई — चेन लोड होने दें, फिर सलाह आएगी"
+        if not str(option_strike.value).strip():return "स्ट्राइक चुनें"
+        return None
     def tk_chip_apply(sett):
         def run(e):
             try:
@@ -11068,10 +11076,15 @@ console.log('BOT KING Lightweight Charts ready');
     def tk_caps_render():
         """Rebuild every caption from the cached advice + what is typed right now (no network; runs on each keystroke)."""
         for c in tk_cols():c.controls=[]
-        if not tk["prem"] or not clone_v2_gateway.connected or tk["side"]!="BUY":return
+        if not tk["prem"]:return
+        _why=tk_why_none()
+        if _why:
+            for c in (tk_cap_entry,tk_cap_sl,tk_cap_tg,tk_cap_lots):c.controls=[txt("सलाह नहीं: "+_why,11,GOLD)]
+            return
         res=tk_adv.get("res") if tk_adv.get("key")==tk_adv_key() else None
         if res is None:
-            tk_cap_entry.controls=[txt("सलाह आ रही है…",11,MUTED)];return
+            for c in (tk_cap_entry,tk_cap_sl,tk_cap_tg,tk_cap_lots):c.controls=[txt("सलाह आ रही है…",11,MUTED)]
+            return
         entry=float(tk["prem"])
         def fnum(c):
             v=str(c.value).strip().replace(",","")
@@ -11084,7 +11097,13 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception:free=None
         sl=fnum(tk_sl_price);tg=fnum(tk_tg_price)
         tk_cap_entry.controls=adv_controls(inadv.entry_lines(res,entry),tk_chip_apply)
-        if res.get("ok"):
+        if not inadv.usable(res):   # B284: never leave a field silent; show why and a clearly labelled rule of thumb
+            sz0=v3_capital.size_for_risk(cap,rp,entry,sl if sl is not None else entry*0.75,unit,free=free)
+            G=inadv.generic_lines(entry,sl,tg,qty,cap,rp,sz0,lots)
+            tk_cap_sl.controls=adv_controls(G["sl"],tk_chip_apply)
+            tk_cap_tg.controls=adv_controls(G["tg"],tk_chip_apply)
+            tk_cap_lots.controls=adv_controls(G["lots"],tk_chip_apply)
+        if inadv.usable(res):
             tk_cap_sl.controls=adv_controls(inadv.sl_lines(res,entry,sl,qty,cap,rp),tk_chip_apply)
             tk_cap_tg.controls=adv_controls(inadv.tg_lines(res,entry,sl,tg,qty),tk_chip_apply)
             try:

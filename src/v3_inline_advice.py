@@ -32,6 +32,17 @@ def chip(label, **fields):
     return {"label": label, "set": fields}
 
 
+def usable(res):
+    """The gateway wrapper forces ok=True on any 200 answer, so a failed advisor answer ({'ok':False,'reason':..}) looks fine.
+    Real advice always carries a plan and the premium levels."""
+    return bool(res) and bool(res.get("plan")) and _n(res.get("stop_premium")) is not None and _n(res.get("target_premium")) is not None
+
+
+def why_not(res):
+    r = res or {}
+    return str(r.get("reason") or r.get("detail") or ("सर्वर से जवाब नहीं मिला" if not r else "सलाह अभी बन नहीं सकी"))
+
+
 PLAN_TONE = {"NOW": "good", "WAIT": "warn", "AVOID": "bad"}
 PLAN_HI = {"NOW": "अभी लगा सकते हैं", "WAIT": "रुकिए", "AVOID": "अभी न लगाएँ"}
 
@@ -39,9 +50,8 @@ PLAN_HI = {"NOW": "अभी लगा सकते हैं", "WAIT": "रु�
 # ---------------------------------------------------------------- before the order (ticket)
 def entry_lines(res, prem, time_level=None, time_text=None):
     """Under the premium/entry box."""
-    if not res or not res.get("ok"):
-        why = (res or {}).get("reason") or (res or {}).get("detail") or "अभी उपलब्ध नहीं"
-        return [line("सलाह: " + str(why), "muted")]
+    if not usable(res):
+        return [line("बाज़ार-आधारित सलाह अभी नहीं बनी: " + why_not(res), "warn")]
     out = []
     plan = res.get("plan")
     out.append(line("%s • %s • बाज़ार का साथ %s%% (हाँ %s / ना %s)" % (PLAN_HI.get(plan, plan), res.get("verdict", ""), res.get("agree_pct", "-"),
@@ -73,7 +83,7 @@ def entry_lines(res, prem, time_level=None, time_text=None):
 
 def sl_lines(res, entry, sl, qty, capital=None, risk_pct=None):
     """Under the SL box."""
-    if not res or not res.get("ok"):
+    if not usable(res):
         return []
     e, s, adv = _n(entry), _n(sl), _n(res.get("stop_premium"))
     out = []
@@ -113,7 +123,7 @@ def sl_lines(res, entry, sl, qty, capital=None, risk_pct=None):
 
 def tg_lines(res, entry, sl, tg, qty):
     """Under the target box."""
-    if not res or not res.get("ok"):
+    if not usable(res):
         return []
     e, s, t, adv = _n(entry), _n(sl), _n(tg), _n(res.get("target_premium"))
     if adv is None or not e:
@@ -147,7 +157,7 @@ def tg_lines(res, entry, sl, tg, qty):
 
 def avg_lines(res, entry, base_row, rows, capital=None, risk_pct=None, wait=None):
     """Under the average boxes. `rows` = option_ticket.averaging_scenarios output (first row is 'no averaging')."""
-    if not res or not res.get("ok"):
+    if not usable(res):
         return []
     out = []
     e = _n(entry)
@@ -289,3 +299,37 @@ def closed_lines(o):
     reason = str(o.get("reason") or "")
     why = {"TARGET": "टारगेट लगा", "STOP": "स्टॉप लगा", "MANUAL": "हाथ से बंद", "SQUAREOFF": "दिन के अंत में बंद"}.get(reason.upper(), reason)
     return [line("%s • %s₹%s" % (why, "+" if pnl >= 0 else "-", _m(abs(pnl))), "good" if pnl > 0 else "bad" if pnl < 0 else "muted")]
+
+
+# ---------------------------------------------------------------- fallback when the server cannot give market-based advice
+GENERIC_SL_PCT = 25.0
+GENERIC_TG_PCT = 50.0
+
+
+def generic_lines(entry, sl, tg, qty, capital=None, risk_pct=None, size=None, typed_lots=None):
+    """Plain rule of thumb for BUYING an option (NOT market-based): SL ~25% below, target ~50% above (risk:reward 1:2).
+    Returns {'sl': [...], 'tg': [...], 'lots': [...]} so every field still shows something while the real advice is missing."""
+    e = _n(entry)
+    out = {"sl": [], "tg": [], "lots": []}
+    if not e or e <= 0:
+        return out
+    sl_adv = round(e * (1 - GENERIC_SL_PCT / 100.0), 2)
+    tg_adv = round(e * (1 + GENERIC_TG_PCT / 100.0), 2)
+    tag = " • सामान्य नियम, बाज़ार-आधारित नहीं"
+    out["sl"].append(line("SL आम तौर पर प्रीमियम से ~%d%% नीचे: ₹%s%s" % (GENERIC_SL_PCT, _p(sl_adv), tag), "info", chip("₹%s लगाएँ" % _p(sl_adv), sl_price=sl_adv)))
+    out["tg"].append(line("टारगेट आम तौर पर ~%d%% ऊपर (जोखिम:इनाम 1:2): ₹%s%s" % (GENERIC_TG_PCT, _p(tg_adv), tag), "info", chip("₹%s लगाएँ" % _p(tg_adv), tg_price=tg_adv)))
+    s_, t_, q = _n(sl), _n(tg), _n(qty)
+    if s_ is not None and e > s_ and q:
+        loss = (e - s_) * q
+        msg = "SL लगा तो नुकसान ₹%s" % _m(loss)
+        cap, rp = _n(capital), _n(risk_pct)
+        tone = "muted"
+        if cap and rp and loss > cap * rp / 100.0 * 1.001:
+            msg += " — तय जोखिम सीमा ₹%s से ऊपर" % _m(cap * rp / 100.0)
+            tone = "bad"
+        out["sl"].append(line(msg, tone))
+        if t_ is not None and t_ > e:
+            out["tg"].append(line("आपका जोखिम:इनाम 1:%.1f" % ((t_ - e) / (e - s_)), "good" if (t_ - e) / (e - s_) >= 1.5 else "warn"))
+    if size:
+        out["lots"] = lots_lines(size, typed_lots, capital, risk_pct)
+    return out

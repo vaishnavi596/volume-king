@@ -181,3 +181,26 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailedAdvisorAnswer(unittest.TestCase):
+    """B284: the gateway wrapper turns any 200 into ok=True, so a failed advisor answer must still show its reason."""
+    BAD = {"ok": True, "reason": "प्रीमियम से अस्थिरता (IV) नहीं निकल सकी"}
+
+    def test_failed_answer_is_not_usable_and_shows_reason(self):
+        self.assertFalse(ia.usable(self.BAD))
+        self.assertFalse(ia.usable(None))
+        self.assertTrue(ia.usable(RES))
+        out = ia.entry_lines(self.BAD, 100)
+        self.assertIn("IV", out[0]["text"])
+        self.assertEqual(ia.sl_lines(self.BAD, 100, 90, 65), [])
+
+    def test_generic_fallback_fills_every_field_and_is_labelled(self):
+        g = ia.generic_lines(200, None, None, 309, 100000, 1)
+        self.assertEqual(g["sl"][0]["chip"]["set"], {"sl_price": 150.0})
+        self.assertEqual(g["tg"][0]["chip"]["set"], {"tg_price": 300.0})
+        self.assertIn("बाज़ार-आधारित नहीं", g["sl"][0]["text"])
+        g2 = ia.generic_lines(200, 150, 300, 309, 100000, 1)           # loss 15450 > 1000 limit
+        self.assertTrue(any(x["tone"] == "bad" for x in g2["sl"]))
+        self.assertIn("1:2.0", texts(g2["tg"]))
+        self.assertEqual(ia.generic_lines(None, None, None, 1), {"sl": [], "tg": [], "lots": []})

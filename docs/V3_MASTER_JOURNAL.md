@@ -3712,3 +3712,7 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J94 — B284 (server only): wider news cue vocabulary
 - v3_news_cue: more positive/negative whole-word phrases (surge/fall/slide/warning/approval/order inflow etc.). Rules unchanged: rumour words skip a headline, direction needs at least 2 clear headlines. Aim: fewer empty N boxes; honest "no direction" stays when headlines are not clear.
+
+## J95 — B285 / app v2.3.267: ticket advice never silent
+- Owner screenshot (Sunday, a share option, 309 units/lot): no captions under SL/target. Causes: (1) server option-entry only accepted NIFTY/BANKNIFTY/SENSEX/FINNIFTY; (2) the gateway wrapper forces ok=True on any 200, so a failed advisor answer looked like success and every caption was empty.
+- Fix: usable() checks for real advice (plan + premium levels); otherwise each field shows the reason and a clearly labelled rule of thumb (SL ~25% below, target ~50% above, lots from capital/risk) with tap-to-fill; reasons also when the server is not connected / expiry not loaded / strike missing. Server: option-entry accepts any known share when premium is passed (advice only, no contract lookup, no order).
