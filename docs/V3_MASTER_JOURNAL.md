@@ -3664,3 +3664,7 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J84 — B273 (server only): updater every minute, applies at once
 - Timer OnCalendar=*:*:00. Check = conditional GitHub request (ETag; 304 = nothing new, no rate cost). Market closed: apply immediately. Market hours: only a commit whose message contains [live-ok] applies at once; others wait for 15:45. Failed apply: retry after 10 min (FAILED_RETRY_IN_10_MIN), rollback unchanged. Needs ONE manual run to install the new timer, then it is automatic.
+
+## J85 — B274 (server only): Trade advisor (the heart of the app)
+- backend/trade_advisor.py (pure, no orders): suggest(side, ctx) = stop-loss/target from 5m ATR + nearest support/resistance (prev day H/L, day H/L, VWAP, 5m swings, 30d H/L) + 5/10/30-day average range, risk:reward, day-range-left, verdict (सही / सावधान / न लें). assess(pos, ctx) = HOLD / RAISE_STOP / EXTEND_TARGET / AVERAGE_OK / AVERAGE_NO / REVIEW / EXIT using 14 independent checks (scanner 1m/5m/15m, VWAP, prev close, 5d/30d trend, momentum, T/C/F/O, M60, news colour), R multiple, time in trade.
+- Gateway: /paper/advice (all open orders + recent changes), /paper/suggest?symbol=&side=; paper-advice thread every 10 s in market hours writes action changes to advice-journal.jsonl. Runner: daily_fetch_loop -> daily-latest.json (45 sessions/name, refreshed every 12 h).

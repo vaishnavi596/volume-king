@@ -141,6 +141,8 @@ def quote_loop(key):
 
 SCANNER_FILE = Path(os.environ.get("BOTKING_SCANNER_OUT", str(OUT_FILE.parent / "scanner-latest.json")))
 SCANNER_BARS = 300
+DAILY_FILE = Path(os.environ.get("BOTKING_DAILY_OUT", str(OUT_FILE.parent / "daily-latest.json")))
+DAILY_KEEP = 45
 BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes-latest.json")))
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
@@ -990,6 +992,35 @@ def candles_load():
         pass
 
 
+def daily_fetch_loop(key):
+    """B274: daily candles (last ~45 sessions) for every name, refreshed about twice a day, for the trade advisor (5/10/30-day ranges and trend)."""
+    names = list(SYMBOLS) + list(STOCK_ROSTER)
+    while True:
+        try:
+            fresh = DAILY_FILE.exists() and time.time() - DAILY_FILE.stat().st_mtime < 12 * 3600
+        except OSError:
+            fresh = False
+        if not fresh:
+            today = datetime.fromtimestamp(time.time(), IST).date()
+            lo = (today - timedelta(days=75)).isoformat()
+            got = {}
+            for name in names:
+                try:
+                    resp = with_integrity(post("/clone-v2/market/daily", {"symbol": name, "interval": 1, "from_date": lo,
+                                                                         "to_date": today.isoformat()}, key))
+                    bars = resp.get("bars") or []
+                    if bars:
+                        got[name] = [list(b[:6]) for b in bars[-DAILY_KEEP:]]
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 429:
+                        time.sleep(OI_BACKOFF_S)
+                except Exception:
+                    pass
+            if len(got) >= 10:   # never replace a good file with a nearly empty one
+                atomic_write(DAILY_FILE, json.dumps({"v": 1, "at": int(time.time()), "bars": got}, separators=(",", ":")) + "\n")
+        time.sleep(1800)
+
+
 def box_fetch_loop(key):
     """B268: every name's 1m candles in their own thread (Dhan Data API: 5/s, we use about 3/s at most), so the table and
     the candle store stay about a minute fresh without delaying the minute cycle."""
@@ -1221,6 +1252,7 @@ def main():
         threading.Thread(target=quote_loop, args=(key,), daemon=True).start()
         threading.Thread(target=oi_loop, args=(key,), daemon=True).start()
         threading.Thread(target=box_fetch_loop, args=(key,), daemon=True).start()
+        threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
     previous, minute_index = None, 0
     while True:
         now = time.time()

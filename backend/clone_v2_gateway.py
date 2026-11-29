@@ -1379,6 +1379,90 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 continue
         return paper_json({"events": events})
 
+    # ---- B274: trade advisor (opinions only; never places or changes an order) ----
+    try:
+        from . import trade_advisor as advisor
+    except ImportError:
+        import trade_advisor as advisor
+    advice_cache = {"mt": {}, "data": {}}
+    advice_state = {"last": {}, "changes": []}
+
+    def advice_file(env_name, default, gz=False):
+        path = os.environ.get(env_name, default)
+        try:
+            mt = os.stat(path).st_mtime
+            if advice_cache["mt"].get(path) != mt:
+                raw = open(path, "rb").read(8_000_000)
+                if gz:
+                    import gzip
+                    raw = gzip.decompress(raw)
+                advice_cache["data"][path] = json.loads(raw)
+                advice_cache["mt"][path] = mt
+            return advice_cache["data"].get(path) or {}
+        except (OSError, ValueError, EOFError):
+            return {}
+
+    def advice_context(name):
+        base = "/home/opc/botking-clone-v2-private/"
+        bars = (advice_file("BOTKING_CANDLES_FILE", base + "candles-latest.json.gz", True).get("bars") or {}).get(name)
+        daily = (advice_file("BOTKING_DAILY_FILE", base + "daily-latest.json").get("bars") or {}).get(name)
+        box = (advice_file("BOTKING_BOXES_FILE", base + "boxes-latest.json").get("rows") or {}).get(name)
+        scan = (advice_file("BOTKING_SCANNER_FILE", base + "scanner-latest.json").get("rows") or {}).get(name)
+        tone = (box or {}).get("news_tone")
+        return advisor.build_context(bars, daily, box, scan, tone, time.time()) if bars else None
+
+    def advise_all():
+        now = time.time()
+        items = []
+        for pos in paper.state()["positions"]:
+            if pos.get("status") != "OPEN":
+                continue
+            name = str(pos["symbol"]).split()[0] if pos.get("kind") == "OPTION" else pos["symbol"]
+            ctx = advice_context(name)
+            if not ctx:
+                items.append({"id": pos["id"], "symbol": pos["symbol"], "action": "NO_DATA", "level": "watch",
+                              "title": "इस नाम का कैंडल इतिहास अभी उपलब्ध नहीं", "reasons": []})
+                continue
+            item = advisor.assess(pos, ctx, now, paper.last_price.get(pos["symbol"]))
+            items.append(item)
+            if advice_state["last"].get(pos["id"]) not in (None, item["action"]) and item["action"] != "HOLD":
+                ev = {"at": int(now), "id": pos["id"], "symbol": pos["symbol"], "action": item["action"], "title": item["title"],
+                      "new_stop": item.get("new_stop"), "new_target": item.get("new_target")}
+                advice_state["changes"] = (advice_state["changes"] + [ev])[-100:]
+                try:
+                    with open(os.environ.get("BOTKING_ADVICE_JOURNAL", "/home/opc/botking-clone-v2-private/advice-journal.jsonl"), "a") as fh:
+                        fh.write(json.dumps(ev, separators=(",", ":")) + "\n")
+                except OSError:
+                    pass
+            advice_state["last"][pos["id"]] = item["action"]
+        return items
+
+    @app.get("/clone-v2/paper/advice")
+    def paper_advice(x_botking_key: Optional[str] = Header(default=None)):
+        """B274: a live opinion on every open order (HOLD / RAISE_STOP / EXTEND_TARGET / AVERAGE_OK / AVERAGE_NO / REVIEW / EXIT)."""
+        authorized(x_botking_key)
+        return paper_json({"at": int(time.time()), "items": advise_all(), "changes": advice_state["changes"][-30:]})
+
+    @app.get("/clone-v2/paper/suggest")
+    def paper_suggest(symbol: str, side: str = "BUY", x_botking_key: Optional[str] = Header(default=None)):
+        """B274: suggested stop-loss and target before the order, with the reasons and a plain verdict."""
+        authorized(x_botking_key)
+        if symbol not in known or side not in ("BUY", "SELL"):
+            raise HTTPException(422, "Unknown symbol or side")
+        ctx = advice_context(symbol)
+        if not ctx:
+            return paper_json({"ok": False, "reason": "इस नाम का कैंडल इतिहास अभी उपलब्ध नहीं"})
+        return paper_json(advisor.suggest(side, ctx))
+
+    def advice_loop():
+        while True:
+            time.sleep(10)
+            try:
+                if regular_session_now():
+                    advise_all()
+            except Exception as exc:
+                paper.last_error = type(exc).__name__
+
     PAPER_MAX_PHONE_GAP = 0.015
 
     def server_quote_price(symbol, max_age=10):
@@ -1453,6 +1537,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     if os.environ.get("BOTKING_PAPER_POLL") == "1":
         threading.Thread(target=paper_poll_loop, name="paper-poll", daemon=True).start()
         threading.Thread(target=paper_fast_loop, name="paper-fast", daemon=True).start()
+        threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
     app.state.paper_engine = paper
     app.state.paper_poll_once = paper_poll_once
     app.state.paper_fast_once = paper_fast_once
