@@ -35,6 +35,12 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("My BOT KING server HTTPS address", self.m)
         self.assertIn('api_url=ft.TextField(label="server",value=DEFAULT_SERVER,visible=False)', self.m)
 
+    def test_connect_never_uses_the_field_value(self):
+        # B291 hotfix: a saved empty "api_url" blanked the hidden field and login failed with "Use only your trusted server's HTTPS origin"
+        self.assertNotIn('(api_url.value or "").strip()', self.m)
+        self.assertNotIn('(api_url,"api_url")', self.m)
+        self.assertGreaterEqual(self.m.count("DEFAULT_SERVER"), 6)
+
     def test_pin_flow(self):
         self.assertIn("clone_v2_gateway.pin_login,DEFAULT_SERVER,pin_mobile.value,pin_code.value", self.m)
         self.assertIn("clone_v2_gateway.pin_set,DEFAULT_SERVER,ssk,pin_mobile.value,pin_code.value", self.m)

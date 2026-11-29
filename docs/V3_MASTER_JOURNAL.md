@@ -3741,3 +3741,7 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Advice captions: gateway answers with ok=True even for a failed advisor call; inadv.usable() checks for real advice (plan + stop/target premium). When missing, fields show the reason + neutral facts of typed numbers (loss at SL, risk-limit warning, typed R:R) — NO fixed 25%/50% levels and no chips; SL/target always market-based.
 - Server (same push): /server-action 409 details are short ASCII codes (BUSY_PENDING / BUSY_RUNNING:<action>) because the app reads only ~120 chars of JSON detail.
 - Not in this build: PIN session list/revoke screen (server routes exist), watchlist counter cleanup, per-device paper accounts, filters.json write route.
+
+## J101 — B291 (APP v2.3.268): login hotfix
+- Owner's 14:36 screenshot on v2.3.267: "Use only your trusted server's HTTPS origin, without a path". Cause: the hidden server-address control was still bound to the saved setting `api_url` (bind_saved), whose saved/default value is empty, so connect got an empty address.
+- Fix: connect/Dhan-authorize/clone-authorize use the fixed DEFAULT_SERVER directly; `api_url` removed from the saved-setting bindings; prefs["api_url"] forced to the fixed address. Test added.

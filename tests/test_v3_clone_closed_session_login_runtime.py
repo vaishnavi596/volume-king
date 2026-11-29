@@ -54,7 +54,7 @@ class HolidaySSKRuntimeTests(unittest.IsolatedAsyncioTestCase):
         async def ssk_store_write_async(value):return None
         ctx={
             "clone_v2_connect_busy":busy,"broker_connect_busy":[False],
-            "building_doctor":doctor,"api_url":FakeField("https://example.org"),
+            "building_doctor":doctor,"api_url":FakeField("https://example.org"),"DEFAULT_SERVER":"https://example.org",
             "server_access":server_access,"connection_status":status,"GOLD":"gold",
             "RED":"red","GREEN":"green","page":page,"asyncio":async_api,
             "clone_v2_gateway":types.SimpleNamespace(connect=connect),

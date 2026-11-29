@@ -5661,6 +5661,7 @@ def app_main(page:ft.Page):
     broker=ft.Dropdown(label="Select Indian API broker",value="Dhan",options=[ft.dropdown.Option("Dhan")])
     # B290: the server address field is gone from the login screen (the address is fixed); the control stays hidden so older code paths keep working.
     api_url=ft.TextField(label="server",value=DEFAULT_SERVER,visible=False)
+    prefs["api_url"]=DEFAULT_SERVER   # B291: the address is fixed; never read from saved settings or a field
     server_access=ft.TextField(label="Server access key (saved only if Remember is ON)",password=True,can_reveal_password=True,visible=(BUILD_ROLE=="master"))
     # B240 owner-approved auto-login: the SSK is kept ONLY when the owner turns
     # "Remember" ON, in app-private client storage under its own key (never in the
@@ -5789,7 +5790,7 @@ def app_main(page:ft.Page):
         if broker.value!="Dhan":
             connection_status.value="Select Dhan as the broker before authorization."
             page.update();return
-        endpoint=(api_url.value or "").strip()
+        endpoint=DEFAULT_SERVER
         pairing_key=(server_access.value or "").strip()
         if not endpoint or not pairing_key:
             connection_status.value="Enter the BOT KING HTTPS server URL and Server Access Key first."
@@ -5868,7 +5869,7 @@ def app_main(page:ft.Page):
             page.update()
             url=await asyncio.to_thread(
                 clone_v2_gateway.start_dhan_browser_login,
-                (api_url.value or "").strip(),
+                DEFAULT_SERVER,
                 (server_access.value or "").strip())
             connection_status.value=(
                 "Official Dhan login opened in mobile browser. Complete consent, "+
@@ -5959,7 +5960,7 @@ def app_main(page:ft.Page):
             return
         clone_v2_connect_busy[0]=True
         building_doctor.start_login()
-        endpoint=(api_url.value or "").strip()
+        endpoint=DEFAULT_SERVER
         access_key=(server_access.value or "").strip()
         try:
             connection_status.value="Checking independent Clone V2 Oracle gateway..."
@@ -10627,7 +10628,7 @@ console.log('BOT KING Lightweight Charts ready');
             else:status.value="Invalid value — not saved. Fix the field below.";status.color=RED
             page.update()
         control.on_change=changed
-    bindings=[(mode,"mode"),(source,"source"),(broker,"broker"),(api_url,"api_url"),
+    bindings=[(mode,"mode"),(source,"source"),(broker,"broker"),
         (sl,"stop_loss"),(target,"target"),(limit,"max_trades"),(conf,"confidence"),
         (bot_symbol,"bot_symbol"),(bot_custom,"bot_custom"),(bot_type,"bot_type"),(bot_strike,"bot_strike"),
         (bot_expiry,"bot_expiry"),(bot_expiry_mode,"bot_expiry_mode"),(bot_lots,"bot_lots"),(bot_lot_size,"bot_lot_size"),(bot_premium,"bot_premium"),
