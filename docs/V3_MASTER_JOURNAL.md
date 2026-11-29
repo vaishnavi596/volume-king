@@ -3776,3 +3776,4 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - B295: runner reloads chains-latest.json at start (doctor warning n=13: each update restart shrank the store); body top padding 10 so the first control (Language) is not clipped under the header.
 
 ## J107 — B295 app build v2.3.269 (workflows v3-b295-*-apk.yml; b291 files removed)
+- B295 news: share headline search uses company names (NEWS_NAMES), rows keep the top 2 headline titles (heads) in stock-state and the box table N; 5 shares/min. Headline text display in the app comes in the next build; direction rule unchanged (>=2 clear cues).

@@ -61,6 +61,20 @@ NEWS_EVERY_S = 600
 # B260: the 51 roster shares (same list as the phone); their F and N leans are rotated through a few per cycle.
 STOCK_ROSTER = ('ADANIENT', 'ADANIPORTS', 'APOLLOHOSP', 'ASIANPAINT', 'AXISBANK', 'BAJAJ-AUTO', 'BAJAJFINSV', 'BAJFINANCE', 'BEL', 'BHARTIARTL', 'BPCL', 'BRITANNIA', 'CIPLA', 'COALINDIA', 'DIVISLAB', 'DRREDDY', 'EICHERMOT', 'GRASIM', 'HCLTECH', 'HDFCBANK', 'HDFCLIFE', 'HEROMOTOCO', 'HINDALCO', 'HINDUNILVR', 'ICICIBANK', 'INDUSINDBK', 'INFY', 'ITC', 'JSWSTEEL', 'KOTAKBANK', 'LT', 'M&M', 'MARUTI', 'NESTLEIND', 'NTPC', 'ONGC', 'POWERGRID', 'RELIANCE', 'SBILIFE', 'SBIN', 'SHRIRAMFIN', 'SUNPHARMA', 'TATASTEEL', 'TCS', 'TECHM', 'TITAN', 'TMCV', 'TMPV', 'TRENT', 'ULTRACEMCO', 'WIPRO')
 STOCK_STATE = {"fut": {}, "news": {}, "cursor": 0}
+NEWS_NAMES = {   # B295: Google News needs the company name, not the exchange ticker
+    "ADANIENT": "Adani Enterprises", "ADANIPORTS": "Adani Ports", "APOLLOHOSP": "Apollo Hospitals", "ASIANPAINT": "Asian Paints",
+    "AXISBANK": "Axis Bank", "BAJAJ-AUTO": "Bajaj Auto", "BAJAJFINSV": "Bajaj Finserv", "BAJFINANCE": "Bajaj Finance",
+    "BEL": "Bharat Electronics", "BHARTIARTL": "Bharti Airtel", "BPCL": "BPCL Bharat Petroleum", "BRITANNIA": "Britannia Industries",
+    "CIPLA": "Cipla", "COALINDIA": "Coal India", "DIVISLAB": "Divi's Laboratories", "DRREDDY": "Dr Reddy's Laboratories",
+    "EICHERMOT": "Eicher Motors", "GRASIM": "Grasim Industries", "HCLTECH": "HCL Technologies", "HDFCBANK": "HDFC Bank",
+    "HDFCLIFE": "HDFC Life", "HEROMOTOCO": "Hero MotoCorp", "HINDALCO": "Hindalco", "HINDUNILVR": "Hindustan Unilever",
+    "ICICIBANK": "ICICI Bank", "INDUSINDBK": "IndusInd Bank", "INFY": "Infosys", "ITC": "ITC Limited", "JSWSTEEL": "JSW Steel",
+    "KOTAKBANK": "Kotak Mahindra Bank", "LT": "Larsen & Toubro", "M&M": "Mahindra & Mahindra", "MARUTI": "Maruti Suzuki",
+    "NESTLEIND": "Nestle India", "NTPC": "NTPC", "ONGC": "ONGC", "POWERGRID": "Power Grid Corporation", "RELIANCE": "Reliance Industries",
+    "SBILIFE": "SBI Life Insurance", "SBIN": "State Bank of India", "SHRIRAMFIN": "Shriram Finance", "SUNPHARMA": "Sun Pharma",
+    "TATASTEEL": "Tata Steel", "TCS": "Tata Consultancy Services", "TECHM": "Tech Mahindra", "TITAN": "Titan Company",
+    "TMCV": "Tata Motors commercial vehicles", "TMPV": "Tata Motors passenger vehicles", "TRENT": "Trent Tata", "ULTRACEMCO": "UltraTech Cement",
+    "WIPRO": "Wipro"}
 STOCK_FILE = Path(os.environ.get("BOTKING_STOCK_STATE", str(OUT_FILE.parent / "stock-state.json")))
 
 
@@ -156,7 +170,7 @@ OI_BACKOFF_S = 31           # gateway cools down 30 s after any Dhan 429
 OI_STEADY_COUNT = 40
 OI_STEADY_GAP_S = 12        # once most shares have an O lean, refresh slowly and leave Dhan quota to the phones
 STOCK_FUT_PER_CYCLE = 6
-STOCK_NEWS_PER_CYCLE = 4
+STOCK_NEWS_PER_CYCLE = 5
 
 
 def post(path, body, key, timeout=25):
@@ -922,13 +936,18 @@ def stock_refresh(key, now, today_iso):
 def share_news_row(opener, name, window, now):
     """B281: headline cue row for one share over the given look-back window ("1d"/"3d"); None when the feed fails."""
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
-        {"q": name + " share India when:" + window, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
+        {"q": NEWS_NAMES.get(name, name) + " share India when:" + window, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 BOT KING personal headline reader"})
     with opener.open(req, timeout=8) as resp:
         raw = resp.read(262_145)
     if len(raw) > 262_144:
         return None
-    return v3_news_cue.headline_signal(v3_news_cue.parse_news_rss(raw, "Google News RSS", now))
+    items = v3_news_cue.parse_news_rss(raw, "Google News RSS", now)
+    row = v3_news_cue.headline_signal(items)
+    heads = [str(i.get("title", ""))[:110] for i in (items or ())[:2] if isinstance(i, dict) and i.get("title")]
+    if heads:
+        row["heads"] = heads   # B295: the actual headlines, shown even when no clear direction forms (display only)
+    return row
 
 
 def oi_names():
@@ -1149,6 +1168,8 @@ def box_publish(now):
                 row["N"] = {"b": nw["bullish"], "s": nw["bearish"], "n": nw.get("n")}
             elif nw.get("n"):
                 row["N"] = {"n": nw.get("n"), "dir": None}
+            if isinstance(row.get("N"), dict) and nw.get("heads"):
+                row["N"]["heads"] = nw["heads"]
         row["news_tone"] = news_tone(nw)   # B268: separate news colour (not a vote)
         o = oi.get(name)
         if isinstance(o, dict) and type(o.get("bullish")) in (int, float):

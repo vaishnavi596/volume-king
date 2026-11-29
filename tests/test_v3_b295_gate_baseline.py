@@ -63,3 +63,29 @@ class ChainsKept(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NewsNames(unittest.TestCase):
+    def test_every_share_has_a_company_name(self):
+        self.assertEqual(set(r.STOCK_ROSTER) - set(r.NEWS_NAMES), set())
+
+    def test_row_carries_headlines_and_uses_company_name(self):
+        rss = (b"<?xml version='1.0'?><rss><channel>"
+               b"<item><title>Tata Consultancy Services wins big deal</title><link>http://x/1</link><pubDate>Sun, 29 Nov 2026 06:00:00 GMT</pubDate></item>"
+               b"<item><title>TCS shares may fall</title><link>http://x/2</link><pubDate>Sun, 29 Nov 2026 07:00:00 GMT</pubDate></item>"
+               b"<item><title>Third</title><link>http://x/3</link><pubDate>Sun, 29 Nov 2026 08:00:00 GMT</pubDate></item></channel></rss>")
+        seen = {}
+
+        class Resp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n): return rss
+
+        class Opener:
+            def open(self, req, timeout=0):
+                seen["url"] = req.full_url
+                return Resp()
+        row = r.share_news_row(Opener(), "TCS", "1d", 1796000000)
+        self.assertIn("Tata+Consultancy+Services", seen["url"])
+        self.assertLessEqual(len(row.get("heads", [])), 2)
+        self.assertTrue(row["heads"])
