@@ -86,3 +86,12 @@ def busy_now(got):
 
 def idle_since(started, now=None):
     return (now or time.time()) - started
+
+
+PAPER_REFUSALS = {"DAILY_LOSS_LIMIT": "आज का अधिकतम घाटा पूरा हो गया • आज नया पेपर ऑर्डर बंद (कल खुलेगा)"}
+
+
+def paper_refusal(res):
+    """B295: plain Hindi for a server paper-order refusal; other details pass through unchanged."""
+    d = str((res or {}).get("detail") or (res or {}).get("reason") or "")
+    return PAPER_REFUSALS.get(d, d)

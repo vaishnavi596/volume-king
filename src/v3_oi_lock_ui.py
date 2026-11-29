@@ -20,6 +20,26 @@ def pick_names(text, known):
     return got or [n for n in INDICES if n in known]
 
 
+PRESETS = (("idx", "3 इंडेक्स"), ("NIFTY", "NIFTY"), ("BANKNIFTY", "BANKNIFTY"), ("SENSEX", "SENSEX"),
+           ("top5", "टॉप 5"), ("top10", "टॉप 10"), ("all", "सभी 54"))
+
+
+def choose(preset, text, rows):
+    """Names to list: typed names win; else the preset. 'top N' = the N names whose lock leaned strongest (|bullish-50|)."""
+    typed = [w for w in str(text or "").replace(";", ",").replace(" ", ",").split(",") if w.strip()]
+    if typed:
+        return pick_names(text, set(rows))
+    if preset in INDICES:
+        return [preset] if preset in rows else []
+    if preset in ("top5", "top10"):
+        n = 5 if preset == "top5" else 10
+        ranked = sorted((k for k, r in rows.items() if type(r.get("b")) in (int, float)), key=lambda k: (-abs(rows[k]["b"] - 50), k))
+        return ranked[:n]
+    if preset == "all":
+        return sorted(rows)
+    return [n for n in INDICES if n in rows]
+
+
 def move_since(rec, now_px):
     px, now = (rec or {}).get("px"), now_px
     if type(px) in (int, float) and type(now) in (int, float) and px > 0:

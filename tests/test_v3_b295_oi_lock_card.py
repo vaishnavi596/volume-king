@@ -19,6 +19,16 @@ class Card(unittest.TestCase):
         self.assertEqual(u.pick_names("", {"NIFTY", "SBIN"}), ["NIFTY"])
         self.assertEqual(u.pick_names("sbin, xyz", {"NIFTY", "SBIN"}), ["SBIN"])
 
+    def test_presets(self):
+        rows = {"NIFTY": {"b": 70}, "BANKNIFTY": {"b": 52}, "SENSEX": {"b": 30}, "A": {"b": 95}, "B": {"b": 10}, "C": {"b": 50}, "D": {"b": 60}}
+        self.assertEqual(u.choose("idx", "", rows), ["NIFTY", "BANKNIFTY", "SENSEX"])
+        self.assertEqual(u.choose("SENSEX", "", rows), ["SENSEX"])
+        self.assertEqual(u.choose("top5", "", rows)[:2], ["A", "B"])
+        self.assertEqual(len(u.choose("top5", "", rows)), 5)
+        self.assertEqual(len(u.choose("all", "", rows)), 7)
+        self.assertEqual(u.choose("all", "a, d", rows), ["A", "D"])          # typed names win
+        self.assertEqual(u.choose("NIFTY", "zzz", rows), ["NIFTY", "BANKNIFTY", "SENSEX"])   # nothing valid typed -> indices
+
     def test_row_and_expectation(self):
         t, c = u.row_text("NIFTY", SNAP["day"]["slots"]["0920"]["NIFTY"], 25050.0)
         self.assertIn("तेज़ी", t); self.assertIn("+0.20%", t); self.assertEqual(c, "green")
@@ -49,3 +59,11 @@ class Card(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Wiring2(unittest.TestCase):
+    def test_news_headline_and_presets_wired(self):
+        m = open(os.path.join(ROOT, "src", "main.py"), encoding="utf-8").read()
+        self.assertIn('_sv.get("heads")', m)
+        self.assertIn("v3_oi_lock_ui.choose(", m)
+        self.assertIn("v3_server_ctl.paper_refusal(res)", m)

@@ -13,6 +13,44 @@ MAX_LEVELS = 3
 MAX_TOTAL_LOTS = 50
 LIVE_ORDERS_ENABLED = False  # constant; nothing in this module reads a switch
 
+# B295: ESTIMATED trading costs for a paper trade (rates change; these are planning figures, not a contract note).
+BROKERAGE_FLAT = 20.0          # per executed order, capped at BROKERAGE_PCT of turnover for equity
+BROKERAGE_PCT = 0.0003
+GST = 0.18
+COST_RATES = {                 # sell-side STT, exchange charge (both sides), stamp (buy side), slippage guess per side
+    "equity": {"stt_sell": 0.00025, "exch": 0.0000297, "stamp_buy": 0.00003, "slip": 0.0003},
+    "option": {"stt_sell": 0.001, "exch": 0.0003503, "stamp_buy": 0.00003, "slip": 0.0025}}
+SEBI_FEE = 0.000001
+
+
+def estimate_costs(pos):
+    """Estimated total cost (brokerage + STT + exchange + SEBI + stamp + GST + slippage guess) of a CLOSED paper position."""
+    kind = "option" if isinstance(pos.get("instrument"), dict) else "equity"
+    r = COST_RATES[kind]
+    exit_px = float(pos.get("exit") or 0)
+    if pos.get("fills"):
+        buys = [(f["price"], f["qty"]) for f in pos["fills"]]
+    else:
+        buys = [(pos.get("entry") or 0, pos.get("qty") or 0)]
+    qty = sum(q for _, q in buys)
+    entry_val = sum(px * q for px, q in buys)
+    exit_val = exit_px * qty
+    if pos.get("side") == "SELL":
+        buy_val, sell_val, n_buy, n_sell = exit_val, entry_val, 1, len(buys)
+    else:
+        buy_val, sell_val, n_buy, n_sell = entry_val, exit_val, len(buys), 1
+    turnover = buy_val + sell_val
+    orders = n_buy + n_sell
+    if kind == "equity":
+        brokerage = sum(min(BROKERAGE_FLAT, BROKERAGE_PCT * v) for v in [buy_val / max(n_buy, 1)] * n_buy + [sell_val / max(n_sell, 1)] * n_sell)
+    else:
+        brokerage = BROKERAGE_FLAT * orders
+    exch = r["exch"] * turnover
+    sebi = SEBI_FEE * turnover
+    total = (brokerage + r["stt_sell"] * sell_val + exch + sebi + r["stamp_buy"] * buy_val
+             + GST * (brokerage + exch + sebi) + r["slip"] * turnover)
+    return round(total, 2)
+
 
 WINDOWS = (("OPEN_VOLATILE", 555, 585), ("SETTLING", 585, 600), ("BEST_TREND", 600, 690),
            ("MIDDAY_QUIET", 690, 810), ("AFTERNOON", 810, 900), ("LATE_RISKY", 900, 931))
@@ -73,8 +111,32 @@ class PaperEngine:
         return [p for p in self.positions if p.get("status") == "OPEN"]
 
     # ---- commands ----
+    def _today_net(self):
+        """Closed paper P&L (net of estimated costs) of the current IST day."""
+        today = self._bucket(self.clock(), "day")
+        tot = 0.0
+        for p in self.positions:
+            if p.get("status") == "CLOSED" and self._num(p.get("closed_at")) and self._bucket(p["closed_at"], "day") == today:
+                tot += p["net_pnl"] if self._num(p.get("net_pnl")) else float(p.get("pnl") or 0)
+        return round(tot, 2)
+
+    @staticmethod
+    def daily_loss_limit():
+        """B295: BOTKING_PAPER_DAILY_LOSS (rupees, e.g. 5000). Unset/0 = no limit."""
+        try:
+            v = float(os.environ.get("BOTKING_PAPER_DAILY_LOSS", "0"))
+        except ValueError:
+            return None
+        return v if v > 0 else None
+
+    def _check_daily_loss(self):
+        lim = self.daily_loss_limit()
+        if lim is not None and self._today_net() <= -lim:
+            raise ValueError("DAILY_LOSS_LIMIT")
+
     def open(self, symbol, side, qty, entry, stop, target=None, meta=None):
         with self.lock:
+            self._check_daily_loss()
             if not isinstance(symbol, str) or not symbol or len(symbol) > 32:
                 raise ValueError("symbol required")
             if side not in ("BUY", "SELL"):
@@ -113,6 +175,7 @@ class PaperEngine:
         price that is never removed; two targets: one if never averaged, one after.
         """
         with self.lock:
+            self._check_daily_loss()
             if not isinstance(label, str) or not label or len(label) > 40:
                 raise ValueError("label required")
             if (not isinstance(instrument, dict) or not isinstance(instrument.get("seg"), str)
@@ -189,6 +252,12 @@ class PaperEngine:
             pos["pnl"] = round(sum((pos["exit"] - f["price"]) * f["qty"] for f in pos["fills"]), 2)
         else:
             pos["pnl"] = round(sign * (pos["exit"] - pos["entry"]) * pos["qty"], 2)
+        try:   # B295: pnl stays GROSS; the estimated costs and the net figure are stored beside it
+            pos["costs"] = estimate_costs(pos)
+            pos["net_pnl"] = round(pos["pnl"] - pos["costs"], 2)
+        except Exception:
+            pos["costs"] = None
+            pos["net_pnl"] = None
 
     def edit_levels(self, pos_id, changes):
         """B255: edit the PROTECTION of an open position (stop, target, averaged stop/target, averaging levels).
@@ -259,9 +328,14 @@ class PaperEngine:
             for sym, px in (prices or {}).items():
                 if self._num(px):
                     self.last_price[sym] = float(px)
+            square = self._square_off_due()
             for p in self.open_positions():
                 px = self.last_price.get(p["symbol"])
                 if px is None:
+                    continue
+                if square:   # B295: optional 15:15 IST square-off at the last price (BOTKING_PAPER_SQUAREOFF=1)
+                    self._close(p, px, "SQUARE_OFF")
+                    closed.append(dict(p))
                     continue
                 buy = p["side"] == "BUY"
                 stp = p["stop"]
@@ -288,6 +362,13 @@ class PaperEngine:
         return closed
 
     _level_dirty = False
+
+    def _square_off_due(self):
+        if os.environ.get("BOTKING_PAPER_SQUAREOFF", "") != "1":
+            return False
+        from datetime import datetime, timezone, timedelta
+        t = datetime.fromtimestamp(self.clock(), timezone(timedelta(hours=5, minutes=30)))
+        return t.weekday() < 5 and (15 * 60 + 15) <= t.hour * 60 + t.minute < (15 * 60 + 35)
 
     def _work_levels(self, p, px):
         """Fill averaging levels the premium has reached (at the level price); drop expired ones."""
@@ -320,6 +401,8 @@ class PaperEngine:
                     "open_count": len(opens),
                     "closed_count": len(self.positions) - len(opens),
                     "open_symbols": sorted({p["symbol"] for p in opens}),
+                    "today_net_pnl": self._today_net(), "daily_loss_limit": self.daily_loss_limit(),
+                    "square_off_1515": os.environ.get("BOTKING_PAPER_SQUAREOFF", "") == "1",
                     "last_error": self.last_error}
 
     def window_stats(self):
@@ -366,8 +449,10 @@ class PaperEngine:
         for p in closed:
             key = self._bucket(p["closed_at"], period)
             d = out.setdefault(key, {"day": key, "period": key, "trades": 0, "wins": 0, "losses": 0, "stop": 0, "target": 0,
-                                     "pnl": 0.0, "best": None, "worst": None})
+                                     "pnl": 0.0, "costs": 0.0, "net": 0.0, "best": None, "worst": None})
             pnl = float(p.get("pnl") or 0)
+            d["costs"] = round(d["costs"] + float(p.get("costs") or 0), 2)
+            d["net"] = round(d["net"] + (p["net_pnl"] if self._num(p.get("net_pnl")) else pnl), 2)
             d["trades"] += 1
             d["wins"] += pnl > 0
             d["losses"] += pnl < 0
@@ -379,7 +464,8 @@ class PaperEngine:
             if d["worst"] is None or pnl < d["worst"]["pnl"]:
                 d["worst"] = {"symbol": p["symbol"], "pnl": round(pnl, 2)}
         rows = [out[k] for k in sorted(out, reverse=True)[:days]]
-        return {"period": period, "mode": mode or "ALL", "days": rows, "total_pnl": round(sum(r["pnl"] for r in rows), 2)}
+        return {"period": period, "mode": mode or "ALL", "days": rows, "total_pnl": round(sum(r["pnl"] for r in rows), 2),
+                "total_costs": round(sum(r["costs"] for r in rows), 2), "total_net": round(sum(r["net"] for r in rows), 2)}
 
     def orders(self, day=None, limit=300):
         """B272: every order of one IST day (default today) plus all still-open ones, newest first, each with a plain status:
@@ -398,7 +484,8 @@ class PaperEngine:
                        "entry": p.get("entry"), "stop": p.get("stop"), "target": p.get("target"), "status": p.get("status"),
                        "opened_at": p.get("opened_at"), "entry_source": p.get("entry_source")}
                 if p.get("status") == "CLOSED":
-                    row.update(reason=p.get("reason"), exit=p.get("exit"), pnl=p.get("pnl"), closed_at=p.get("closed_at"))
+                    row.update(reason=p.get("reason"), exit=p.get("exit"), pnl=p.get("pnl"), closed_at=p.get("closed_at"),
+                               costs=p.get("costs"), net_pnl=p.get("net_pnl"))
                 else:
                     px = self.last_price.get(p["symbol"])
                     row["ltp"] = px

@@ -112,7 +112,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                                                    o.get("pnl") if o.get("pnl") is not None else o.get("floating_pnl")))
     if kind in ("orders", "market") and report:
         for d in (report.get("days") or [])[:5]:
-            lines.append("  रिपोर्ट %s: %s ट्रेड, जीते %s, हारे %s, लाभ-हानि %s" % (d["day"], d["trades"], d["wins"], d["losses"], d["pnl"]))
+            lines.append("  रिपोर्ट %s: %s ट्रेड, जीते %s, हारे %s, लाभ-हानि %s (अनुमानित ख़र्च %s, ख़र्च के बाद %s)" % (
+                d["day"], d["trades"], d["wins"], d["losses"], d["pnl"], d.get("costs", "-"), d.get("net", "-")))
 
     if kind in ("health", "market"):   # B294: today's OI lock (display only)
         try:

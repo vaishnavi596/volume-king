@@ -329,7 +329,7 @@ def app_main(page:ft.Page):
     paper_hb_cache={}  # B246: defined early; Home renders before the late workers are defined
     server_boxes_cache={}   # B265: server box table (T/C/M/F/N/O); fills EMPTY boxes only, never overrides the phone's own numbers
     server_quotes_cache={}  # B265: server prices, display fallback only
-    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{},"oilock":None,"oi_slot":"0920","oi_names":""}   # B278: server desk
+    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{},"oilock":None,"oi_slot":"0920","oi_names":"","oi_preset":"idx"}   # B278: server desk
     def srv_table():
         """The server box table when it is fresh enough: 5 min in market hours, 6 h otherwise."""
         t=server_boxes_cache.get("table")
@@ -2433,6 +2433,10 @@ def app_main(page:ft.Page):
                 if type(_sv.get("b")) in (int,float) and type(_sv.get("s")) in (int,float):
                     label=short+" HIST B"+str(round(_sv["b"]))+"/S"+str(round(_sv["s"]))+(" • OI change" if short=="O" else "")+srv_tag()
                     color=GREEN if _sv["b"]>_sv["s"] else RED if _sv["s"]>_sv["b"] else GOLD
+                elif (short=="N" and srv_table() and (_sv.get("heads") or [])):
+                    # B295: no clear direction, but the server kept the actual headlines: show the first one (display only, never a vote)
+                    label="N • "+str(_sv["heads"][0])[:70]+srv_tag()
+                    color=MUTED
                 elif (short=="F" and srv_table() and srv_box_row(sym) and srv_table().get("count",0)>=50
                         and sym not in ("NIFTY","BANKNIFTY","SENSEX") and label.startswith("F WAIT")):
                     label="F WAIT • इस शेयर का F&O/फ़्यूचर्स नहीं मिला"
@@ -5058,7 +5062,7 @@ def app_main(page:ft.Page):
                                +" (सर्वर का लाइव भाव) • फ़ोन बंद हो तब भी SL/टारगेट चलेंगे • असली ऑर्डर नहीं")
                 await paper_server_refresh()
             else:
-                tk_note.value="नहीं खुला: "+str(res.get("detail") or res.get("reason"))
+                tk_note.value="नहीं खुला: "+v3_server_ctl.paper_refusal(res)
         except Exception as exc:
             tk_note.value="नहीं खुला: "+str(exc)[:120]
         request_view_refresh(current[0])
@@ -10744,7 +10748,7 @@ console.log('BOT KING Lightweight Charts ready');
                 rows=slots.get(slot) or {}
                 now_px=snap.get("now") or {}
                 body.append(txt(v3_oi_lock_ui.counts_line(snap,slot),12,WHITE,True))
-                names=v3_oi_lock_ui.pick_names(desk_cache.get("oi_names"),set(rows))
+                names=v3_oi_lock_ui.choose(desk_cache.get("oi_preset"),desk_cache.get("oi_names"),rows)
                 for n in names:
                     t_,c_=v3_oi_lock_ui.row_text(n,rows.get(n),now_px.get(n))
                     body.append(txt(t_,12,DESK_COLORS.get(c_,WHITE),True))
@@ -10752,6 +10756,11 @@ console.log('BOT KING Lightweight Charts ready');
                 body.append(txt(v3_oi_lock_ui.close_line(snap,slot),11,GOLD))
                 wl=v3_oi_lock_ui.week_line(snap)
                 if wl:body.append(txt(wl,10,MUTED))
+                def pick_preset(k):
+                    def run(e):
+                        desk_cache["oi_preset"]=k;desk_cache["oi_names"]="";desk_hosts_refresh("oilock")
+                    return run
+                body.append(ft.Row([ft.OutlinedButton(lbl,on_click=pick_preset(k),style=ft.ButtonStyle(padding=4,bgcolor=GOLD if (desk_cache.get("oi_preset")==k and not desk_cache.get("oi_names")) else None,color=BG if (desk_cache.get("oi_preset")==k and not desk_cache.get("oi_names")) else WHITE)) for k,lbl in v3_oi_lock_ui.PRESETS],spacing=3,wrap=True,run_spacing=3))
                 def set_names(e):
                     desk_cache["oi_names"]=str(e.control.value or "");desk_hosts_refresh("oilock")
                 body.append(ft.TextField(label="नाम चुनें (जैसे SBIN, TCS) • खाली = 3 इंडेक्स",value=desk_cache.get("oi_names",""),text_size=12,dense=True,color=WHITE,border_color=BORDER,on_submit=set_names))
@@ -13036,7 +13045,7 @@ console.log('BOT KING Lightweight Charts ready');
         stop=price*(1-mult*sl_pct/100);target=price*(1+mult*tg_pct/100)
         res=await asyncio.to_thread(clone_v2_gateway.paper_open,sym,side,qty,price,stop,target)
         srv_paper_status.value=("Server paper "+side+" "+sym+" opened • runs on server even if phone is off • no real order"
-            if res.get("ok") else "Server paper not opened: "+str(res.get("detail") or res.get("reason")))
+            if res.get("ok") else "Server paper not opened: "+v3_server_ctl.paper_refusal(res))
         await paper_server_refresh();request_view_refresh(current[0])
     async def paper_server_close(pos_id):
         res=await asyncio.to_thread(clone_v2_gateway.paper_close,pos_id,None)
