@@ -3671,3 +3671,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J86 — B275 (server only): option premium entry plan
 - /paper/option-entry?underlying&expiry&strike&side=CE|PE[&premium]: IV from the contract's own premium (Black-Scholes bisection), underlying stop/target/pullback levels translated to premium levels, `max_pay` = premium above which risk:reward drops under 1:1.5, plan NOW / WAIT (premium to wait for) / AVOID, expiry-day theta warning. Arithmetic plan, not a prediction.
+
+## J87 — B276 (server only): in-app server report (no more shell commands)
+- /clone-v2/server-report?kind=health|market|orders: plain text + named auto-checks (updater, quote/box/scanner freshness, 54 names, 17 filters, chains/candles/daily counts, token hours left, paper engine error, recent advice changes; market/orders add today's order book and day report). Never contains a token or key. The app gets a "सर्वर रिपोर्ट" button with a copy button in the next app build.

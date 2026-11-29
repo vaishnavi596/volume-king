@@ -1481,6 +1481,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         expiry_ts = datetime(expiry.year, expiry.month, expiry.day, 15, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))).timestamp()
         return paper_json(advisor.option_entry(side == "CE", spot, strike, expiry_ts, premium, ctx, time.time()))
 
+    @app.get("/clone-v2/server-report")
+    def server_report(kind: str = "health", x_botking_key: Optional[str] = Header(default=None)):
+        """B276: a plain-text server report (versions, ages, counts, token hours, paper engine, auto checks) for the phone's copy button."""
+        authorized(x_botking_key)
+        try:
+            from . import server_report as srep
+        except ImportError:
+            import server_report as srep
+        kind = kind if kind in ("health", "market", "orders") else "health"
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        orders = paper.orders() if kind in ("orders", "market") else None
+        rep = paper.report(5) if kind in ("orders", "market") else None
+        return paper_json(srep.build(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind))
+
     def advice_loop():
         while True:
             time.sleep(10)

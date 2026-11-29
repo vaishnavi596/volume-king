@@ -1,0 +1,113 @@
+"""B276: one-call plain-text server report for the phone's "सर्वर रिपोर्ट" button (read-only; never contains a token or key).
+
+The owner copies the text and sends it, instead of running shell commands. Every line is a fact read from the private files;
+`checks` marks what looks wrong so the reader knows where to look first."""
+import gzip
+import json
+import time
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _json(path, gz=False):
+    try:
+        raw = Path(path).read_bytes()
+        return json.loads(gzip.decompress(raw) if gz else raw)
+    except (OSError, ValueError, EOFError):
+        return None
+
+
+def _age(path, now):
+    try:
+        return int(now - Path(path).stat().st_mtime)
+    except OSError:
+        return None
+
+
+def _hm(ts):
+    return datetime.fromtimestamp(ts, IST).strftime("%d %b %H:%M:%S")
+
+
+def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health"):
+    base = Path(base)
+    lines, checks = [], []
+
+    def check(name, ok, detail=""):
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    lines.append("BOT KING सर्वर रिपोर्ट (%s) • %s IST • बाज़ार %s" % (kind, _hm(now), "खुला" if market_open else "बंद"))
+    st = _json(base / "autoupdate-status.json") or {}
+    lines.append("अपडेट: %s • sha %s • लगा %s • जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
+    check("updater", st.get("result") in ("UP_TO_DATE", "UPDATED_OK", "NEW_CODE_WAITING_FOR_MARKET_CLOSE"), st.get("result", "no status"))
+
+    q = _json(base / "quotes-latest.json") or {}
+    qa = int(now - q["at"]) if isinstance(q.get("at"), (int, float)) else None
+    lines.append("भाव: %s नाम • %s सेकंड पुराना" % (q.get("count", "?"), qa if qa is not None else "?"))
+    check("quotes_fresh", qa is not None and (qa <= 20 if market_open else qa <= 900), "age=%s" % qa)
+
+    b = _json(base / "boxes-latest.json") or {}
+    miss = (b.get("missing") or {}) if isinstance(b, dict) else {}
+    ba = int(now - b["at"]) if isinstance(b.get("at"), (int, float)) else None
+    tones = {}
+    for r in (b.get("rows") or {}).values():
+        tones[r.get("news_tone", "?")] = tones.get(r.get("news_tone", "?"), 0) + 1
+    lines.append("बॉक्स टेबल: %s नाम • %s सेकंड पुराना • खाली: %s • न्यूज़ रंग %s" % (
+        b.get("count", "?"), ba if ba is not None else "?", {k: len(v) for k, v in miss.items()}, tones))
+    check("boxes_fresh", ba is not None and (ba <= 180 if market_open else ba <= 21600), "age=%s" % ba)
+    check("boxes_complete", b.get("count") == 54 and all(len(miss.get(k, [])) <= 12 for k in "TCM"), "T/C/M missing=%s" % {k: len(miss.get(k, [])) for k in "TCM"})
+    if b.get("oi_stats"):
+        lines.append("ऑप्शन चेन कॉल: %s" % b["oi_stats"])
+
+    s = _json(base / "scanner-latest.json") or {}
+    sa = int(now - s["at"]) if isinstance(s.get("at"), (int, float)) else None
+    lines.append("Scanner: %s नाम • फ़िल्टर %s • Super Five %s • %s सेकंड पुराना" % (
+        s.get("count", "?"), len(s.get("filters") or []), [x["symbol"] + ":" + str(x["horizon"]) for x in (s.get("super5") or [])], sa if sa is not None else "?"))
+    check("scanner_ok", s.get("count", 0) >= 40 and len(s.get("filters") or []) == 17, "count=%s" % s.get("count"))
+    check("scanner_fresh", sa is not None and (sa <= 300 if market_open else sa <= 21600), "age=%s" % sa)
+
+    ch = _json(base / "chains-latest.json") or {}
+    lines.append("ऑप्शन चेन भंडार: %s नाम" % len(ch.get("rows") or {}))
+    check("chains", len(ch.get("rows") or {}) >= 45, "n=%s" % len(ch.get("rows") or {}))
+    cd = _json(base / "candles-latest.json.gz", gz=True) or {}
+    bars = cd.get("bars") or {}
+    lines.append("1-मिनट कैंडल: %s नाम • कुल %s बार • फ़ाइल %s सेकंड पुरानी" % (len(bars), sum(len(v) for v in bars.values()), _age(base / "candles-latest.json.gz", now)))
+    check("candles", len(bars) >= 50, "names=%s" % len(bars))
+    dl = _json(base / "daily-latest.json") or {}
+    lines.append("दैनिक कैंडल: %s नाम" % len(dl.get("bars") or {}))
+    check("daily", len(dl.get("bars") or {}) >= 40, "names=%s" % len(dl.get("bars") or {}))
+
+    ex = _json(base / "dhan-expiry-view.json") or {}
+    exp = ex.get("expires_at") or ex.get("expiry")
+    left = None
+    try:
+        left = (datetime.fromisoformat(exp).timestamp() - now) / 3600.0
+    except (TypeError, ValueError):
+        pass
+    lines.append("Dhan टोकन: समाप्ति %s • बचे %s घंटे" % (exp or "?", "%.1f" % left if left is not None else "?"))
+    check("token", left is not None and left > 2, "hours_left=%s" % left)
+
+    if paper_heartbeat:
+        lines.append("पेपर इंजन: खुले %s • बंद %s • आख़िरी जाँच %s सेकंड पहले • त्रुटि %s" % (
+            paper_heartbeat.get("open_count"), paper_heartbeat.get("closed_count"), paper_heartbeat.get("last_eval_age_seconds"), paper_heartbeat.get("last_error")))
+        check("paper_error", not paper_heartbeat.get("last_error"), str(paper_heartbeat.get("last_error")))
+    try:
+        tail = Path(base / "advice-journal.jsonl").read_text().splitlines()[-5:]
+        if tail:
+            lines.append("सलाह में हाल के बदलाव: " + " | ".join("%s %s" % (json.loads(x).get("symbol"), json.loads(x).get("action")) for x in tail))
+    except (OSError, ValueError):
+        pass
+
+    if kind in ("orders", "market") and orders is not None:
+        lines.append("आज की ऑर्डर बुक: कुल %s • खुले %s" % (orders.get("count"), orders.get("open")))
+        for o in (orders.get("orders") or [])[:15]:
+            lines.append("  %s %s %s • %s • %s" % (o.get("symbol"), o.get("side"), o.get("qty"), o.get("reason") or o.get("status"),
+                                                   o.get("pnl") if o.get("pnl") is not None else o.get("floating_pnl")))
+    if kind in ("orders", "market") and report:
+        for d in (report.get("days") or [])[:5]:
+            lines.append("  रिपोर्ट %s: %s ट्रेड, जीते %s, हारे %s, लाभ-हानि %s" % (d["day"], d["trades"], d["wins"], d["losses"], d["pnl"]))
+
+    bad = [c for c in checks if not c["ok"]]
+    lines.append("जाँच: %d में से %d ठीक%s" % (len(checks), len(checks) - len(bad), (" • ध्यान दें: " + ", ".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else " • सब ठीक"))
+    return {"text": "\n".join(lines), "checks": checks, "kind": kind, "at": int(now)}
