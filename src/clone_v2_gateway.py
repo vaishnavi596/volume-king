@@ -101,19 +101,20 @@ class CloneV2Gateway:
         except (OSError,URLError,ValueError,UnicodeError,RecursionError):
             return {"reachable":False,"reason":"HEARTBEAT_UNAVAILABLE"}
 
-    _READ_ONLY_EXTRA=("snapshot/scanner","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report")
+    _READ_ONLY_EXTRA=("snapshot/scanner","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result")
+    _ACTIONS=("status","update_now","restart_runner","restart_gateway","restart_all","log_runner","log_gateway","log_updater","replay_now")
 
     def _paper_call(self, method, path, body=None, params=None, limit=65536):
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes")+self._READ_ONLY_EXTRA:
+        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action")+self._READ_ONLY_EXTRA:
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
         origin,key=self._origin,self._key
-        if path=="server-report":
-            url=origin+"/clone-v2/server-report"
+        if path in ("server-report","server-action","server-action/result"):
+            url=origin+"/clone-v2/"+path
         else:
             url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/")) else "paper/"+path)
         if params:
@@ -246,6 +247,31 @@ class CloneV2Gateway:
 
     def paper_events(self, since=0):
         return self._paper_call("GET","events",params={"since":since})
+
+    def server_candles(self):
+        """B279: ALL names' recent 1m candles in one gzip call (read-only). Returns the decoded dict or None."""
+        if not self.connected:
+            return None
+        import v3_server_candles
+        url=self._origin+"/clone-v2/snapshot/candles"
+        headers={"X-BotKing-Key":self._key,"Accept":"application/json","Cache-Control":"no-store"}
+        try:
+            with (self._opener or direct_https_opener()).open(Request(url,method="GET",headers=headers),timeout=20) as response:
+                if response.status!=200 or response.geturl()!=url:
+                    return None
+                raw=response.read(v3_server_candles.MAX_COMPRESSED+1)
+        except (OSError,URLError,ValueError,UnicodeError):
+            return None
+        return v3_server_candles.decode(raw)
+
+    def server_action(self, action):
+        """B279: ask the server to run ONE whitelisted action (master key only; the server refuses a clone key)."""
+        if action not in self._ACTIONS:
+            raise ValueError("Unsupported server action")
+        return self._paper_call("POST","server-action",{"action":action})
+
+    def server_action_result(self):
+        return self._paper_call("GET","server-action/result")
 
     def server_report(self, kind="health"):
         """Plain-text server report for the copy button (never contains a key or token)."""

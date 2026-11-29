@@ -67,11 +67,11 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('"POST","advice"', CLIENT)
 
     def test_desk_page_is_registered_with_pollers(self):
-        self.assertIn("pages=[dashboard,options,settings,scanner,watchlist,charts,server_desk]", MAIN)
-        self.assertIn('"Desk"', MAIN)
+        self.assertIn("pages=[dashboard,options,settings,scanner,watchlist,charts]", MAIN)   # B279: back to 6 tabs
+        self.assertNotIn('"Desk"', MAIN)
         for t in ("page.run_task(server_desk_poll)", "page.run_task(server_scanner_poll)", "server_quotes_since", "desk_super_five_card(),"):
             self.assertIn(t, MAIN)
-        self.assertEqual(MAIN.index("def server_desk():") < MAIN.index("pages=[dashboard"), True)
+        self.assertEqual(MAIN.index("def desk_options_tiles():") < MAIN.index("pages=[dashboard"), True)
 
     def test_a_redraw_can_never_start_a_fetch_loop(self):
         seg = MAIN[MAIN.index("def request_desk_refresh"):MAIN.index("async def server_desk_poll")]

@@ -218,7 +218,7 @@ class FilterFiveDoctorContract(unittest.TestCase):
         start=APP.index("    def v3_live_building_panel():")
         end=APP.index("    def settings():",start)
         self.assertIn("filter_five_diagnostic_panel(),",APP[start:end])
-        self.assertIn("content.append(v3_live_building_panel())",APP)
+        self.assertIn("content.append(doctor_card_host())",APP)   # B279: panels are collected by the smart Doctor
 
 if __name__=="__main__":
     unittest.main()

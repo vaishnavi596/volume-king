@@ -3,6 +3,7 @@
 # branch costs nothing). New code is applied AT ONCE while the market is closed (Mon-Fri before 09:00 or from 15:45 IST, all weekend);
 # during market hours only a commit whose message contains [live-ok] is applied at once, others wait for the close. Never touches live orders.
 set -uo pipefail
+ARG="${1:-}"
 REPO="vaishnavi596/volume-king"
 BRANCH="pilot/v1-pure-original-clone-phone-20261120"
 PRIV="/home/opc/botking-clone-v2-private"
@@ -21,6 +22,35 @@ status(){ printf '{"at":"%s","applied_at":"%s","sha":"%s","result":"%s"}\n' "$(T
 HM="$(TZ=Asia/Kolkata date +%H%M)"; HM=$((10#$HM)); DOW="$(TZ=Asia/Kolkata date +%u)"
 MARKET=0; [ "$DOW" -le 5 ] && [ "$HM" -ge 900 ] && [ "$HM" -lt 1545 ] && MARKET=1
 ETAGF="$PRIV/autoupdate.etag"; SEENF="$PRIV/autoupdate-seen.sha"; LIVEOKF="$PRIV/autoupdate-liveok.sha"; FAILF="$PRIV/autoupdate-failed"
+# B279: whitelisted remote actions asked from the phone (master only). The gateway only writes a request file; this root-owned script runs a FIXED list - never a free shell.
+REQ="$PRIV/server-action-request.json"; RES="$PRIV/server-action-result.json"
+ACT=""
+if [ -f "$REQ" ]; then
+  ACT="$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get("action","") if isinstance(d.get("action"),str) else "")' "$REQ" 2>/dev/null | tr -cd 'a-z_')"
+  RID="$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(str(d.get("id",""))[:40])' "$REQ" 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
+  rm -f "$REQ"
+fi
+act_result(){ python3 - "$RES" "$RID" "$ACT" "$1" "$2" <<'PYR'
+import json, sys, time
+path, rid, act, ok, text = sys.argv[1:6]
+json.dump({"id": rid, "action": act, "ok": ok == "1", "at": time.time(), "text": text[-3000:]}, open(path + ".tmp", "w"), ensure_ascii=False)
+import os; os.replace(path + ".tmp", path)
+PYR
+}
+RUNNER=botking-clone-signal-runner.service; GATE=botking-clone-v2.service
+case "$ACT" in
+  "") ;;
+  status) act_result 1 "$(for u in $GATE $RUNNER botking-autoupdate.timer; do echo "$u: $(systemctl is-active $u 2>&1)"; done; uptime 2>&1; df -h /home 2>&1 | tail -1; free -m 2>&1 | sed -n 2p; echo "updater: $(cat "$STATUS" 2>/dev/null)")" ;;
+  restart_runner) sudo systemctl restart $RUNNER >/dev/null 2>&1; sleep 3; act_result 1 "runner: $(systemctl is-active $RUNNER 2>&1)" ;;
+  restart_gateway) act_result 1 "gateway restart started (back in ~10 s)"; sudo systemctl restart $GATE >/dev/null 2>&1 ;;
+  restart_all) act_result 1 "restarting runner and gateway (~15 s)"; sudo systemctl restart $RUNNER $GATE >/dev/null 2>&1 ;;
+  log_runner) act_result 1 "$(sudo journalctl -u $RUNNER -n 40 --no-pager 2>&1 | cut -c1-220)" ;;
+  log_gateway) act_result 1 "$(sudo journalctl -u $GATE -n 40 --no-pager 2>&1 | cut -c1-220)" ;;
+  log_updater) act_result 1 "$(sudo journalctl -u botking-autoupdate.service -n 30 --no-pager 2>&1 | cut -c1-220)" ;;
+  replay_now) act_result 1 "replay started (takes ~5 min)"; replay now ;;
+  update_now) ARG="--force"; rm -f "$ETAGF" "$FAILF"; act_result 1 "update check started - see updater status" ;;
+  *) act_result 0 "unknown action" ;;
+esac
 HT="$(mktemp)"; BT="$(mktemp)"
 CODE="$(curl -sS -m 20 -o "$BT" -D "$HT" -w '%{http_code}' -H 'Accept: application/vnd.github.sha' $( [ -s "$ETAGF" ] && echo -H "If-None-Match: $(cat "$ETAGF")" ) "https://api.github.com/repos/$REPO/commits/$BRANCH" 2>/dev/null)"
 if [ "$CODE" = "200" ]; then
@@ -34,8 +64,8 @@ else SHA=""; fi
 rm -f "$HT" "$BT"
 echo "$SHA" | grep -Eq '^[0-9a-f]{40}$' || { status "-" "CHECK_FAILED_NO_SHA"; exit 0; }
 [ "$SHA" = "$(cat "$STATE" 2>/dev/null)" ] && { status "$SHA" "UP_TO_DATE"; [ "$MARKET" = 0 ] && replay; exit 0; }
-if [ "${1:-}" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then status "$SHA" "NEW_CODE_WAITING_FOR_MARKET_CLOSE"; exit 0; fi
-if [ "${1:-}" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
+if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then status "$SHA" "NEW_CODE_WAITING_FOR_MARKET_CLOSE"; exit 0; fi
+if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 RAW="https://raw.githubusercontent.com/$REPO/$SHA"
 curl -fsSL -m 40 --retry 3 "$RAW/ops/install_server_away_20261127.sh" -o "$W/i.sh" || { status "$SHA" "BLOCKED_NO_INSTALLER"; exit 0; }

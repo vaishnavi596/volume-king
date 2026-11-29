@@ -490,6 +490,45 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             raise HTTPException(404, "Device not found") from None
         return JSONResponse({"devices": devices.listing()}, headers={"Cache-Control": "no-store"})
 
+    SERVER_ACTIONS = ("status", "update_now", "restart_runner", "restart_gateway", "restart_all",
+                      "log_runner", "log_gateway", "log_updater", "replay_now")
+
+    class ServerActionBody(BaseModel):
+        action: str
+    globals()['ServerActionBody'] = ServerActionBody
+
+    @app.post("/clone-v2/server-action")
+    def server_action(body: ServerActionBody, x_botking_key: Optional[str] = Header(default=None)):
+        """B279: master-only, FIXED list of server actions. Only a request file is written; the root updater runs the whitelisted command. No shell, no orders, no keys."""
+        master_only(x_botking_key)
+        if body.action not in SERVER_ACTIONS:
+            raise HTTPException(422, "Unknown action")
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        rid = "%d" % int(time.time() * 1000)
+        target = os.path.join(base, "server-action-request.json")
+        try:
+            with open(target + ".tmp", "w", encoding="utf-8") as fh:
+                json.dump({"id": rid, "action": body.action}, fh)
+            os.replace(target + ".tmp", target)
+        except OSError:
+            raise HTTPException(503, "Request file not writable") from None
+        return paper_json({"id": rid, "action": body.action, "queued": True, "note": "runs within about a minute"})
+
+    @app.get("/clone-v2/server-action/result")
+    def server_action_result(x_botking_key: Optional[str] = Header(default=None)):
+        master_only(x_botking_key)
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        raw = read_private_text("BOTKING_ACTION_RESULT_FILE", os.path.join(base, "server-action-result.json"), 8192)
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError
+        except ValueError:
+            data = {"id": "", "action": "", "ok": False, "text": ""}
+        pending = os.path.exists(os.path.join(base, "server-action-request.json"))
+        data["pending"] = pending
+        return paper_json(data)
+
     def provider():
         if market_feed_factory is not None:
             return market_feed_factory()

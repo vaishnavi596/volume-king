@@ -33,6 +33,8 @@ from paper_bot_slots import SLOTS as PAPER_BOT_SLOTS, bootstrap as bootstrap_pap
 from scanner_engine import DEFAULT_FILTERS, OPTION_FILTERS, ALL_FILTERS, canonical_filter_selection, analyze, rank_candidates
 from shared_assessment_ui import assessment_lines
 import v3_server_desk as desk
+import v3_doctor_summary as doctor_sum
+import v3_server_candles
 from datetime import datetime, date, timedelta, timezone
 from importlib.metadata import version as package_version, PackageNotFoundError
 
@@ -3133,7 +3135,8 @@ def app_main(page:ft.Page):
         # Diagnostics and news data remain available in their dedicated views.
         repair_board_signature[0]=None
         return [
-            wrap_delta_section("dashboard_repair",repair_board),
+            doctor_home_strip(),
+            desk_alert_card(),
             wrap_delta_section("dashboard_indices",dashboard_market_indices(),dashboard_market_indices),
             wrap_delta_section("dashboard_analysis",dashboard_index_analysis(),dashboard_index_analysis),
             server_away_section(),
@@ -5634,6 +5637,7 @@ def app_main(page:ft.Page):
         content.extend([help_box("Options", "Every section below uses the selected symbol and expiry. CE/PE prices, OI and PCR require a verified broker feed; blank values are not zero.")])
         content.append(server_paper_section(False))
         content.append(ticket_card())
+        content.extend(desk_options_tiles())
         return content
     # One Paper/Live selector on the shared Trading Center; the Live option
     # is a display-only locked preference with zero broker order callbacks.
@@ -7412,6 +7416,7 @@ def app_main(page:ft.Page):
     v3_diag_refreshed=[None]
     v3_diag_report=["Refresh Diagnostics first • no stale pre-login report."]
     v3_diag_status=["Login, then tap REFRESH DIAGNOSTICS before TEST ACTIVE (MAX 70)."]
+    doctor_hooks={}
     def master_diagnostic_panel():
         """One-cache-capture master report across independent feature segments.
 
@@ -8226,6 +8231,7 @@ def app_main(page:ft.Page):
                 status.value="Active Doctor failed • use Master Audit"
             if report.page is not None:report.update()
             if status.page is not None:status.update()
+        doctor_hooks.update(master=inspect,active=inspect_active,report=report)   # B279: the smart Doctor reuses these read-only reports
         return ft.Column([
             ft.Switch(label="Verified foreground alerts (selected Scanner)",value=prefs.get("verified_foreground_alerts") is True,
                 on_change=lambda e:prefs.update(verified_foreground_alerts=bool(e.control.value))),
@@ -8532,7 +8538,7 @@ def app_main(page:ft.Page):
         if not angel_feed.connected and str(connection_status.value).startswith("Angel One connected"):
             connection_status.value="Broker disconnected or session expired; reconnect.";connection_status.color=GOLD
         content=[heading("Settings"),status,note("Market connection and app settings; Paper Bot controls are together in the Options trading page.")]
-        content.append(v3_live_building_panel())  # Easy-access front-visible capacity test after login.
+        content.append(doctor_card_host())   # B279: ONE smart Doctor replaces the old test/diagnostic panels
         # Old SENSEX-only probe removed; filter/engine errors now live in main Doctor.
         content.append(central_filter_settings())
         content.append(section("MARKET DISPLAY • LIVE / HIST",ft.Column([
@@ -8548,6 +8554,8 @@ def app_main(page:ft.Page):
         else:
             content.append(section('Broker & Data Source', ft.Column([broker, broker_info, source, credential_column, api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True), connection_status, note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
             content.append(device_control_section())
+            content.append(server_control_card())
+        if clone_v2_gateway.connected:content.append(desk_report_tile())
         content.append(section("FUTURES • READ ONLY",ft.Column([
             futures_symbol_input,futures_expiry_input,
             ft.OutlinedButton("Check Futures Context (read-only)",on_click=fetch_futures_context_tap),
@@ -9970,6 +9978,7 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception as exc:
             log_error("scanner_" + label.lower().replace(" ", "_"), exc)
             return card(note(label + " temporarily unavailable (" + type(exc).__name__ + "). Other scanner sections remain accessible."))
+    filter_panel_open=[False]   # B279: remembered across Settings rebuilds
     def central_filter_settings():
         # Active is a movable 18-slot list; unselected default/extra/OI
         # indicators return to the available pool immediately after removal.
@@ -9996,7 +10005,7 @@ console.log('BOT KING Lightweight Charts ready');
         if filter_choice.value not in available_filters:
             filter_choice.value=None
         filter_feedback.value=filter_feedback.value or "Choose a filter • "+str(len(filter_selected))+"/"+str(MAX_ACTIVE_FILTERS)+" active"
-        return section("CENTRAL FILTER SETTINGS",ft.Column([
+        filter_body=section("CENTRAL FILTER SETTINGS",ft.Column([
             note("Shared by Scanner, Watchlist, Super Five and selected-timeframe analysis. New installs have 17 active filters; the 18th can be added."),
             filter_coverage_panel(),
             section("ACTIVE ANALYSIS FILTERS • "+str(len(filter_selected))+"/"+str(MAX_ACTIVE_FILTERS),
@@ -10013,6 +10022,13 @@ console.log('BOT KING Lightweight Charts ready');
                 filter_feedback,note("Only verified data can vote. Adding a filter does not create a chart overlay.")
             ],spacing=5))
         ],spacing=6))
+        def filter_panel_changed(e):
+            filter_panel_open[0]=str(getattr(e,"data",""))=="true"
+        return ft.Container(content=ft.ExpansionTile(
+            title=txt("फ़िल्टर • "+str(len(filter_selected))+"/"+str(MAX_ACTIVE_FILTERS)+" सक्रिय",13,GOLD,True),
+            subtitle=txt("खोलकर हटाएँ (✕) / जोड़ें (＋) / Restore default 17",10,MUTED),
+            initially_expanded=filter_panel_open[0],on_change=filter_panel_changed,controls=[filter_body]),
+            bgcolor=PANEL,border_radius=10)
     def open_filter_settings(e=None):
         select(2)
     def scanner_controls():
@@ -10657,7 +10673,7 @@ console.log('BOT KING Lightweight Charts ready');
         except asyncio.CancelledError:raise
         except Exception as exc:
             log_error("desk_"+kind,exc);return None
-    def desk_orders_card():
+    def desk_orders_body():
         book=desk_cache.get("book") or {}
         rep=desk_cache.get("report") or {}
         period=desk_cache["period"]
@@ -10683,8 +10699,8 @@ console.log('BOT KING Lightweight Charts ready');
         body.append(note("ऑर्डर बुक • आज और सारे खुले ऑर्डर: कुल %s • खुले %s"%(book.get("count","-"),book.get("open","-"))))
         for o in (book.get("orders") or [])[:40]:
             body.append(desk_text(desk.order_line(o)))
-        return section("ORDER DASHBOARD • पेपर/लाइव ऑर्डर और रिपोर्ट",ft.Column(body,spacing=2))
-    def desk_advice_card():
+        return ft.Column(body,spacing=2)
+    def desk_advice_body():
         adv=desk_cache.get("advice") or {}
         items=adv.get("items") or []
         body=[]
@@ -10695,7 +10711,7 @@ console.log('BOT KING Lightweight Charts ready');
             body.append(txt(head,13,DESK_COLORS.get(color,WHITE),True))
             body.append(txt(why,11,MUTED))
         body.append(note("सलाह = गणना की राय • ऑर्डर अपने आप नहीं बदलता • गारंटी नहीं"))
-        return section("TRADE ADVISOR • खुले ऑर्डर पर लगातार सलाह",ft.Column(body,spacing=2))
+        return ft.Column(body,spacing=2)
     desk_ask_symbol=ft.Dropdown(label="नाम",dense=True,width=150,value="NIFTY",options=[ft.dropdown.Option(x) for x in ["NIFTY","BANKNIFTY","SENSEX"]+[s for s in watch_symbols]])
     desk_ask_side=ft.Dropdown(label="दिशा",dense=True,width=100,value="BUY",options=[ft.dropdown.Option("BUY"),ft.dropdown.Option("SELL")])
     desk_opt_under=ft.Dropdown(label="इंडेक्स",dense=True,width=120,value="NIFTY",options=[ft.dropdown.Option(x) for x in ("NIFTY","BANKNIFTY","SENSEX","FINNIFTY")])
@@ -10718,8 +10734,8 @@ console.log('BOT KING Lightweight Charts ready');
             desk_ask_out.controls=[txt("स्ट्राइक या प्रीमियम सही संख्या में डालें",12,RED)];page.update();return
         res=await desk_fetch("paper_option_entry",desk_opt_under.value,desk_opt_expiry.value.strip(),strike,desk_opt_side.value,prem)
         desk_ask_out.controls=[desk_text(l) for l in desk.option_entry_lines(res)];page.update()
-    def desk_ask_card():
-        return section("ORDER से पहले सलाह • स्टॉप, टारगेट, प्रीमियम",ft.Column([
+    def desk_ask_body():
+        return (ft.Column([
             ft.Row([desk_ask_symbol,desk_ask_side,ft.ElevatedButton("स्टॉप/टारगेट सलाह",on_click=lambda e:page.run_task(desk_ask_run))],wrap=True,spacing=6),
             ft.Row([desk_opt_under,desk_opt_expiry,desk_opt_strike,desk_opt_side,desk_opt_premium,ft.ElevatedButton("प्रीमियम योजना",on_click=lambda e:page.run_task(desk_opt_run))],wrap=True,spacing=6),
             desk_ask_out,note("सलाह सर्वर की कैंडल, दैनिक इतिहास और 6 बॉक्स से बनती है • यह अनुमान है, गारंटी नहीं • असली ऑर्डर बंद हैं")],spacing=4))
@@ -10734,8 +10750,8 @@ console.log('BOT KING Lightweight Charts ready');
             page.set_clipboard(desk_report_box.value or "")
             page.open(ft.SnackBar(content=ft.Text("रिपोर्ट कॉपी हो गई")))
         except Exception as exc:log_error("desk_copy",exc)
-    def desk_report_card():
-        return section("SERVER REPORT • कॉपी करके भेजें",ft.Column([
+    def desk_report_body():
+        return (ft.Column([
             ft.Row([ft.ElevatedButton("रोज़ की जाँच",on_click=lambda e:page.run_task(desk_report_run,"health")),
                     ft.ElevatedButton("मार्केट जाँच",on_click=lambda e:page.run_task(desk_report_run,"market")),
                     ft.ElevatedButton("ऑर्डर",on_click=lambda e:page.run_task(desk_report_run,"orders")),
@@ -10745,11 +10761,191 @@ console.log('BOT KING Lightweight Charts ready');
         msgs=desk_cache.get("alerts") or []
         if not msgs:return note("सूचनाएँ: कोई नई सूचना नहीं")
         return section("सूचनाएँ",ft.Column([desk_text(m) for m in msgs[-6:]],spacing=2))
-    def server_desk():
+    # ---- B279: desk cards live INSIDE Options/Settings as collapsible tiles (no 7th tab); hosts are repainted in place ----
+    desk_hosts={}
+    def desk_host(name,factory):
+        host=ft.Container(content=factory());desk_hosts[name]=(host,factory);return host
+    def desk_hosts_refresh(*only):
+        for name,(host,factory) in list(desk_hosts.items()):
+            if only and name not in only:continue
+            if host.page is None:continue
+            try:
+                host.content=factory();host.update()
+            except (AssertionError,RuntimeError) as exc:log_error("desk_host_"+name,exc)
+    def desk_tile(name,title,body_fn,sub_fn=None,dynamic=True):
+        def build():
+            try:sub=sub_fn() if sub_fn else ""
+            except Exception:sub=""
+            def changed(e):desk_cache.setdefault("open",{})[name]=str(getattr(e,"data",""))=="true"
+            return ft.ExpansionTile(title=txt(title+((" • "+sub) if sub else ""),13,GOLD,True),
+                initially_expanded=bool(desk_cache.setdefault("open",{}).get(name,False)),on_change=changed,
+                controls=[ft.Container(content=body_fn(),padding=ft.padding.only(left=6,right=6,bottom=6))])
+        if dynamic:return desk_host(name,build)
+        return ft.Container(content=build())
+    def desk_orders_sub():
+        b=desk_cache.get("book") or {}
+        return ("कुल %s • खुले %s"%(b.get("count","-"),b.get("open","-"))) if b else "आज/हफ़्ता/महीना • पेपर/लाइव"
+    def desk_advice_sub():
+        items=(desk_cache.get("advice") or {}).get("items") or []
+        act=sum(1 for it in items if it.get("level")=="act")
+        return ("%d खुले • %d पर कार्रवाई"%(len(items),act)) if items else "कोई खुला ऑर्डर नहीं"
+    def desk_options_tiles():
         if not clone_v2_gateway.connected:
-            return [section("SERVER DESK",note("सर्वर से जुड़ा नहीं • Settings में SSK/Oracle जोड़ें"))]
+            return [note("सर्वर से जुड़ा नहीं • Settings में SSK/Oracle जोड़ें")]
         request_desk_refresh(False)
-        return [desk_alert_card(),desk_super_five_card(),desk_orders_card(),desk_advice_card(),desk_ask_card(),desk_report_card()]
+        return [desk_tile("ask","ऑर्डर से पहले सलाह",desk_ask_body,None,False),
+                desk_tile("advice","ट्रेड सलाहकार",desk_advice_body,desk_advice_sub),
+                desk_tile("orders","ऑर्डर डैशबोर्ड",desk_orders_body,desk_orders_sub)]
+    def desk_report_tile():
+        return desk_tile("report","सर्वर रिपोर्ट • कॉपी करें",desk_report_body,None,False)
+    # ---- B279: smart Doctor (one scan, errors first) + server control (whitelisted actions) ----
+    doctor_cache={"result":None,"at":None,"busy":False,"prev_errors":None,"msg":""}
+    def doctor_market_open():
+        try:return bool(refresh_hours() and regular_hours())
+        except Exception:return False
+    def doctor_collect_reports():
+        """Run the two existing read-only phone reports and return (master, active) as dicts."""
+        if not doctor_hooks:master_diagnostic_panel()
+        out=[]
+        for key in ("master","active"):
+            try:
+                doctor_hooks[key](None)
+                out.append(json.loads(doctor_hooks["report"].value or "{}"))
+            except Exception as exc:
+                log_error("doctor_collect_"+key,exc);out.append({})
+        return out[0],out[1]
+    async def doctor_scan(announce=False):
+        if doctor_cache["busy"]:return
+        doctor_cache["busy"]=True;doctor_cache["msg"]="जाँच चल रही है…"
+        desk_hosts_refresh("doctor","doctor_strip")
+        try:
+            master,active=await asyncio.to_thread(doctor_collect_reports)
+            checks=None
+            if clone_v2_gateway.connected:
+                res=await desk_fetch("server_report","health") or {}
+                checks=res.get("checks") if res.get("ok") else [{"name":"server_report","ok":False,"detail":str(res.get("reason","UNAVAILABLE"))}]
+            st=((master or {}).get("server_overview") or {}).get("server_table") or {}
+            ctx={"market_open":doctor_market_open(),"server_connected":bool(clone_v2_gateway.connected),
+                 "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now"))}
+            stamp=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
+            result=doctor_sum.build(master,active,checks,ctx,stamp)
+            prev=doctor_cache["prev_errors"]
+            doctor_cache["result"]=result;doctor_cache["at"]=stamp;doctor_cache["msg"]=""
+            n=len(result["errors"])
+            doctor_cache["prev_errors"]=n
+            if announce and n and (prev is None or n>prev) and app_active[0]:
+                page.open(ft.SnackBar(content=ft.Text("डॉक्टर: %d गड़बड़ी मिली • Settings खोलें"%n),bgcolor=PANEL2))
+        except asyncio.CancelledError:raise
+        except Exception as exc:
+            log_error("doctor_scan",exc);doctor_cache["msg"]="जाँच में त्रुटि: "+type(exc).__name__
+        finally:
+            doctor_cache["busy"]=False
+            desk_hosts_refresh("doctor","doctor_strip")
+            if current[0]==0:request_view_refresh(0)
+    def doctor_copy(full):
+        def run(e):
+            r=doctor_cache.get("result")
+            if not r:page.open(ft.SnackBar(content=ft.Text("पहले पूरी जाँच चलाएँ")));return
+            try:
+                page.set_clipboard(r["text_full" if full else "text_short"])
+                page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट कॉपी हुई" if full else "गड़बड़ियों की छोटी रिपोर्ट कॉपी हुई")))
+            except Exception as exc:log_error("doctor_copy",exc)
+        return run
+    async def server_action_run(action):
+        res=await desk_fetch("server_action",action)
+        if not res or not res.get("ok"):
+            reason=str((res or {}).get("reason","UNAVAILABLE"))
+            server_ctl_out.value=("यह सिर्फ़ MASTER फ़ोन से चलता है" if reason=="HTTP_403" else "अनुरोध नहीं गया: "+reason)+" "+str((res or {}).get("detail",""))
+            page.update();return
+        rid=res.get("id")
+        server_ctl_out.value="अनुरोध भेजा ("+str(action)+") • सर्वर ~1 मिनट में चलाएगा…";page.update()
+        for _ in range(24):
+            await asyncio.sleep(5)
+            got=await desk_fetch("server_action_result") or {}
+            if got.get("ok") is not None and got.get("id")==rid and not got.get("pending"):
+                server_ctl_out.value=("✅ " if got.get("ok") else "❌ ")+str(action)+"\n"+str(got.get("text",""))[:2500];page.update();return
+        server_ctl_out.value="सर्वर का जवाब अभी नहीं आया • थोड़ी देर बाद 'स्थिति देखें' दबाएँ";page.update()
+    def server_action_ask(action,label,confirm):
+        def run(e):
+            if not confirm:page.run_task(server_action_run,action);return
+            dlg=ft.AlertDialog(title=txt(label+"?",15,GOLD,True),content=txt("सर्वर पर यह काम चलेगा। असली ऑर्डर पर कोई असर नहीं।",12,MUTED))
+            def go(ev):
+                page.close(dlg);page.run_task(server_action_run,action)
+            dlg.actions=[ft.TextButton("चलाएँ",on_click=go),ft.TextButton("रद्द",on_click=lambda ev:page.close(dlg))]
+            page.open(dlg)
+        return run
+    SERVER_ACTION_BUTTONS=(("status","स्थिति देखें",False),("update_now","अभी अपडेट",True),("restart_runner","रनर रीस्टार्ट",True),
+        ("restart_gateway","गेटवे रीस्टार्ट",True),("restart_all","दोनों रीस्टार्ट",True),("log_runner","रनर लॉग",False),
+        ("log_gateway","गेटवे लॉग",False),("log_updater","अपडेटर लॉग",False),("replay_now","रीप्ले अभी",True))
+    server_ctl_out=ft.TextField(multiline=True,read_only=True,min_lines=3,max_lines=16,text_size=11,color=WHITE,border_color=BORDER,value="")
+    def server_control_card():
+        def copy_out(e):
+            try:page.set_clipboard(server_ctl_out.value or "");page.open(ft.SnackBar(content=ft.Text("कॉपी हुआ")))
+            except Exception as exc:log_error("server_ctl_copy",exc)
+        return section("सर्वर कंट्रोल • MASTER",ft.Column([
+            note("सिर्फ़ तय किए हुए सुरक्षित काम • खुला शेल नहीं • चाबी/ऑर्डर को नहीं छूता • सर्वर ~1 मिनट में चलाता है"),
+            ft.Row([ft.ElevatedButton(label,on_click=server_action_ask(action,label,confirm)) for action,label,confirm in SERVER_ACTION_BUTTONS],wrap=True,spacing=6),
+            server_ctl_out,ft.OutlinedButton("नतीजा कॉपी करें",on_click=copy_out)],spacing=4))
+    def doctor_status_text():
+        r=doctor_cache.get("result")
+        if doctor_cache["busy"]:return "जाँच चल रही है…",GOLD
+        if not r:return "अभी जाँच नहीं हुई",MUTED
+        e,w,h=r["counts"]
+        return ("❌ %d गड़बड़ी"%e if e else "⚠ %d सावधानी"%w if w else "✅ सब ठीक"),(RED if e else GOLD if w else GREEN)
+    def doctor_home_strip():
+        def build():
+            text,color=doctor_status_text()
+            at=doctor_cache.get("at")
+            return ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • Settings → पूरी जाँच",10,MUTED)],spacing=0,wrap=True),
+                bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:select(2))
+        return desk_host("doctor_strip",build)
+    def doctor_fix_run(fix):
+        def run(e):
+            if fix=="safe_repair":
+                async def go():
+                    lines=await doctor_run_safe_repairs(manual=True)
+                    page.open(ft.SnackBar(content=ft.Text((lines or ["मरम्मत पूरी"])[0][:120])))
+                    await doctor_scan()
+                page.run_task(go)
+            elif str(fix).startswith("server:"):
+                server_action_ask(str(fix)[7:],"सर्वर सुधार",True)(e)
+        return run
+    def doctor_card_host():
+        def build():
+            r=doctor_cache.get("result")
+            text,color=doctor_status_text()
+            rows=[ft.Row([txt(r["summary"] if r else "स्मार्ट डॉक्टर • "+text,13,color,True)],wrap=True)]
+            if doctor_cache.get("msg"):rows.append(note(doctor_cache["msg"]))
+            rows.append(ft.Row([ft.ElevatedButton("पूरी जाँच",on_click=lambda e:page.run_task(doctor_scan),bgcolor=GOLD,color=BG,disabled=doctor_cache["busy"]),
+                ft.OutlinedButton("कॉपी • गड़बड़ियाँ",on_click=doctor_copy(False)),ft.OutlinedButton("कॉपी • पूरी",on_click=doctor_copy(True))],wrap=True,spacing=6))
+            if r:
+                rows.append(note("अंतिम जाँच "+str(doctor_cache.get("at"))+(" • बाज़ार खुला" if r["market_open"] else " • बाज़ार बंद: सिर्फ़ लाइव-वाली बातें गड़बड़ी नहीं गिनीं")))
+                for f in r["errors"]+r["warnings"]:
+                    color_=RED if f["level"]=="error" else GOLD
+                    col=[txt(("❌ " if f["level"]=="error" else "⚠ ")+"["+f["area"]+"] "+f["what"],12,color_,True)]
+                    if f["why"]:col.append(txt("क्यों: "+f["why"],11,MUTED))
+                    if f["todo"]:col.append(txt("करें: "+f["todo"],11,WHITE))
+                    if f.get("fix") and (BUILD_ROLE!="clone" or f["fix"]=="safe_repair"):
+                        col.append(ft.TextButton("सुधारें",on_click=doctor_fix_run(f["fix"])))
+                    rows.append(ft.Container(content=ft.Column(col,spacing=1),bgcolor=PANEL2,padding=8,border_radius=8))
+                if not r["errors"] and not r["warnings"]:rows.append(txt("कोई गड़बड़ी या सावधानी नहीं",12,GREEN,True))
+                rows.append(ft.ExpansionTile(title=txt("✅ ठीक चल रहे (%d)"%len(r["healthy"]),12,GREEN),controls=[txt(h,11,MUTED) for h in r["healthy"]]))
+            rows.append(ft.ExpansionTile(title=txt("Super Five मरम्मत बोर्ड • बाक़ी रखा",12,MUTED),controls=[repair_board()]))
+            sw=ft.Switch(label="हर कुछ मिनट पर अपने-आप जाँच + घंटी",value=bool(prefs.get("doctor_bg_scan",True)),
+                on_change=lambda e:(prefs.__setitem__("doctor_bg_scan",bool(e.control.value)),save()))
+            rows.append(sw)
+            rows.append(note("जाँच सिर्फ़ पढ़ती है • चाबी, SSK, ऑर्डर और कोड फ़ाइलों को नहीं छूती"))
+            return section("स्मार्ट डॉक्टर",ft.Column(rows,spacing=4))
+        return desk_host("doctor",build)
+    async def doctor_auto_scan_poll():
+        await asyncio.sleep(90)
+        while True:
+            try:
+                if app_active[0] and not lifecycle_background[0] and prefs.get("doctor_bg_scan",True):
+                    await doctor_scan(announce=True)
+            except asyncio.CancelledError:raise
+            except Exception as exc:log_error("doctor_auto_scan_poll",exc)
+            await asyncio.sleep(300 if doctor_market_open() else 1200)
     desk_refresh_busy=[False]
     def request_desk_refresh(force):
         if desk_refresh_busy[0] and not force:return
@@ -10765,11 +10961,11 @@ console.log('BOT KING Lightweight Charts ready');
             finally:
                 desk_refresh_busy[0]=False
                 desk_cache["at"]=time.monotonic()
-            if not desk_cache.get("typing"):request_view_refresh(6)   # never rebuild the page under the owner's keyboard
+            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders")   # B279: repaint tiles in place, never the page under the keyboard
         page.run_task(run)
-    pages=[dashboard,options,settings,scanner,watchlist,charts,server_desk]
-    icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART,ft.Icons.SUPPORT_AGENT]
-    names=["Home","Options","Settings","Scanner","Watchlist","Chart","Desk"]
+    pages=[dashboard,options,settings,scanner,watchlist,charts]
+    icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]
+    names=["Home","Options","Settings","Scanner","Watchlist","Chart"]
     last_scroll_monotonic=[0.0]
     def remember_scroll(e):
         prefs.setdefault("page_scroll",{})[str(current[0])]=max(0,float(e.pixels))
@@ -10851,7 +11047,7 @@ console.log('BOT KING Lightweight Charts ready');
     def refresh_mounted_data_sections(target):
         start_refresh=time.perf_counter()
         if target==0:
-            names=("dashboard_repair", "dashboard_indices", "dashboard_analysis", "dashboard_scan",
+            names=("dashboard_indices", "dashboard_analysis", "dashboard_scan",
                    "dashboard_options", "dashboard_super_five", "dashboard_risk")
         elif target==3:
             # Scanner control/search/auto timer and chart WebView stay mounted.
@@ -12398,7 +12594,7 @@ console.log('BOT KING Lightweight Charts ready');
             await asyncio.sleep(10 if (server_boxes_cache.get("table") or {}).get("market_open") else 60)
             if not desk_now_ok():continue
             try:
-                if current[0]==6:
+                if current[0]==1:
                     request_desk_refresh(True)
                 ev=await desk_fetch("paper_events",desk_cache["seen"].get("close",0)) or {}
                 adv=await desk_fetch("paper_advice") or desk_cache.get("advice")
@@ -12411,7 +12607,8 @@ console.log('BOT KING Lightweight Charts ready');
                     del desk_cache["alerts"][:-20]
                     for text,color in alerts:
                         page.open(ft.SnackBar(content=ft.Text(text),bgcolor=PANEL2))
-                    request_view_refresh(current[0])
+                    if current[0]==0:request_view_refresh(0)
+                desk_hosts_refresh("advice")
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("server_desk_poll",exc)
     async def server_scanner_poll():
@@ -12422,7 +12619,29 @@ console.log('BOT KING Lightweight Charts ready');
             table=await desk_fetch("server_scanner")
             if table:
                 desk_cache["scanner"]=table
-                if current[0] in (0,6):request_view_refresh(current[0])
+                if current[0]==0:request_view_refresh(0)
+    async def server_candles_preload_poll():
+        """B279: ONE bulk call fills the 1m history of every name whose own history is empty (fill-only: the phone's own candles always win).
+        The Watchlist, Scanner and Chart then open with candles at once instead of waiting for per-name Dhan requests."""
+        await asyncio.sleep(25)
+        while True:
+            try:
+                if desk_now_ok() and prefs.get("source")=="Dhan":
+                    payload=await asyncio.to_thread(clone_v2_gateway.server_candles)
+                    rows=v3_server_candles.seed_rows(payload,time.time(),bool(refresh_hours() and regular_hours()))
+                    generation=provider_generation[0];filled=0
+                    for name,bars in rows.items():
+                        if shared_history(name,"1m"):continue
+                        if not valid_candle_history(bars):continue
+                        chart_snapshots[(name,"1m",generation)]={"source":"Dhan","symbol":name,"interval":"1m","bars":bars,
+                            "_scanner_timeframe":"1m","historical":True,"live_verified":False,
+                            "freshness":"historical_unverified","_server_candles":True}
+                        filled+=1
+                    desk_cache["candle_preload"]={"at":time.time(),"filled":filled,"names":len(rows)}
+                    if filled and current[0] in (3,4,5):request_view_refresh(current[0])
+            except asyncio.CancelledError:raise
+            except Exception as exc:log_error("server_candles_preload",exc)
+            await asyncio.sleep(600)
     async def paper_server_refresh():
         """Fetch server paper state (heartbeat + positions); read-only."""
         try:
@@ -12622,6 +12841,8 @@ console.log('BOT KING Lightweight Charts ready');
     page.run_task(server_boxes_poll)
     page.run_task(server_quotes_poll)
     page.run_task(server_desk_poll)
+    page.run_task(doctor_auto_scan_poll)
+    page.run_task(server_candles_preload_poll)
     page.run_task(server_scanner_poll)
     page.run_task(verified_foreground_alert_poll)
     page.run_task(super_five_minute_refresh)

@@ -105,7 +105,8 @@ class LocalObserverRecoveryTests(unittest.TestCase):
         from pathlib import Path
         s=(Path(__file__).resolve().parents[1]/"src"/"main.py").read_text()
         body=s.split("    def dashboard():",1)[1].split("    search=",1)[0]
-        self.assertLess(body.index('wrap_delta_section("dashboard_repair"'),body.index('wrap_delta_section("dashboard_indices"'))
+        self.assertLess(body.index('doctor_home_strip()'),body.index('wrap_delta_section("dashboard_indices"'))   # B279: the repair board moved into the Settings Doctor
+        self.assertIn("controls=[repair_board()]",s)
         board=s.split("    def repair_board():",1)[1].split("    def dashboard():",1)[0]
         self.assertNotIn("get_market_data(",board)
         self.assertNotIn("dhan_feed.",board)
