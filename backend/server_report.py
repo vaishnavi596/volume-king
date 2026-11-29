@@ -114,6 +114,13 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         for d in (report.get("days") or [])[:5]:
             lines.append("  रिपोर्ट %s: %s ट्रेड, जीते %s, हारे %s, लाभ-हानि %s" % (d["day"], d["trades"], d["wins"], d["losses"], d["pnl"]))
 
+    if kind in ("health", "market"):   # B294: today's OI lock (display only)
+        try:
+            import oi_lock as _ol
+            _v = _ol.OiLock(str(base / "oi-lock.json"))
+            lines.extend(_ol.summary_lines(_v.snapshot(), _v.history()))
+        except Exception:
+            pass
     if kind in ("health", "market"):   # B293: last OI-at-9:20 test (written once a day by the gateway; absent until the first run)
         try:
             txt = (base / "oi-backtest.txt").read_text(encoding="utf-8")[:4000]

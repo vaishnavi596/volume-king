@@ -129,7 +129,7 @@ class Safety(unittest.TestCase):
         self.assertIn("oi_backtest_loop", g)
         self.assertIn('name="oi-backtest"', g)
         inst = self.rd("ops", "install_server_away_20261127.sh")
-        self.assertIn("oi_backtest.py; do", inst)
+        self.assertIn("oi_backtest.py oi_lock.py; do", inst)
         self.assertIn("oi-backtest.txt", self.rd("backend", "server_report.py"))
 
 

@@ -3759,3 +3759,8 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - backend/oi_backtest.py: Dhan /charts/rollingoption (ATM-3..ATM+3, 1-minute, oi + spot) for NIFTY and BANKNIFTY, both CALL and PUT, matched by real strike against the previous session's last OI. Per day: call ΔOI%, put ΔOI%, reading per side (more call OI = bearish, more put OI = bullish; both-agree), then hit counts against 9:20->close and the next day's move. Dhan answers that lack data/OI are reported with the reason, never invented. /charts/rollingoption added to the read-only endpoint list of dhan_feed (paced like history).
 - Gateway: daemon thread, first run ~30 min after a gateway start, then once a day after 16:00 IST or on weekends; result in oi-backtest.json/.txt and appended to the server report (health/market) as the block "OI परीक्षण". No orders, no effect on advice. A few days is a look, not proof.
 - Unverified: exact Dhan field names (assumed ce/pe -> timestamp, oi, spot, strike). If they differ the report says what came back and the next fix is data-driven.
+
+## J105 — B294 (server only): OI lock (display only, never a vote)
+- backend/oi_lock.py: for all 54 names, the first OI reading in each slot (9:15–9:19, 9:20–9:24, 9:25–9:32 IST) is locked and never changed: bullish %, lean (BULL/BEAR/NONE at 60/40), call and put ΔOI %, price. Close price captured 15:20–15:31; hit/miss scored per slot; 10 days kept.
+- Gateway: GET /clone-v2/snapshot/oi-lock (returns "vote": False). Server report shows the lock summary. Runner calls OI_LOCK.update inside oi_loop.
+- Isolation test: no vote/advice/scanner/UI source references oi_lock. App card comes in the next app build.

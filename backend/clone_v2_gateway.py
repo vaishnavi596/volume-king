@@ -1460,6 +1460,23 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             data = dict(data, rows={symbol: rows[symbol]} if symbol in rows else {})
         return paper_json(data)
 
+    @app.get("/clone-v2/snapshot/oi-lock")
+    def snapshot_oi_lock(key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
+        """B294: today's OI lock (9:15 / 9:20 / 9:25) for the 3 indices + 51 shares, and a compact week score. Display only - not a vote."""
+        authorized(key)
+        try:
+            from . import oi_lock as ol
+        except ImportError:
+            import oi_lock as ol
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        vault = ol.OiLock(os.path.join(base, "oi-lock.json"))
+        day = vault.snapshot()
+        week = []
+        for d in (vault.history() + ([day] if day.get("day") else []))[-6:]:
+            h, n, z = ol.score(d)
+            week.append({"day": d.get("day"), "hits": h, "total": n, "no_lean": z})
+        return paper_json({"available": bool(day.get("day")), "day": day, "week": week, "vote": False})
+
     @app.get("/clone-v2/snapshot/scanner")
     def snapshot_scanner(x_botking_key: Optional[str] = Header(default=None)):
         """B269: the Scanner table (17 owner filters on 1m and 5m candles for every name) and the Super Five ranking, read-only."""

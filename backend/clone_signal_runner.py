@@ -84,6 +84,11 @@ def stock_state_save():
         pass
 BOX_STATE = {"rows": {}, "cursor": 0, "oi": {}, "oi_cursor": 0, "chains": {}, "bars": {}, "last_out": {}}
 CHAINS_FILE = Path(os.environ.get("BOTKING_CHAINS_OUT", str(OUT_FILE.parent / "chains-latest.json")))
+try:   # B294: OI lock (display only, never a vote); the runner keeps working without it
+    import oi_lock as _oi_lock
+    OI_LOCK = _oi_lock.OiLock(os.environ.get("BOTKING_OI_LOCK_OUT", str(OUT_FILE.parent / "oi-lock.json")))
+except Exception:
+    OI_LOCK = None
 CANDLES_FILE = Path(os.environ.get("BOTKING_CANDLES_OUT", str(OUT_FILE.parent / "candles-latest.json.gz")))
 CANDLE_KEEP_BARS = 800   # about two sessions of 1m candles per name
 QUOTES_FILE = Path(os.environ.get("BOTKING_QUOTES_OUT", str(OUT_FILE.parent / "quotes-latest.json")))
@@ -952,6 +957,11 @@ def oi_loop(key):
             snap = oi_snapshot(key, name, today_iso, OI_EXPIRY_CACHE, gap_s=OI_CALL_GAP_S, chain_sink=sink)
             if sink.get("metrics") is not None and snap:
                 BOX_STATE["chains"][name] = {"t": int(now), "expiry": snap.get("expiry"), "metrics": sink["metrics"]}
+                if OI_LOCK is not None:
+                    try:
+                        OI_LOCK.update(name, snap, sink["metrics"], (QUOTE_PREV.get(name) or (None,))[0], now)
+                    except Exception as exc:
+                        stats["last"] = ("oi_lock %s: %s" % (name, type(exc).__name__))[:80]
             if snap and type(snap.get("bullish")) in (int, float):
                 BOX_STATE["oi"][name] = dict(snap, t=int(now))
                 stats["ok"] += 1
