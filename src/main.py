@@ -1393,7 +1393,6 @@ def app_main(page:ft.Page):
             note("Paper Bot: "+paper_bot_state[0]+" • five simulated profiles • manual ticks only • live orders OFF"),
             note("Server: "+("HTTPS configured" if prefs.get("api_url") else "HTTPS not configured")+" • remote health not independently verified"),
             note("Settings: "+preference_writer.status+" • disk "+("saved" if preference_writer.disk_saved else "not confirmed")),
-            note("UI version: "+APP_VERSION+" • verify APK package version"),
             note(session_caption()),
             note("Live orders OFF • historical data is not a live signal"),
             note("Cache: "+market_store.status),
@@ -8633,7 +8632,6 @@ def app_main(page:ft.Page):
 
             note("Live broker orders OFF")
         ])
-        content.append(section("APP VERSION",note("BOT KING v"+APP_VERSION+" • Live orders OFF")))
  
         return content
 
@@ -11528,10 +11526,10 @@ console.log('BOT KING Lightweight Charts ready');
             ft.Container(expand=True),
             ft.IconButton(icon=ft.Icons.NOTIFICATIONS_NONE,icon_color=GOLD,icon_size=24,tooltip="सिग्नल बदलाव (सर्वर)",on_click=lambda e:show_signal_bell())
         ],spacing=8,vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        padding=ft.padding.only(left=12,right=12,top=8,bottom=5),bgcolor=BG)
+        padding=ft.padding.only(left=12,right=12,top=14,bottom=6),bgcolor=BG)
     app_shell=ft.Column([
         header,
-        ft.Container(content=body,expand=True,padding=ft.padding.symmetric(horizontal=3 if compact_ui() else 8,vertical=2 if compact_ui() else 4)),
+        ft.Container(content=body,expand=True,padding=ft.padding.only(left=3 if compact_ui() else 8,right=3 if compact_ui() else 8,top=10,bottom=2 if compact_ui() else 4)),
         ft.Container(content=navbar,bgcolor="#102330",padding=ft.padding.symmetric(vertical=5))
     ],expand=True,spacing=0)
     # Whole app text is selectable (long-press, drag, copy) for diagnostics and reports.
@@ -12971,6 +12969,11 @@ console.log('BOT KING Lightweight Charts ready');
                 try:server_scan_apply(table)
                 except Exception as exc:log_error("server_scan_apply",exc)
                 if current[0] in (0,3,4):request_view_refresh(current[0])
+            try:   # B295: the OI lock card refreshes on the same cadence (20 s open / 5 min closed)
+                lock=await desk_fetch("server_oi_lock")
+                if lock:
+                    desk_cache["oilock"]=lock;desk_hosts_refresh("oilock")
+            except Exception as exc:log_error("oi_lock_poll",exc)
     async def server_candles_preload_poll():
         """B279: ONE bulk call fills the 1m history of every name whose own history is empty (fill-only: the phone's own candles always win).
         The Watchlist, Scanner and Chart then open with candles at once instead of waiting for per-name Dhan requests."""

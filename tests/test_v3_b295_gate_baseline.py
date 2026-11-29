@@ -43,5 +43,23 @@ class Baseline(unittest.TestCase):
         self.assertTrue(row["eligible"])
 
 
+class ChainsKept(unittest.TestCase):
+    def test_chains_survive_restart(self):
+        import json, tempfile
+        from pathlib import Path
+        f = Path(tempfile.mkdtemp()) / "chains-latest.json"
+        f.write_text(json.dumps({"v": 1, "at": 1, "rows": {"SBIN": {"pcr": 1.1}, "TCS": {"pcr": 0.9}}}))
+        old, r.CHAINS_FILE = r.CHAINS_FILE, f
+        r.BOX_STATE["chains"].clear()
+        r.BOX_STATE["chains"]["TCS"] = {"pcr": 1.5}                 # a fresher reading is never overwritten
+        try:
+            r.chains_load()
+        finally:
+            r.CHAINS_FILE = old
+        self.assertEqual(r.BOX_STATE["chains"]["SBIN"]["pcr"], 1.1)
+        self.assertEqual(r.BOX_STATE["chains"]["TCS"]["pcr"], 1.5)
+        r.BOX_STATE["chains"].clear()
+
+
 if __name__ == "__main__":
     unittest.main()

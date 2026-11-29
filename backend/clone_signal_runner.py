@@ -941,6 +941,18 @@ def oi_names():
     return names
 
 
+def chains_load():
+    """B295: keep the stored option-chain summaries across a runner restart (an update restarts it; the store used to shrink to a few names)."""
+    try:
+        rows = (json.loads(CHAINS_FILE.read_text(encoding="utf-8")) or {}).get("rows")
+        if isinstance(rows, dict):
+            for k, v in rows.items():
+                if isinstance(v, dict):
+                    BOX_STATE["chains"].setdefault(k, v)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def chains_save():
     try:
         atomic_write(CHAINS_FILE, json.dumps({"v": 1, "at": int(time.time()), "rows": BOX_STATE["chains"]}, separators=(",", ":")))
@@ -1287,6 +1299,7 @@ def main():
     once = "--once" in sys.argv
     stock_state_load()
     candles_load()
+    chains_load()
     if not once:
         import threading
         threading.Thread(target=quote_loop, args=(key,), daemon=True).start()

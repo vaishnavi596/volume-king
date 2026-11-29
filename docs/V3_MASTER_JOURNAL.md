@@ -3772,3 +3772,5 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - Not done on purpose: widening 7 strikes (enforced in several places, wait for the B293 report), T/C/M dependency weighting.
 - Filter-audit panel got one-tap copy button (select-all selected the whole page).
 - B295 app: src/v3_server_scan.py. When the server scanner table is ready (<=10 min old in market hours, <=4 days after close, >=40 names) and the clone is connected, the paced name-by-name Dhan history pass is skipped; Watchlist/Scanner/audit are filled from the table at once (rows tagged from_server, historical, never live-verified; newer live local rows win). Fallback = old local scan. Status text "सर्वर से 54/54 नाम • ताज़ा Ns पहले".
+- B295 audit: removed the duplicate version captions (Settings "UI version" note and "APP VERSION" section; header keeps it); header top padding 8→14 for the cut-off heading; OI-lock card also refreshed by the 20 s scanner poll.
+- B295: runner reloads chains-latest.json at start (doctor warning n=13: each update restart shrank the store); body top padding 10 so the first control (Language) is not clipped under the header.
