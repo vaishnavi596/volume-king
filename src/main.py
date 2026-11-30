@@ -4960,7 +4960,9 @@ def app_main(page:ft.Page):
         if not entry:tk_result.value="Chain में CE/PE भाव पर टैप करें";tk_result.color=MUTED
         elif not r["valid"]:tk_result.value="लॉट/यूनिट सही भरें";tk_result.color=RED
         else:
-            bits=["मात्रा "+str(r["qty"])+" • निवेश ₹"+format(r["invested"],",.0f")]
+            try:lots_txt=str(tk_lots.value).strip()+" लॉट × "+str(tk_unit.value).strip()+" = "   # B305: lot count before BUY (e.g. 9 lots x 65 = 585)
+            except Exception:lots_txt=""
+            bits=["मात्रा "+lots_txt+str(r["qty"])+" • निवेश ₹"+format(r["invested"],",.0f")]
             bits.append("SL पर नुकसान ₹"+format(r["loss"],",.0f") if r["sl_ok"] else "SL गलत तरफ़ / खाली")
             bits.append("टारगेट पर मुनाफ़ा ₹"+format(r["profit"],",.0f") if r["tg_ok"] else "टारगेट गलत तरफ़ / खाली")
             if r["rr"]:bits.append("जोखिम:इनाम 1:"+str(r["rr"]))

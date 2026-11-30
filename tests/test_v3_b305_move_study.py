@@ -39,3 +39,20 @@ class MoveStudy(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StalePrice(unittest.TestCase):
+    def test_warning(self):
+        import server_cards as sc
+        book = {"orders": [{"status": "OPEN", "symbol": "X", "side": "BUY", "qty": 1, "entry": 10, "id": "1"}]}
+        self.assertTrue(any("पुराना" in l["t"] for c in sc.build(book, 0, 200)["cards"] for l in c["lines"]))
+        self.assertFalse(any("पुराना" in l["t"] for c in sc.build(book, 0, 10)["cards"] for l in c["lines"]))
+        self.assertFalse(any("पुराना" in l["t"] for c in sc.build(book, 0)["cards"] for l in c["lines"]))
+
+    def test_engine_age(self):
+        import server_paper_positions as sp
+        t = [1000.0]
+        e = sp.PaperEngine(None, clock=lambda: t[0]) if "clock" in sp.PaperEngine.__init__.__code__.co_varnames else None
+        if e:
+            self.assertIsNone(e.price_age())
+            self.assertIn("price_age_s", e.heartbeat())

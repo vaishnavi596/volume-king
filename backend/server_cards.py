@@ -14,7 +14,7 @@ def _col(v):
     return "green" if v > 0 else "red" if v < 0 else "yellow"
 
 
-def build(book, now):
+def build(book, now, price_age=None):
     orders = [o for o in (book or {}).get("orders", []) if isinstance(o, dict)]
     closed = [o for o in orders if o.get("status") == "CLOSED"]
     cancelled = [o for o in orders if o.get("status") == "CANCELLED"]
@@ -39,6 +39,8 @@ def build(book, now):
         lines.append({"t": "आज अभी कोई सौदा कटा नहीं", "c": "muted"})
     cards.append({"id": "closed", "lines": lines})
     lines = [{"t": "चल रहे / होल्ड • %d    ⏳ प्रतीक्षा • %d" % (len(live), len(waiting)), "c": "yellow", "s": 13, "b": True}]
+    if price_age is not None and price_age > 90 and (live or waiting):   # B305: SL / target are blind while prices are old
+        lines.append({"t": "⚠ भाव %d सेकंड पुराना है — SL/टार्गेट की जाँच रुकी हो सकती है" % price_age, "c": "red", "b": True})
     for o in live:
         fp = o.get("floating_pnl")
         txt = "%s %s×%s • खुला • %s • एंट्री ₹%s" % (o.get("symbol"), o.get("side"), o.get("qty"),

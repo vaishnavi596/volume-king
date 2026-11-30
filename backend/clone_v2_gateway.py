@@ -1213,7 +1213,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             from . import server_cards as _sc
         except ImportError:
             import server_cards as _sc
-        return paper_json(_sc.build(paper.orders(), time.time()))
+        return paper_json(_sc.build(paper.orders(), time.time(), paper.price_age()))
 
     @app.get("/clone-v2/paper/events")
     def paper_events(since: float = 0.0, x_botking_key: Optional[str] = Header(default=None)):

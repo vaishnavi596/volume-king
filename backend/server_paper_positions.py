@@ -74,6 +74,7 @@ class PaperEngine:
         self.lock = threading.RLock()
         self.positions = []
         self.last_price = {}
+        self.price_at = {}
         self.started_at = clock()
         self.last_eval_at = None
         self.last_error = None
@@ -431,6 +432,7 @@ class PaperEngine:
             for sym, px in (prices or {}).items():
                 if self._num(px):
                     self.last_price[sym] = float(px)
+                    self.price_at[sym] = self.clock()
             self._trigger_pending(lambda q: self.last_price.get(q["symbol"]))
             square = self._square_off_due()
             for p in self.open_positions():
@@ -521,6 +523,15 @@ class PaperEngine:
             p["averaged"] = True
             self._level_dirty = True
 
+    def price_age(self):
+        """B305: seconds since the OLDEST last price among open/waiting symbols (None when none open). A big number = SL/target are blind."""
+        with self.lock:
+            now = self.clock()
+            syms = {p["symbol"] for p in self.open_positions() + self.pending_positions()}
+            if not syms:
+                return None
+            return round(max(now - self.price_at.get(x, self.started_at) for x in syms), 1)
+
     def heartbeat(self):
         with self.lock:
             now = self.clock()
@@ -538,6 +549,7 @@ class PaperEngine:
                     "open_symbols": sorted({p["symbol"] for p in opens + self.pending_positions()}),
                     "today_net_pnl": self._today_net(), "daily_loss_limit": self.daily_loss_limit(),
                     "square_off_1515": self.get_settings()["square_off"],
+                    "price_age_s": self.price_age(),
                     "last_error": self.last_error}
 
     def window_stats(self):
