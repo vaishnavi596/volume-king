@@ -108,7 +108,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat")+self._READ_ONLY_EXTRA:
+        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","cards")+self._READ_ONLY_EXTRA:
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -275,6 +275,10 @@ class CloneV2Gateway:
         if daily_loss is None or square_off is None:
             return self._paper_call("GET","settings")
         return self._paper_call("POST","settings",body={"daily_loss":float(daily_loss),"square_off":bool(square_off)})
+
+    def paper_cards(self):
+        """B304: server-built dashboard blocks (display only)."""
+        return self._paper_call("GET","cards",limit=262144)
 
     def paper_book(self, day=None):
         return self._paper_call("GET","book",params={"day":day} if day else None,limit=262144)

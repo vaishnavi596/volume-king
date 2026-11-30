@@ -1205,6 +1205,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         return paper_json(paper.orders(day))
 
+    @app.get("/clone-v2/paper/cards")
+    def paper_cards(x_botking_key: Optional[str] = Header(default=None)):
+        """B304: server-built dashboard blocks (display only); the phone paints them as they are."""
+        authorized(x_botking_key)
+        try:
+            from . import server_cards as _sc
+        except ImportError:
+            import server_cards as _sc
+        return paper_json(_sc.build(paper.orders(), time.time()))
+
     @app.get("/clone-v2/paper/events")
     def paper_events(since: float = 0.0, x_botking_key: Optional[str] = Header(default=None)):
         """B271: positions closed after `since` (stop-loss / target hits) for an instant alert on the phone."""

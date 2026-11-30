@@ -10938,6 +10938,22 @@ console.log('BOT KING Lightweight Charts ready');
         except asyncio.CancelledError:raise
         except Exception as exc:
             log_error("desk_"+kind,exc);return None
+    def server_cards_view():
+        """B304: paint the blocks the SERVER built (title/lines/whitelisted buttons). None when absent or old -> the local layout below is used."""
+        c=desk_cache.get("cards")
+        if not isinstance(c,dict) or c.get("version")!=1 or not isinstance(c.get("cards"),list):return None
+        if time.time()-float(c.get("at") or 0)>180:return None
+        out=[]
+        for card in c["cards"][:8]:
+            for ln in (card.get("lines") or [])[:60]:
+                if not isinstance(ln,dict):continue
+                t=txt(str(ln.get("t",""))[:220],int(ln.get("s") or 12) if str(ln.get("s") or 12).isdigit() else 12,DESK_COLORS.get(ln.get("c"),WHITE),bool(ln.get("b")))
+                b=ln.get("btn")
+                if isinstance(b,dict) and b.get("action") in ("close","cancel") and b.get("arg"):
+                    out.append(ft.Row([ft.Container(t,expand=True),ft.TextButton(str(b.get("label") or "बंद")[:12],
+                        on_click=lambda e,i=b.get("arg"):page.run_task(paper_server_close,i),style=ft.ButtonStyle(color=RED))],spacing=4))
+                else:out.append(t)
+        return out
     def desk_orders_body():
         book=desk_cache.get("book") or {}
         rep=desk_cache.get("report") or {}
@@ -10970,7 +10986,8 @@ console.log('BOT KING Lightweight Charts ready');
         for o in sp["waiting"]:
             cap3.append(ft.Row([ft.Container(desk_text(desk.order_line(o)),expand=True),end_btn(o,"रद्द करें")],spacing=4))
         if len(cap3)==1:cap3.append(note("अभी कोई सौदा चल नहीं रहा, कोई प्रतीक्षा में नहीं"))
-        body=head+cap2+cap3+[note("पिछले दिन/हफ़्ता/महीना की रिपोर्ट"),bar]
+        _srv=server_cards_view()
+        body=(_srv if _srv else head+cap2+cap3)+[note("पिछले दिन/हफ़्ता/महीना की रिपोर्ट"),bar]
         if rep.get("days"):
             for d in rep["days"][:6 if period=="day" else 4]:
                 body.append(txt(desk.report_line(d),12,GREEN if (d.get("pnl") or 0)>0 else RED if (d.get("pnl") or 0)<0 else GOLD))
@@ -11468,6 +11485,7 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_cache["scanner"]=await desk_fetch("server_scanner") or desk_cache.get("scanner")
                 desk_cache["advice"]=await desk_fetch("paper_advice") or desk_cache.get("advice")
                 desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
+                desk_cache["cards"]=await desk_fetch("paper_cards") or desk_cache.get("cards")   # B304: server-built dashboard blocks
                 desk_cache["oilock"]=await desk_fetch("server_oi_lock") or desk_cache.get("oilock")
                 desk_cache["f18"]=await desk_fetch("server_filter18") or desk_cache.get("f18")
                 if time.time()-float(desk_cache.get("beat_at",0))>300:     # B300: tiny status slip for the server report (no keys/PINs/URLs)

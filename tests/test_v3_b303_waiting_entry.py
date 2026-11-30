@@ -125,3 +125,25 @@ class Source(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServerCards(unittest.TestCase):
+    def test_cards_from_book(self):
+        import server_cards as sc
+        e = engine()
+        e.open_option("NIFTY 25850 CE", INST, 75, 1, 105.0, 95.0, 120.0, [], None, None, None, True)
+        cards = sc.build(e.orders(), 1000.0)
+        ids = [c["id"] for c in cards["cards"]]
+        self.assertEqual(ids, ["pnl", "closed", "live"])
+        live = cards["cards"][2]["lines"]
+        self.assertTrue(any(l.get("btn", {}).get("action") == "cancel" for l in live))
+        self.assertIn("कुल लाभ-हानि", cards["cards"][0]["lines"][0]["t"])
+
+    def test_phone_paints_only_whitelisted_buttons(self):
+        src = open(os.path.join(HERE, "..", "src", "main.py"), encoding="utf-8").read()
+        i = src.index("def server_cards_view")
+        self.assertIn('("close","cancel")', src[i:i + 2500])
+        gw = open(os.path.join(HERE, "..", "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn('"/clone-v2/paper/cards"', gw)
+        inst = open(os.path.join(HERE, "..", "ops", "install_server_away_20261127.sh"), encoding="utf-8").read()
+        self.assertGreaterEqual(inst.count("server_cards.py"), 4)
