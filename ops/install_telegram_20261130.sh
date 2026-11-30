@@ -29,7 +29,11 @@ for u in call("getUpdates").get("result", []):
     if m.get("chat", {}).get("type") == "private":
         chat = m["chat"]["id"]
 if chat is None:
-    typed = input("Chat id not found automatically. Type your chat id (numbers; from @userinfobot) or press Enter to stop: ").strip()
+    sys.stdout.write("Chat id not found automatically. Type your chat id (numbers; from @userinfobot) or press Enter to stop: "); sys.stdout.flush()
+    try:
+        typed = open("/dev/tty").readline().strip()   # stdin of this script body is the heredoc, so read the keyboard directly
+    except OSError:
+        typed = ""
     if not typed.lstrip("-").isdigit():
         sys.exit("BLOCKED: send 'hi' to @%s in Telegram first, then run this again" % me["result"]["username"])
     chat = int(typed)
