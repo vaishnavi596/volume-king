@@ -231,7 +231,7 @@ jobs:
           cp "$APK" "$OUT"
           TAG="master-v2.3.274"
           gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
-          gh release create "$TAG" "$OUT" --target "$GITHUB_SHA" --title "BOT KING MASTER v2.3.274" --notes "v2.3.274: पतली पारदर्शी ऊपरी पट्टी; छोटा ब्रांड नाम।"
+          gh release create "$TAG" "$OUT" --target "$GITHUB_SHA" --title "BOT KING MASTER v2.3.274" --notes "v2.3.274: पतली पारदर्शी ऊपरी पट्टी; टारगेट/स्टॉप की साफ़ स्थिति और बड़ा लाभ-हानि।"
           echo RELEASE=PUBLISHED_$TAG
       - name: Delete disposable preview-only signer
         if: always()

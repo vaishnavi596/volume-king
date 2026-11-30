@@ -44,6 +44,31 @@ def order_line(o):
     return text, "yellow" if near else ("green" if fp > 0 else "red" if fp < 0 else "yellow")
 
 
+def order_status(o):
+    """B301: open order -> (big profit/loss text, colour, plain status line) saying whether stop and target are set / not yet hit."""
+    fp = o.get("floating_pnl")
+    big = "भाव का इंतज़ार" if fp is None else "%s₹%s" % ("+" if fp >= 0 else "-", format(abs(fp), ",.0f"))
+    col = "yellow" if fp is None else "green" if fp > 0 else "red" if fp < 0 else "yellow"
+    tg, sl = o.get("target"), o.get("stop")
+    if o.get("averaged") and o.get("target_if_averaged"):
+        tg = o["target_if_averaged"]
+    if o.get("averaged") and o.get("stop_if_averaged"):
+        sl = o["stop_if_averaged"]
+    parts = []
+    parts.append("🎯 टारगेट ₹%s सेट" % ("%g" % tg) if tg is not None else "⚠ टारगेट सेट नहीं")
+    parts.append("🛑 स्टॉप ₹%s सेट" % ("%g" % sl) if sl is not None else "⚠ स्टॉप सेट नहीं")
+    try:
+        qty, entry = float(o.get("qty")), float(o.get("entry"))
+        if fp is not None and qty > 0 and tg is not None and entry > 0:
+            px = entry + fp / qty if o.get("side") == "BUY" else entry - fp / qty
+            d = (tg - px) / px * 100.0 if o.get("side") == "BUY" else (px - tg) / px * 100.0
+            parts.append("टारगेट से ≈%.1f%% दूर" % max(d, 0.0))
+    except (TypeError, ValueError, ZeroDivisionError):
+        pass
+    parts.append("होल्ड: अभी न टारगेट लगा न स्टॉप")
+    return big, col, " • ".join(parts)
+
+
 def report_line(d):
     return "%s: %s ट्रेड • जीते %s • हारे %s • स्टॉप %s • टारगेट %s • कुल %+.2f" % (
         d.get("day"), d.get("trades"), d.get("wins"), d.get("losses"), d.get("stop"), d.get("target"), d.get("pnl") or 0)

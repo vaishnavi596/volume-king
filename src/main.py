@@ -11256,7 +11256,10 @@ console.log('BOT KING Lightweight Charts ready');
         for w in summ["warnings"]:rows.append(txt("⚠ "+w,11,RED))
         for o in opens[:12]:
             text,color=desk.order_line(o)
-            col=[txt(text,12,DESK_COLORS.get(color,WHITE),True)]
+            big_,bcol_,status_=desk.order_status(o)
+            col=[txt(text,12,DESK_COLORS.get(color,WHITE),True),
+                 txt("लाभ-हानि "+big_,22,DESK_COLORS.get(bcol_,WHITE),True),   # B301: big profit/loss
+                 txt(status_,11,GOLD)]
             it=adv.get(o.get("id"))
             if it:
                 head,why,c2=desk.advice_line(it)

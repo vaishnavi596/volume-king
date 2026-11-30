@@ -3805,3 +3805,4 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J112 — B301 app build v2.3.274 (workflows v3-b301-*-apk.yml): slim translucent header
 - Owner screenshot 30 Nov 10:25: big opaque header clipped scrolling content and wasted space. Header now 30 px, brand 13 px, version 10 px, role pill 9 px, bell 18 px, background 55% transparent, floating in a Stack over the body (body has 32 px top padding so nothing starts hidden). 18-filter card still 'सर्वर से अभी नहीं मिला' until the server applies the gateway fix after market close.
+- B301 extra: open-position card shows a big (22 px) coloured profit/loss and a plain status line (target set/not set, stop set/not set, ≈ distance to target, 'होल्ड: अभी न टारगेट लगा न स्टॉप') via v3_server_desk.order_status.
