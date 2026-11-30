@@ -26,6 +26,7 @@
 
 ## 11:20 डॉक्टर से नए
 21. 🔎 बचे ❌ dhan_index_ltp_batch और index_candle_poll_NIFTY/BANKNIFTY (FeedError): ये ऐप की अपनी इंडेक्स भाव/मोमबत्ती की दो और सीधी Dhan लाइनें हैं (main.py dhan_index_ltp_batch, dhan_index_candle_poll). 273 का गार्ड (server_table_fresh) सिर्फ़ वॉच-वार्मअप और ऑटो-स्कैन पर लगा। असली HTTP कोड (429/502) "पूरी रिपोर्ट" में देखकर तय: सर्वर के ताज़ा quotes/candles होते हुए इन्हें भी रोकना या धीमा करना।
+21a. निष्कर्ष (11:23 पूरी रिपोर्ट): सर्वर की सारी जाँचें ठीक (quotes age=3s, boxes age=0, chains n=53, candles 54, paper_error None, token 9.4h)। 'NEW_CODE_WAITING_FOR_MARKET_CLOSE' = B299 hotfix/B300 का सर्वर-हिस्सा 3:45 के बाद लगेगा। ऐप की 429 की बौछार 10:48-10:50 IST की है (हर ~1.8 s पर 'candle fetch' = मालिक का हाथ से Scanner Run); अभी की त्रुटियाँ index_ltp/index_candle/watchlist_dhan_batch/dhan_options पर 'ACTIVE_SHARED_COOLDOWN' की हैं (गेटवे की साझा Dhan सीमा)। उपाय: हाथ का Scanner Run भी सर्वर तालिका ताज़ा हो तो सर्वर से भरे; ये चार लाइनें ताज़ा सर्वर डेटा होने पर धीमी/बंद।
 22. 🔎 स्कैनर के डेटा-फ़ेच फेल 43 -> 21 और सावधानी 11 -> 5 हुई: 273 का सुधार असर कर रहा है; बाक़ी 21 का स्रोत (21 में कौन से नाम) रिपोर्ट से।
 
 ## बाद में
