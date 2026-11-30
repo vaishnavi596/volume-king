@@ -11442,6 +11442,21 @@ console.log('BOT KING Lightweight Charts ready');
             for c in (tk_cap_entry,tk_cap_sl,tk_cap_tg,tk_cap_lots):c.controls=[txt("सलाह नहीं: "+_why,11,GOLD)]
             return
         res=tk_adv.get("res") if tk_adv.get("key")==tk_adv_key() else None
+        if res is None and tk_adv.get("fail")==tk_adv_key():   # B305: the server gave no answer -> say so (never "coming…" forever) and show neutral facts of the typed numbers
+            try:
+                _e=float(tk["prem"]);_u=float(str(tk_unit.value).replace(",","") or 1);_l=float(str(tk_lots.value).replace(",","") or 1)
+                _sl=str(tk_sl_price.value).strip();_tg=str(tk_tg_price.value).strip()
+                _cap,_rp=capital_values()
+                try:_fr=capital_summary()[0]["free"]
+                except Exception:_fr=None
+                _sz=v3_capital.size_for_risk(_cap,_rp,_e,float(_sl) if _sl else _e*0.75,_u,free=_fr)
+                _G=inadv.facts_lines(_e,float(_sl) if _sl else None,float(_tg) if _tg else None,_l*_u,_cap,_rp,_sz,_l)
+                tk_cap_entry.controls=[txt("सलाह नहीं: सर्वर से जवाब नहीं आया (बाज़ार बंद हो तो ऐसा होता है) • नीचे आपके भरे आँकड़ों के तथ्य",11,GOLD)]
+                tk_cap_sl.controls=adv_controls(_G["sl"],tk_chip_apply);tk_cap_tg.controls=adv_controls(_G["tg"],tk_chip_apply);tk_cap_lots.controls=adv_controls(_G["lots"],tk_chip_apply)
+            except Exception as exc:
+                log_error("ticket_adv_fail_view",exc)
+                tk_cap_entry.controls=[txt("सलाह नहीं: सर्वर से जवाब नहीं आया",11,GOLD)]
+            return
         if res is None:
             for c in (tk_cap_entry,tk_cap_sl,tk_cap_tg,tk_cap_lots):c.controls=[txt("सलाह आ रही है…",11,MUTED)]
             return
@@ -11488,6 +11503,7 @@ console.log('BOT KING Lightweight Charts ready');
                 res=await desk_fetch("paper_option_entry",chain_symbol.value,str(expiry.value).strip(),float(option_strike.value),option_side.value,float(tk["prem"]))
                 sug=await desk_fetch("paper_suggest",chain_symbol.value,"BUY" if option_side.value=="CE" else "SELL")
                 tk_adv.update(key=key,at=time.monotonic(),res=res,sug=sug)
+                tk_adv["fail"]=key if not isinstance(res,dict) else None   # B305
             if gen!=tk_adv["gen"]:return
             tk_caps_render()
             for c in tk_cols():
