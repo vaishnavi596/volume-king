@@ -11671,6 +11671,7 @@ console.log('BOT KING Lightweight Charts ready');
         first_render[0]=False
     # Keep the app chrome inside Android system insets, including cutouts.
     # Display the packaged version in the header as well as Settings.
+    HEADER_H=38   # B301: real rendered height (bell/button min size) - the body starts BELOW it so nothing hides under the header
     # B300: slim translucent header floating over the page (content scrolls visibly behind it); brand + bell smaller.
     header=ft.Container(
         content=ft.Row([
@@ -11682,11 +11683,11 @@ console.log('BOT KING Lightweight Charts ready');
             ft.IconButton(icon=ft.Icons.NOTIFICATIONS_NONE,icon_color=GOLD,icon_size=18,tooltip="सिग्नल बदलाव (सर्वर)",padding=0,
                           style=ft.ButtonStyle(padding=0),on_click=lambda e:show_signal_bell())
         ],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        height=30,padding=ft.padding.only(left=10,right=6,top=2,bottom=0),bgcolor=ft.Colors.with_opacity(0.55,BG),left=0,right=0,top=0)
+        height=HEADER_H,padding=ft.padding.only(left=10,right=6,top=0,bottom=0),bgcolor=ft.Colors.with_opacity(0.55,BG),left=0,right=0,top=0,clip_behavior=ft.ClipBehavior.HARD_EDGE)
     app_shell=ft.Column([
         ft.Stack([
             ft.Container(content=body,left=0,right=0,top=0,bottom=0,
-                         padding=ft.padding.only(left=3 if compact_ui() else 8,right=3 if compact_ui() else 8,top=32,bottom=2 if compact_ui() else 4)),
+                         padding=ft.padding.only(left=3 if compact_ui() else 8,right=3 if compact_ui() else 8,top=HEADER_H+10,bottom=2 if compact_ui() else 4)),
             header],expand=True),
         ft.Container(content=navbar,bgcolor="#102330",padding=ft.padding.symmetric(vertical=5))
     ],expand=True,spacing=0)
