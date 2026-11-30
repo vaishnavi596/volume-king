@@ -10279,6 +10279,17 @@ console.log('BOT KING Lightweight Charts ready');
                 await asyncio.gather(task,return_exceptions=True)
     async def scan_market(allow_network=True):
         nonlocal market_status
+        if allow_network and server_table_fresh():
+            # B301: the server already scanned all 54 names and owns the Dhan quota; a manual Run must not fire 54 phone candle calls (HTTP 429).
+            try:
+                if server_scan_apply(desk_cache.get("scanner")):
+                    scan_busy[0]=False
+                    scan_status.value="सर्वर तालिका से भरा • फ़ोन से Dhan नहीं बुलाया"
+                    try:request_view_refresh(current[0])
+                    except Exception as exc:log_error("scan_server_refresh",exc)
+                    return
+            except Exception as exc:
+                log_error("scan_server_apply",exc)
         # Manual HIST Run Scan may use the SSK-authenticated gateway on a
         # closed exchange session, even when no LIVE LTP proof exists.
         # Automatic refresh remains disabled by the exchange calendar.

@@ -15,3 +15,11 @@ class NoPhonePull(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ManualRunGuard(unittest.TestCase):
+    def test_manual_run_uses_server_table(self):
+        m = open(os.path.join(ROOT, "src", "main.py"), encoding="utf-8").read()
+        i = m.index("async def scan_market(allow_network=True):")
+        self.assertIn("server_table_fresh()", m[i:i + 600])
+        self.assertIn("सर्वर तालिका से भरा", m[i:i + 1200])

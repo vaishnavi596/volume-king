@@ -130,6 +130,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_hb.summary_lines(_hb.HistoryBank(str(base))))
         except Exception:
             pass
+    if kind in ("health", "market"):   # B301: who is calling the gateway (and how many 429s) in the last 10 minutes
+        try:
+            import call_stats as _cs
+            lines.extend(_cs.summary_lines(now))
+        except Exception:
+            pass
     if kind in ("health", "market"):   # B300: phone app status slips + today's 18-filter lock (display only)
         try:
             import app_status as _as

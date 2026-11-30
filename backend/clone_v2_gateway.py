@@ -1235,6 +1235,23 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 
+    try:   # B301: count every request the gateway serves (path + status only) for the server report
+        try:
+            from . import call_stats as _cs
+        except ImportError:
+            import call_stats as _cs
+
+        @app.middleware("http")
+        async def _count_calls(request, call_next):
+            resp = await call_next(request)
+            try:
+                _cs.record(request.url.path, resp.status_code)
+            except Exception:
+                pass
+            return resp
+    except Exception:
+        pass
+
     class AppBeat(BaseModel):
         id: str
         role: str = ""
