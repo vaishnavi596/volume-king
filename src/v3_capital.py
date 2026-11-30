@@ -48,7 +48,7 @@ def day_summary(capital, orders, risk_pct=1.0):
             "worst": worst, "risk_limit_per_trade": limit, "warnings": warns}
 
 
-def size_for_risk(capital, risk_pct, entry, stop, unit=1, free=None):
+def size_for_risk(capital, risk_pct, entry, stop, unit=1, free=None, max_lots=None):
     """Most lots/units the owner's risk % allows when the stop is hit; also capped by free money. Returns dict or None."""
     cap, rp, e, s = _n(capital), _n(risk_pct), _n(entry), _n(stop)
     u = _n(unit) or 1
@@ -61,8 +61,11 @@ def size_for_risk(capital, risk_pct, entry, stop, unit=1, free=None):
     by_risk = int(risk_money // (per_unit * u))
     by_cash = int(((free if _n(free) is not None else cap) // (e * u)))
     lots = max(0, min(by_risk, by_cash))
+    capped = bool(max_lots) and lots > max_lots   # B305: owner's own ceiling (6 lots) on top of risk % and free money
+    if capped:
+        lots = int(max_lots)
     return {"lots": lots, "by_risk": by_risk, "by_cash": by_cash, "risk_money": risk_money, "loss_at_stop": lots * per_unit * u, "invested": lots * e * u,
-            "limited_by": "जोखिम %" if by_risk <= by_cash else "बची पूँजी"}
+            "limited_by": ("आपकी तय सीमा" if capped else "जोखिम %" if by_risk <= by_cash else "बची पूँजी")}
 
 
 def cash_vs_option(spot, stop_u, target_u, unit, premium, stop_p, target_p, buy=True):

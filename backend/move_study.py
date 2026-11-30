@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
-VERSION = 2                       # 2 = adds swing (zigzag) statistics
+VERSION = 3                       # 2 = adds swing (zigzag) statistics, 3 = adds the 'how often did a swing reach X points' table
 HORIZON_MIN = 60
 STEP_MIN = 15
 SLOTS = (("सुबह 9:20-10:30", 560, 630), ("दोपहर 10:30-12:30", 630, 750), ("बाद में 12:30-14:30", 750, 870))
@@ -118,7 +118,10 @@ def swing_stats(days, ref_price):
     for lo, hi in ZZ_BUCKETS:
         n = sum(1 for z in allz if lo <= z < hi)
         bands.append({"lo_pts": pt(lo), "hi_pts": pt(hi) if hi < 90 else None, "share": round(n / len(allz), 2)})
-    return {"days": len(per_day), "per_day": round(sum(per_day) / len(per_day), 1), "n": len(allz),
+    cdf = []   # share of swings that reached at least X points (X = 25, 50, ... 400)
+    for x in range(25, 401, 25):
+        cdf.append([x, round(sum(1 for z in allz if z * ref_price / 100 >= x) / len(allz), 3)])
+    return {"cdf": cdf, "days": len(per_day), "per_day": round(sum(per_day) / len(per_day), 1), "n": len(allz),
             "up_avg": pt(sum(ups) / len(ups)) if ups else None, "down_avg": pt(sum(downs) / len(downs)) if downs else None,
             "p50": pt(pct(allz, .5)), "p75": pt(pct(allz, .75)), "p90": pt(pct(allz, .9)), "bands": bands, "ref": round(ref_price)}
 
@@ -145,6 +148,22 @@ def study(bars):
     except Exception:
         res["swings"] = None
     return res
+
+
+def reach_share(cdf, points):
+    """Share (0..1) of swings that reached at least `points` (linear between table rows; None when unknown)."""
+    try:
+        pts = [(float(a), float(b)) for a, b in cdf]
+    except (TypeError, ValueError):
+        return None
+    if not pts or points is None or points != points:
+        return None
+    if points <= pts[0][0]:
+        return 1.0 if points <= 0 else pts[0][1] + (1.0 - pts[0][1]) * (pts[0][0] - points) / pts[0][0]
+    for (a, x), (b, y) in zip(pts, pts[1:]):
+        if a <= points <= b:
+            return x + (y - x) * (points - a) / (b - a)
+    return pts[-1][1] * 0.5   # beyond the table: rarer than the last row
 
 
 def suggest(slot_stats):

@@ -102,3 +102,51 @@ def summary_line(cfg_path):
     except Exception:
         out += " • अभी कुछ भेजा नहीं"
     return out
+
+
+def _save_cfg(path, cfg):
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh)
+    os.replace(tmp, path)
+
+
+def handle_text(path, text):
+    """Commands typed to the bot: /stop /start /20 /30 /60 /120 /300 /status. Returns the reply or None (other text is ignored)."""
+    c = load_cfg(path)
+    if not c:
+        return None
+    t = (text or "").strip().lower().split("@")[0]
+    if t in ("/stop", "stop", "बंद"):
+        c["on"] = False
+        reply = "ठीक है, बाज़ार की लाइन बंद। सौदा कटने की सूचना भी बंद। फिर चालू करने को /start लिखें।"
+    elif t in ("/start", "start", "चालू"):
+        c["on"] = True
+        reply = "चालू ✅ हर %d सेकंड में बाज़ार की लाइन (मार्केट के समय)। बदलने को /30 /60 /120 लिखें।" % c["interval_s"]
+    elif t.startswith("/") and t[1:].isdigit() and int(t[1:]) in ALLOWED:
+        c["interval_s"] = int(t[1:])
+        reply = "अंतराल अब हर %d सेकंड।" % c["interval_s"]
+    elif t in ("/status", "status"):
+        reply = "टेलीग्राम: %s • हर %d सेकंड" % ("चालू" if c["on"] else "बंद", c["interval_s"])
+    else:
+        return None
+    _save_cfg(path, {k: c[k] for k in ("token", "chat_id", "interval_s", "on")})
+    return reply
+
+
+def poll_commands(cfg, offset, opener=None):
+    """One getUpdates call (no waiting). Returns (next_offset, [texts from the owner's chat only]). Never raises."""
+    try:
+        url = "https://api.telegram.org/bot%s/getUpdates?timeout=0%s" % (cfg["token"], ("&offset=%d" % offset) if offset else "")
+        with (opener or urllib.request.urlopen)(urllib.request.Request(url), timeout=10) as resp:
+            res = json.loads(resp.read(500000)).get("result") or []
+    except Exception:
+        return offset, []
+    texts = []
+    for u in res:
+        offset = max(offset or 0, int(u.get("update_id", 0)) + 1)
+        m = u.get("message") or {}
+        if str((m.get("chat") or {}).get("id")) == str(cfg["chat_id"]) and m.get("text"):
+            texts.append(m["text"])
+    return offset, texts

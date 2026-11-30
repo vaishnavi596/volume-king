@@ -1159,6 +1159,14 @@ def telegram_loop(key):
                 time.sleep(10)
                 continue
             now = time.time()
+            TELEGRAM_STATE["off"], texts = ta.poll_commands(cfg, TELEGRAM_STATE.get("off", 0))
+            for tx in texts:   # B305: /stop /start /30 /60 /120 /status typed to the bot
+                reply = ta.handle_text(str(TELEGRAM_FILE), tx)
+                if reply:
+                    telegram_note(*ta.send(cfg, reply))
+            cfg = ta.load_cfg(str(TELEGRAM_FILE)) or cfg
+            if not cfg["on"]:
+                continue
             if TELEGRAM_STATE["fails"] >= 5:   # Telegram/network refuses: back off a minute instead of hammering
                 time.sleep(60); TELEGRAM_STATE["fails"] = 0
             try:

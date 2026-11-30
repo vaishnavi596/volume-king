@@ -1215,6 +1215,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             import server_cards as _sc
         return paper_json(_sc.build(paper.orders(), time.time(), paper.price_age()))
 
+    @app.get("/clone-v2/paper/study")
+    def paper_study(x_botking_key: Optional[str] = Header(default=None)):
+        """B305: the nightly move study (swing sizes, how often a swing reached X points) for the ticket hints. Read-only file."""
+        authorized(x_botking_key)
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        try:
+            with open(os.path.join(base, "move-study.json"), encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError):
+            doc = {}
+        syms = {k: {"swings": (v or {}).get("swings"), "slots": (v or {}).get("slots")}
+                for k, v in (doc.get("symbols") or {}).items() if isinstance(v, dict)}
+        return paper_json({"v": doc.get("v"), "at": doc.get("at"), "symbols": syms})
+
     @app.get("/clone-v2/paper/events")
     def paper_events(since: float = 0.0, x_botking_key: Optional[str] = Header(default=None)):
         """B271: positions closed after `since` (stop-loss / target hits) for an instant alert on the phone."""

@@ -38,3 +38,28 @@ class Telegram(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.f = tempfile.mktemp()
+        json.dump({"token": "1:x", "chat_id": 5, "interval_s": 30, "on": True}, open(self.f, "w"))
+
+    def test_commands(self):
+        self.assertIn("बंद", ta.handle_text(self.f, "/stop")); self.assertFalse(ta.load_cfg(self.f)["on"])
+        self.assertIn("चालू", ta.handle_text(self.f, "/start")); self.assertTrue(ta.load_cfg(self.f)["on"])
+        self.assertIn("60", ta.handle_text(self.f, "/60")); self.assertEqual(ta.load_cfg(self.f)["interval_s"], 60)
+        self.assertIsNone(ta.handle_text(self.f, "/7"))           # not an allowed interval
+        self.assertIsNone(ta.handle_text(self.f, "hello"))
+        self.assertEqual(oct(os.stat(self.f).st_mode & 0o777), "0o600")
+
+    def test_poll_only_owner(self):
+        class R:
+            def __init__(s, d): s.d = d
+            def read(s, n): return json.dumps(s.d).encode()
+            def __enter__(s): return s
+            def __exit__(s, *a): pass
+        data = {"result": [{"update_id": 7, "message": {"chat": {"id": 5}, "text": "/stop"}},
+                           {"update_id": 8, "message": {"chat": {"id": 99}, "text": "/start"}}]}
+        off, texts = ta.poll_commands({"token": "t", "chat_id": 5}, 0, opener=lambda req, timeout=0: R(data))
+        self.assertEqual((off, texts), (9, ["/stop"]))

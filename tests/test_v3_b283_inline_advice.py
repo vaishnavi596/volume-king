@@ -146,9 +146,10 @@ class Wiring(unittest.TestCase):
     def test_captions_under_each_field_in_order(self):
         s = self.src
         a = s.index("def ticket_card():")
-        seg = s[s.index("return section(", a):a + 4200]
-        order = ("tk_cap_entry", "tk_lots,tk_unit],spacing=10),tk_cap_lots", "tk_sl_price,tk_sl_pct],spacing=10),tk_cap_sl",
-                 "tk_tg_price,tk_tg_pct],spacing=10),tk_cap_tg", "tk_lv1_price", "tk_sla_price],spacing=10),tk_cap_avg", "tk_result", "tk_cap_cash")
+        seg = s[s.index("return section(", a):a + 6000]
+        # B305 order: waiting price -> lots -> average 1, 2 -> target -> stop-loss LAST -> summary -> cash
+        order = ("tk_cap_entry", "tk_cap_wait", "tk_lots,tk_unit],spacing=10),tk_cap_lots", "tk_lv1_price", "tk_lv2_lots],spacing=10),tk_cap_avg",
+                 "tk_tg_price,tk_tg_pct],spacing=10),tk_cap_tg", "tk_sla_price", "tk_sl_price,tk_sl_pct],spacing=10),tk_cap_sl", "tk_result", "tk_cap_cash")
         pos = [seg.index(x) for x in order]
         self.assertEqual(pos, sorted(pos))
         self.assertNotIn("tk_adv_col", s)
