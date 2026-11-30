@@ -4964,6 +4964,11 @@ def app_main(page:ft.Page):
             bits.append("SL पर नुकसान ₹"+format(r["loss"],",.0f") if r["sl_ok"] else "SL गलत तरफ़ / खाली")
             bits.append("टारगेट पर मुनाफ़ा ₹"+format(r["profit"],",.0f") if r["tg_ok"] else "टारगेट गलत तरफ़ / खाली")
             if r["rr"]:bits.append("जोखिम:इनाम 1:"+str(r["rr"]))
+            try:   # B305: a target far above the premium is rarely reached in one go (moves come in swings with pullbacks)
+                if r.get("tg_ok") and float(tk_tg_pct.value)>50:
+                    bits.append("⚠ टारगेट +"+format(float(tk_tg_pct.value),".0f")+"% बहुत दूर: प्रीमियम आम तौर पर इतना एक बार में नहीं चढ़ता, बीच में उतार आते हैं — नज़दीकी टारगेट या आधा-लॉट मुनाफ़ा सोचें")
+            except Exception:
+                pass
             if r["max_loss"]:bits.append("ज़्यादा से ज़्यादा नुकसान ₹"+format(r["max_loss"],",.0f"))
             tk_result.value="\n".join(bits)
             tk_result.color=GREEN if (r["sl_ok"] and r["tg_ok"]) else GOLD
@@ -5040,7 +5045,7 @@ def app_main(page:ft.Page):
         """Row tap: fill strike/contract/premium; SL default 4%, target left for the owner."""
         option_strike.value=f"{strike:g}";option_side.value=side
         tk["prem"]=("" if prem is None else f"{prem:.2f}")
-        tk_sl_pct.value=tk["sl_pct"];tk_tg_pct.value="";tk_tg_price.value=""
+        tk_sl_pct.value=tk["sl_pct"];tk_tg_pct.value="";tk_tg_price.value="";tk_limit.value=""   # B305: a new premium never inherits the previous waiting price
         for _c in (tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots,tk_tga_price,tk_sla_price):_c.value=""
         try:
             _lat=(paper_hb_cache.get("signals") or {}).get("latest") or {}
@@ -5083,7 +5088,11 @@ def app_main(page:ft.Page):
             if res.get("ok"):
                 tk["last_key"]=key;tk["last_at"]=time.time()
                 pos=res.get("position") or {}
-                if lim is not None:
+                if lim is not None and str(pos.get("status"))!="PENDING":
+                    tk_note.value="⚠ सर्वर अभी पुराना कोड चला रहा है: प्रतीक्षा-भाव नहीं माना गया, ऑर्डर तुरंत सर्वर के भाव पर खुल गया (डैशबोर्ड देखें)। सर्वर अपडेट के बाद ही प्रतीक्षा-ऑर्डर चलेगा।"
+                    tk_limit.value=""
+                elif lim is not None:
+                    tk_limit.value=""
                     tk_note.value=("⏳ प्रतीक्षा-ऑर्डर लगा • "+str(pos.get("symbol"))+" • भाव ₹"+format(lim,",.2f")+" या नीचे आते ही सर्वर खुद BUY करेगा • SL/टारगेट/औसत साथ में सेव • आज 15:30 तक • डैशबोर्ड पर 'प्रतीक्षा' में दिखेगा")
                 else:
                   tk_note.value=("✅ BUY हो गया • सर्वर पेपर BUY खुला • "+str(pos.get("symbol"))+" • entry ₹"+format(pos.get("entry",0),",.2f")
