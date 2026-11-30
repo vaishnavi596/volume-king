@@ -4920,7 +4920,7 @@ def app_main(page:ft.Page):
         page.update()
     # B248 friendly order ticket: tap a CE/PE premium in the chain -> ticket.
     # Calculator only: the premium is unverified, so no paper fill is recorded.
-    tk=dict(side="BUY",prem="",sl_pct="4",tg_pct="")
+    tk=dict(side="BUY",prem="",sl_pct="4",tg_pct="",busy=False,last_key="",last_at=0.0)
     tk_lots=ft.TextField(label="लॉट",value="1",expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
     tk_unit=ft.TextField(label="यूनिट/लॉट",value=str(prefs.get("bot_lot_size",1)),expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
     tk_sl_price=ft.TextField(label="SL भाव ₹",expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
@@ -5046,6 +5046,12 @@ def app_main(page:ft.Page):
         option_expiry_choice.value=choice;refresh_option_expiry(object())
         page.update()
     async def ticket_server_open():
+        # B300: one BUY at a time + a 20 s same-contract guard, so a second tap cannot create a second position
+        key="|".join(str(x) for x in (chain_symbol.value,expiry.value,option_strike.value,option_side.value))
+        if tk["busy"]:return
+        if key==tk["last_key"] and time.time()-tk["last_at"]<20:
+            tk_note.value="⚠ यही BUY अभी-अभी लगा है ("+str(int(time.time()-tk["last_at"]))+" सेकंड पहले) • नीचे 'खुले पेपर' में देखें • दोबारा लगाना हो तो 20 सेकंड रुकें";request_view_refresh(current[0]);return
+        tk["busy"]=True;tk_note.value="⏳ BUY भेजा जा रहा है… 1-2 सेकंड रुकें, दोबारा न दबाएँ";request_view_refresh(current[0])
         try:
             if tk["side"]!="BUY":raise ValueError("अभी सिर्फ़ BUY (खरीदा हुआ CE/PE) चलता है")
             strike=float(option_strike.value);lots=int(tk_lots.value)
@@ -5061,14 +5067,17 @@ def app_main(page:ft.Page):
             res=await asyncio.to_thread(clone_v2_gateway.paper_open_option,chain_symbol.value,expiry.value,strike,
                 option_side.value,lots,float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla)
             if res.get("ok"):
+                tk["last_key"]=key;tk["last_at"]=time.time()
                 pos=res.get("position") or {}
-                tk_note.value=("सर्वर पेपर BUY खुला • "+str(pos.get("symbol"))+" • entry ₹"+format(pos.get("entry",0),",.2f")
+                tk_note.value=("✅ BUY हो गया • सर्वर पेपर BUY खुला • "+str(pos.get("symbol"))+" • entry ₹"+format(pos.get("entry",0),",.2f")
                                +" (सर्वर का लाइव भाव) • फ़ोन बंद हो तब भी SL/टारगेट चलेंगे • असली ऑर्डर नहीं")
                 await paper_server_refresh()
             else:
                 tk_note.value="नहीं खुला: "+v3_server_ctl.paper_refusal(res)
         except Exception as exc:
             tk_note.value="नहीं खुला: "+str(exc)[:120]
+        finally:
+            tk["busy"]=False
         request_view_refresh(current[0])
     def ticket_place(e=None):
         page.run_task(ticket_server_open)
@@ -5099,7 +5108,7 @@ def app_main(page:ft.Page):
                 ft.Row([tk_tga_price],spacing=10),ft.Row([tk_sla_price],spacing=10),tk_cap_avg],spacing=14,data="compact_group"),
             tk_result,tk_avg_lines,tk_srv_line,tk_cap_cash,
             note("Units/lot: "+str(tk.get("lot_from","हाथ से भरें"))+" • LIVE ऑर्डर हमेशा बंद • सिर्फ़ ख़रीदा हुआ CE/PE"),tk_note,
-            ft.ElevatedButton("सर्वर PAPER BUY • बाज़ार खुले में",on_click=ticket_place,bgcolor=GREEN,color=BG)],spacing=8))
+            ft.ElevatedButton("⏳ BUY भेजा जा रहा है…" if tk["busy"] else "सर्वर PAPER BUY • बाज़ार खुले में",on_click=ticket_place,bgcolor=GREEN,color=BG,disabled=tk["busy"])],spacing=8))
     option_chart_cache={}
     option_chart_busy=[False]
     option_chart_feedback={}
