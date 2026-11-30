@@ -3834,3 +3834,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 
 ## J117 — move study (source-only, server)
 backend/move_study.py: nightly after 16:00 IST, 1-minute bars of ~25 sessions (5-day chunks, 3 s pause) for NIFTY/BANKNIFTY/SENSEX + 4 rotating stocks -> move-study.json (pullback p50/p75/p90 and swing by time slot). Report line "चाल-अध्ययन". Next: use sl_pct/target_pct in the ticket suggestion (items 37/37a).
+
+## J118 — updater applies in market hours when no paper trade is open
+ops/botking_autoupdate.sh: MARKET gate now only waits while a paper position is OPEN/PENDING (status NEW_CODE_WAITING_OPEN_TRADE); re-checked every minute. Self-refreshes via the installer after the next apply. Paper only; re-enable the old rule before any live mode.

@@ -75,7 +75,23 @@ fi
 rm -f "$HT" "$BT"
 echo "$SHA" | grep -Eq '^[0-9a-f]{40}$' || { status "-" "CHECK_FAILED_NO_SHA"; exit 0; }
 [ "$SHA" = "$(cat "$STATE" 2>/dev/null)" ] && { status "$SHA" "UP_TO_DATE"; [ "$MARKET" = 0 ] && replay; exit 0; }
-if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then status "$SHA" "NEW_CODE_WAITING_FOR_MARKET_CLOSE"; exit 0; fi
+# (old status NEW_CODE_WAITING_FOR_MARKET_CLOSE is no longer written.)
+# B305: paper mode - during market hours new code is applied too, but ONLY when no paper trade is OPEN or waiting (PENDING); otherwise it waits and retries every minute.
+busy(){ python3 - "$PRIV/../botking-clone-v2-runtime/paper_state.json" <<'PYB' 2>/dev/null
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    rows = d.get("positions", d) if isinstance(d, dict) else d
+    sys.exit(0 if any(isinstance(p, dict) and p.get("status") in ("OPEN", "PENDING") for p in rows) else 1)
+except FileNotFoundError:
+    sys.exit(1)
+except Exception:
+    sys.exit(0)   # unreadable state: be careful, treat as busy
+PYB
+}
+if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then
+  if busy; then status "$SHA" "NEW_CODE_WAITING_OPEN_TRADE"; exit 0; fi
+fi
 if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
 mark_running update
 W="$(mktemp -d)"; trap 'rm -rf "$W"; rm -f "$RUNF"' EXIT

@@ -40,7 +40,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     lines.append("BOT KING सर्वर रिपोर्ट (%s) • %s IST • बाज़ार %s" % (kind, _hm(now), "खुला" if market_open else "बंद"))
     st = _json(base / "autoupdate-status.json") or {}
     lines.append("अपडेट: %s • sha %s • लगा %s • जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
-    check("updater", st.get("result") in ("UP_TO_DATE", "UPDATED_OK", "NEW_CODE_WAITING_FOR_MARKET_CLOSE"), st.get("result", "no status"))
+    check("updater", st.get("result") in ("UP_TO_DATE", "UPDATED_OK", "NEW_CODE_WAITING_FOR_MARKET_CLOSE", "NEW_CODE_WAITING_OPEN_TRADE"), st.get("result", "no status"))
 
     q = _json(base / "quotes-latest.json") or {}
     qa = int(now - q["at"]) if isinstance(q.get("at"), (int, float)) else None
