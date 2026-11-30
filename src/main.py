@@ -2438,7 +2438,7 @@ def app_main(page:ft.Page):
                     color=GREEN if _sv["b"]>_sv["s"] else RED if _sv["s"]>_sv["b"] else GOLD
                 elif (short=="N" and srv_table() and (_sv.get("heads") or [])):
                     # B295: no clear direction, but the server kept the actual headlines: show the first one (display only, never a vote)
-                    label="N • "+str(_sv["heads"][0])[:70]+srv_tag()
+                    label="N • खबर: "+(str(_sv["heads"][0])[:24].rstrip()+"…")+srv_tag()
                     color=MUTED
                 elif (short=="F" and srv_table() and srv_box_row(sym) and srv_table().get("count",0)>=50
                         and sym not in ("NIFTY","BANKNIFTY","SENSEX") and label.startswith("F WAIT")):
@@ -4378,7 +4378,7 @@ def app_main(page:ft.Page):
                 note("Candle scan • "+str(scan_progress.get("state","Not started"))+" • "+str(scan_progress.get("valid",0))+" valid / "+str(scan_progress.get("failed",0))+" failed")]),
             watch_list]
     symbol=ft.Dropdown(label="Symbol",value=prefs.get("chart_symbol","NIFTY"),options=[ft.dropdown.Option(x) for x in selection_symbols()],expand=True)
-    timeframe=ft.Dropdown(label="Timeframe",value=prefs.get("chart_timeframe","1m") if prefs.get("chart_timeframe","1m") in ("1m","2m","3m","5m","10m","15m","30m","1h") else "1m",options=[ft.dropdown.Option(x) for x in ["1m","2m","3m","5m","10m","15m","30m","1h"]],width=120)
+    timeframe=ft.Dropdown(label="Timeframe",value=prefs.get("chart_timeframe","1m") if prefs.get("chart_timeframe","1m") in ("1m","2m","3m","5m","10m","15m","30m","1h") else "1m",options=[ft.dropdown.Option(x) for x in ["1m","2m","3m","5m","10m","15m","30m","1h"]],expand=True)
     ema=ft.Switch(label="EMA 20 / 50",value=bool(prefs.get("chart_ema",True)),active_color=GREEN)
     vwap=ft.Switch(label="VWAP",value=bool(prefs.get("chart_vwap",True)),active_color=GREEN)
     rsi=ft.Switch(label="RSI",value=bool(prefs.get("chart_rsi",False)),active_color=GREEN)
@@ -4686,7 +4686,7 @@ def app_main(page:ft.Page):
 
     chart_filter_profile={"last_ms":None,"last_symbol":None,"last_timeframe":None,"last_count":0}
     def charts():
-        content=[heading("Charts • Technical Analysis"),ft.Row([ft.TextButton(text=n,on_click=lambda e,v=n:choose_chart_tab(v),style=ft.ButtonStyle(color=GOLD if chart_tab[0]==n else MUTED)) for n in ["Chart","Indicators","Drawing","Compare","Levels","Signals"]],scroll=ft.ScrollMode.AUTO),ft.Row([symbol,timeframe]),ft.ElevatedButton("Apply / Refresh",on_click=lambda e:page.run_task(load_chart),bgcolor=GOLD,color=BG),ft.OutlinedButton("Filters • Settings",on_click=open_filter_settings)]
+        content=[heading("Charts • Technical Analysis"),ft.Row([ft.TextButton(text=n,on_click=lambda e,v=n:choose_chart_tab(v),style=ft.ButtonStyle(color=GOLD if chart_tab[0]==n else MUTED)) for n in ["Chart","Indicators","Drawing","Compare","Levels","Signals"]],scroll=ft.ScrollMode.AUTO),ft.Row([symbol]),ft.Row([timeframe]),ft.ElevatedButton("Apply / Refresh",on_click=lambda e:page.run_task(load_chart),bgcolor=GOLD,color=BG),ft.OutlinedButton("Filters • Settings",on_click=open_filter_settings)]
         if chart_tab[0]=="Chart":
             content.append(section("Stock Details • "+symbol.value,ft.Column([
                 txt("₹ "+quote_price(symbol.value),26,GOLD,True),
@@ -12658,6 +12658,7 @@ console.log('BOT KING Lightweight Charts ready');
                               and (watch_login_bootstrap_generation[0]==generation
                                    or closed_index_gateway)
                               and not watch_three_minute_warm_busy[0]))
+                        and not server_table_fresh()   # B302: server already holds the index candles; phone must not pull them from the shared Dhan quota
                         and not dhan_history_scan_active[0]
                         and not watch_three_minute_warm_busy[0]
                         and dhan_feed.cooldown_remaining("/dhan/intraday")==0

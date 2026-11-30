@@ -3808,3 +3808,10 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - B301 extra: open-position card shows a big (22 px) coloured profit/loss and a plain status line (target set/not set, stop set/not set, ≈ distance to target, 'होल्ड: अभी न टारगेट लगा न स्टॉप') via v3_server_desk.order_status.
 - B301 follow-up (source only, NOT built - owner asked to hold builds until his full report): owner screenshot 30 Nov 10:47 on v2.3.274 showed the first Settings row ('Language') still clipped under the header after scrolling to the top. Header rendered ~38 dp (IconButton min size) vs body top padding 32. Now HEADER_H=38 and body top padding HEADER_H+10, header clipped to its box. Check on the next build; also audit other pages' first row.
 - B301 follow-up 2 (source only, not built): open-position cards now start with 'सौदा i/N • एंट्री ₹ • HH:MM बजे • मात्रा' (owner 30 Nov could not tell if 1 or 2 trades were open: 2 orders on the same NIFTY 25850 CE, qty 585 and 65).
+
+## J113 — B302 (v2.3.275, 30 Nov 2026 दोपहर)
+- Chart टैब: Symbol और Timeframe अलग-अलग पंक्ति (Timeframe लेबल शीर्षक पर चढ़ता था)।
+- वॉचलिस्ट "N" चिप: पूरी हेडलाइन की जगह छोटा "खबर: …" टुकड़ा।
+- फ़ोन का index-candle poll बंद जब सर्वर तालिका ताज़ा (साझा Dhan कोटा बचाने को); मैन्युअल Scanner Run गार्ड (B301 source-only से) इसी बिल्ड में।
+- सर्वर: गेटवे कॉल-गिनती (call_stats) सर्वर रिपोर्ट में; अपडेटर 15:45 के बाद लगाएगा।
+- बाकी (pending सूची 24, 27–30: बाकी Dhan लेन, चिप ग्रिड, हिंदी लाइनें, priority चेन) अगले राउंड में।
