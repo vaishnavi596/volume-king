@@ -526,6 +526,7 @@ class PaperEngine:
             now = self.clock()
             opens = self.open_positions()
             return {"mode": "PAPER", "live_orders_enabled": LIVE_ORDERS_ENABLED,
+                    "features": ["limit_entry", "partial_profit"],   # B305: the phone sends a waiting price only to a server that says it understands it
                     "engine_started_at": self.started_at,
                     "uptime_seconds": round(now - self.started_at, 1),
                     "last_eval_at": self.last_eval_at,

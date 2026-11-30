@@ -5083,6 +5083,10 @@ def app_main(page:ft.Page):
             sla=float(tk_sla_price.value) if str(tk_sla_price.value).strip() else None
             lim=float(tk_limit.value) if str(tk_limit.value).strip() else None
             part=(float(tk_partial_pct.value) if (tk_partial_on.value and lots>=2 and str(tk_partial_pct.value).strip()) else None)   # B304: needs 2+ lots
+            feats=(paper_hb_cache.get("report") or {}).get("features") or []
+            if lim is not None and "limit_entry" not in feats:   # B305: a waiting price must NEVER turn into a buy-now; an old/unknown server gets no order at all
+                raise ValueError("प्रतीक्षा-ऑर्डर भेजा ही नहीं गया (पैसा नहीं लगा): सर्वर अभी नया कोड नहीं चला रहा या उसकी स्थिति नहीं मिली। सर्वर अपडेट के बाद फिर लगाइए।")
+            if part is not None and "partial_profit" not in feats:part=None
             res=await asyncio.to_thread(clone_v2_gateway.paper_open_option,chain_symbol.value,expiry.value,strike,
                 option_side.value,lots,float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla,lim,part)
             if res.get("ok"):

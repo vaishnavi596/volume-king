@@ -198,3 +198,21 @@ class PartialProfit(unittest.TestCase):
         row = e.orders()["orders"][0]
         self.assertTrue(row["booked"])
         self.assertEqual(row["booked_lots"], 2)
+
+
+class WaitingNeverBuysNow(unittest.TestCase):
+    def test_server_advertises_and_phone_refuses_without_it(self):
+        e = engine()
+        self.assertIn("limit_entry", e.heartbeat()["features"])
+        src = open(os.path.join(HERE, "..", "src", "main.py"), encoding="utf-8").read()
+        i = src.index('"limit_entry" not in feats')
+        self.assertIn("raise ValueError", src[i:i + 300])
+        self.assertLess(i, src.index("clone_v2_gateway.paper_open_option,chain_symbol.value"))   # refusal happens BEFORE the order is sent
+
+    def test_price_above_limit_never_fills(self):
+        e = engine()
+        e.open_option("NIFTY 25850 CE", INST, 75, 1, 105.0, 95.0, 120.0, [], None, None, None, True)
+        for px in (130.0, 112.0, 105.01):
+            e.observe({"NIFTY 25850 CE": px})
+            self.assertEqual(e.positions[0]["status"], "PENDING")
+            self.assertEqual(e.open_positions(), [])
