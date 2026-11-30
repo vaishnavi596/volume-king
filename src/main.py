@@ -11613,7 +11613,7 @@ console.log('BOT KING Lightweight Charts ready');
             try:body.scroll_to(offset=float(prefs.get("page_scroll",{}).get(str(i),0)),duration=0)
             except Exception as exc:log_error("scroll",exc)
     def language_panel():
-        picker=ft.Dropdown(label="Language",dense=True,value=prefs.get("language","English"),
+        picker=ft.Dropdown(label="Language",dense=True,border=ft.InputBorder.UNDERLINE,value=prefs.get("language","English"),
             options=[ft.dropdown.Option("English"),ft.dropdown.Option("हिंदी")])
         def change_language(e):
             if e.control.value not in ("English","हिंदी"):return
@@ -11770,7 +11770,7 @@ console.log('BOT KING Lightweight Charts ready');
             # Opening Options must load the selected chain by itself; the user
             # should not have to re-select the symbol. Same paced, cooldown-aware path.
             page.run_task(refresh_selected_options)
-        body.controls[:]=[ft.Container(height=10)]+list(controls)   # B306: spacer so an outlined field's floating label is not clipped at the top
+        body.controls[:]=(list(controls) if i==2 else [ft.Container(height=10)]+list(controls))   # B306: spacer so a floating label is not clipped at the top (Settings: first control is the Language picker, underlined instead)
         # Drop detached page-host entries; only the newly built view is kept.
         delta_hosts_keys=(
             ("dashboard_indices","dashboard_analysis","dashboard_scan",
