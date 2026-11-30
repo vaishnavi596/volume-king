@@ -1061,7 +1061,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             if type(spot) in (int, float) and math.isfinite(spot) and spot > 0:
                 window_status = "listed_window_unavailable"
                 try:
-                    window = listed_atm_window(raw, spot=spot)
+                    window = listed_atm_window(raw, spot=spot, wings=10)
                     window_status = "available"
                 except OptionMetricsUnavailable:
                     pass
@@ -1325,6 +1325,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         levels: List[PaperLevel] = []
         target_avg: Optional[float] = None
         stop_avg: Optional[float] = None
+        limit: Optional[float] = None   # B303: waiting entry premium (empty = buy now)
     globals()['PaperOpenOption'] = PaperOpenOption   # B256: FastAPI resolves string annotations from module globals
 
     contract_cache = {"mtime": None, "data": {}}
@@ -1438,15 +1439,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         if contract is None:
             raise HTTPException(422, "Contract not found in server list (strike/expiry)")
         entry = quote_one(contract["seg"], contract["sid"])
+        pending = body.limit is not None
+        if pending:   # B303: waiting entry; the price must be BELOW the current premium, otherwise it would simply be a buy-now
+            if not (type(body.limit) in (int, float) and math.isfinite(body.limit) and 0 < body.limit < entry):
+                raise HTTPException(422, "प्रतीक्षा-भाव मौजूदा प्रीमियम (%.2f) से नीचे रखें; तुरंत खरीदना हो तो खाली छोड़ें" % entry)
+            entry = float(body.limit)
         label = "%s %g %s %s" % (body.underlying, body.strike, body.side, body.expiry.strftime("%d%b%y"))
         try:
             pos = paper.open_option(label, {"seg": contract["seg"], "sid": contract["sid"]},
                                     contract["lot"], body.lots, entry, body.stop, body.target,
                                     [lv.dict() for lv in body.levels], body.target_avg,
-                                    option_levels_expiry(), body.stop_avg)
+                                    option_levels_expiry(), body.stop_avg, pending)
         except ValueError as exc:
             raise HTTPException(422, "%s (server entry premium %.2f)" % (exc, entry)) from None
-        return paper_json({"position": pos, "entry_source": "server LTP at open"})
+        return paper_json({"position": pos, "entry_source": ("waiting limit entry" if pending else "server LTP at open")})
 
     def read_private_text(env_name, default, limit):
         path = os.environ.get(env_name, default)

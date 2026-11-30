@@ -713,7 +713,7 @@ def option_chain_display_context(metrics):
     if (not isinstance(window, dict) or window.get("source") != "dhan"
             or window.get("freshness") != "unverified"
             or window.get("signal_eligible") is not False
-            or not isinstance(rows, (list, tuple)) or len(rows) != 7):
+            or not isinstance(rows, (list, tuple)) or not 7 <= len(rows) <= 21 or len(rows) % 2 == 0):
         return {"available": False, "reason": "Seven listed Dhan strikes unavailable"}
     result = []
     for row in rows:
@@ -737,9 +737,9 @@ def option_chain_display_context(metrics):
             legs[side] = values
         result.append({"strike": float(strike), **legs})
     strikes = [row["strike"] for row in result]
-    if strikes != sorted(set(strikes)) or window.get("atm") != strikes[3]:
+    if strikes != sorted(set(strikes)) or window.get("atm") != strikes[len(strikes) // 2]:
         return {"available": False, "reason": "Invalid ATM strike ordering"}
-    return {"available": True, "source": "Dhan", "atm": strikes[3],
+    return {"available": True, "source": "Dhan", "atm": strikes[len(strikes) // 2],
             "rows": tuple(result), "freshness": "unverified",
             "signal_eligible": False, "direction": "WAIT"}
 

@@ -4939,8 +4939,17 @@ def app_main(page:ft.Page):
     tk_srv_line=txt("",11,MUTED)
     tk_result=txt("Chain में CE/PE भाव पर टैप करें",13,MUTED)
     tk_note=txt("",12,MUTED)
+    tk_limit=ft.TextField(label="प्रतीक्षा-भाव ₹ (खाली = अभी खरीदें)",expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
+    def tk_ref():
+        """B303: with a waiting price every maths (SL %, target, averaging) is worked from THAT price, else from the live premium."""
+        try:
+            v=float(str(tk_limit.value).strip())
+            if v>0:return str(v)
+        except Exception:
+            pass
+        return tk["prem"]
     def tk_recalc(src=None):
-        entry=tk["prem"];side=tk["side"]
+        entry=tk_ref();side=tk["side"]
         if src=="sl_pct":tk_sl_price.value=str(option_ticket.price_from_pct(entry,tk_sl_pct.value,side,"sl") or "")
         elif src=="sl_price":tk_sl_pct.value=str(option_ticket.pct_from_price(entry,tk_sl_price.value,side,"sl") or "")
         elif src=="tg_pct":tk_tg_price.value=str(option_ticket.price_from_pct(entry,tk_tg_pct.value,side,"tg") or "")
@@ -4991,14 +5000,14 @@ def app_main(page:ft.Page):
             tga=float(tk_tga_price.value) if str(tk_tga_price.value).strip() else None
             sla=float(tk_sla_price.value) if str(tk_sla_price.value).strip() else None
             res=await asyncio.to_thread(clone_v2_gateway.paper_preview_option,chain_symbol.value,expiry.value,float(option_strike.value),
-                option_side.value,int(tk_lots.value),float(tk["prem"]),float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla)
+                option_side.value,int(tk_lots.value),float(tk_ref()),float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla)
             if gen!=tk_srv["gen"]:return
             if not res.get("ok") or not res.get("rows"):
                 tk_srv_line.value="हिसाब: फ़ोन का अनुमान • सर्वर से नहीं जाँचा ("+str(res.get("detail") or res.get("reason"))[:60]+")"
                 tk_srv_line.color=MUTED
             else:
                 rows=res["rows"]
-                local=option_ticket.averaging_scenarios(tk["prem"],tk_lots.value,tk_unit.value,[(l["price"],l["lots"]) for l in levels],tk_sl_price.value,tk_tg_price.value,tga,sla)
+                local=option_ticket.averaging_scenarios(tk_ref(),tk_lots.value,tk_unit.value,[(l["price"],l["lots"]) for l in levels],tk_sl_price.value,tk_tg_price.value,tga,sla)
                 same=bool(local) and abs(local[0]["loss_at_stop"]-rows[0]["loss_at_stop"])<1 and str(res.get("lot_size"))==str(tk_unit.value)
                 tk_avg_lines.controls=[]
                 for i,sc in enumerate(rows):
@@ -5022,7 +5031,7 @@ def app_main(page:ft.Page):
         def handler(e):
             tk_recalc(src);page.update()
         return handler
-    for _f,_k in ((tk_sl_pct,"sl_pct"),(tk_sl_price,"sl_price"),(tk_tg_pct,"tg_pct"),(tk_tg_price,"tg_price"),(tk_lots,None),(tk_unit,None),
+    for _f,_k in ((tk_sl_pct,"sl_pct"),(tk_sl_price,"sl_price"),(tk_tg_pct,"tg_pct"),(tk_tg_price,"tg_price"),(tk_lots,None),(tk_unit,None),(tk_limit,"sl_pct"),
                   (tk_lv1_price,None),(tk_lv1_lots,None),(tk_lv2_price,None),(tk_lv2_lots,None),(tk_tga_price,None),(tk_sla_price,None)):
         _f.on_change=tk_changed(_k)
     def ticket_pick(strike,side,prem):
@@ -5048,7 +5057,7 @@ def app_main(page:ft.Page):
         page.update()
     async def ticket_server_open():
         # B300: one BUY at a time + a 20 s same-contract guard, so a second tap cannot create a second position
-        key="|".join(str(x) for x in (chain_symbol.value,expiry.value,option_strike.value,option_side.value))
+        key="|".join(str(x) for x in (chain_symbol.value,expiry.value,option_strike.value,option_side.value,tk_limit.value))
         if tk["busy"]:return
         if key==tk["last_key"] and time.time()-tk["last_at"]<20:
             tk_note.value="⚠ यही BUY अभी-अभी लगा है ("+str(int(time.time()-tk["last_at"]))+" सेकंड पहले) • नीचे 'खुले पेपर' में देखें • दोबारा लगाना हो तो 20 सेकंड रुकें";request_view_refresh(current[0]);return
@@ -5056,7 +5065,7 @@ def app_main(page:ft.Page):
         try:
             if tk["side"]!="BUY":raise ValueError("अभी सिर्फ़ BUY (खरीदा हुआ CE/PE) चलता है")
             strike=float(option_strike.value);lots=int(tk_lots.value)
-            r=option_ticket.ticket_summary(tk["prem"],"BUY",lots,tk_unit.value,tk_sl_price.value,tk_tg_price.value)
+            r=option_ticket.ticket_summary(tk_ref(),"BUY",lots,tk_unit.value,tk_sl_price.value,tk_tg_price.value)
             if not (r["valid"] and r["sl_ok"] and r["tg_ok"]):raise ValueError("SL नीचे और टारगेट ऊपर का भाव भरें")
             if not expiry.value:raise ValueError("एक्सपायरी अभी लोड नहीं हुई")
             levels=[]
@@ -5065,13 +5074,17 @@ def app_main(page:ft.Page):
                     levels.append({"price":float(pr),"lots":int(n)})
             tga=float(tk_tga_price.value) if str(tk_tga_price.value).strip() else None
             sla=float(tk_sla_price.value) if str(tk_sla_price.value).strip() else None
+            lim=float(tk_limit.value) if str(tk_limit.value).strip() else None
             res=await asyncio.to_thread(clone_v2_gateway.paper_open_option,chain_symbol.value,expiry.value,strike,
-                option_side.value,lots,float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla)
+                option_side.value,lots,float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla,lim)
             if res.get("ok"):
                 tk["last_key"]=key;tk["last_at"]=time.time()
                 pos=res.get("position") or {}
-                tk_note.value=("✅ BUY हो गया • सर्वर पेपर BUY खुला • "+str(pos.get("symbol"))+" • entry ₹"+format(pos.get("entry",0),",.2f")
-                               +" (सर्वर का लाइव भाव) • फ़ोन बंद हो तब भी SL/टारगेट चलेंगे • असली ऑर्डर नहीं")
+                if lim is not None:
+                    tk_note.value=("⏳ प्रतीक्षा-ऑर्डर लगा • "+str(pos.get("symbol"))+" • भाव ₹"+format(lim,",.2f")+" या नीचे आते ही सर्वर खुद BUY करेगा • SL/टारगेट/औसत साथ में सेव • आज 15:30 तक • डैशबोर्ड पर 'प्रतीक्षा' में दिखेगा")
+                else:
+                  tk_note.value=("✅ BUY हो गया • सर्वर पेपर BUY खुला • "+str(pos.get("symbol"))+" • entry ₹"+format(pos.get("entry",0),",.2f")
+                                 +" (सर्वर का लाइव भाव) • फ़ोन बंद हो तब भी SL/टारगेट चलेंगे • असली ऑर्डर नहीं")
                 await paper_server_refresh()
             else:
                 tk_note.value="नहीं खुला: "+v3_server_ctl.paper_refusal(res)
@@ -5100,6 +5113,7 @@ def app_main(page:ft.Page):
         return section("ऑर्डर टिकट • PAPER (LIVE बंद)",ft.Column([
             txt(head,15,GOLD,True),tk_cap_entry,txt(_wtxt,12,{"good":GREEN,"warn":GOLD,"bad":RED}[_tl]),exp_chips,ft.Column([option_strike,option_side],horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             ft.Column([
+                ft.Row([tk_limit],spacing=10),txt("प्रतीक्षा-भाव डालें तो अभी BUY नहीं होगा: भाव उस तक आते ही सर्वर खुद BUY करेगा (SL, टारगेट, औसत सब पहले से सेव)।",11,MUTED),
                 ft.Row([tk_lots,tk_unit],spacing=10),tk_cap_lots,
                 ft.Row([tk_sl_price,tk_sl_pct],spacing=10),tk_cap_sl,
                 ft.Row([tk_tg_price,tk_tg_pct],spacing=10),tk_cap_tg,
@@ -5311,7 +5325,7 @@ def app_main(page:ft.Page):
                     and (chain_symbol.value in DHAN_VERIFIED_SYMBOLS or chain_symbol.value=="FINNIFTY")
                     and not option_feed_busy[0]
                     and (dhan_option_last_attempt[0]<=0
-                         or time.monotonic()-dhan_option_last_attempt[0]>=45)
+                         or time.monotonic()-dhan_option_last_attempt[0]>=(6 if current[0]==1 else 45))   # B303: Options page open = about every 6 s (Dhan allows one option-chain call per 3 s); other pages stay at 45 s
                     and time.monotonic()>=option_retry_until.get(
                         (provider_generation[0],chain_symbol.value,option_expiry_choice.value,
                          expiry.value if option_expiry_choice.value=="Manual" else ""),0.0)
@@ -5324,7 +5338,7 @@ def app_main(page:ft.Page):
                     and (provider_generation[0],chain_symbol.value,option_expiry_choice.value,
                          expiry.value if option_expiry_choice.value=="Manual" else "") not in option_ssk_attempted):
                 await refresh_selected_options()
-            await asyncio.sleep(15)
+            await asyncio.sleep(3 if current[0]==1 else 15)   # B303: look every 3 s while the Options page is open
     top5_expiry_cache={}
     top5_option_retry_until={}
     async def top5_option_poll():
@@ -5607,11 +5621,11 @@ def app_main(page:ft.Page):
                             or type(previous_oi) not in (int,float)):
                         return "—"
                     delta=current_oi-previous_oi
-                    pct=("" if previous_oi<=0 else " %+.0f%%"%(delta/previous_oi*100))   # B298: change as % of previous OI
-                    return cnum(delta,True)+pct
+                    if previous_oi<=0:return cnum(delta,True)
+                    return "%+.0f%%"%(delta/previous_oi*100)   # B303: ΔOI as a short % of previous OI (fits one phone width)
                 texts=(value(item["ce"],"last_price",2),value(item["ce"],"oi"),
-                    oi_change(item["ce"]),value(item["ce"],"volume"),
-                    f'{item["strike"]:g}'+(" ★" if mp_strike is not None and item["strike"]==mp_strike else ""),value(item["pe"],"volume"),
+                    oi_change(item["ce"]),
+                    f'{item["strike"]:g}'+(" ★" if mp_strike is not None and item["strike"]==mp_strike else ""),
                     oi_change(item["pe"]),value(item["pe"],"oi"),
                     value(item["pe"],"last_price",2))
                 def _tap(side,leg,strike=item["strike"]):
@@ -5619,17 +5633,17 @@ def app_main(page:ft.Page):
                     ok=type(price) in (int,float) and math.isfinite(price) and price>0
                     return lambda e:ticket_pick(strike,side,price if ok else None)
                 display_rows.append(ft.DataRow(cells=[
-                    ft.DataCell(txt(v,11,GREEN if i==0 else RED if i==8 else GOLD if i==4 else MUTED,i in (0,4,8)),
-                        on_tap=(_tap("CE" if i==0 else "PE",item["ce"] if i==0 else item["pe"]) if i in (0,8)
-                                else _tap("PE" if option_side.value=="PE" else "CE",item["pe"] if option_side.value=="PE" else item["ce"])) if i in (0,4,8) else None)
+                    ft.DataCell(txt(v,10,GREEN if i==0 else RED if i==6 else GOLD if i==3 else MUTED,i in (0,3,6)),
+                        on_tap=(_tap("CE" if i==0 else "PE",item["ce"] if i==0 else item["pe"]) if i in (0,6)
+                                else _tap("PE" if option_side.value=="PE" else "CE",item["pe"] if option_side.value=="PE" else item["ce"])) if i in (0,3,6) else None)
                     for i,v in enumerate(texts)]))
             return ft.Column([
                 txt((hist_chain_label or "Dhan • ATM ±3 • UNVERIFIED • signals WAIT")+" • "+str(chain_symbol.value)+" • live orders OFF",10,MUTED),
-                txt(("★ Max Pain "+format(mp_value,",.0f")+(" (इस टेबल की पंक्ति पर)" if mp_strike is not None else " (दिख रही 7 पंक्तियों से बाहर)")+" • Dhan की पूरी चेन से") if mp_ok else "Max Pain: Dhan से अभी नहीं मिला",11,GOLD if mp_ok else MUTED),
-                ft.Row([ft.DataTable(columns=[ft.DataColumn(txt(h,10,GOLD,True)) for h in
-                    ["CE ₹","CE OI","CE ΔOI","CE Vol","Strike","PE Vol","PE ΔOI","PE OI","PE ₹"]],
-                    rows=display_rows,column_spacing=5,horizontal_margin=3,data_row_min_height=30,data_row_max_height=32,
-                    heading_row_height=30,divider_thickness=0.5)],scroll=ft.ScrollMode.AUTO),
+                txt(("★ Max Pain "+format(mp_value,",.0f")+(" (इस टेबल की पंक्ति पर)" if mp_strike is not None else " (दिख रही पंक्तियों से बाहर)")+" • Dhan की पूरी चेन से") if mp_ok else "Max Pain: Dhan से अभी नहीं मिला",11,GOLD if mp_ok else MUTED),
+                ft.Row([ft.DataTable(columns=[ft.DataColumn(txt(h,9,GOLD,True)) for h in
+                    ["CE ₹","CE OI","CE ΔOI","Strike","PE ΔOI","PE OI","PE ₹"]],
+                    rows=display_rows,column_spacing=3,horizontal_margin=2,data_row_min_height=24,data_row_max_height=26,
+                    heading_row_height=26,divider_thickness=0.5)],alignment=ft.MainAxisAlignment.CENTER),   # B303: 7 columns, no sideways scroll
                 txt("OI/ΔOI unverified context; ΔOI is NOT traded cash • L=लाख Cr=करोड़ K=हज़ार • — = डेटा नहीं",10,MUTED)],spacing=3)
         if prefs.get("source") == "Dhan":
             return ft.Column([
@@ -8691,7 +8705,6 @@ def app_main(page:ft.Page):
             content.append(paper_settings_card())
             content.append(server_control_card())
         content.append(update_tile())
-        if clone_v2_gateway.connected:content.append(desk_report_tile())
         content.append(section("FUTURES • READ ONLY",ft.Column([
             futures_symbol_input,futures_expiry_input,
             ft.OutlinedButton("Check Futures Context (read-only)",on_click=fetch_futures_context_tap),
@@ -10938,7 +10951,25 @@ console.log('BOT KING Lightweight Charts ready');
             return run
         bar=ft.Row([ft.TextButton(label,on_click=pick_period(v),style=ft.ButtonStyle(color=GOLD if period==v else MUTED)) for label,v in (("आज","day"),("हफ़्ता","week"),("महीना","month"))]
                    +[ft.TextButton(label,on_click=pick_mode(v),style=ft.ButtonStyle(color=GOLD if desk_cache["mode"]==v else MUTED)) for label,v in (("सब",None),("पेपर","PAPER"),("लाइव","LIVE"))],spacing=0,wrap=True)
-        body=[bar]
+        orders=book.get("orders") or []
+        sp=desk.dashboard_split(orders)
+        # B303 caption 1: total profit/loss at the top
+        big,col,detail=desk.pnl_head(sp)
+        head=[txt(big,22,DESK_COLORS.get(col,WHITE),True),txt(detail,11,MUTED)]
+        # caption 2: which deals ran and were cut, with their profit/loss
+        cap2=[txt("कटे सौदे (आज) • %d"%(len(sp["closed"])+len(sp["cancelled"])),13,GOLD,True)]
+        for o in sp["closed"]+sp["cancelled"]:cap2.append(desk_text(desk.order_line(o)))
+        if len(cap2)==1:cap2.append(note("आज अभी कोई सौदा कटा नहीं"))
+        # caption 3: live (holding) and waiting deals, each with its own stop/cancel button
+        def end_btn(o,label):
+            return ft.TextButton(label,on_click=lambda e,i=o.get("id"):page.run_task(paper_server_close,i),style=ft.ButtonStyle(color=RED))
+        cap3=[txt("चल रहे / होल्ड • %d    ⏳ प्रतीक्षा • %d"%(len(sp["live"]),len(sp["waiting"])),13,GOLD,True)]
+        for o in sp["live"]:
+            cap3.append(ft.Row([ft.Container(desk_text(desk.order_line(o)),expand=True),end_btn(o,"बंद करें")],spacing=4))
+        for o in sp["waiting"]:
+            cap3.append(ft.Row([ft.Container(desk_text(desk.order_line(o)),expand=True),end_btn(o,"रद्द करें")],spacing=4))
+        if len(cap3)==1:cap3.append(note("अभी कोई सौदा चल नहीं रहा, कोई प्रतीक्षा में नहीं"))
+        body=head+cap2+cap3+[note("पिछले दिन/हफ़्ता/महीना की रिपोर्ट"),bar]
         if rep.get("days"):
             for d in rep["days"][:6 if period=="day" else 4]:
                 body.append(txt(desk.report_line(d),12,GREEN if (d.get("pnl") or 0)>0 else RED if (d.get("pnl") or 0)<0 else GOLD))
@@ -10947,9 +10978,8 @@ console.log('BOT KING Lightweight Charts ready');
             body.append(note("इस अवधि में कोई बंद ट्रेड नहीं"+(" • असली ऑर्डर बंद हैं" if desk_cache["mode"]=="LIVE" else "")))
         else:
             body.append(note("रिपोर्ट आ रही है…"))
-        body.append(note("ऑर्डर बुक • आज और सारे खुले ऑर्डर: कुल %s • खुले %s"%(book.get("count","-"),book.get("open","-"))))
-        for o in (book.get("orders") or [])[:40]:
-            body.append(desk_text(desk.order_line(o)))
+        body.append(note("सर्वर रिपोर्ट • कॉपी करें"))
+        body.append(desk_report_body())
         return ft.Column(body,spacing=2)
     def desk_advice_body():
         adv=desk_cache.get("advice") or {}
@@ -11009,7 +11039,7 @@ console.log('BOT KING Lightweight Charts ready');
         return ft.Container(content=build())
     def desk_orders_sub():
         b=desk_cache.get("book") or {}
-        return ("कुल %s • खुले %s"%(b.get("count","-"),b.get("open","-"))) if b else "आज/हफ़्ता/महीना • पेपर/लाइव"
+        return ("कुल %s • खुले %s • प्रतीक्षा %s"%(b.get("count","-"),b.get("open","-"),b.get("pending",0))) if b else "आज/हफ़्ता/महीना • पेपर/लाइव"
     def desk_advice_sub():
         items=(desk_cache.get("advice") or {}).get("items") or []
         act=sum(1 for it in items if it.get("level")=="act")
@@ -11018,6 +11048,7 @@ console.log('BOT KING Lightweight Charts ready');
         if not clone_v2_gateway.connected:
             return [note("सर्वर से जुड़ा नहीं • Settings में SSK/Oracle जोड़ें")]
         request_desk_refresh(False)
+        desk_cache.setdefault("open",{}).setdefault("orders",True)   # B303: the dashboard is open by default
         return [desk_tile("orders","ऑर्डर डैशबोर्ड",desk_orders_body,desk_orders_sub)]   # B283: pre-order advice lives under each ticket field now
     def desk_report_tile():
         return desk_tile("report","सर्वर रिपोर्ट • कॉपी करें",desk_report_body,None,False)

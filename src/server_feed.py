@@ -838,7 +838,7 @@ class ServerDhanReadOnly:
             if (not isinstance(window, dict) or window.get("source") != "dhan"
                     or window.get("freshness") != "unverified"
                     or window.get("signal_eligible") is not False
-                    or not isinstance(rows, (list, tuple)) or len(rows) != 7):
+                    or not isinstance(rows, (list, tuple)) or not 7 <= len(rows) <= 21 or len(rows) % 2 == 0):
                 raise FeedError("Invalid Dhan option strike display window")
             strikes = []
             for row in rows:
@@ -856,6 +856,6 @@ class ServerDhanReadOnly:
                         if value is not None and (type(value) not in (int, float)
                                                   or not math.isfinite(value) or value < 0):
                             raise FeedError("Invalid Dhan option leg " + field)
-            if strikes != sorted(set(strikes)) or window.get("atm") != strikes[3]:
+            if strikes != sorted(set(strikes)) or window.get("atm") != strikes[len(strikes) // 2]:
                 raise FeedError("Unsorted or mismatched Dhan ATM strike window")
         return result

@@ -203,7 +203,7 @@ class PaperEngine:
             return dict(pos)
 
     def open_option(self, label, instrument, lot_size, lots, entry, stop, target,
-                    levels=None, target_avg=None, expires_at=None, stop_avg=None):
+                    levels=None, target_avg=None, expires_at=None, stop_avg=None, pending=False):
         """B249: paper BUY of ONE option contract with optional averaging levels.
 
         Only BUY (long premium). Averaging adds lots to the SAME contract when its
@@ -259,9 +259,20 @@ class PaperEngine:
                 if not self._num(stop_avg) or not 0 < stop_avg < clean[-1]["price"]:
                     raise ValueError("averaged stop-loss must be below the lowest averaging level")
                 sa = float(stop_avg)
-            if len(self.open_positions()) >= MAX_OPEN:
+            if len(self.open_positions()) + len(self.pending_positions()) >= MAX_OPEN:
                 raise ValueError("too many open paper positions")
             qty = lots * lot_size
+            if pending:   # B303: waiting (limit) entry: nothing is bought until the premium falls to the owner's price
+                pos = {"id": uuid.uuid4().hex[:10], "symbol": label, "side": "BUY", "kind": "OPTION",
+                       "instrument": {"seg": instrument["seg"], "sid": instrument["sid"]},
+                       "lot_size": lot_size, "lots": lots, "qty": qty, "entry": float(entry), "limit": float(entry),
+                       "stop": None if stop is None else float(stop), "target": None if target is None else float(target),
+                       "target_if_averaged": ta, "stop_if_averaged": sa, "levels": clean, "level_expires_at": expires_at,
+                       "averaged": False, "fills": [], "opened_at": self.clock(), "pending_expires_at": self._day_end(),
+                       "window": entry_window(self.clock()), "status": "PENDING", "mode": "PAPER"}
+                self.positions.append(pos)
+                self._save()
+                return dict(pos)
             pos = {"id": uuid.uuid4().hex[:10], "symbol": label, "side": "BUY", "kind": "OPTION",
                    "instrument": {"seg": instrument["seg"], "sid": instrument["sid"]},
                    "lot_size": lot_size, "lots": lots, "qty": qty, "entry": float(entry),
@@ -273,10 +284,50 @@ class PaperEngine:
             self._save()
             return dict(pos)
 
+    def pending_positions(self):
+        return [p for p in self.positions if p.get("status") == "PENDING"]
+
+    def _day_end(self):
+        """B303: a waiting entry lapses at 15:30 IST of the day it was placed."""
+        from datetime import datetime, timezone, timedelta
+        ist = timezone(timedelta(hours=5, minutes=30))
+        t = datetime.fromtimestamp(self.clock(), ist).replace(hour=15, minute=30, second=0, microsecond=0)
+        return t.timestamp()
+
     def open_instruments(self):
         with self.lock:
             return {p["symbol"]: (p["instrument"]["seg"], p["instrument"]["sid"])
-                    for p in self.open_positions() if isinstance(p.get("instrument"), dict)}
+                    for p in self.open_positions() + self.pending_positions() if isinstance(p.get("instrument"), dict)}
+
+    def _cancel(self, pos, reason):
+        pos["status"] = "CANCELLED"
+        pos["reason"] = reason
+        pos["closed_at"] = self.clock()
+
+    def _trigger_pending(self, px_of):
+        """B303: fill waiting entries whose premium reached the owner's price (fill at the better of price/limit); lapse old ones."""
+        for p in self.pending_positions():
+            if self.clock() > (p.get("pending_expires_at") or 0):
+                self._cancel(p, "EXPIRED")
+                self._level_dirty = True
+                continue
+            px = px_of(p)
+            if px is None or px > p["limit"]:
+                continue
+            try:
+                self._check_daily_loss()
+            except ValueError:
+                self._cancel(p, "DAILY_LOSS")
+                self._level_dirty = True
+                continue
+            fill = min(float(px), p["limit"])
+            now = self.clock()
+            p["status"] = "OPEN"
+            p["entry"] = fill
+            p["fills"] = [{"price": fill, "qty": p["qty"], "lots": p["lots"], "t": now}]
+            p["triggered_at"] = now
+            p["window"] = entry_window(now)
+            self._level_dirty = True
 
     def _close(self, pos, price, reason):
         pos["status"] = "CLOSED"
@@ -302,7 +353,7 @@ class PaperEngine:
         if not isinstance(changes, dict) or not changes or set(changes) - allowed:
             raise ValueError("only stop, target, averaged stop/target and averaging levels can be edited")
         with self.lock:
-            pos = next((p for p in self.open_positions() if p["id"] == pos_id), None)
+            pos = next((p for p in self.open_positions() + self.pending_positions() if p["id"] == pos_id), None)
             if pos is None:
                 raise KeyError("open position not found")
             buy = pos["side"] == "BUY"
@@ -347,6 +398,11 @@ class PaperEngine:
 
     def close(self, pos_id, price=None):
         with self.lock:
+            for p in self.pending_positions():   # B303: closing a waiting entry cancels it
+                if p["id"] == pos_id:
+                    self._cancel(p, "MANUAL_CANCEL")
+                    self._save()
+                    return dict(p)
             for p in self.open_positions():
                 if p["id"] == pos_id:
                     px = price if self._num(price) else self.last_price.get(p["symbol"])
@@ -364,6 +420,7 @@ class PaperEngine:
             for sym, px in (prices or {}).items():
                 if self._num(px):
                     self.last_price[sym] = float(px)
+            self._trigger_pending(lambda q: self.last_price.get(q["symbol"]))
             square = self._square_off_due()
             for p in self.open_positions():
                 px = self.last_price.get(p["symbol"])
@@ -435,8 +492,9 @@ class PaperEngine:
                     "last_eval_age_seconds": (None if self.last_eval_at is None
                                               else round(now - self.last_eval_at, 1)),
                     "open_count": len(opens),
-                    "closed_count": len(self.positions) - len(opens),
-                    "open_symbols": sorted({p["symbol"] for p in opens}),
+                    "pending_count": len(self.pending_positions()),
+                    "closed_count": sum(1 for p in self.positions if p.get("status") == "CLOSED"),
+                    "open_symbols": sorted({p["symbol"] for p in opens + self.pending_positions()}),
                     "today_net_pnl": self._today_net(), "daily_loss_limit": self.daily_loss_limit(),
                     "square_off_1515": self.get_settings()["square_off"],
                     "last_error": self.last_error}
@@ -514,14 +572,18 @@ class PaperEngine:
             for p in self.positions:
                 opened = datetime.fromtimestamp(p.get("opened_at") or 0, ist).date().isoformat()
                 closed = (datetime.fromtimestamp(p["closed_at"], ist).date().isoformat() if self._num(p.get("closed_at")) else None)
-                if not (p.get("status") == "OPEN" or day in (opened, closed)):
+                if not (p.get("status") in ("OPEN", "PENDING") or day in (opened, closed)):
                     continue
                 row = {"id": p["id"], "symbol": p["symbol"], "side": p["side"], "qty": p.get("qty"), "mode": p.get("mode", "PAPER"),
                        "entry": p.get("entry"), "stop": p.get("stop"), "target": p.get("target"), "status": p.get("status"),
                        "opened_at": p.get("opened_at"), "entry_source": p.get("entry_source")}
-                if p.get("status") == "CLOSED":
+                if p.get("status") in ("CLOSED", "CANCELLED"):
                     row.update(reason=p.get("reason"), exit=p.get("exit"), pnl=p.get("pnl"), closed_at=p.get("closed_at"),
                                costs=p.get("costs"), net_pnl=p.get("net_pnl"))
+                elif p.get("status") == "PENDING":   # B303: waiting entry
+                    px = self.last_price.get(p["symbol"])
+                    row.update(limit=p.get("limit"), ltp=px, lots=p.get("lots"), levels=p.get("levels"),
+                               to_limit_pct=(round((px - p["limit"]) / px * 100, 2) if px else None), expires_at=p.get("pending_expires_at"))
                 else:
                     px = self.last_price.get(p["symbol"])
                     row["ltp"] = px
@@ -533,7 +595,7 @@ class PaperEngine:
                         row["to_target_pct"] = round(abs(p["target"] - px) / px * 100, 2) if p.get("target") else None
                 rows.append(row)
         rows.sort(key=lambda r: -(r.get("opened_at") or 0))
-        return {"day": day, "count": len(rows), "open": sum(1 for r in rows if r["status"] == "OPEN"), "orders": rows[:limit]}
+        return {"day": day, "count": len(rows), "open": sum(1 for r in rows if r["status"] == "OPEN"), "pending": sum(1 for r in rows if r["status"] == "PENDING"), "orders": rows[:limit]}
 
     def events(self, since=0.0):
         """Positions closed after `since` (stop-loss / target / manual), oldest first, so the phone can show them at once."""

@@ -58,15 +58,15 @@ def calculate_option_metrics(response):
 
 
 def listed_atm_window(response, *, spot, wings=3):
-    """Return seven listed strikes around spot, or fail closed.
+    """Return the listed strikes around spot (ATM plus `wings` each side; B303: up to 10), or fail closed.
 
     This is a read-only display extractor. Broker freshness and expiry are not
     established by a successful response; no row is a directional vote.
     """
     if type(spot) not in (int, float) or not math.isfinite(spot) or spot <= 0:
         raise OptionMetricsUnavailable("Invalid spot price")
-    if type(wings) is not int or wings != 3:
-        raise OptionMetricsUnavailable("Only ATM plus three listed strikes each side supported")
+    if type(wings) is not int or not 3 <= wings <= 10:
+        raise OptionMetricsUnavailable("Only ATM plus three to ten listed strikes each side supported")
     if not isinstance(response, dict) or response.get("status") != "success":
         raise OptionMetricsUnavailable("Unverified option chain response")
     data = response.get("data")
@@ -92,10 +92,13 @@ def listed_atm_window(response, *, spot, wings=3):
     if len(indexed) < 7:
         raise OptionMetricsUnavailable("Fewer than seven strikes with both CE and PE")
     atm = min(range(len(indexed)), key=lambda i: (abs(indexed[i][0]-spot), indexed[i][0]))
-    if atm < 3 or atm + 3 >= len(indexed):
-        raise OptionMetricsUnavailable("ATM lacks three listed strikes on both sides")
+    if atm < wings or atm + wings >= len(indexed):
+        # B303: near the edge of the listed strikes fall back to as many as exist (at least three each side)
+        wings = min(atm, len(indexed) - 1 - atm, wings)
+        if wings < 3:
+            raise OptionMetricsUnavailable("ATM lacks three listed strikes on both sides")
     result = []
-    for strike, legs in indexed[atm-3:atm+4]:
+    for strike, legs in indexed[atm-wings:atm+wings+1]:
         row = {"strike": strike}
         for side in ("ce", "pe"):
             leg = legs.get(side)

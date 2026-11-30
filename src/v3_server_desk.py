@@ -36,6 +36,13 @@ def order_line(o):
         pnl = o.get("pnl") or 0
         why = {"STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET": "टारगेट लगा"}.get(o.get("reason"), "बंद")
         return "%s %s×%s • %s • निकास %s • %+.2f" % (sym, side, qty, why, o.get("exit"), pnl), "green" if pnl > 0 else "red" if pnl < 0 else "yellow"
+    if o.get("status") == "PENDING":   # B303: waiting (limit) entry
+        px, lim = o.get("ltp"), o.get("limit")
+        far = (" • अभी ₹%s (%.1f%% ऊपर)" % ("%g" % px, o["to_limit_pct"])) if px is not None and o.get("to_limit_pct") is not None else " • भाव का इंतज़ार"
+        return "%s %s×%s • ⏳ प्रतीक्षा • ₹%s या नीचे आते ही खरीदेगा%s • आज 15:30 तक" % (sym, side, qty, "%g" % lim if lim else "-", far), "yellow"
+    if o.get("status") == "CANCELLED":
+        why = {"EXPIRED": "समय निकल गया", "MANUAL_CANCEL": "आपने रद्द किया", "DAILY_LOSS": "रोज़ की हानि-सीमा"}.get(o.get("reason"), "रद्द")
+        return "%s %s×%s • प्रतीक्षा रद्द • %s" % (sym, side, qty, why), "yellow"
     fp = o.get("floating_pnl")
     if fp is None:
         return "%s %s×%s • खुला • भाव का इंतज़ार" % (sym, side, qty), "yellow"
@@ -141,3 +148,31 @@ def new_alerts(seen, events, advice_changes):
             if c.get("action") in ("EXIT", "RAISE_STOP", "EXTEND_TARGET", "AVERAGE_NO", "REVIEW"):
                 out.append(("सलाह • %s: %s" % (c.get("symbol"), c.get("title")), "red" if c["action"] == "EXIT" else "yellow"))
     return out[-5:]
+
+
+def dashboard_split(orders):
+    """B303: split the order book into the three dashboard captions.
+    1) totals (closed net + floating), 2) closed/cancelled deals, 3) live (holding) and waiting deals."""
+    orders = [o for o in (orders or []) if isinstance(o, dict)]
+    closed = [o for o in orders if o.get("status") == "CLOSED"]
+    cancelled = [o for o in orders if o.get("status") == "CANCELLED"]
+    live = [o for o in orders if o.get("status") == "OPEN"]
+    waiting = [o for o in orders if o.get("status") == "PENDING"]
+    realized = 0.0
+    for o in closed:
+        v = o.get("net_pnl")
+        realized += v if isinstance(v, (int, float)) else (o.get("pnl") or 0)
+    floating = sum((o.get("floating_pnl") or 0) for o in live)
+    wins = sum(1 for o in closed if (o.get("pnl") or 0) > 0)
+    return {"closed": closed, "cancelled": cancelled, "live": live, "waiting": waiting,
+            "realized": round(realized, 2), "floating": round(floating, 2), "total": round(realized + floating, 2),
+            "wins": wins, "losses": sum(1 for o in closed if (o.get("pnl") or 0) < 0)}
+
+
+def pnl_head(sp):
+    """(big total text, colour, detail line) for dashboard caption 1."""
+    t = sp.get("total") or 0
+    big = "कुल लाभ-हानि %s₹%s" % ("+" if t >= 0 else "-", format(abs(t), ",.0f"))
+    detail = "कटे सौदे (खर्च काटकर) %+.0f • चल रहे %+.0f • जीते %d • हारे %d" % (
+        sp.get("realized") or 0, sp.get("floating") or 0, sp.get("wins") or 0, sp.get("losses") or 0)
+    return big, ("green" if t > 0 else "red" if t < 0 else "yellow"), detail

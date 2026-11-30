@@ -581,7 +581,7 @@ def create_app(pairing_key=None, feed=None, clock=time.monotonic):
             if type(underlying_spot) in (int, float) and math.isfinite(underlying_spot) and underlying_spot > 0:
                 window_status = "listed_window_unavailable"
                 try:
-                    window = listed_atm_window(raw, spot=underlying_spot)
+                    window = listed_atm_window(raw, spot=underlying_spot, wings=10)
                     window_status = "available"
                 except OptionMetricsUnavailable:
                     pass
