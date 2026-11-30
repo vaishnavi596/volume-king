@@ -5050,9 +5050,39 @@ def app_main(page:ft.Page):
             tk_srv_line.value="हिसाब: फ़ोन का अनुमान • सर्वर से नहीं जाँचा"
             tk_srv_line.color=MUTED
         request_view_refresh(current[0])
+    def tk_autofill(src):
+        """B306: choosing a target (or moving the waiting price) fills avg 1/2 price+lots and SL by itself; every box stays editable."""
+        def _fv(v):
+            try:
+                x=float(str(v.value if hasattr(v,"value") else v).strip());return x if x>0 else None
+            except (TypeError,ValueError):return None
+        try:
+            entry=_fv(tk_ref())
+            if not entry:return False
+            boxes=(tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots)
+            av=tk.get("auto_vals")
+            fresh=(not tk.get("auto_done")) and src in ("tg_price","tg_pct") and _fv(tk_tg_price) and not any(str(b.value).strip() for b in boxes)
+            moved=bool(av) and abs(entry-tk.get("auto_entry",entry))>1e-9 and all(str(b.value).strip()==av[i] for i,b in enumerate(boxes)) and str(tk_sl_price.value).strip()==av[4]
+            if not (fresh or moved):return False
+            lv=ticket_study.auto_levels(entry,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta"))
+            if not lv:return False
+            vals=[format(lv["avg1"],".2f"),str(lv["lots1"]),format(lv["avg2"],".2f"),str(lv["lots2"])]
+            for b,v in zip(boxes,vals):b.value=v
+            tk_sl_price.value=format(lv["sl"],".2f")
+            tk_sl_pct.value=str(option_ticket.pct_from_price(entry,tk_sl_price.value,tk["side"],"sl") or "")
+            tk["auto_done"]=True;tk["auto_entry"]=entry;tk["auto_vals"]=vals+[tk_sl_price.value]
+            tk["auto_basis"]=lv["basis"]
+            return True
+        except Exception as exc:
+            log_error("ticket_autofill",exc);return False
     def tk_changed(src):
         def handler(e):
-            tk_recalc(src);page.update()
+            tk_recalc(src)
+            if tk_autofill(src):
+                tk_recalc(None)
+                try:tk_note.value="अपने-आप भरा: औसत 1/2 और SL ("+str(tk.get("auto_basis",""))+") • सब बदल सकते हैं"
+                except Exception:pass
+            page.update()
         return handler
     for _f,_k in ((tk_sl_pct,"sl_pct"),(tk_sl_price,"sl_price"),(tk_tg_pct,"tg_pct"),(tk_tg_price,"tg_price"),(tk_lots,None),(tk_unit,None),(tk_limit,"sl_pct"),
                   (tk_lv1_price,None),(tk_lv1_lots,None),(tk_lv2_price,None),(tk_lv2_lots,None),(tk_tga_price,None),(tk_sla_price,None)):
@@ -5061,6 +5091,7 @@ def app_main(page:ft.Page):
         """Row tap: fill strike/contract/premium; SL default 4%, target left for the owner."""
         option_strike.value=f"{strike:g}";option_side.value=side
         tk["prem"]=("" if prem is None else f"{prem:.2f}")
+        tk["auto_done"]=False;tk["auto_vals"]=None
         tk_sl_pct.value=tk["sl_pct"];tk_tg_pct.value="";tk_tg_price.value="";tk_limit.value=""   # B305: a new premium never inherits the previous waiting price
         for _c in (tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots,tk_tga_price,tk_sla_price):_c.value=""
         try:
@@ -5658,7 +5689,8 @@ def app_main(page:ft.Page):
                         return "—"
                     delta=current_oi-previous_oi
                     if previous_oi<=0:return cnum(delta,True)
-                    return "%+.0f%%"%(delta/previous_oi*100)   # B303: ΔOI as a short % of previous OI (fits one phone width)
+                    _pc=delta/previous_oi*100
+                    return (">+999%" if _pc>999 else "%+.0f%%"%_pc)   # B303/B306: short, never wider than 5 chars: ΔOI as a short % of previous OI (fits one phone width)
                 texts=(value(item["ce"],"last_price",2),value(item["ce"],"oi"),
                     oi_change(item["ce"]),
                     f'{item["strike"]:g}'+(" ★" if mp_strike is not None and item["strike"]==mp_strike else ""),
@@ -5669,7 +5701,7 @@ def app_main(page:ft.Page):
                     ok=type(price) in (int,float) and math.isfinite(price) and price>0
                     return lambda e:ticket_pick(strike,side,price if ok else None)
                 display_rows.append(ft.DataRow(cells=[
-                    ft.DataCell(txt(v,10,GREEN if i==0 else RED if i==6 else GOLD if i==3 else MUTED,i in (0,3,6)),
+                    ft.DataCell(txt(v,9,GREEN if i==0 else RED if i==6 else GOLD if i==3 else MUTED,i in (0,3,6)),
                         on_tap=(_tap("CE" if i==0 else "PE",item["ce"] if i==0 else item["pe"]) if i in (0,6)
                                 else _tap("PE" if option_side.value=="PE" else "CE",item["pe"] if option_side.value=="PE" else item["ce"])) if i in (0,3,6) else None)
                     for i,v in enumerate(texts)]))
@@ -5678,8 +5710,8 @@ def app_main(page:ft.Page):
                 txt(("★ Max Pain "+format(mp_value,",.0f")+(" (इस टेबल की पंक्ति पर)" if mp_strike is not None else " (दिख रही पंक्तियों से बाहर)")+" • Dhan की पूरी चेन से") if mp_ok else "Max Pain: Dhan से अभी नहीं मिला",11,GOLD if mp_ok else MUTED),
                 ft.Row([ft.DataTable(columns=[ft.DataColumn(txt(h,9,GOLD,True)) for h in
                     ["CE ₹","CE OI","CE ΔOI","Strike","PE ΔOI","PE OI","PE ₹"]],
-                    rows=display_rows,column_spacing=3,horizontal_margin=2,data_row_min_height=24,data_row_max_height=26,
-                    heading_row_height=26,divider_thickness=0.5)],alignment=ft.MainAxisAlignment.CENTER),   # B303: 7 columns, no sideways scroll
+                    rows=display_rows,column_spacing=1,horizontal_margin=1,data_row_min_height=24,data_row_max_height=26,
+                    heading_row_height=26,divider_thickness=0.5)],scroll=ft.ScrollMode.AUTO,alignment=ft.MainAxisAlignment.CENTER),   # B303: 7 columns, no sideways scroll (B306: font 9; slides only if still wide)
                 txt("OI/ΔOI unverified context; ΔOI is NOT traded cash • L=लाख Cr=करोड़ K=हज़ार • — = डेटा नहीं",10,MUTED)],spacing=3)
         if prefs.get("source") == "Dhan":
             return ft.Column([
@@ -11510,6 +11542,7 @@ console.log('BOT KING Lightweight Charts ready');
                 tk_cap_cash.controls=adv_controls(inadv.cash_lines(cv),tk_chip_apply)
         tk_cap_cash.controls.append(txt("यह गणना का अनुमान है, गारंटी नहीं • ऑर्डर आप ही लगाते हैं",10,MUTED))
         try:   # B305: how often did the 25-day swings reach the typed prices (study hints; nothing is filled by itself)
+            tk["delta"]=res.get("delta")
             _h=ticket_study.hint_lines(desk_cache.get("study"),chain_symbol.value,entry,sl,tg,res.get("delta"),fnum(tk_limit))
             tk_cap_wait.controls=adv_controls(_h["wait"],tk_chip_apply)
             tk_cap_sl.controls=list(tk_cap_sl.controls)+adv_controls(_h["sl"],tk_chip_apply)
@@ -11571,7 +11604,7 @@ console.log('BOT KING Lightweight Charts ready');
     def remember_scroll(e):
         prefs.setdefault("page_scroll",{})[str(current[0])]=max(0,float(e.pixels))
         last_scroll_monotonic[0]=time.monotonic()
-    body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=12,on_scroll=remember_scroll,on_scroll_interval=750)
+    body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=12,on_scroll=remember_scroll,on_scroll_interval=750,padding=ft.padding.only(top=12))
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
     async def restore_scroll(i):

@@ -104,3 +104,24 @@ def scenario_rows(entry, lots, unit, avg_rows, sl, tg):
         rows.append({"name": names[i], "lots": tot_l, "avg": round(avg, 2), "invested": round(tot_cost),
                      "profit": round((t - avg) * qty) if t else None, "loss": round((avg - s) * qty) if s else None})
     return rows
+
+
+def auto_levels(entry, lots, study, symbol, delta, sl_gap_pct=4.0):
+    """Suggested boxes for a ticket (the owner edits them afterwards).
+    Averages sit at the median / 75th-percentile 25-day swing (underlying points x delta), clamped to 3-15 % of the entry;
+    without study numbers: 5 % and 10 % below. SL is sl_gap_pct below the last average. Lots follow the 6/6/4 caps.
+    -> {"avg1","avg2","lots1","lots2","sl","basis"} or None."""
+    e = _n(entry)
+    if not e or e <= 0:
+        return None
+    n = _n(lots) or 1
+    g1, g2, basis = 5.0, 10.0, "सामान्य % (25 दिन के आँकड़े अभी नहीं)"
+    sw, d = swings_of(study, symbol), _n(delta)
+    if sw and d and d > 0 and _n(sw.get("p50")) and _n(sw.get("p75")):
+        g1 = min(15.0, max(3.0, sw["p50"] * d / e * 100.0))
+        g2 = min(15.0, max(g1 + 2.0, sw["p75"] * d / e * 100.0))
+        basis = "%s दिन के स्विंग से" % sw.get("days", "?")
+    a1, a2 = e * (1 - g1 / 100.0), e * (1 - g2 / 100.0)
+    return {"avg1": round(a1, 2), "avg2": round(a2, 2),
+            "lots1": int(min(max(n, 1), LOT_CAPS[1])), "lots2": int(min(max(n, 1), LOT_CAPS[2])),
+            "sl": round(a2 * (1 - sl_gap_pct / 100.0), 2), "basis": basis}

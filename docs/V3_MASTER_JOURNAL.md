@@ -3846,3 +3846,5 @@ oi_backtest.py: DAYS_BACK 36; probe finds the largest window Dhan answers (30/10
 
 ## J121 — B305 (v2.3.278, 30 Nov 2026 रात)
 टिकट का नया क्रम (प्रतीक्षा-भाव → लॉट → औसत 1-2 → टारगेट/आधा-बुक → SL सबसे नीचे), तीन हालात की तालिका + सबसे बुरा हाल बनाम जोखिम-सीमा, 25-दिन स्विंग हिंट (नई सर्वर राह paper/study, move_study v3 cdf), लॉट-सीमा 6/6/4 (साइज़िंग में कैप + चेतावनी), भाव-पुराना चेतावनी, सलाह में हिंदी नाम, "सलाह नहीं" संदेश, Telegram कमांड (/stop /start /30 /60 /120 /status) और सेटअप स्क्रिप्ट। टेस्ट: test_v3_b305_ticket/telegram/move_study + b283 क्रम-टेस्ट अपडेट; स्थानीय रन में flet/fastapi न होने से 8 मॉड्यूल पहले जैसे नहीं चलते (बिना बदलाव वाली सूची)।
+
+J122 (30 Nov 22:55): B306 — owner screenshots showed first label clipped at top of every page (outlined-field label drawn above the scroll area) and chain table cut on the right; fixed. Ticket now fills avg1/avg2 price+lots and SL after a target is chosen (editable). 27/28/24/51 moved to B307.
