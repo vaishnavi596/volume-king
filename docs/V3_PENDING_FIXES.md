@@ -38,3 +38,5 @@
 21b. (source-only, बिल्ड नहीं) मैन्युअल Scanner Run: सर्वर तालिका ताज़ा हो तो फ़ोन से 54 कैंडल कॉल नहीं (ManualRunGuard).
 23. (सर्वर-only) गेटवे कॉल गिनती: backend/call_stats.py + middleware; सर्वर रिपोर्ट में "गेटवे कॉल (10 मिनट)" — कौन सा path कितने 429 दे रहा है। अपडेटर के बाद (15:45+) दिखेगा।
 24. बाकी फ़ोन Dhan लेन (index LTP batch, index candle poll, watchlist batch, options) — ताज़ा सर्वर डेटा होने पर बंद करना; ओके के बाद अगली बिल्ड में।
+25. (Chart टैब, 11:48 स्क्रीनशॉट) "Timeframe" लेबल शीर्षक "Charts · Technical Analysis" पर चढ़ा/टूटा ("Timefr/ame"); ऊपरी पारदर्शी पट्टी के नीचे पिछले कार्ड की "quote timestamp unverified" लाइन झाँकती है → चार्ट टैब का लेआउट और टॉप-पैडिंग ठीक करना।
+26. Chart भाव पर "quote timestamp unverified • NOT VERIFIED LIVE" — 429 के समय सर्वर quotes का समय-चिह्न दिखाना (सर्वर भाव ताज़ा हो तो "सर्वर • HH:MM:SS")।
