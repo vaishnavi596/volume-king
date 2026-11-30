@@ -47,6 +47,16 @@ PLAN_TONE = {"NOW": "good", "WAIT": "warn", "AVOID": "bad"}
 PLAN_HI = {"NOW": "अभी लगा सकते हैं", "WAIT": "रुकिए", "AVOID": "अभी न लगाएँ"}
 
 
+FACTOR_HI = {"1m": "1 मिनट", "5m": "5 मिनट", "15m": "15 मिनट", "vwap": "VWAP", "prev_close": "कल का बंद", "trend5d": "5 दिन का रुझान",
+             "trend30d": "30 दिन का रुझान", "momentum": "ताज़ा गति", "T": "T बॉक्स", "C": "C बॉक्स", "F": "F बॉक्स", "O": "O बॉक्स",
+             "M60": "M बॉक्स 60 मिनट", "news": "खबर"}
+
+
+def factors_hi(names):
+    """B305: plain Hindi names for the checks (was a raw English list like ['vwap', 'T'])."""
+    return ", ".join(FACTOR_HI.get(n, str(n)) for n in (names or [])) or "कोई नहीं"
+
+
 # ---------------------------------------------------------------- before the order (ticket)
 def entry_lines(res, prem, time_level=None, time_text=None):
     """Under the premium/entry box."""
@@ -54,8 +64,15 @@ def entry_lines(res, prem, time_level=None, time_text=None):
         return [line("बाज़ार-आधारित सलाह अभी नहीं बनी: " + why_not(res), "warn")]
     out = []
     plan = res.get("plan")
-    out.append(line("%s • %s • बाज़ार का साथ %s%% (हाँ %s / ना %s)" % (PLAN_HI.get(plan, plan), res.get("verdict", ""), res.get("agree_pct", "-"),
-                                                                       res.get("yes", "-"), res.get("no", "-")), PLAN_TONE.get(plan, "warn")))
+    yes_, no_ = res.get("yes"), res.get("no")
+    if not (isinstance(yes_, list) and isinstance(no_, list)):   # older/short answers carry plain counts
+        out.append(line("%s • %s • बाज़ार का साथ %s%% (हाँ %s / ना %s)" % (PLAN_HI.get(plan, plan), res.get("verdict", ""), res.get("agree_pct", "-"),
+                                                                           res.get("yes", "-"), res.get("no", "-")), PLAN_TONE.get(plan, "warn")))
+        yes_ = no_ = None
+    if yes_ is not None:
+        out.append(line("%s • %s • बाज़ार का साथ %s%% (%d में से %d संकेत आपके साथ) • हाँ: %s • ना: %s" % (
+            PLAN_HI.get(plan, plan), res.get("verdict", ""), res.get("agree_pct", "-"), len(yes_) + len(no_), len(yes_),
+            factors_hi(yes_), factors_hi(no_)), PLAN_TONE.get(plan, "warn")))
     out.append(line(res.get("text", ""), PLAN_TONE.get(plan, "warn")))
     mp, pm = _n(res.get("max_pay")), _n(prem)
     if mp is not None and pm is not None:
