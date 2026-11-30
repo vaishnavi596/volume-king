@@ -1235,6 +1235,32 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 
+    class AppBeat(BaseModel):
+        id: str
+        role: str = ""
+        ver: str = ""
+        server: bool = False
+        phone_dhan: bool = False
+        watch: str = ""
+        table_ok: bool = False
+        market: bool = False
+        errors: list = []
+    globals()['AppBeat'] = AppBeat
+
+    @app.post("/clone-v2/app/heartbeat")
+    def app_heartbeat(body: AppBeat, x_botking_key: Optional[str] = Header(default=None)):
+        """B300: a phone app posts its tiny status slip; shown in the server report. Display only."""
+        authorized(x_botking_key)
+        try:
+            from . import app_status as ast
+        except ImportError:
+            import app_status as ast
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        try:
+            return paper_json(ast.record(os.path.join(base, "app-status.json"), body.dict()))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
     @app.post("/clone-v2/paper/open")
     def paper_open(body: PaperOpen, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)

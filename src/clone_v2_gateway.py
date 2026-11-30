@@ -108,7 +108,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18")+self._READ_ONLY_EXTRA:
+        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat")+self._READ_ONLY_EXTRA:
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -229,6 +229,10 @@ class CloneV2Gateway:
         """B295: today's OI lock (9:15/9:20/9:25) for 54 names; display only, never a vote."""
         out=self._paper_call("GET","snapshot/oi-lock",limit=262144)
         return out if out.get("ok") and isinstance(out.get("day"),dict) else None
+
+    def app_heartbeat(self, payload):
+        """B300: tiny status slip for the server report (no keys, PINs or URLs)."""
+        return self._paper_call("POST","app/heartbeat",body=dict(payload))
 
     def server_filter18(self):
         """B299: today's 9:20 18-filter lock (3 indices); display only, never a vote."""

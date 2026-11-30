@@ -130,6 +130,20 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_hb.summary_lines(_hb.HistoryBank(str(base))))
         except Exception:
             pass
+    if kind in ("health", "market"):   # B300: phone app status slips + today's 18-filter lock (display only)
+        try:
+            import app_status as _as
+            lines.extend(_as.summary_lines(str(base / "app-status.json"), now))
+        except Exception:
+            pass
+        try:
+            import filter18 as _f18
+            _d = _f18.Filter18Lock(str(base / "filter18-lock.json")).snapshot()["cur"]
+            _lk = (_d or {}).get("lock") or {}
+            lines.append("18 फ़िल्टर 9:20: " + (" • ".join("%s %s %s/18" % (n, {"BULL": "तेज़ी", "BEAR": "मंदी"}.get(r.get("lean"), "साफ़ नहीं"),
+                                                                       max(r.get("bull", 0), r.get("bear", 0))) for n, r in _lk.items()) if _lk else "आज का लॉक अभी नहीं"))
+        except Exception:
+            pass
     if kind in ("health", "market"):   # B294: today's OI lock (display only)
         try:
             import oi_lock as _ol

@@ -41,6 +41,7 @@ import v3_server_ctl
 import v3_pin_ui
 import v3_oi_lock_ui
 import v3_app_update
+import uuid
 import v3_f18_ui
 import v3_server_scan
 from datetime import datetime, date, timedelta, timezone
@@ -11419,6 +11420,14 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
                 desk_cache["oilock"]=await desk_fetch("server_oi_lock") or desk_cache.get("oilock")
                 desk_cache["f18"]=await desk_fetch("server_filter18") or desk_cache.get("f18")
+                if time.time()-float(desk_cache.get("beat_at",0))>300:     # B300: tiny status slip for the server report (no keys/PINs/URLs)
+                    desk_cache["beat_at"]=time.time()
+                    try:
+                        await desk_fetch("app_heartbeat",{"id":desk_cache.setdefault("beat_id",uuid.uuid4().hex[:8]),"role":BUILD_ROLE,"ver":str(APP_VERSION),
+                            "server":bool(clone_v2_gateway.connected),"phone_dhan":bool(dhan_feed.connected),"table_ok":bool(desk_cache.get("scanner")),
+                            "market":bool(doctor_market_open()),"watch":str(desk_cache.get("watch_src",""))[:20],
+                            "errors":[str(x)[:90] for x in list(diagnostics[-5:])]})
+                    except Exception as exc:log_error("app_heartbeat",exc)
                 rep=await desk_fetch("paper_report",desk_cache["period"],6 if desk_cache["period"]=="day" else 4,desk_cache["mode"])
                 if rep and rep.get("ok"):desk_cache["report"]=rep
             finally:
