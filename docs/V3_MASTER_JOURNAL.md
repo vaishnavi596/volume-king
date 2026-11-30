@@ -3840,3 +3840,6 @@ ops/botking_autoupdate.sh: MARKET gate now only waits while a paper position is 
 
 ## J119 — OI at 9:20: try ~25 sessions
 oi_backtest.py: DAYS_BACK 36; probe finds the largest window Dhan answers (30/10/5/2 days), fetches in chunks, merges; result v2 forces ONE re-run tonight; real Dhan error text kept in the report. Web: expiryCode must be 1/2/3 (already 1); strikes ATM±3 only; docs do not state history depth/limits. If Dhan still refuses -> pending 41 (server saves its own daily 9:20 OI).
+
+## J120 — 30 Nov शाम: सत्र का सार (जर्नल जाँच)
+आज दर्ज: J113-J119 (B302, B303, B304 ऐप v2.3.277; server cards; चाल-अध्ययन; अपडेटर-मार्केट-नियम; OI 25-दिन कोशिश) + pending 44-51। सोर्स-में, ऐप-बिल्ड बाकी: B305 (प्रतीक्षा-भाव सुधार, भाव-पुराना चेतावनी, लॉट×यूनिट लाइन)। खुला: फ़ोन Dhan लेन बंद करना (24), वॉचलिस्ट कार्ड (27/28), calibration (51), OI का Dhan-जवाब (रिपोर्ट से), 111 वाले प्रतीक्षा-ऑर्डर का नतीजा।
