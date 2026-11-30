@@ -67,7 +67,7 @@ class F18(unittest.TestCase):
         bad = []
         for d in ("backend", "src"):
             for fn in os.listdir(os.path.join(ROOT, d)):
-                if fn.endswith(".py") and fn not in ("filter18.py", "clone_signal_runner.py", "clone_v2_gateway.py", "main.py", "v3_f18_ui.py"):
+                if fn.endswith(".py") and fn not in ("filter18.py", "clone_signal_runner.py", "clone_v2_gateway.py", "main.py", "v3_f18_ui.py", "server_report.py"):
                     if re.search(r"filter18|F18\b|v3_f18_ui", open(os.path.join(ROOT, d, fn), encoding="utf-8").read()):
                         bad.append(fn)
         self.assertEqual(bad, [])

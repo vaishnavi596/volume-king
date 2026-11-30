@@ -9792,6 +9792,10 @@ console.log('BOT KING Lightweight Charts ready');
             if not app_active[0]:
                 scan_next_refresh[0]=None
                 await asyncio.sleep(5);continue
+            if server_table_fresh():
+                # B300: server table is fresh -> no automatic phone candle scan (manual Run still works)
+                scan_next_refresh[0]=None
+                await asyncio.sleep(10);continue
             if current[0]!=3:
                 # Scanner is not visible: suspend independent automatic
                 # candle scans. An explicit manual Run remains available.
@@ -12718,6 +12722,12 @@ console.log('BOT KING Lightweight Charts ready');
             await asyncio.sleep(10)
     # T04: A *bounded* 1m source warmup for the selected Watchlist, not 51 parallel requests.
     # completed_three_minute_bars() derives real 3m OHLCV locally from 3 consecutive 1m rows.
+    def server_table_fresh():
+        """B300: the server already scanned every name and keeps its own Dhan quota; the phone must not also pull candles from Dhan."""
+        try:
+            return bool(clone_v2_gateway.connected and v3_server_scan.table_ready(desk_cache.get("scanner"),time.time(),bool(refresh_hours() and regular_hours())))
+        except Exception:
+            return False
     async def watch_three_minute_warmup():
         while True:
             await asyncio.sleep(2)  # owner rule: whole Watchlist up to date within ~3 min
@@ -12726,6 +12736,7 @@ console.log('BOT KING Lightweight Charts ready');
                         or prefs.get("source")!="Dhan" or not dhan_feed.connected
                         or not refresh_hours() or dhan_history_scan_active[0]
                         or index_one_minute_busy[0] or watch_three_minute_warm_busy[0]
+                        or server_table_fresh()   # B300: server feeds the Watchlist; no 54 extra Dhan candle calls from the phone
                         or dhan_feed.cooldown_remaining("/dhan/intraday")>0):
                     record_watch_skip(provider_generation[0],"periodic","INITIAL_GUARD")
                     continue
