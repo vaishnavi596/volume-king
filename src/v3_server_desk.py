@@ -69,6 +69,22 @@ def order_status(o):
     return big, col, " • ".join(parts)
 
 
+def order_tag(o, i, n):
+    """B301: 'सौदा 1/2 • एंट्री ₹94.10 • 10:21 बजे • मात्रा 585' so two orders on the same contract can be told apart."""
+    from datetime import datetime, timedelta, timezone
+    parts = ["सौदा %d/%d" % (i, n)]
+    try:
+        parts.append("एंट्री ₹%.2f" % float(o.get("entry")))
+    except (TypeError, ValueError):
+        pass
+    t = o.get("opened_at")
+    if isinstance(t, (int, float)) and t > 0:
+        parts.append(datetime.fromtimestamp(t, timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M बजे"))
+    if o.get("qty") is not None:
+        parts.append("मात्रा %s" % o.get("qty"))
+    return " • ".join(parts)
+
+
 def report_line(d):
     return "%s: %s ट्रेड • जीते %s • हारे %s • स्टॉप %s • टारगेट %s • कुल %+.2f" % (
         d.get("day"), d.get("trades"), d.get("wins"), d.get("losses"), d.get("stop"), d.get("target"), d.get("pnl") or 0)

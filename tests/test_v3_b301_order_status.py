@@ -21,3 +21,11 @@ class OrderStatus(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OrderTag(unittest.TestCase):
+    def test_tag(self):
+        t = d.order_tag({"entry": 94.1, "opened_at": 1796000000, "qty": 585}, 1, 2)
+        self.assertTrue(t.startswith("सौदा 1/2 • एंट्री ₹94.10 • "))
+        self.assertIn("मात्रा 585", t)
+        self.assertEqual(d.order_tag({}, 2, 2), "सौदा 2/2")

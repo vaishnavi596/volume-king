@@ -11254,10 +11254,10 @@ console.log('BOT KING Lightweight Charts ready');
         rows=[txt("खुले %d • आज %s₹%s • %s"%(summ["open"],"+" if pnl>=0 else "-",format(abs(pnl),",.0f"),("%d पर कार्रवाई चाहिए"%act) if act else "सब ठीक चल रहा"),13,GREEN if pnl>0 else RED if pnl<0 else GOLD,True),
               note("पूँजी ₹%s • बची ₹%s • लगी ₹%s • स्टॉप लगे तो अधिकतम नुकसान ₹%s (%s%%)"%(format(summ["capital"],",.0f"),format(summ["free"],",.0f"),format(summ["invested"],",.0f"),format(summ["max_loss"],",.0f"),format(summ["max_loss_pct"] or 0,".1f")))]
         for w in summ["warnings"]:rows.append(txt("⚠ "+w,11,RED))
-        for o in opens[:12]:
+        for _i,o in enumerate(sorted(opens[:12],key=lambda x:x.get("opened_at") or 0),1):
             text,color=desk.order_line(o)
             big_,bcol_,status_=desk.order_status(o)
-            col=[txt(text,12,DESK_COLORS.get(color,WHITE),True),
+            col=[txt(desk.order_tag(o,_i,min(len(opens),12)),11,GOLD,True),txt(text,12,DESK_COLORS.get(color,WHITE),True),
                  txt("लाभ-हानि "+big_,22,DESK_COLORS.get(bcol_,WHITE),True),   # B301: big profit/loss
                  txt(status_,11,GOLD)]
             it=adv.get(o.get("id"))
