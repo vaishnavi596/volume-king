@@ -1125,6 +1125,66 @@ def move_study_loop(key):
         time.sleep(1800)
 
 
+TELEGRAM_FILE = Path(os.environ.get("BOTKING_TELEGRAM_CFG", str(OUT_FILE.parent / "telegram.json")))
+TELEGRAM_STATE = {"last_at": 0.0, "last_ev": 0.0, "fails": 0, "last_err": ""}
+
+
+def gateway_get(path, key, timeout=10):
+    req = urllib.request.Request(GATEWAY + path, headers={"X-BotKing-Key": key})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=timeout) as resp:
+        return json.loads(resp.read(2_000_000))
+
+
+def telegram_note(ok, why):
+    TELEGRAM_STATE["fails"] = 0 if ok else TELEGRAM_STATE["fails"] + 1
+    TELEGRAM_STATE["last_err"] = why
+    try:
+        atomic_write(TELEGRAM_FILE.with_name("telegram-status.json"),
+                     json.dumps({"at": int(time.time()), "ok": bool(ok), "err": why}) + "\n")
+    except Exception:
+        pass
+
+
+def telegram_loop(key):
+    """B305: market line every N seconds while the market is open + an instant note when a paper trade closes. Needs the private
+    telegram.json (made by ops/install_telegram_20261130.sh); without it this loop just idles."""
+    import telegram_alerts as ta
+    TELEGRAM_STATE["last_ev"] = time.time()
+    while True:
+        time.sleep(2)
+        try:
+            cfg = ta.load_cfg(str(TELEGRAM_FILE))
+            if not cfg or not cfg["on"]:
+                time.sleep(10)
+                continue
+            now = time.time()
+            if TELEGRAM_STATE["fails"] >= 5:   # Telegram/network refuses: back off a minute instead of hammering
+                time.sleep(60); TELEGRAM_STATE["fails"] = 0
+            try:
+                evs = gateway_get("/clone-v2/paper/events?since=%s" % TELEGRAM_STATE["last_ev"], key).get("events") or []
+            except Exception:
+                evs = []
+            for ev in evs:
+                txt = ta.event_text(ev)
+                if txt:
+                    telegram_note(*ta.send(cfg, txt))
+                TELEGRAM_STATE["last_ev"] = max(TELEGRAM_STATE["last_ev"], float(ev.get("closed_at") or 0))
+            if in_session(now) and now - TELEGRAM_STATE["last_at"] >= cfg["interval_s"]:
+                quotes = json.loads(QUOTES_FILE.read_text(encoding="utf-8"))
+                try:
+                    cards = gateway_get("/clone-v2/paper/cards", key)
+                except Exception:
+                    cards = None
+                line = ta.market_line(quotes, ta.trades_text(cards), now)
+                if line and quotes.get("market_open"):
+                    telegram_note(*ta.send(cfg, line))
+                TELEGRAM_STATE["last_at"] = now
+        except Exception as exc:
+            TELEGRAM_STATE["last_err"] = type(exc).__name__
+            time.sleep(10)
+
+
 def box_fetch_loop(key):
     """B268: every name's 1m candles in their own thread (Dhan Data API: 5/s, we use about 3/s at most), so the table and
     the candle store stay about a minute fresh without delaying the minute cycle."""
@@ -1371,6 +1431,7 @@ def main():
         threading.Thread(target=box_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
+        threading.Thread(target=telegram_loop, args=(key,), daemon=True).start()
     previous, minute_index = None, 0
     while True:
         now = time.time()

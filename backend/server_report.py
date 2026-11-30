@@ -130,6 +130,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_hb.summary_lines(_hb.HistoryBank(str(base))))
         except Exception:
             pass
+    if kind in ("health", "market"):   # B305: telegram status (never prints the token)
+        try:
+            import telegram_alerts as _ta
+            lines.append(_ta.summary_line(str(base / "telegram.json")))
+        except Exception:
+            pass
     if kind in ("health", "market"):   # B305: move study (pullback / swing by time of day)
         try:
             import move_study as _ms

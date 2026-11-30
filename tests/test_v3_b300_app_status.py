@@ -27,7 +27,7 @@ class AppStatus(unittest.TestCase):
 
     def test_installed_in_gateway_and_runner_lists(self):
         inst = open(os.path.join(ROOT, "ops", "install_server_away_20261127.sh"), encoding="utf-8").read()
-        self.assertGreaterEqual(inst.count("for f in move_study.py server_cards.py call_stats.py app_status.py filter18.py "), 3)
+        self.assertGreaterEqual(inst.count("for f in telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py "), 3)
 
 
 if __name__ == "__main__":
