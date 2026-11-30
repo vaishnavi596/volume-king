@@ -5325,7 +5325,8 @@ def app_main(page:ft.Page):
                     and (chain_symbol.value in DHAN_VERIFIED_SYMBOLS or chain_symbol.value=="FINNIFTY")
                     and not option_feed_busy[0]
                     and (dhan_option_last_attempt[0]<=0
-                         or time.monotonic()-dhan_option_last_attempt[0]>=(6 if current[0]==1 else 45))   # B303: Options page open = about every 6 s (Dhan allows one option-chain call per 3 s); other pages stay at 45 s
+                         or time.monotonic()-dhan_option_last_attempt[0]>=45
+                         or (current[0]==1 and time.monotonic()-dhan_option_last_attempt[0]>=6))   # B303: Options page open = about every 6 s (Dhan allows one option-chain call per 3 s); other pages stay at 45 s
                     and time.monotonic()>=option_retry_until.get(
                         (provider_generation[0],chain_symbol.value,option_expiry_choice.value,
                          expiry.value if option_expiry_choice.value=="Manual" else ""),0.0)
