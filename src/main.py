@@ -11644,7 +11644,7 @@ console.log('BOT KING Lightweight Charts ready');
             controls=([language_panel()] if i==2 else [note(quote_caption(chain_symbol.value if i==1 else (scan_symbol.value or "NIFTY")))])+[decorate_help(c) for c in pages[i]()]
         except Exception as exc:
             log_error("navigation",exc)
-            page.open(ft.AlertDialog(title=txt("Page could not open",17,GOLD,True),content=note("A page error was recorded in Diagnostics. The previous page remains available."))) if hasattr(page,"open") else None
+            page.open(ft.AlertDialog(title=txt("Page could not open",17,GOLD,True),content=note("A page error was recorded in Diagnostics. The previous page remains available. • कारण: "+type(exc).__name__+" "+str(exc)[:60].replace("\n"," ")))) if hasattr(page,"open") else None
             return
         if changed and current[0]==3 and i!=3:
             tv_view[0]=None;tv_context[0]=None;tv_ready[0]=False;tv_booted[0]=False;tv_js_view[0]=None
