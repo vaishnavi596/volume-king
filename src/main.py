@@ -41,6 +41,7 @@ import v3_server_ctl
 import v3_pin_ui
 import v3_oi_lock_ui
 import v3_app_update
+import v3_f18_ui
 import v3_server_scan
 from datetime import datetime, date, timedelta, timezone
 from importlib.metadata import version as package_version, PackageNotFoundError
@@ -330,7 +331,7 @@ def app_main(page:ft.Page):
     paper_hb_cache={}  # B246: defined early; Home renders before the late workers are defined
     server_boxes_cache={}   # B265: server box table (T/C/M/F/N/O); fills EMPTY boxes only, never overrides the phone's own numbers
     server_quotes_cache={}  # B265: server prices, display fallback only
-    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{},"oilock":None,"oi_slot":"0920","oi_names":"","oi_preset":"idx"}   # B278: server desk
+    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{},"oilock":None,"f18":None,"oi_slot":"0920","oi_names":"","oi_preset":"idx"}   # B278: server desk
     def srv_table():
         """The server box table when it is fresh enough: 5 min in market hours, 6 h otherwise."""
         t=server_boxes_cache.get("table")
@@ -3154,6 +3155,7 @@ def app_main(page:ft.Page):
         return [
             update_bar(),
             oi_lock_card(),
+            f18_card(),
             doctor_home_strip(),
             desk_positions_card(),
             desk_alert_card(),
@@ -10827,6 +10829,25 @@ console.log('BOT KING Lightweight Charts ready');
         if not upd["auto"]:
             upd["auto"]=True;update_run_check()
         return desk_host("updatebar",build)
+    def f18_card():
+        """B299: 9:20 lock of up to 18 filters for NIFTY/BANKNIFTY/SENSEX. Display only - never a vote."""
+        def build():
+            snap=desk_cache.get("f18")
+            lock=((snap or {}).get("day") or {}).get("lock") or {}
+            labels=(snap or {}).get("labels") or []
+            body=[txt("18 फ़िल्टर • 9:20 लॉक • NIFTY / BANKNIFTY / SENSEX",13,GOLD,True)]
+            if not snap:
+                body.append(note("सर्वर से अभी नहीं मिला" if clone_v2_gateway.connected else "सर्वर से जुड़ने पर दिखेगा"))
+            else:
+                for n in ("NIFTY","BANKNIFTY","SENSEX"):
+                    r=lock.get(n)
+                    body.append(txt(v3_f18_ui.head_line(n,r),12,DESK_COLORS.get({"BULL":"green","BEAR":"red"}.get((r or {}).get("lean"),"muted"),WHITE),True))
+                    if r:body.append(txt(v3_f18_ui.mark_line(r,labels),10,MUTED))
+                wl=v3_f18_ui.week_line(snap)
+                if wl:body.append(txt(wl,10,MUTED))
+            body.append(note("सिर्फ़ दिखाने के लिए • किसी वोट या सलाह में नहीं गिना जाता • जिन फ़िल्टर का डेटा सर्वर पर नहीं है उन्हें '—' रखा है, अंदाज़ा नहीं लगाया"))
+            return section("",ft.Column(body,spacing=2))
+        return desk_host("f18",build)
     def oi_lock_card():
         """B295: OI lock strip at the very top of Home. Display only - never counted as a vote."""
         def build():
@@ -11388,12 +11409,13 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_cache["advice"]=await desk_fetch("paper_advice") or desk_cache.get("advice")
                 desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
                 desk_cache["oilock"]=await desk_fetch("server_oi_lock") or desk_cache.get("oilock")
+                desk_cache["f18"]=await desk_fetch("server_filter18") or desk_cache.get("f18")
                 rep=await desk_fetch("paper_report",desk_cache["period"],6 if desk_cache["period"]=="day" else 4,desk_cache["mode"])
                 if rep and rep.get("ok"):desk_cache["report"]=rep
             finally:
                 desk_refresh_busy[0]=False
                 desk_cache["at"]=time.monotonic()
-            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders","positions","open_live_*","oilock")   # B279: repaint tiles in place, never the page under the keyboard
+            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders","positions","open_live_*","oilock","f18")   # B279: repaint tiles in place, never the page under the keyboard
         page.run_task(run)
     pages=[dashboard,options,settings,scanner,watchlist,charts]
     icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]

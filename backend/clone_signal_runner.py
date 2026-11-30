@@ -103,6 +103,11 @@ try:   # B294: OI lock (display only, never a vote); the runner keeps working wi
     OI_LOCK = _oi_lock.OiLock(os.environ.get("BOTKING_OI_LOCK_OUT", str(OUT_FILE.parent / "oi-lock.json")))
 except Exception:
     OI_LOCK = None
+try:   # B299: 18-filter lock for the 3 indices at 9:20 (display only, never a vote); the runner keeps working without it
+    import filter18 as _filter18
+    F18 = _filter18.Filter18Lock(os.environ.get("BOTKING_F18_OUT", str(OUT_FILE.parent / "filter18-lock.json")))
+except Exception:
+    F18 = None
 try:   # B297: history bank (daily snapshots + full-day 1m candles); the runner keeps working without it
     import history_bank as _history_bank
     HISTORY = _history_bank.HistoryBank(os.environ.get("BOTKING_HISTORY_DIR", str(OUT_FILE.parent)))
@@ -1000,6 +1005,11 @@ def oi_loop(key):
             snap = oi_snapshot(key, name, today_iso, OI_EXPIRY_CACHE, gap_s=OI_CALL_GAP_S, chain_sink=sink)
             if sink.get("metrics") is not None and snap:
                 BOX_STATE["chains"][name] = {"t": int(now), "expiry": snap.get("expiry"), "metrics": sink["metrics"]}
+                if F18 is not None and name in ("NIFTY", "BANKNIFTY", "SENSEX"):
+                    try:
+                        F18.update(name, snap, sink["metrics"], BOX_STATE["bars"].get(name), (QUOTE_PREV.get(name) or (None,))[0], now)
+                    except Exception as exc:
+                        stats["last"] = ("f18 %s: %s" % (name, type(exc).__name__))[:80]
                 if OI_LOCK is not None:
                     try:
                         OI_LOCK.update(name, snap, sink["metrics"], (QUOTE_PREV.get(name) or (None,))[0], now)

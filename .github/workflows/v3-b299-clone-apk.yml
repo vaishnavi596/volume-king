@@ -1,23 +1,23 @@
-name: BOT KING V3 B296 CLONE APK
-run-name: BOT KING V3 B296 CLONE • v2.3.270
-# B296 clone app: stable package ID; updates install over the previous B296+ clone app when the persistent owner signing key is configured.
-# B296 rebuild: navigation test now expects the 7th page (Desk)
+name: BOT KING V3 B299 CLONE APK
+run-name: BOT KING V3 B299 CLONE • v2.3.272
+# B299 clone app: stable package ID; updates install over the previous B299+ clone app when the persistent owner signing key is configured.
+# B299 rebuild: navigation test now expects the 7th page (Desk)
 # Never replace the protected same-package release workflow with a temporary key.
-# B296 is an isolated current-source phone-test candidate, not final acceptance.
+# B299 is an isolated current-source phone-test candidate, not final acceptance.
 # The full independent exact-head B3 gate must PASS before signing this preview.
-# B296: server desk: Super Five with durability, order dashboard and reports, trade advisor, alerts, server report copy button.
+# B299: server desk: Super Five with durability, order dashboard and reports, trade advisor, alerts, server report copy button.
 on:
   push:
     branches:
       - pilot/v1-pure-original-clone-phone-20261120
     paths:
-      - .github/workflows/v3-b296-clone-apk.yml
+      - .github/workflows/v3-b299-clone-apk.yml
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
   actions: read
 concurrency:
-  group: v3-b296-clone-${{ github.ref }}
+  group: v3-b299-clone-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build-preview:
@@ -39,7 +39,7 @@ jobs:
           flutter-version: '3.24.5'
           channel: stable
           cache: true
-      - name: Check B296 Dhan-only full app and release safety
+      - name: Check B299 Dhan-only full app and release safety
         env:
           PYTHONPATH: src:tests:backend
         run: |
@@ -47,7 +47,7 @@ jobs:
           python - <<'PY'
           import ast,pathlib,tomllib
           meta=tomllib.loads(pathlib.Path('pyproject.toml').read_text())
-          assert meta['project']['version']=='2.3.270'  # aligned source and APK version
+          assert meta['project']['version']=='2.3.272'  # aligned source and APK version
           main=pathlib.Path('src/main.py').read_text()
           for f in ('src/main.py','src/clone_v2_gateway.py','backend/clone_v2_gateway.py'):
               ast.parse(pathlib.Path(f).read_text(),filename=f)
@@ -94,14 +94,14 @@ jobs:
           for marker in ('watchlist_gate_snapshot','record_watch_outcome','record_watch_skip','scanner_trace_rows=normalized_vote_trace_rows(scanner_matrix)'):
               assert marker in main, marker
           ast.parse(pathlib.Path('src/v3_smart_active_doctor.py').read_text())
-          print('V3_B296_PREVIEW_SOURCE_GUARD=PASS')
+          print('V3_B299_PREVIEW_SOURCE_GUARD=PASS')
           print('V3_HIST_FALLBACK_AND_SESSION_CONTEXT_GUARD=PASS')
           PY
           python -m pip install --disable-pip-version-check -q -r backend/requirements.txt 'flet==0.25.2' 'flet-webview==0.1.0'
           # Validate CURRENT source, not a prior preview SHA. Fail before
           # signing/building if any cross-screen or gateway regression fails.
           python -m unittest discover -s tests -v
-          echo V3_B296_PREVIEW_FULL_OFFLINE_GATE=PASS
+          echo V3_B299_PREVIEW_FULL_OFFLINE_GATE=PASS
       # A phone-test APK may run a full local suite but must not bypass
       # the independent exact-head B3 gate. Wait only a bounded period for
       # the separately auto-triggered run, then fail closed if missing.
@@ -148,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          D="$RUNNER_TEMP/v3-b296-clone-sign"
+          D="$RUNNER_TEMP/v3-b299-clone-sign"
           mkdir -p "$D"
           if [ -n "${KS_B64:-}" ] && [ -n "${KS_PASS:-}" ]; then
             echo "$KS_B64" | base64 -d > "$D/preview.jks"
@@ -160,71 +160,86 @@ jobs:
             echo "::add-mask::$PASS"
             printf '%s\n' "$PASS" > "$D/password"
             echo botking_disposable > "$D/alias"
-            keytool -genkeypair -noprompt -keystore "$D/preview.jks" -storetype PKCS12 -alias botking_disposable -keyalg RSA -keysize 3072 -validity 90 -dname "CN=BOT KING V3 B296 CLONE DISPOSABLE" -storepass "$PASS" -keypass "$PASS"
+            keytool -genkeypair -noprompt -keystore "$D/preview.jks" -storetype PKCS12 -alias botking_disposable -keyalg RSA -keysize 3072 -validity 90 -dname "CN=BOT KING V3 B299 CLONE DISPOSABLE" -storepass "$PASS" -keypass "$PASS"
             echo SIGNING=DISPOSABLE_NO_OWNER_KEY_CONFIGURED
           fi
       - name: Build full app with separate preview package
         shell: bash
         env:
-          FLET_ANDROID_SIGNING_KEY_STORE: ${{ runner.temp }}/v3-b296-clone-sign/preview.jks
+          FLET_ANDROID_SIGNING_KEY_STORE: ${{ runner.temp }}/v3-b299-clone-sign/preview.jks
         run: |
           set -euo pipefail
-          export FLET_ANDROID_SIGNING_KEY_ALIAS="$(cat "$RUNNER_TEMP/v3-b296-clone-sign/alias")"
-          export FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD="$(cat "$RUNNER_TEMP/v3-b296-clone-sign/password")"
+          export FLET_ANDROID_SIGNING_KEY_ALIAS="$(cat "$RUNNER_TEMP/v3-b299-clone-sign/alias")"
+          export FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD="$(cat "$RUNNER_TEMP/v3-b299-clone-sign/password")"
           export FLET_ANDROID_SIGNING_KEY_PASSWORD="$FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD"
           python -m pip install --disable-pip-version-check 'flet==0.25.2' 'flet-cli==0.25.2' 'flet-webview==0.1.0'
-          printf "BUILD_VERSION = '2.3.270'\n" > src/_build_version.py
+          printf "BUILD_VERSION = '2.3.272'\n" > src/_build_version.py
           printf "BUILD_ROLE = 'clone'\n" > src/_build_role.py
-          mkdir -p "$GITHUB_WORKSPACE/dist/v3-b296-clone"
-          flet build apk --project bot_king_clone --org com.botking.v3clone --product "BOT KING CLONE" --build-number 270 --build-version 2.3.270 --output "$GITHUB_WORKSPACE/dist/v3-b296-clone" --verbose
+          mkdir -p "$GITHUB_WORKSPACE/dist/v3-b299-clone"
+          flet build apk --project bot_king_clone --org com.botking.v3clone --product "BOT KING CLONE" --build-number 272 --build-version 2.3.272 --output "$GITHUB_WORKSPACE/dist/v3-b299-clone" --verbose
       - name: Apply isolated preview signer explicitly (never accept Flet debug signer)
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t apks < <(find dist/v3-b296-clone -type f -name '*.apk' | sort)
+          mapfile -t apks < <(find dist/v3-b299-clone -type f -name '*.apk' | sort)
           test "${#apks[@]}" -eq 1
           APK="${apks[0]}"
           SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
           SIGNER="$(find "$SDK/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)"
           test -x "$SIGNER"
-          KEYSTORE="$RUNNER_TEMP/v3-b296-clone-sign/preview.jks"
-          PASSWORD_FILE="$RUNNER_TEMP/v3-b296-clone-sign/password"
+          KEYSTORE="$RUNNER_TEMP/v3-b299-clone-sign/preview.jks"
+          PASSWORD_FILE="$RUNNER_TEMP/v3-b299-clone-sign/password"
           test -s "$KEYSTORE" && test -s "$PASSWORD_FILE"
           export BOTKING_PREVIEW_KEY_PASSWORD="$(cat "$PASSWORD_FILE")"
-          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias "$(cat "$RUNNER_TEMP/v3-b296-clone-sign/alias")" \
+          "$SIGNER" sign --ks "$KEYSTORE" --ks-key-alias "$(cat "$RUNNER_TEMP/v3-b299-clone-sign/alias")" \
             --ks-pass "file:$PASSWORD_FILE" --key-pass "env:BOTKING_PREVIEW_KEY_PASSWORD" \
             --v1-signing-enabled true --v2-signing-enabled true \
-            --out "$RUNNER_TEMP/v3-b296-clone-explicit-signed.apk" "$APK"
+            --out "$RUNNER_TEMP/v3-b299-clone-explicit-signed.apk" "$APK"
           unset BOTKING_PREVIEW_KEY_PASSWORD
-          mv "$RUNNER_TEMP/v3-b296-clone-explicit-signed.apk" "$APK"
-          echo B296_PREVIEW_APKSIGNER_EXPLICIT_SIGN=COMPLETE
+          mv "$RUNNER_TEMP/v3-b299-clone-explicit-signed.apk" "$APK"
+          echo B299_PREVIEW_APKSIGNER_EXPLICIT_SIGN=COMPLETE
       - name: Verify identity and isolated APK signature before upload
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t apks < <(find dist/v3-b296-clone -type f -name '*.apk' | sort)
+          mapfile -t apks < <(find dist/v3-b299-clone -type f -name '*.apk' | sort)
           test "${#apks[@]}" -eq 1
           APK="${apks[0]}"
           SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
           AAPT="$(find "$SDK/build-tools" -maxdepth 2 -name aapt -type f | sort -V | tail -1)"
           SIGNER="$(find "$SDK/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)"
           test -x "$AAPT" && test -x "$SIGNER"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.botking\\.v3clone\\.bot_king_clone' versionCode='270' versionName='2\\.3\\.270'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.botking\\.v3clone\\.bot_king_clone' versionCode='272' versionName='2\\.3\\.272'"
           "$AAPT" dump badging "$APK" | grep -F "application-label:'BOT KING CLONE'"
-          "$SIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/v3-b296-clone-sign/apk-info"
-          PASS="$(cat "$RUNNER_TEMP/v3-b296-clone-sign/password")"
-          EXPECTED="$(keytool -list -v -keystore "$RUNNER_TEMP/v3-b296-clone-sign/preview.jks" -alias "$(cat "$RUNNER_TEMP/v3-b296-clone-sign/alias")" -storepass "$PASS" | grep -m1 'SHA256:' | sed 's/.*SHA256: //' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
-          ACTUAL="$(grep -m1 'certificate SHA-256 digest:' "$RUNNER_TEMP/v3-b296-clone-sign/apk-info" | sed 's/.*certificate SHA-256 digest: //' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          "$SIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/v3-b299-clone-sign/apk-info"
+          PASS="$(cat "$RUNNER_TEMP/v3-b299-clone-sign/password")"
+          EXPECTED="$(keytool -list -v -keystore "$RUNNER_TEMP/v3-b299-clone-sign/preview.jks" -alias "$(cat "$RUNNER_TEMP/v3-b299-clone-sign/alias")" -storepass "$PASS" | grep -m1 'SHA256:' | sed 's/.*SHA256: //' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          ACTUAL="$(grep -m1 'certificate SHA-256 digest:' "$RUNNER_TEMP/v3-b299-clone-sign/apk-info" | sed 's/.*certificate SHA-256 digest: //' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
           test -n "$EXPECTED" && test "$ACTUAL" = "$EXPECTED"
           sha256sum "$APK"
-          echo B296_PREVIEW_SIGNATURE_AND_PACKAGE=PASS
+          echo B299_PREVIEW_SIGNATURE_AND_PACKAGE=PASS
+      - name: Publish APK to GitHub Release (persistent owner key only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/v3-b299-clone-sign"
+          if [ "$(cat "$D/alias")" != botking_owner ]; then echo RELEASE=SKIPPED_DISPOSABLE_KEY; exit 0; fi
+          APK="$(find dist/v3-b299-clone -type f -name '*.apk' | sort | head -1)"
+          OUT="$RUNNER_TEMP/BOT-KING-CLONE-v2.3.272.apk"
+          cp "$APK" "$OUT"
+          TAG="clone-v2.3.272"
+          gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create "$TAG" "$OUT" --target "$GITHUB_SHA" --title "BOT KING CLONE v2.3.272" --notes "v2.3.272: अपडेट-जाँच के बाद का सुधार: 18 फ़िल्टर 9:20 कार्ड; Max Pain; पेपर सीमा।"
+          echo RELEASE=PUBLISHED_$TAG
       - name: Delete disposable preview-only signer
         if: always()
-        run: rm -rf "$RUNNER_TEMP/v3-b296-clone-sign"
+        run: rm -rf "$RUNNER_TEMP/v3-b299-clone-sign"
       - name: Upload isolated preview Android APK
         uses: actions/upload-artifact@v4
         with:
           name: BOT-KING-CLONE-APK
-          path: dist/v3-b296-clone/**/*.apk
+          path: dist/v3-b299-clone/**/*.apk
           if-no-files-found: error
           retention-days: 14

@@ -1479,6 +1479,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             data = dict(data, rows={symbol: rows[symbol]} if symbol in rows else {})
         return paper_json(data)
 
+    @app.get("/clone-v2/snapshot/filter18")
+    def snapshot_filter18(key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
+        """B299: today's 9:20 18-filter lock for NIFTY/BANKNIFTY/SENSEX. Display only - not a vote."""
+        authorized(key)
+        try:
+            from . import filter18 as f18
+        except ImportError:
+            import filter18 as f18
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        out = f18.Filter18Lock(os.path.join(base, "filter18-lock.json")).snapshot()
+        week = []
+        for d in (out["hist"] + ([out["cur"]] if out["cur"].get("day") else []))[-6:]:
+            h, n = f18.score(d)
+            week.append({"day": d.get("day"), "hits": h, "total": n})
+        return paper_json({"day": out["cur"], "week": week, "labels": [[k, v] for k, v in f18.INDICATORS]})
+
     @app.get("/clone-v2/snapshot/oi-lock")
     def snapshot_oi_lock(key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
         """B294: today's OI lock (9:15 / 9:20 / 9:25) for the 3 indices + 51 shares, and a compact week score. Display only - not a vote."""
