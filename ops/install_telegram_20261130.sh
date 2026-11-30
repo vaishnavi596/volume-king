@@ -20,12 +20,19 @@ me = call("getMe")
 if not me.get("ok"):
     sys.exit("BLOCKED: token rejected")
 chat = None
+try:
+    call("deleteWebhook")   # a leftover webhook would hide messages from getUpdates
+except Exception:
+    pass
 for u in call("getUpdates").get("result", []):
     m = u.get("message") or {}
     if m.get("chat", {}).get("type") == "private":
         chat = m["chat"]["id"]
 if chat is None:
-    sys.exit("BLOCKED: send 'hi' to @%s in Telegram first, then run this again" % me["result"]["username"])
+    typed = input("Chat id not found automatically. Type your chat id (numbers; from @userinfobot) or press Enter to stop: ").strip()
+    if not typed.lstrip("-").isdigit():
+        sys.exit("BLOCKED: send 'hi' to @%s in Telegram first, then run this again" % me["result"]["username"])
+    chat = int(typed)
 tmp = cfg + ".tmp"
 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as fh:
