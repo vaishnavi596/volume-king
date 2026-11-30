@@ -203,7 +203,7 @@ class PaperEngine:
             return dict(pos)
 
     def open_option(self, label, instrument, lot_size, lots, entry, stop, target,
-                    levels=None, target_avg=None, expires_at=None, stop_avg=None, pending=False):
+                    levels=None, target_avg=None, expires_at=None, stop_avg=None, pending=False, partial_pct=None):
         """B249: paper BUY of ONE option contract with optional averaging levels.
 
         Only BUY (long premium). Averaging adds lots to the SAME contract when its
@@ -259,6 +259,15 @@ class PaperEngine:
                 if not self._num(stop_avg) or not 0 < stop_avg < clean[-1]["price"]:
                     raise ValueError("averaged stop-loss must be below the lowest averaging level")
                 sa = float(stop_avg)
+            pp = None
+            if partial_pct is not None:   # B304: book part of the lots when this share of the way to the target is reached
+                if not (self._num(partial_pct) and 10 <= partial_pct <= 90):
+                    raise ValueError("partial profit % must be between 10 and 90")
+                if lots < 2:
+                    raise ValueError("partial profit needs at least 2 lots")
+                if target is None:
+                    raise ValueError("partial profit needs a target")
+                pp = float(partial_pct)
             if len(self.open_positions()) + len(self.pending_positions()) >= MAX_OPEN:
                 raise ValueError("too many open paper positions")
             qty = lots * lot_size
@@ -268,7 +277,7 @@ class PaperEngine:
                        "lot_size": lot_size, "lots": lots, "qty": qty, "entry": float(entry), "limit": float(entry),
                        "stop": None if stop is None else float(stop), "target": None if target is None else float(target),
                        "target_if_averaged": ta, "stop_if_averaged": sa, "levels": clean, "level_expires_at": expires_at,
-                       "averaged": False, "fills": [], "opened_at": self.clock(), "pending_expires_at": self._day_end(),
+                       "averaged": False, "fills": [], "opened_at": self.clock(), "pending_expires_at": self._day_end(), "partial_pct": pp,
                        "window": entry_window(self.clock()), "status": "PENDING", "mode": "PAPER"}
                 self.positions.append(pos)
                 self._save()
@@ -277,7 +286,7 @@ class PaperEngine:
                    "instrument": {"seg": instrument["seg"], "sid": instrument["sid"]},
                    "lot_size": lot_size, "lots": lots, "qty": qty, "entry": float(entry),
                    "stop": None if stop is None else float(stop), "target": None if target is None else float(target), "target_if_averaged": ta, "stop_if_averaged": sa,
-                   "levels": clean, "level_expires_at": expires_at, "averaged": False,
+                   "levels": clean, "level_expires_at": expires_at, "averaged": False, "partial_pct": pp,
                    "fills": [{"price": float(entry), "qty": qty, "lots": lots, "t": self.clock()}],
                    "opened_at": self.clock(), "window": entry_window(self.clock()), "status": "OPEN", "mode": "PAPER"}
             self.positions.append(pos)
@@ -336,11 +345,13 @@ class PaperEngine:
         pos["closed_at"] = self.clock()
         sign = 1 if pos["side"] == "BUY" else -1
         if pos.get("fills"):
-            pos["pnl"] = round(sum((pos["exit"] - f["price"]) * f["qty"] for f in pos["fills"]), 2)
+            # B304: lots sold earlier at their own price: (exit - cost) on every fill, corrected by (exit - sale price) on the sold qty
+            pos["pnl"] = round(sum((pos["exit"] - f["price"]) * f["qty"] for f in pos["fills"])
+                               - sum((pos["exit"] - sd["price"]) * sd["qty"] for sd in pos.get("sold", [])), 2)
         else:
             pos["pnl"] = round(sign * (pos["exit"] - pos["entry"]) * pos["qty"], 2)
         try:   # B295: pnl stays GROSS; the estimated costs and the net figure are stored beside it
-            pos["costs"] = estimate_costs(pos)
+            pos["costs"] = round(estimate_costs(pos) + BROKERAGE_FLAT * 1.18 * len(pos.get("sold", [])), 2)   # B304: + one more sell order per partial booking (estimate)
             pos["net_pnl"] = round(pos["pnl"] - pos["costs"], 2)
         except Exception:
             pos["costs"] = None
@@ -440,6 +451,7 @@ class PaperEngine:
                     continue
                 if p.get("levels"):
                     self._work_levels(p, px)
+                self._book_partial(p, px)
                 tgt = p["target"]
                 if p.get("averaged") and p.get("target_if_averaged"):
                     tgt = p["target_if_averaged"]
@@ -463,6 +475,29 @@ class PaperEngine:
         t = datetime.fromtimestamp(self.clock(), timezone(timedelta(hours=5, minutes=30)))
         return t.weekday() < 5 and (15 * 60 + 15) <= t.hour * 60 + t.minute < (15 * 60 + 35)
 
+    def _book_partial(self, p, px):
+        """B304: once price has covered `partial_pct` of the way from the entry to the target, sell the smaller half of the lots
+        (5 lots -> 2) at the current price. Stop and target price levels stay as they are; the money target of the rest is simply smaller.
+        The sold lots are bought back once, at the next averaging level (see _work_levels)."""
+        pc = p.get("partial_pct")
+        tgt = p["target"]
+        if p.get("averaged") and p.get("target_if_averaged"):
+            tgt = p["target_if_averaged"]
+        if not pc or p.get("booked") or tgt is None or p["side"] != "BUY" or p["lots"] < 2:
+            return
+        trigger = p["entry"] + (tgt - p["entry"]) * pc / 100.0
+        if px < trigger or px >= tgt:
+            return
+        cut = p["lots"] // 2
+        qty = cut * p["lot_size"]
+        p.setdefault("sold", []).append({"price": float(px), "qty": qty, "lots": cut, "t": self.clock(), "why": "PARTIAL_PROFIT"})
+        p["qty"] -= qty
+        p["lots"] -= cut
+        p["booked"] = True
+        p["rebuy_lots"] = cut
+        p["booked_pnl"] = round(qty * (px - p["entry"]), 2)
+        self._level_dirty = True
+
     def _work_levels(self, p, px):
         """Fill averaging levels the premium has reached (at the level price); drop expired ones."""
         exp = p.get("level_expires_at")
@@ -472,12 +507,17 @@ class PaperEngine:
             return
         while p["levels"] and px <= p["levels"][0]["price"]:
             lv = p["levels"].pop(0)
-            qty = lv["lots"] * p["lot_size"]
-            p["fills"].append({"price": lv["price"], "qty": qty, "lots": lv["lots"], "t": self.clock()})
-            total = sum(f["qty"] for f in p["fills"])
-            p["entry"] = round(sum(f["price"] * f["qty"] for f in p["fills"]) / total, 4)
+            nlots = lv["lots"]
+            if p.get("rebuy_lots"):   # B304: the lots sold at the partial booking come back here, once (instead of the level's own lots)
+                nlots = p["rebuy_lots"]
+                p["rebuy_lots"] = 0
+                p["rebought"] = True
+            qty = nlots * p["lot_size"]
+            p["fills"].append({"price": lv["price"], "qty": qty, "lots": nlots, "t": self.clock()})
+            total = p["qty"] + qty
+            p["entry"] = round((p["entry"] * p["qty"] + lv["price"] * qty) / total, 4)
             p["qty"] = total
-            p["lots"] = sum(f["lots"] for f in p["fills"])
+            p["lots"] = total // p["lot_size"]
             p["averaged"] = True
             self._level_dirty = True
 
@@ -589,8 +629,12 @@ class PaperEngine:
                     row["ltp"] = px
                     if px is not None:
                         sign = 1 if p["side"] == "BUY" else -1
-                        row["floating_pnl"] = round(sum((px - f["price"]) * f["qty"] for f in p["fills"]) if p.get("fills")
+                        row["floating_pnl"] = round((sum((px - f["price"]) * f["qty"] for f in p["fills"])
+                                                     - sum((px - sd["price"]) * sd["qty"] for sd in p.get("sold", []))) if p.get("fills")
                                                     else (px - p["entry"]) * p["qty"] * sign, 2)
+                        if p.get("booked"):   # B304: part of the lots already sold at a profit
+                            row.update(booked=True, booked_pnl=p.get("booked_pnl"), booked_lots=sum(sd["lots"] for sd in p.get("sold", [])),
+                                       rebuy_lots=p.get("rebuy_lots"), lots=p.get("lots"))
                         row["to_stop_pct"] = round(abs(px - p["stop"]) / px * 100, 2) if p.get("stop") else None
                         row["to_target_pct"] = round(abs(p["target"] - px) / px * 100, 2) if p.get("target") else None
                 rows.append(row)

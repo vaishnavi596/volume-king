@@ -1336,6 +1336,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         target_avg: Optional[float] = None
         stop_avg: Optional[float] = None
         limit: Optional[float] = None   # B303: waiting entry premium (empty = buy now)
+        partial_pct: Optional[float] = None   # B304: book the smaller half of the lots at this % of the way to the target (empty = off)
     globals()['PaperOpenOption'] = PaperOpenOption   # B256: FastAPI resolves string annotations from module globals
 
     contract_cache = {"mtime": None, "data": {}}
@@ -1459,7 +1460,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             pos = paper.open_option(label, {"seg": contract["seg"], "sid": contract["sid"]},
                                     contract["lot"], body.lots, entry, body.stop, body.target,
                                     [lv.dict() for lv in body.levels], body.target_avg,
-                                    option_levels_expiry(), body.stop_avg, pending)
+                                    option_levels_expiry(), body.stop_avg, pending, body.partial_pct)
         except ValueError as exc:
             raise HTTPException(422, "%s (server entry premium %.2f)" % (exc, entry)) from None
         return paper_json({"position": pos, "entry_source": ("waiting limit entry" if pending else "server LTP at open")})

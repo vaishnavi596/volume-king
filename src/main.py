@@ -4940,6 +4940,8 @@ def app_main(page:ft.Page):
     tk_result=txt("Chain में CE/PE भाव पर टैप करें",13,MUTED)
     tk_note=txt("",12,MUTED)
     tk_limit=ft.TextField(label="प्रतीक्षा-भाव ₹ (खाली = अभी खरीदें)",expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
+    tk_partial_on=ft.Switch(label="टारगेट के आधे रास्ते पर आधे लॉट का मुनाफ़ा बुक करें",value=True,scale=0.9)
+    tk_partial_pct=ft.TextField(label="कितने % रास्ते पर",value="50",width=120,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
     def tk_ref():
         """B303: with a waiting price every maths (SL %, target, averaging) is worked from THAT price, else from the live premium."""
         try:
@@ -5075,8 +5077,9 @@ def app_main(page:ft.Page):
             tga=float(tk_tga_price.value) if str(tk_tga_price.value).strip() else None
             sla=float(tk_sla_price.value) if str(tk_sla_price.value).strip() else None
             lim=float(tk_limit.value) if str(tk_limit.value).strip() else None
+            part=(float(tk_partial_pct.value) if (tk_partial_on.value and lots>=2 and str(tk_partial_pct.value).strip()) else None)   # B304: needs 2+ lots
             res=await asyncio.to_thread(clone_v2_gateway.paper_open_option,chain_symbol.value,expiry.value,strike,
-                option_side.value,lots,float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla,lim)
+                option_side.value,lots,float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla,lim,part)
             if res.get("ok"):
                 tk["last_key"]=key;tk["last_at"]=time.time()
                 pos=res.get("position") or {}
@@ -5117,6 +5120,8 @@ def app_main(page:ft.Page):
                 ft.Row([tk_lots,tk_unit],spacing=10),tk_cap_lots,
                 ft.Row([tk_sl_price,tk_sl_pct],spacing=10),tk_cap_sl,
                 ft.Row([tk_tg_price,tk_tg_pct],spacing=10),tk_cap_tg,
+                ft.Row([tk_partial_on,tk_partial_pct],spacing=10,wrap=True),
+                txt("2+ लॉट हों तो: भाव टारगेट के इतने % रास्ते पर पहुँचते ही छोटा आधा हिस्सा (5 में से 2) बिक जाता है; बचे लॉट वही SL/टारगेट पर चलते हैं; भाव गिरकर पहले औसत-स्तर पर आए तो कटे लॉट एक बार वापस जुड़ते हैं।",11,MUTED),
                 txt("औसत (वही CE/PE, नीचे के भाव पर और लॉट) • खाली छोड़ें तो औसत नहीं",12,MUTED),
                 ft.Row([tk_lv1_price,tk_lv1_lots],spacing=10),
                 ft.Row([tk_lv2_price,tk_lv2_lots],spacing=10),

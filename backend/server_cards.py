@@ -43,6 +43,9 @@ def build(book, now):
         fp = o.get("floating_pnl")
         txt = "%s %s×%s • खुला • %s • एंट्री ₹%s" % (o.get("symbol"), o.get("side"), o.get("qty"),
                                                    "भाव का इंतज़ार" if fp is None else "%+.2f" % fp, o.get("entry"))
+        if o.get("booked"):
+            txt += " • ✂ आधा बुक ₹%s (%s लॉट), बचे %s लॉट%s" % (format(o.get("booked_pnl") or 0, ",.0f"), o.get("booked_lots"), o.get("lots"),
+                                                             ", वापस जुड़ना बाकी" if o.get("rebuy_lots") else "")
         lines.append({"t": txt, "c": "yellow" if fp is None else _col(fp), "btn": {"label": "बंद करें", "action": "close", "arg": o.get("id")}})
     for o in waiting:
         px, lim = o.get("ltp"), o.get("limit")

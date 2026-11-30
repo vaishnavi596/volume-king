@@ -318,7 +318,7 @@ class CloneV2Gateway:
         """Plain-text server report for the copy button (never contains a key or token)."""
         return self._paper_call("GET","server-report",params={"kind":kind},limit=131072)
 
-    def paper_open_option(self, underlying, expiry, strike, side, lots, stop, target, levels=None, target_avg=None, stop_avg=None, limit=None):
+    def paper_open_option(self, underlying, expiry, strike, side, lots, stop, target, levels=None, target_avg=None, stop_avg=None, limit=None, partial_pct=None):
         """B249: server paper BUY of one option contract; the server uses its OWN live premium as entry."""
         body={"underlying":str(underlying),"expiry":str(expiry),"strike":float(strike),"side":str(side),
               "lots":int(lots),"stop":float(stop),"target":float(target),
@@ -326,6 +326,7 @@ class CloneV2Gateway:
         if target_avg is not None:body["target_avg"]=float(target_avg)
         if stop_avg is not None:body["stop_avg"]=float(stop_avg)
         if limit is not None:body["limit"]=float(limit)   # B303: waiting entry premium
+        if partial_pct is not None:body["partial_pct"]=float(partial_pct)   # B304: partial profit booking
         return self._paper_call("POST","open-option",body)
 
     def paper_preview_option(self, underlying, expiry, strike, side, lots, entry, stop, target, levels=None, target_avg=None, stop_avg=None):

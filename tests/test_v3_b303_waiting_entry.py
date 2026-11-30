@@ -147,3 +147,54 @@ class ServerCards(unittest.TestCase):
         self.assertIn('"/clone-v2/paper/cards"', gw)
         inst = open(os.path.join(HERE, "..", "ops", "install_server_away_20261127.sh"), encoding="utf-8").read()
         self.assertGreaterEqual(inst.count("server_cards.py"), 4)
+
+
+class PartialProfit(unittest.TestCase):
+    def mk(self, lots=4, pct=50.0, levels=None):
+        e = engine()
+        e.open_option("NIFTY 25850 CE", INST, 75, lots, 100.0, 90.0, 140.0, levels or [{"price": 95.0, "lots": 1}],
+                      None, None, None, False, pct)
+        return e
+
+    def test_half_booked_at_half_way_then_target(self):
+        e = self.mk()
+        e.observe({"NIFTY 25850 CE": 119.0})            # not yet half way (trigger 120)
+        self.assertFalse(e.open_positions()[0].get("booked"))
+        e.observe({"NIFTY 25850 CE": 120.0})
+        p = e.open_positions()[0]
+        self.assertTrue(p["booked"])
+        self.assertEqual((p["lots"], p["qty"]), (2, 150))
+        self.assertEqual(p["booked_pnl"], round(150 * 20, 2))   # 2 lots sold at 120 vs entry 100
+        self.assertEqual(p["target"], 140.0)                    # price levels unchanged
+        e.observe({"NIFTY 25850 CE": 141.0})
+        c = e.positions[0]
+        self.assertEqual(c["status"], "CLOSED")
+        # 2 lots sold at 120 (+20) and 2 lots closed at target 140 (+40)
+        self.assertEqual(c["pnl"], round(150 * 20 + 150 * 40, 2))
+
+    def test_sold_lots_return_once_at_first_averaging_level(self):
+        e = self.mk()
+        e.observe({"NIFTY 25850 CE": 121.0})
+        e.observe({"NIFTY 25850 CE": 95.0})             # falls to the averaging level
+        p = e.open_positions()[0]
+        self.assertEqual(p["lots"], 4)                  # 2 left + 2 bought back
+        self.assertTrue(p["rebought"])
+        self.assertEqual(p["rebuy_lots"], 0)
+        self.assertAlmostEqual(p["entry"], (100 * 150 + 95 * 150) / 300, places=3)
+        e.observe({"NIFTY 25850 CE": 125.0})            # booked only once
+        self.assertEqual(len(e.open_positions()[0]["sold"]), 1)
+
+    def test_validation(self):
+        e = engine()
+        with self.assertRaises(ValueError):
+            e.open_option("X", INST, 75, 1, 100.0, 90.0, 140.0, [], None, None, None, False, 50.0)   # needs 2 lots
+        with self.assertRaises(ValueError):
+            e.open_option("X", INST, 75, 2, 100.0, 90.0, 140.0, [], None, None, None, False, 5.0)    # out of range
+
+    def test_odd_lots_cut_smaller_half_and_book_in_orders(self):
+        e = self.mk(lots=5, levels=[])
+        e.observe({"NIFTY 25850 CE": 121.0})
+        self.assertEqual(e.open_positions()[0]["lots"], 3)
+        row = e.orders()["orders"][0]
+        self.assertTrue(row["booked"])
+        self.assertEqual(row["booked_lots"], 2)
