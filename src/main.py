@@ -11604,7 +11604,7 @@ console.log('BOT KING Lightweight Charts ready');
     def remember_scroll(e):
         prefs.setdefault("page_scroll",{})[str(current[0])]=max(0,float(e.pixels))
         last_scroll_monotonic[0]=time.monotonic()
-    body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=12,on_scroll=remember_scroll,on_scroll_interval=750,padding=ft.padding.only(top=12))
+    body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=12,on_scroll=remember_scroll,on_scroll_interval=750)
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
     async def restore_scroll(i):
@@ -11770,7 +11770,7 @@ console.log('BOT KING Lightweight Charts ready');
             # Opening Options must load the selected chain by itself; the user
             # should not have to re-select the symbol. Same paced, cooldown-aware path.
             page.run_task(refresh_selected_options)
-        body.controls[:]=controls
+        body.controls[:]=[ft.Container(height=10)]+list(controls)   # B306: spacer so an outlined field's floating label is not clipped at the top
         # Drop detached page-host entries; only the newly built view is kept.
         delta_hosts_keys=(
             ("dashboard_indices","dashboard_analysis","dashboard_scan",
@@ -11842,7 +11842,7 @@ console.log('BOT KING Lightweight Charts ready');
     app_shell=ft.Column([
         ft.Stack([
             ft.Container(content=body,left=0,right=0,top=0,bottom=0,
-                         padding=ft.padding.only(left=3 if compact_ui() else 8,right=3 if compact_ui() else 8,top=HEADER_H+10,bottom=2 if compact_ui() else 4)),
+                         padding=ft.padding.only(left=3 if compact_ui() else 8,right=3 if compact_ui() else 8,top=HEADER_H+10,bottom=2 if compact_ui() else 4)),   # B306 note: flet Column has no padding; first-label clip fixed by body spacer below
             header],expand=True),
         ft.Container(content=navbar,bgcolor="#102330",padding=ft.padding.symmetric(vertical=5))
     ],expand=True,spacing=0)

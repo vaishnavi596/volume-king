@@ -23,5 +23,5 @@ def test_main_parses_and_wires_autofill():
     ast.parse(SRC)
     assert "def tk_autofill" in SRC and "tk_autofill(src)" in SRC
     assert 'tk["auto_done"]=False' in SRC
-    assert "padding=ft.padding.only(top=12))" in SRC
+    assert "ft.Container(height=10)]+list(controls)" in SRC
     assert '">+999%"' in SRC
