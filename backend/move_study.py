@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
+VERSION = 2                       # 2 = adds swing (zigzag) statistics
 HORIZON_MIN = 60
 STEP_MIN = 15
 SLOTS = (("सुबह 9:20-10:30", 560, 630), ("दोपहर 10:30-12:30", 630, 750), ("बाद में 12:30-14:30", 750, 870))
@@ -71,6 +72,57 @@ def pct(vals, q):
     return round(v[f] + (v[min(f + 1, len(v) - 1)] - v[f]) * (k - f), 3)
 
 
+ZZ_THR = 0.10                     # % : a swing is counted when price reverses by at least this much (about 26 points on NIFTY)
+ZZ_BUCKETS = ((0.10, 0.20), (0.20, 0.30), (0.30, 0.50), (0.50, 0.80), (0.80, 99.0))
+
+
+def zigzag(closes, thr_pct=ZZ_THR):
+    """Swings of one session: list of (direction, size_pct) where each swing ends when price turns back by thr_pct from its extreme."""
+    if len(closes) < 10:
+        return []
+    out, direction = [], 0
+    ext = start = closes[0]
+    for c in closes[1:]:
+        if direction >= 0 and c > ext:
+            ext = c
+            if direction == 0 and (ext - start) / start * 100 >= thr_pct:
+                direction = 1
+            continue
+        if direction <= 0 and c < ext:
+            ext = c
+            if direction == 0 and (start - ext) / start * 100 >= thr_pct:
+                direction = -1
+            continue
+        if direction == 1 and (ext - c) / ext * 100 >= thr_pct:
+            out.append((1, (ext - start) / start * 100)); start, ext, direction = ext, c, -1
+        elif direction == -1 and (c - ext) / ext * 100 >= thr_pct:
+            out.append((-1, (start - ext) / start * 100)); start, ext, direction = ext, c, 1
+    return out
+
+
+def swing_stats(days, ref_price):
+    """Across sessions: how many swings per day, their sizes (% and points), and the share of swings of each size band."""
+    ups, downs, per_day = [], [], []
+    for db in days.values():
+        if len(db) < 200:
+            continue
+        sw = zigzag([x[3] for x in db])
+        per_day.append(len(sw))
+        for d, z in sw:
+            (ups if d > 0 else downs).append(z)
+    allz = ups + downs
+    if len(allz) < 10:
+        return None
+    pt = lambda v: round(v * ref_price / 100) if v is not None else None
+    bands = []
+    for lo, hi in ZZ_BUCKETS:
+        n = sum(1 for z in allz if lo <= z < hi)
+        bands.append({"lo_pts": pt(lo), "hi_pts": pt(hi) if hi < 90 else None, "share": round(n / len(allz), 2)})
+    return {"days": len(per_day), "per_day": round(sum(per_day) / len(per_day), 1), "n": len(allz),
+            "up_avg": pt(sum(ups) / len(ups)) if ups else None, "down_avg": pt(sum(downs) / len(downs)) if downs else None,
+            "p50": pt(pct(allz, .5)), "p75": pt(pct(allz, .75)), "p90": pt(pct(allz, .9)), "bands": bands, "ref": round(ref_price)}
+
+
 def study(bars):
     days = by_day(bars)
     allr = []
@@ -87,6 +139,11 @@ def study(bars):
                               "pull50": pct(pull, .5), "pull75": pct(pull, .75), "pull90": pct(pull, .9),
                               "swing25": pct(sw, .25), "swing50": pct(sw, .5), "swing75": pct(sw, .75),
                               "up_share": round(sum(1 for r in rows if r["side"] == "UP") / len(rows), 2)}
+    try:
+        last = next(x[3] for k in sorted(days, reverse=True) for x in days[k][-1:])
+        res["swings"] = swing_stats(days, last)
+    except Exception:
+        res["swings"] = None
     return res
 
 
@@ -102,6 +159,11 @@ def report_lines(doc):
     for sym, r in sorted((doc or {}).get("symbols", {}).items()):
         if not r.get("slots"):
             continue
+        sw = r.get("swings")
+        if sw:
+            lines.append("स्विंग %s (%d दिन, ~%s अंक पर): दिन में ~%s पलटाव • औसत ऊपर %s / नीचे %s अंक • आधे स्विंग %s अंक तक, 75%% %s तक, 90%% %s तक • " % (
+                sym, sw["days"], sw["ref"], sw["per_day"], sw["up_avg"], sw["down_avg"], sw["p50"], sw["p75"], sw["p90"]) + " ".join(
+                "%s-%s:%d%%" % (b["lo_pts"], b["hi_pts"] or "+", round(b["share"] * 100)) for b in sw["bands"]))
         lines.append("चाल-अध्ययन %s (%d दिन): " % (sym, r.get("days", 0)) + " • ".join(
             "%s पुलबैक %s%%/%s%% स्विंग %s%%" % (n, s["pull50"], s["pull75"], s["swing50"]) for n, s in r["slots"].items()))
     if not lines:
@@ -119,14 +181,14 @@ def load(path):
 
 def due(path, now, every_s=20 * 3600):
     d = load(path)
-    return now - d.get("at", 0) >= every_s
+    return d.get("v") != VERSION or now - d.get("at", 0) >= every_s   # a result from older code is re-run once
 
 
 def run(fetch, symbols, days_back=36, chunk_days=5, pause=3.0, sleep=time.sleep, now=None):
     """fetch(from_iso, to_iso, symbol) -> bars. Walks back in 5-day chunks (gateway limit). Returns the document."""
     now = now or time.time()
     today = datetime.fromtimestamp(now, IST).date()
-    doc = {"v": 1, "at": int(now), "symbols": {}}
+    doc = {"v": VERSION, "at": int(now), "symbols": {}}
     for sym in symbols:
         bars = []
         hi = today

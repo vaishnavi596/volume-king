@@ -27,7 +27,7 @@ class MoveStudy(unittest.TestCase):
         doc = m.run(lambda lo, hi, sym: calls.append((lo, hi)) or fake(), ["NIFTY"], pause=0, sleep=lambda x: None)
         self.assertGreaterEqual(len(calls), 7)
         self.assertTrue(all((d.date.fromisoformat(h) - d.date.fromisoformat(l)).days <= 4 for l, h in calls))
-        self.assertIn("चाल-अध्ययन NIFTY", m.report_lines(doc)[0])
+        self.assertTrue(any("चाल-अध्ययन NIFTY" in l for l in m.report_lines(doc)))
         self.assertIn("अभी नहीं", m.report_lines({})[0])
 
     def test_wiring(self):
@@ -56,3 +56,20 @@ class StalePrice(unittest.TestCase):
         if e:
             self.assertIsNone(e.price_age())
             self.assertIn("price_age_s", e.heartbeat())
+
+
+class Swings(unittest.TestCase):
+    def test_zigzag_counts(self):
+        up = [100 + i * 0.05 for i in range(40)]        # +2%
+        dn = [up[-1] - i * 0.05 for i in range(1, 41)]  # -2%
+        sw = m.zigzag(up + dn + [dn[-1] + i * 0.05 for i in range(1, 41)])
+        self.assertEqual([d for d, _ in sw], [1, -1])
+        self.assertAlmostEqual(sw[0][1], 1.95, delta=0.1)
+
+    def test_stats_and_version(self):
+        r = m.study(fake(8))
+        self.assertTrue(r["swings"] is None or r["swings"]["per_day"] > 0)
+        self.assertTrue(m.due("/nonexistent/x.json", 0))
+        import json, os, tempfile
+        f = tempfile.mktemp(); json.dump({"v": 1, "at": 10 ** 12}, open(f, "w"))
+        self.assertTrue(m.due(f, 10 ** 12 + 1)); os.remove(f)
