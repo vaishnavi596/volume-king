@@ -11668,19 +11668,23 @@ console.log('BOT KING Lightweight Charts ready');
         first_render[0]=False
     # Keep the app chrome inside Android system insets, including cutouts.
     # Display the packaged version in the header as well as Settings.
+    # B300: slim translucent header floating over the page (content scrolls visibly behind it); brand + bell smaller.
     header=ft.Container(
         content=ft.Row([
-            ft.Icon(ft.Icons.EMOJI_EVENTS,color=GOLD,size=24),
-            ft.Row([txt("BOT KING",18,GOLD,True),txt("v"+str(APP_VERSION),14,MUTED),
-                    ft.Container(content=txt("MASTER" if BUILD_ROLE=="master" else "CLONE • OTHER MOBILE",11,BG,True),
-                        bgcolor=GOLD if BUILD_ROLE=="master" else "#4FC3F7",border_radius=6,padding=ft.padding.symmetric(horizontal=6,vertical=1))],spacing=8,wrap=True),
+            ft.Icon(ft.Icons.EMOJI_EVENTS,color=GOLD,size=16),
+            ft.Row([txt("BOT KING",13,GOLD,True),txt("v"+str(APP_VERSION),10,MUTED),
+                    ft.Container(content=txt("MASTER" if BUILD_ROLE=="master" else "CLONE",9,BG,True),
+                        bgcolor=GOLD if BUILD_ROLE=="master" else "#4FC3F7",border_radius=5,padding=ft.padding.symmetric(horizontal=5,vertical=0))],spacing=6,wrap=False),
             ft.Container(expand=True),
-            ft.IconButton(icon=ft.Icons.NOTIFICATIONS_NONE,icon_color=GOLD,icon_size=24,tooltip="सिग्नल बदलाव (सर्वर)",on_click=lambda e:show_signal_bell())
-        ],spacing=8,vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        padding=ft.padding.only(left=12,right=12,top=14,bottom=6),bgcolor=BG)
+            ft.IconButton(icon=ft.Icons.NOTIFICATIONS_NONE,icon_color=GOLD,icon_size=18,tooltip="सिग्नल बदलाव (सर्वर)",padding=0,
+                          style=ft.ButtonStyle(padding=0),on_click=lambda e:show_signal_bell())
+        ],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        height=30,padding=ft.padding.only(left=10,right=6,top=2,bottom=0),bgcolor=ft.Colors.with_opacity(0.55,BG),left=0,right=0,top=0)
     app_shell=ft.Column([
-        header,
-        ft.Container(content=body,expand=True,padding=ft.padding.only(left=3 if compact_ui() else 8,right=3 if compact_ui() else 8,top=10,bottom=2 if compact_ui() else 4)),
+        ft.Stack([
+            ft.Container(content=body,left=0,right=0,top=0,bottom=0,
+                         padding=ft.padding.only(left=3 if compact_ui() else 8,right=3 if compact_ui() else 8,top=32,bottom=2 if compact_ui() else 4)),
+            header],expand=True),
         ft.Container(content=navbar,bgcolor="#102330",padding=ft.padding.symmetric(vertical=5))
     ],expand=True,spacing=0)
     # Whole app text is selectable (long-press, drag, copy) for diagnostics and reports.
