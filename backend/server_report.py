@@ -130,6 +130,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_hb.summary_lines(_hb.HistoryBank(str(base))))
         except Exception:
             pass
+    if kind in ("health", "market"):   # B305: move study (pullback / swing by time of day)
+        try:
+            import move_study as _ms
+            lines.extend(_ms.report_lines(_ms.load(str(base / "move-study.json"))))
+        except Exception:
+            pass
     if kind in ("health", "market"):   # B301: who is calling the gateway (and how many 429s) in the last 10 minutes
         try:
             import call_stats as _cs

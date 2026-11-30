@@ -1,0 +1,41 @@
+import sys, unittest, random, datetime as d
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+import move_study as m
+
+
+def fake(days=6):
+    random.seed(3); bars = []; p = 100.0
+    for k in range(days):
+        dt = d.datetime(2026, 11, 2 + k, 9, 15, tzinfo=m.IST)
+        for i in range(375):
+            p += random.gauss(0, .05); bars.append([int((dt + d.timedelta(minutes=i)).timestamp()), p, p + .05, p - .05, p])
+    return bars
+
+
+class MoveStudy(unittest.TestCase):
+    def test_study(self):
+        r = m.study(fake())
+        self.assertEqual(r["days"], 6)
+        s = next(iter(r["slots"].values()))
+        self.assertLessEqual(s["pull50"], s["pull75"]); self.assertLessEqual(s["pull75"], s["pull90"])
+        self.assertGreater(s["swing50"], 0)
+        self.assertEqual(set(m.suggest(s)), {"sl_pct", "target_pct"})
+
+    def test_run_chunks_and_report(self):
+        calls = []
+        doc = m.run(lambda lo, hi, sym: calls.append((lo, hi)) or fake(), ["NIFTY"], pause=0, sleep=lambda x: None)
+        self.assertGreaterEqual(len(calls), 7)
+        self.assertTrue(all((d.date.fromisoformat(h) - d.date.fromisoformat(l)).days <= 4 for l, h in calls))
+        self.assertIn("चाल-अध्ययन NIFTY", m.report_lines(doc)[0])
+        self.assertIn("अभी नहीं", m.report_lines({})[0])
+
+    def test_wiring(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertIn("move_study_loop", (root / "backend/clone_signal_runner.py").read_text())
+        self.assertIn("move_study", (root / "backend/server_report.py").read_text())
+        self.assertGreaterEqual((root / "ops/install_server_away_20261127.sh").read_text().count("move_study.py"), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

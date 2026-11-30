@@ -3831,3 +3831,6 @@ Server redeploy needed for B248: gateway (change_pct) + runner (ledger) + v3_m_f
 - आधा-लॉट मुनाफ़ा बुकिंग (टिकट में स्विच, डिफ़ॉल्ट चालू, 50%): टारगेट के X% रास्ते पर छोटा आधा हिस्सा (5→2) बिकता है; SL/टारगेट के भाव-स्तर वही; भाव गिरकर पहले औसत-स्तर पर आए तो कटे लॉट एक बार वापस जुड़ते हैं (उस स्तर के अपने लॉट की जगह); P/L = बिके लॉट का असल मुनाफ़ा + बचे लॉट का; खर्च में एक और sell-ऑर्डर का अनुमान।
 - सर्वर हिस्से (engine/gateway/server_cards) 15:45 के बाद अपडेटर से; ऐप-साइड अभी दिखेगा, सर्वर-साइड कल 9:15 से लाइव जाँच।
 - बाकी: Telegram आवाज़ अपडेट (38), सुझाया SL/टारगेट (37/37a/37b), बाकी Dhan लेन (24), वॉचलिस्ट चिप ग्रिड/हिंदी लाइनें (27–29).
+
+## J117 — move study (source-only, server)
+backend/move_study.py: nightly after 16:00 IST, 1-minute bars of ~25 sessions (5-day chunks, 3 s pause) for NIFTY/BANKNIFTY/SENSEX + 4 rotating stocks -> move-study.json (pullback p50/p75/p90 and swing by time slot). Report line "चाल-अध्ययन". Next: use sl_pct/target_pct in the ticket suggestion (items 37/37a).

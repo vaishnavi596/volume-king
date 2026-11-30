@@ -1097,6 +1097,34 @@ def daily_fetch_loop(key):
         time.sleep(1800)
 
 
+MOVE_FILE = Path(os.environ.get("BOTKING_MOVE_OUT", str(OUT_FILE.parent / "move-study.json")))
+
+
+def move_study_loop(key):
+    """B305: nightly (after 16:00 IST) 1-minute bars of ~25 sessions -> pullback/swing statistics. Display/learning only."""
+    import move_study as ms
+    while True:
+        try:
+            now = time.time()
+            ist = datetime.fromtimestamp(now, IST)
+            if (ist.hour, ist.minute) >= (16, 0) and ist.weekday() < 5 and ms.due(str(MOVE_FILE), now):
+                old = ms.load(str(MOVE_FILE)).get("symbols", {})
+                roster = list(STOCK_ROSTER)
+                k = ist.timetuple().tm_yday
+                names = list(SYMBOLS) + [roster[(k * 4 + i) % len(roster)] for i in range(4)] if roster else list(SYMBOLS)
+
+                def fetch(lo, hi, sym):
+                    return with_integrity(post("/clone-v2/market/candles", {"symbol": sym, "interval": 1, "from_date": lo,
+                                                                            "to_date": hi}, key, timeout=40)).get("bars") or []
+                doc = ms.run(fetch, names)
+                old.update({n: r for n, r in doc["symbols"].items() if r.get("slots")})
+                doc["symbols"] = old
+                atomic_write(MOVE_FILE, json.dumps(doc, separators=(",", ":"), ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+        time.sleep(1800)
+
+
 def box_fetch_loop(key):
     """B268: every name's 1m candles in their own thread (Dhan Data API: 5/s, we use about 3/s at most), so the table and
     the candle store stay about a minute fresh without delaying the minute cycle."""
@@ -1342,6 +1370,7 @@ def main():
         threading.Thread(target=oi_loop, args=(key,), daemon=True).start()
         threading.Thread(target=box_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
+        threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
     previous, minute_index = None, 0
     while True:
         now = time.time()
