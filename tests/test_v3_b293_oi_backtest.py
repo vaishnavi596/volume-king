@@ -135,3 +135,25 @@ class Safety(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Window25(unittest.TestCase):
+    def test_probe_shrinks_and_chunks(self):
+        import datetime as d
+        calls = []
+
+        def post(path, payload):
+            a = d.date.fromisoformat(payload["fromDate"]); b = d.date.fromisoformat(payload["toDate"])
+            calls.append((b - a).days)
+            if (b - a).days > 10:
+                raise RuntimeError("range too big")
+            return {"data": {"ce": {"timestamp": [1795405500], "oi": [1], "spot": [1.0], "strike": [1.0], "open": [1], "close": [1], "volume": [1]},
+                             "pe": {"timestamp": [1795405500], "oi": [1], "spot": [1.0], "strike": [1.0], "open": [1], "close": [1], "volume": [1]}}}
+        ob.run(post, now=1795500000, sleep=lambda s: None)
+        self.assertEqual(calls[0], 30)          # probe starts with the biggest window
+        self.assertIn(10, calls)                # then settles on what is accepted
+        self.assertEqual(calls.count(30), 2)    # one failed 30-day probe per underlying, nothing else is that large
+
+    def test_merge(self):
+        self.assertEqual(ob.merge_legs({"oi": [1]}, {"oi": [2]})["oi"], [1, 2])
+        self.assertEqual(ob.merge_legs(None, {"oi": [2]}), {"oi": [2]})

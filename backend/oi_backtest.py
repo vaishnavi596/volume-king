@@ -14,7 +14,9 @@ UNDERLYINGS = (("NIFTY", 13), ("BANKNIFTY", 25))
 STRIKES = ("ATM-3", "ATM-2", "ATM-1", "ATM", "ATM+1", "ATM+2", "ATM+3")
 SIDES = (("CALL", "ce"), ("PUT", "pe"))
 REQUIRED = ["open", "close", "volume", "oi", "strike", "spot"]
-DAYS_BACK = 8                      # calendar days -> about 5 trading days
+DAYS_BACK = 36                     # calendar days -> about 25 trading days (B305: asked by the owner; falls back to what Dhan allows)
+RESULT_V = 2
+WINDOWS = (30, 10, 5, 2)           # days per call to try, largest first (docs examples use ~30; the real limit is found by a probe)
 MIN_SHARE = 0.002                  # OI change must be at least 0.2% of the OI to count as a direction (same idea as the live O box)
 
 
@@ -175,6 +177,47 @@ def fetch(post, security_id, strike, option, from_date, to_date, expiry_flag):
     return post("/charts/rollingoption", payload)
 
 
+def merge_legs(a, b):
+    """Concatenate two leg dicts (lists per field); None-safe."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    out = {}
+    for k in set(a) | set(b):
+        x, y = a.get(k), b.get(k)
+        out[k] = (list(x) + list(y)) if isinstance(x, list) and isinstance(y, list) else (x if x is not None else y)
+    return out
+
+
+def probe_window(post, sid, end, flag, sleep, pause):
+    """Largest window (days) that Dhan answers with OI for one ATM call; returns (window, why)."""
+    why = ""
+    for win in WINDOWS:
+        try:
+            resp = fetch(post, sid, "ATM", "CALL", (end - timedelta(days=win)).isoformat(), end.isoformat(), flag)
+            sleep(pause)
+            leg = _leg(resp, "ce")
+            if leg is not None and leg.get("oi"):
+                return win, ""
+            why = "%dd: जवाब में OI नहीं आया (%s)" % (win, str(resp)[:80])
+        except Exception as exc:
+            why = "%dd: %s: %s" % (win, type(exc).__name__, str(exc)[:140])
+            sleep(pause)
+    return None, why
+
+
+def fetch_range(post, sid, strike, option, key, start, end, flag, win, sleep, pause):
+    leg, lo = None, start
+    while lo <= end:
+        hi = min(lo + timedelta(days=win), end)
+        resp = fetch(post, sid, strike, option, lo.isoformat(), hi.isoformat(), flag)
+        sleep(pause)
+        leg = merge_legs(leg, _leg(resp, key))
+        lo = hi + timedelta(days=1)
+    return leg
+
+
 def run(post, now=None, sleep=time.sleep, pause=1.2):
     """post(endpoint, payload) -> parsed JSON. Returns the result dict (also fine when Dhan refuses: the reason is kept)."""
     now = now or time.time()
@@ -189,22 +232,24 @@ def run(post, now=None, sleep=time.sleep, pause=1.2):
         flag_used = None
         for flag in ("WEEK", "MONTH"):
             per = {"ce": {}, "pe": {}}
-            why = ""
+            win, why = probe_window(post, sid, end, flag, sleep, pause)
+            if win is None:
+                why = "%s %s" % (flag, why)
+                continue
             try:
                 for option, key in SIDES:
                     for strike in STRIKES:
-                        resp = fetch(post, sid, strike, option, start.isoformat(), end.isoformat(), flag)
-                        sleep(pause)
-                        leg = _leg(resp, key)
+                        leg = fetch_range(post, sid, strike, option, key, start, end, flag, win, sleep, pause)
                         if leg is None:
-                            raise ValueError("%s %s %s: जवाब में डेटा नहीं (%s)" % (flag, option, strike, str(resp)[:90]))
+                            raise ValueError("%s %s %s: जवाब में डेटा नहीं" % (flag, option, strike))
                         if not leg.get("oi"):
                             raise ValueError("जवाब में OI नहीं आया (fields: %s)" % ",".join(sorted(leg)[:10]))
                         per[key][strike] = series(leg)
                 flag_used = flag
+                info["window_days"] = win
                 break
             except Exception as exc:   # one flag failing (e.g. no weekly expiry) must not stop the other
-                why = "%s: %s" % (type(exc).__name__, str(exc)[:160])
+                why = "%s: %s: %s" % (flag, type(exc).__name__, str(exc)[:160])
         if flag_used is None:
             info["reason"] = why or "डेटा नहीं मिला"
             continue
@@ -218,15 +263,18 @@ def maybe_run(path_json, path_txt, feed_factory, now=None, min_gap_hours=20):
     """Once a day (after the close): fetch, analyse, write json + text. Returns the text lines or None when not due."""
     now = now or time.time()
     try:
-        if now - os.path.getmtime(path_json) < min_gap_hours * 3600:
-            return None
-    except OSError:
+        with open(path_json, encoding="utf-8") as fh:
+            old_v = json.load(fh).get("v")
+        if now - os.path.getmtime(path_json) < min_gap_hours * 3600 and old_v == RESULT_V:
+            return None   # B305: a result from the older (8-day) code is re-run once at once
+    except (OSError, ValueError, AttributeError):
         pass
     try:
         feed = feed_factory()
         res = run(feed._post, now)
     except Exception as exc:
         res = {"ok": False, "reason": "%s: %s" % (type(exc).__name__, str(exc)[:200]), "at": ""}
+    res["v"] = RESULT_V
     lines = render(res)
     for p, data in ((path_json, json.dumps(res, ensure_ascii=False)), (path_txt, "\n".join(lines))):
         tmp = p + ".tmp"

@@ -3837,3 +3837,6 @@ backend/move_study.py: nightly after 16:00 IST, 1-minute bars of ~25 sessions (5
 
 ## J118 — updater applies in market hours when no paper trade is open
 ops/botking_autoupdate.sh: MARKET gate now only waits while a paper position is OPEN/PENDING (status NEW_CODE_WAITING_OPEN_TRADE); re-checked every minute. Self-refreshes via the installer after the next apply. Paper only; re-enable the old rule before any live mode.
+
+## J119 — OI at 9:20: try ~25 sessions
+oi_backtest.py: DAYS_BACK 36; probe finds the largest window Dhan answers (30/10/5/2 days), fetches in chunks, merges; result v2 forces ONE re-run tonight; real Dhan error text kept in the report. Web: expiryCode must be 1/2/3 (already 1); strikes ATM±3 only; docs do not state history depth/limits. If Dhan still refuses -> pending 41 (server saves its own daily 9:20 OI).
