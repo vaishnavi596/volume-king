@@ -2010,6 +2010,17 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             raise RuntimeError(str(exc.detail)) from None
         return json.loads(res.body.decode("utf-8"))["position"]
 
+    def auto_position(pos_id):
+        with paper.lock:
+            p = next((dict(x) for x in paper.open_positions() if x["id"] == pos_id), None)
+            return p, (paper.last_price.get(p["symbol"]) if p else None)
+
+    def auto_edit_stop(pos_id, stop):
+        paper.edit_levels(pos_id, {"stop": stop})
+
+    def auto_close(pos_id, price):
+        paper.close(pos_id, price)
+
     def auto_open_ids():
         with paper.lock:
             return {p["id"] for p in paper.positions if p.get("status") in ("OPEN", "PENDING")}
@@ -2017,7 +2028,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0],
-                    "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "today_net": paper._today_net})
+                    "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position,
+                    "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net})
 
     class AutoRuleIn(BaseModel):
         name: str

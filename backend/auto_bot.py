@@ -5,9 +5,12 @@ The owner sets one rule per index (confidence thresholds, lots, start/end time).
   * the owner's 17 filters on the 5m frame: bullish / (bullish + bearish) votes;
   * BOTH must point the same way and be >= the rule's thresholds, on 2 cycles in a row;
   * the server option plan (trade_advisor.option_entry) must say NOW (good risk:reward) - otherwise it waits.
-Then it buys the ATM CE (bullish) / PE (bearish) in the PAPER engine with the plan's stop / target (clamped to realistic
-limits, reason logged). Exits are done by the existing paper engine (stop, target, partial profit, 15:15 square-off,
-daily loss limit). Limits: max trades per day, max open at once, one open trade per name, cooldown after a trade.
+Then it buys the ATM CE (bullish) / PE (bearish) in the PAPER engine. Levels come from the CONTEXT (research-based, no averaging):
+stop 15-20% below, target 24-32% above (half is booked at the half-way point, so the first profit is near), weaker context =
+smaller stop/target and half the lots. After the half is booked the stop moves to cost (loss is covered), the rest trails
+(exit when it falls 8% from its peak); a trade that has not moved in 25 minutes is closed (time decay). The paper engine
+does stop, target, partial profit, 15:15 square-off and the daily loss limit.
+Limits: max trades per day, max open at once, one open trade per name, cooldown after a trade.
 Nothing here can place a live order: it only calls the paper-engine open function it is given.
 """
 import json
@@ -24,6 +27,9 @@ MAX_LOSS_PCT = 25.0     # stop is never more than -25% below the entry premium
 MIN_BOXES = 4
 CONFIRM_CYCLES = 2
 COOLDOWN_S = 900
+TIME_STOP_S = 25 * 60
+TRAIL_PCT = 8.0
+MIN_STOP_PCT = 10.0
 LOG_KEEP = 40
 
 
@@ -114,6 +120,27 @@ def realistic_levels(premium, stop, target):
     return round(stop, 2), round(target, 2), notes
 
 
+def context_levels(premium, plan, strength, agree):
+    """(stop, target, lots_factor, label, notes). strength = average of box and filter %, agree = the advisor's own agreement %.
+    Strong context: wider room (stop -20%, target +32%); normal: -17% / +28%; weak: -15% / +24% and half the lots."""
+    if strength >= 80 and agree >= 75:
+        sl, tg, factor, label = 20.0, 32.0, 1.0, "मज़बूत"
+    elif strength >= 72 and agree >= 65:
+        sl, tg, factor, label = 17.0, 28.0, 1.0, "सामान्य"
+    else:
+        sl, tg, factor, label = 15.0, 24.0, 0.5, "कमज़ोर"
+    stop = premium * (1 - sl / 100.0)
+    advisor_stop = plan.get("stop_premium")
+    if isinstance(advisor_stop, (int, float)) and stop < advisor_stop < premium * (1 - MIN_STOP_PCT / 100.0):
+        stop = advisor_stop              # the advisor's own support level is closer: use it (never tighter than -10%)
+    target = premium * (1 + tg / 100.0)
+    advisor_target = plan.get("target_premium")
+    if isinstance(advisor_target, (int, float)) and premium * 1.12 < advisor_target < target:
+        target = advisor_target          # the advisor's level is nearer: take profit there
+    stop, target, notes = realistic_levels(premium, round(stop, 2), round(target, 2))
+    return stop, target, factor, label, notes
+
+
 class AutoBot:
     def __init__(self, path, deps, clock=time.time):
         """deps: signals(name)->(box_row, scan_row), spot(name)->float|None, strikes(name)->(expiry_iso, [strikes]) | None,
@@ -181,6 +208,32 @@ class AutoBot:
                     "max_day": self.cfg["max_day"], "max_open": self.cfg["max_open"], "names": dict(self.state["status"]),
                     "log": list(self.state["log"]), "paper_only": True}
 
+    def _manage(self, mine_open, now):
+        """After entry: half booked -> stop to cost + trail; no movement in 25 minutes -> close (time decay)."""
+        get_pos = self.deps.get("position")
+        if not get_pos:
+            return
+        for t in mine_open:
+            try:
+                p, px = get_pos(t["id"])
+                if not p or not isinstance(px, (int, float)):
+                    continue
+                first = (p.get("fills") or [{"price": p["entry"]}])[0]["price"]
+                if p.get("booked"):
+                    if not t.get("be"):
+                        self.deps["edit_stop"](t["id"], round(first * 0.99, 2))
+                        t["be"] = True
+                        self._log("%s: आधा मुनाफ़ा बुक → स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], first * 0.99))
+                    t["peak"] = max(t.get("peak", px), px)
+                    if px <= t["peak"] * (1 - TRAIL_PCT / 100.0):
+                        self.deps["close"](t["id"], px)
+                        self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
+                elif now - t["t"] > TIME_STOP_S and px < first * 1.05:
+                    self.deps["close"](t["id"], px)
+                    self._log("%s: समय-स्टॉप: 25 मिनट में चाल नहीं (%.2f)" % (t["name"], px))
+            except Exception:
+                continue
+
     # ---- one cycle ----
     def step(self):
         now = self.clock()
@@ -197,6 +250,7 @@ class AutoBot:
             except Exception:
                 return
             mine_open = [t for t in self.state["taken"] if t["id"] in open_ids]
+            self._manage(mine_open, now)
             for rule in self.cfg["rules"]:
                 name = rule["name"]
                 st = self.state["status"].setdefault(name, {})
@@ -267,13 +321,18 @@ class AutoBot:
             st["why"] = "प्लान %s: %s" % (plan.get("plan"), plan.get("text", ""))
             return
         premium = plan["premium"]
-        stop, target, notes = realistic_levels(premium, plan.get("stop_premium"), plan.get("target_premium"))
-        partial = 50.0 if rule["lots"] >= 2 else None
-        pos = self.deps["open"](name, expiry, strike, side, rule["lots"], stop, target, partial)
+        strength = (bp + fp) / 2.0
+        stop, target, factor, label, notes = context_levels(premium, plan, strength, plan.get("agree_pct") or 0)
+        lots = max(1, int(round(rule["lots"] * factor)))
+        partial = 50.0 if lots >= 2 else None
+        if partial is None:                   # one lot cannot be split: take the near profit as the target
+            target = min(target, round(premium * 1.15, 2))
+            notes.append("1 लॉट: टारगेट +15%")
+        pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial)
         self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike})
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)
         mine_open.append({"id": pos["id"], "name": name})
         st["why"] = "सौदा लिया"
-        self._log("%s %g %s @%.2f स्टॉप %.2f टारगेट %.2f (बॉक्स %.0f%%, फ़िल्टर %.0f%%)%s" % (
-            name, strike, side, premium, stop, target, bp, fp, (" | " + "; ".join(notes)) if notes else ""))
+        self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [%s: बॉक्स %.0f%%, फ़िल्टर %.0f%%, सलाहकार %s%%]%s" % (
+            name, strike, side, lots, premium, stop, target, label, bp, fp, plan.get("agree_pct"), (" | " + "; ".join(notes)) if notes else ""))

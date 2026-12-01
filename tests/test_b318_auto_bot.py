@@ -19,7 +19,7 @@ BULL_BOX = {k: {"b": 80, "s": 20} for k in ab.BOXES}
 BULL_SCAN = {"5m": {"votes": [["f%d" % i, 1] for i in range(15)] + [["g", -1], ["h", -1]]}}
 
 
-def make(clock, box=BULL_BOX, scan=BULL_SCAN, plan="NOW", opened=None):
+def make(clock, box=BULL_BOX, scan=BULL_SCAN, plan="NOW", opened=None, agree=80):
     opened = opened if opened is not None else []
     live = set()
 
@@ -31,7 +31,7 @@ def make(clock, box=BULL_BOX, scan=BULL_SCAN, plan="NOW", opened=None):
 
     deps = {"signals": lambda n: (box, scan), "spot": lambda n: 24510.0,
             "strikes": lambda n: ("2026-12-03", [24400.0, 24450.0, 24500.0, 24550.0]),
-            "plan": lambda *a: {"ok": True, "plan": plan, "text": "t", "premium": 100.0, "stop_premium": 60.0, "target_premium": 153.0},
+            "plan": lambda *a: {"ok": True, "plan": plan, "text": "t", "premium": 100.0, "stop_premium": 60.0, "target_premium": 153.0, "agree_pct": agree},
             "open": do_open, "open_ids": lambda: set(live), "today_net": lambda: 0.0}
     bot = ab.AutoBot(os.path.join(tempfile.mkdtemp(), "a.json"), deps, clock=clock)
     return bot, opened, live
@@ -55,6 +55,48 @@ class Tests(unittest.TestCase):
         self.assertEqual((stop, target), (75.0, 140.0))
         self.assertEqual(len(notes), 2)
 
+    def test_context_levels(self):
+        plan = {"stop_premium": 60.0, "target_premium": 153.0}
+        self.assertEqual(ab.context_levels(100.0, plan, 85, 80)[:3], (80.0, 132.0, 1.0))
+        self.assertEqual(ab.context_levels(100.0, plan, 75, 70)[:3], (83.0, 128.0, 1.0))
+        self.assertEqual(ab.context_levels(100.0, plan, 71, 61)[:3], (85.0, 124.0, 0.5))
+        # advisor's nearer support / target are used, but never a stop tighter than -10%
+        near = {"stop_premium": 84.0, "target_premium": 118.0}
+        self.assertEqual(ab.context_levels(100.0, near, 85, 80)[:2], (84.0, 118.0))
+        tight = {"stop_premium": 95.0, "target_premium": 110.0}
+        self.assertEqual(ab.context_levels(100.0, tight, 85, 80)[:2], (80.0, 132.0))
+
+    def test_weak_context_halves_lots_and_one_lot_gets_near_target(self):
+        t = [ts(10, 0)]
+        bot, opened, _ = make(lambda: t[0], agree=61)
+        bot.set_config(True, 4, 2, [self.rule(lots=2)])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened[0][3:], (1, 85.0, 115.0, None))
+
+    def test_manage_breakeven_trail_and_time_stop(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0])
+        state = {"p": {"id": "p1", "entry": 100.0, "fills": [{"price": 100.0}], "booked": False}, "px": 100.0}
+        calls = []
+        bot.deps["position"] = lambda i: (dict(state["p"]) if i in live else None, state["px"])
+        bot.deps["edit_stop"] = lambda i, v: calls.append(("stop", i, v))
+        bot.deps["close"] = lambda i, px: (calls.append(("close", i, px)), live.discard(i))
+        bot.set_config(True, 4, 2, [self.rule()])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 1)
+        state["p"]["booked"] = True; state["px"] = 118.0
+        t[0] += 20; bot.step()
+        self.assertEqual(calls[0], ("stop", "p1", 99.0))
+        state["px"] = 124.0; t[0] += 20; bot.step()
+        state["px"] = 113.0; t[0] += 20; bot.step()          # more than 8% below the 124 peak
+        self.assertEqual(calls[-1], ("close", "p1", 113.0))
+        # time stop: a fresh trade that never moves
+        calls.clear(); state["p"]["booked"] = False; state["px"] = 101.0
+        t[0] += 1000; bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 2)
+        t[0] += 26 * 60; bot.step()
+        self.assertEqual(calls[-1][0], "close")
+
     def test_takes_trade_after_two_confirmations_with_clamped_levels(self):
         t = [ts(9, 30)]
         bot, opened, _ = make(lambda: t[0])
@@ -65,7 +107,7 @@ class Tests(unittest.TestCase):
         bot.step()
         self.assertEqual(len(opened), 1)
         name, strike, side, lots, stop, target, partial = opened[0]
-        self.assertEqual((name, strike, side, lots, stop, target, partial), ("NIFTY", 24500.0, "CE", 2, 75.0, 140.0, 50.0))
+        self.assertEqual((name, strike, side, lots, stop, target, partial), ("NIFTY", 24500.0, "CE", 2, 80.0, 132.0, 50.0))
 
     def test_bearish_buys_pe_and_disagreement_blocks(self):
         t = [ts(10, 0)]
