@@ -4,6 +4,7 @@ import time
 import math
 import option_ticket
 import ticket_study
+import chain_tint
 import traceback
 import asyncio
 import urllib.request
@@ -35,6 +36,7 @@ from scanner_engine import DEFAULT_FILTERS, OPTION_FILTERS, ALL_FILTERS, canonic
 from shared_assessment_ui import assessment_lines
 import v3_server_desk as desk
 import v3_doctor_summary as doctor_sum
+import v3_doctor_guard
 import v3_server_candles
 import v3_capital
 import v3_inline_advice as inadv
@@ -2776,6 +2778,7 @@ def app_main(page:ft.Page):
     from v3_doctor_repairs import StuckFlagWatch, RepairLedger, MAJOR_ACTIONS
     doctor_stuck_watch=StuckFlagWatch()
     doctor_repair_ledger=RepairLedger()
+    doctor_guard=v3_doctor_guard.DoctorGuard()   # B309: audit trail + limits for Doctor-suggested server actions
     doctor_repair_busy=[False]
     doctor_repair_last_lines=["No safe repair run yet"]
     DOCTOR_FLAG_LIMITS={"watch_batch_busy":300,"index_refresh_busy":180,"option_feed_busy":150,
@@ -5144,6 +5147,11 @@ def app_main(page:ft.Page):
     def ticket_expiry(choice):
         option_expiry_choice.value=choice;refresh_option_expiry(object())
         page.update()
+    def ticket_expiry_date(d):
+        # B309: a date chip above the chain picks that broker-listed expiry (validated against the listed dates on refresh)
+        option_expiry_choice.value="Manual";expiry.value=d;expiry.read_only=False
+        refresh_option_expiry(object())
+        page.update()
     async def ticket_server_open():
         # B300: one BUY at a time + a 20 s same-contract guard, so a second tap cannot create a second position
         key="|".join(str(x) for x in (chain_symbol.value,expiry.value,option_strike.value,option_side.value,tk_limit.value))
@@ -5662,6 +5670,7 @@ def app_main(page:ft.Page):
         if a>=1e5:return sg+format(a/1e5,".1f")+"L"
         if a>=1e3:return sg+format(a/1e3,".1f")+"K"
         return sg+format(a,".0f")
+    chain_lean_state=chain_tint.LeanState()   # B309: debounced OI lean for the chain colours (display only)
     def option_chain_preview():
         # Keep the structure visible without presenting missing quotes as zero.
         headings=["CE Premium","CE OI","Strike","PE OI","PE Premium"]
@@ -5712,45 +5721,93 @@ def app_main(page:ft.Page):
             def _fl(v):
                 try:return float(str(v).strip())
                 except (TypeError,ValueError):return None
-            for item in context["rows"]:
-                def value(leg, field, decimals=0):
-                    v=leg.get(field)
-                    if v is None:return "—"
-                    return f"{v:,.{decimals}f}" if decimals else cnum(v)
-                def oi_change(leg):
-                    # Change in open interest is not money flow, and previous
-                    # OI may be missing. Never display invented zero change.
-                    current_oi=leg.get("oi")
-                    previous_oi=leg.get("previous_oi")
-                    if (type(current_oi) not in (int,float)
-                            or type(previous_oi) not in (int,float)):
-                        return "—"
-                    delta=current_oi-previous_oi
-                    if previous_oi<=0:return cnum(delta,True)
-                    _pc=delta/previous_oi*100
-                    return (">+999%" if _pc>999 else "%+.0f%%"%_pc)   # B303/B306: short, never wider than 5 chars: ΔOI as a short % of previous OI (fits one phone width)
-                texts=(value(item["ce"],"last_price",2),value(item["ce"],"oi"),
-                    oi_change(item["ce"]),
-                    f'{item["strike"]:g}'+(" ★" if mp_strike is not None and item["strike"]==mp_strike else "")+(" ◀ATM" if context.get("atm")==item["strike"] else "")+(" ✔" if _fl(option_strike.value)==item["strike"] else ""),
-                    oi_change(item["pe"]),value(item["pe"],"oi"),
-                    value(item["pe"],"last_price",2))
-                def _tap(side,leg,strike=item["strike"]):
-                    price=leg.get("last_price")
-                    ok=type(price) in (int,float) and math.isfinite(price) and price>0
-                    return lambda e:ticket_pick(strike,side,price if ok else None)
-                display_rows.append(ft.DataRow(color=("#2a2f12" if context.get("atm")==item["strike"] else None),cells=[
-                    ft.DataCell(txt(v,9,GREEN if i==0 else RED if i==6 else GOLD if i==3 else MUTED,i in (0,3,6)),
-                        on_tap=(_tap("CE" if i==0 else "PE",item["ce"] if i==0 else item["pe"]) if i in (0,6)
-                                else _tap("PE" if option_side.value=="PE" else "CE",item["pe"] if option_side.value=="PE" else item["ce"])) if i in (0,3,6) else None)
-                    for i,v in enumerate(texts)]))
+            _sym=str(chain_symbol.value)
+            try:_spot=float(str(quote_price(_sym)).replace(",",""))
+            except (TypeError,ValueError):_spot=None
+            if _spot is not None and not (math.isfinite(_spot) and _spot>0):_spot=None
+            _ce,_pe=chain_tint.side_change(context["rows"])
+            _lean=chain_lean_state.update((_sym,expiry.value),_ce,_pe)
+            _W=(52,46,40,50,40,46,52)   # B309: fixed widths, 7 columns always fit one phone width
+            def _cell(child,i,bg=None,border=None):
+                return ft.Container(content=child,width=_W[i],bgcolor=bg,border=border,alignment=ft.alignment.center,padding=0)
+            def _t(v,color,bold=False,size=9):
+                return ft.Text(v,size=size,color=color,weight=ft.FontWeight.BOLD if bold else None,no_wrap=True)
+            def value(leg, field, decimals=0):
+                v=leg.get(field)
+                if v is None:return "—"
+                return f"{v:,.{decimals}f}" if decimals else cnum(v)
+            def oi_change(leg):
+                # Absolute change on top, % below (B309). Missing previous OI is never shown as zero.
+                cur=leg.get("oi");prev=leg.get("previous_oi")
+                if type(cur) not in (int,float) or type(prev) not in (int,float):return None
+                delta=cur-prev
+                if prev<=0:return (cnum(delta,True),"")
+                pc=delta/prev*100
+                return (cnum(delta,True),(">+999%" if pc>999 else "%+.1f%%"%pc))
+            def oi_cell(leg,i,bg):
+                ch=oi_change(leg)
+                if ch is None:return _cell(_t("—",MUTED),i,bg)
+                col=GREEN if ch[0].startswith("+") else RED if ch[0].startswith("-") else MUTED
+                return _cell(ft.Column([_t(ch[0],col,size=8),_t(ch[1],MUTED,size=7)],spacing=0,horizontal_alignment=ft.CrossAxisAlignment.CENTER),i,bg)
+            _rows_sorted=list(context["rows"])
+            _div_after=None
+            if _spot is not None:
+                _below=[r["strike"] for r in _rows_sorted if r["strike"]<_spot]
+                if _below and len(_below)<len(_rows_sorted):_div_after=max(_below)
+            def _tap(side,leg,strike):
+                price=leg.get("last_price")
+                ok=type(price) in (int,float) and math.isfinite(price) and price>0
+                return lambda e:ticket_pick(strike,side,price if ok else None)
+            for item in _rows_sorted:
+                k=item["strike"]
+                is_atm=context.get("atm")==k
+                chosen=_fl(option_strike.value)==k
+                bgc=chain_tint.cell_colour(k,_spot,True,_lean);bgp=chain_tint.cell_colour(k,_spot,False,_lean)
+                stext=f"{k:g}"+(" ★" if mp_strike is not None and k==mp_strike else "")
+                ce_cell=ft.DataCell(_cell(_t(value(item["ce"],"last_price",2),GREEN,True),0,bgc),on_tap=_tap("CE",item["ce"],k))
+                pe_cell=ft.DataCell(_cell(_t(value(item["pe"],"last_price",2),RED,True),6,bgp),on_tap=_tap("PE",item["pe"],k))
+                strike_cell=ft.DataCell(_cell(_t(stext,"#ffd84d" if is_atm else GOLD,True,10 if is_atm else 9),3,
+                                              "#6b5d12" if is_atm else None,ft.border.all(1,GOLD) if chosen else None),
+                                        on_tap=_tap("PE" if option_side.value=="PE" else "CE",item["pe"] if option_side.value=="PE" else item["ce"],k))
+                display_rows.append(ft.DataRow(color=(chain_tint.ATM_ROW if is_atm else chain_tint.CHOSEN_ROW if chosen else None),cells=[
+                    ce_cell,
+                    ft.DataCell(_cell(_t(value(item["ce"],"oi"),MUTED),1,bgc)),
+                    ft.DataCell(oi_cell(item["ce"],2,bgc)),
+                    strike_cell,
+                    ft.DataCell(oi_cell(item["pe"],4,bgp)),
+                    ft.DataCell(_cell(_t(value(item["pe"],"oi"),MUTED),5,bgp)),
+                    pe_cell]))
+                if _div_after is not None and k==_div_after:
+                    # B309: Dhan-style live-price divider between the strikes just below and just above the index price.
+                    _line=lambda i:ft.DataCell(_cell(ft.Container(height=2,width=_W[i],bgcolor=GREEN),i))
+                    display_rows.append(ft.DataRow(cells=[_line(0),_line(1),_line(2),
+                        ft.DataCell(_cell(ft.Container(content=_t(format(_spot,",.2f"),BG,True,9),bgcolor=GREEN,border_radius=3,padding=ft.padding.symmetric(horizontal=3,vertical=1)),3)),
+                        _line(4),_line(5),_line(6)]))
+            _today=datetime.now(timezone(timedelta(hours=5,minutes=30))).date().isoformat()
+            _exps=[d for d in ((top5_expiry_cache.get((provider_generation[0],_sym)) or (0,[]))[1] or [])][:4]
+            def _chip(d):
+                on=expiry.value==d
+                try:lab=datetime.strptime(d,"%Y-%m-%d").strftime("%d %b")
+                except ValueError:lab=d
+                return ft.Container(content=_t(lab,BG if on else WHITE,True,10),bgcolor=GOLD if on else None,
+                                    border=ft.border.all(1,GOLD),border_radius=12,padding=ft.padding.symmetric(horizontal=8,vertical=3),
+                                    on_click=lambda e,dd=d:ticket_expiry_date(dd))
+            header=ft.Column([
+                ft.Row([txt(_sym,15,GOLD,True),
+                        txt(format(_spot,",.2f") if _spot is not None else "—",15,WHITE,True),
+                        (ft.Container(content=_t("Expiry",BG,True,9),bgcolor="#e8a33d",border_radius=4,padding=ft.padding.symmetric(horizontal=4,vertical=1)) if expiry.value==_today else ft.Container()),
+                        txt(chain_tint.lean_text(_lean,_ce,_pe),10,GREEN if _lean=="BULL" else RED if _lean=="BEAR" else MUTED)],
+                       spacing=8,wrap=True),
+                ft.Row([_chip(d) for d in _exps],spacing=6,wrap=True) if _exps else ft.Container()],spacing=3)
             return ft.Column([
+                header,
                 txt((hist_chain_label or "Dhan • ATM ±3 • UNVERIFIED • signals WAIT")+" • "+str(chain_symbol.value)+" • live orders OFF",10,MUTED),
                 txt(("★ Max Pain "+format(mp_value,",.0f")+(" (इस टेबल की पंक्ति पर)" if mp_strike is not None else " (दिख रही पंक्तियों से बाहर)")+" • Dhan की पूरी चेन से") if mp_ok else "Max Pain: Dhan से अभी नहीं मिला",11,GOLD if mp_ok else MUTED),
-                ft.Row([ft.DataTable(columns=[ft.DataColumn(txt(h,9,GOLD,True)) for h in
-                    ["CE ₹","CE OI","CE ΔOI","Strike","PE ΔOI","PE OI","PE ₹"]],
-                    rows=display_rows,column_spacing=1,horizontal_margin=1,data_row_min_height=24,data_row_max_height=26,
-                    heading_row_height=26,divider_thickness=0.5)],scroll=ft.ScrollMode.AUTO,alignment=ft.MainAxisAlignment.CENTER),   # B303: 7 columns, no sideways scroll (B306: font 9; slides only if still wide)
-                txt("OI/ΔOI unverified context; ΔOI is NOT traded cash • L=लाख Cr=करोड़ K=हज़ार • — = डेटा नहीं",10,MUTED)],spacing=3)
+                ft.Row([ft.DataTable(columns=[ft.DataColumn(ft.Container(content=txt(h,9,GOLD,True),width=_W[i],alignment=ft.alignment.center)) for i,h in enumerate(
+                    ["CE ₹","CE OI","CE ΔOI","Strike","PE ΔOI","PE OI","PE ₹"])],
+                    rows=display_rows,column_spacing=1,horizontal_margin=1,data_row_min_height=30,data_row_max_height=32,
+                    heading_row_height=26,divider_thickness=0.5)],scroll=ft.ScrollMode.AUTO,alignment=ft.MainAxisAlignment.CENTER),   # B303: 7 columns, no sideways scroll (B309: fixed widths)
+                txt("OI/ΔOI unverified context; ΔOI is NOT traded cash • L=लाख Cr=करोड़ K=हज़ार • — = डेटा नहीं • रंग सिर्फ़ दिखाने के लिए, वोट में नहीं",10,MUTED)],spacing=3)
         if prefs.get("source") == "Dhan":
             return ft.Column([
                 note("Dhan option strikes unavailable for selected symbol/expiry • UNVERIFIED • signals WAIT"),
@@ -5791,8 +5848,38 @@ def app_main(page:ft.Page):
             note("Dhan data auto-refreshes for the selected symbol and expiry."),
             note("Dhan broker-listed expiry and unverified metrics only. Strike premiums unavailable; paper orders remain disabled."),
         ],horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=8)
+    def market_state_chip():
+        # B309: one place that says whether the market is open (clock only; the holiday list is checked server side)
+        n=datetime.now(timezone(timedelta(hours=5,minutes=30)));hm=n.hour*100+n.minute
+        if n.weekday()<5 and 915<=hm<1530:label,col="बाज़ार खुला",GREEN
+        elif n.weekday()<5 and 900<=hm<915:label,col="खुलने वाला",GOLD
+        else:label,col="बाज़ार बंद",MUTED
+        return ft.Container(content=ft.Text(label,size=10,color=BG if col!=MUTED else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
+                            bgcolor=col if col!=MUTED else "#3a4452",border_radius=10,padding=ft.padding.symmetric(horizontal=8,vertical=3))
+    def pick_chain_index(sym):
+        if sym not in [o.key for o in chain_symbol.options]:chain_symbol.options.append(ft.dropdown.Option(sym))
+        chain_symbol.value=sym
+        refresh_option_expiry(object())
+        select(1)
+    def index_strip():
+        # B309: Nifty 50 / Sensex / Nifty Bank / Finnifty price cards (Dhan-style); tap = open that index's chain
+        today=datetime.now(timezone(timedelta(hours=5,minutes=30))).date().isoformat()
+        cards=[]
+        for sym,label in (("NIFTY","Nifty 50"),("SENSEX","Sensex"),("BANKNIFTY","Nifty Bank"),("FINNIFTY","Finnifty")):
+            dates=(top5_expiry_cache.get((provider_generation[0],sym)) or (0,[]))[1] or []
+            tag=(ft.Container(content=ft.Text("Expiry",size=8,color=BG,weight=ft.FontWeight.BOLD),bgcolor="#e8a33d",border_radius=3,padding=ft.padding.symmetric(horizontal=3,vertical=0))
+                 if dates and dates[0]==today else ft.Container())
+            on=chain_symbol.value==sym
+            cards.append(ft.Container(content=ft.Column([
+                ft.Row([ft.Text(label,size=10,color=GOLD if on else MUTED,weight=ft.FontWeight.BOLD,no_wrap=True),tag],spacing=4),
+                ft.Row([ft.Text(quote_price(sym),size=12,color=WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
+                        ft.Text(quote_change(sym),size=10,color=price_color(sym),no_wrap=True)],spacing=4)],spacing=1),
+                border=ft.border.all(1,GOLD if on else "#3a4452"),border_radius=8,padding=ft.padding.symmetric(horizontal=8,vertical=4),
+                on_click=lambda e,x=sym:pick_chain_index(x)))
+        return ft.Column([ft.Row([market_state_chip(),txt("कार्ड दबाएँ → उसी इंडेक्स की चेन",9,MUTED)],spacing=8),
+                          ft.Row(cards,spacing=6,scroll=ft.ScrollMode.AUTO)],spacing=4)
     def options():
-        content=[heading("Options • One scroll page"),symbol_search(chain_symbol),chain_symbol,option_expiry_choice,expiry,option_expiry_note,
+        content=[heading("Options • One scroll page"),index_strip(),symbol_search(chain_symbol),chain_symbol,option_expiry_choice,expiry,option_expiry_note,
                  txt("Auto refresh • Dhan broker-listed expiry and option metrics • "+str(option_feed_status[0]),10,MUTED),
                  ft.Column([option_add_symbol,ft.ElevatedButton("Add",on_click=add_option_symbol)],horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
                  txt("Selected: "+str(chain_symbol.value)+" • "+str(expiry.value or "expiry not set"),11,MUTED)]
@@ -11270,6 +11357,19 @@ console.log('BOT KING Lightweight Charts ready');
             sc_refresh_buttons();return
         server_ctl_out.value="⏳ "+v3_server_ctl.label(action)+" • अनुरोध भेजा, सर्वर ~1 मिनट में उठाएगा";page.update()
         await sc_watch(action,res.get("id"))
+        pend=doctor_guard._pending
+        if pend and pend.get("action")==action:   # B309: after a Doctor-suggested action, re-scan and say whether it worked
+            try:
+                await asyncio.sleep(25)
+                await doctor_scan()
+                r_=doctor_cache.get("result") or {}
+                line=doctor_guard.finished([f["key"] for f in (r_.get("errors",[])+r_.get("warnings",[]))])
+                if line:
+                    server_ctl_out.value=(server_ctl_out.value or "")+"\n🩺 Doctor जाँच: "+line
+                    doctor_cache["msg"]="सर्वर सुधार के बाद: "+line
+                    page.update()
+            except asyncio.CancelledError:raise
+            except Exception as exc:log_error("doctor_after_action",exc)
     async def sc_sync_on_open():
         """Settings opened: show the job that is still running, or the last result."""
         if sc_state["busy"] or time.time()-sc_state["synced"]<20:return
@@ -11332,7 +11432,22 @@ console.log('BOT KING Lightweight Charts ready');
                     await doctor_scan()
                 page.run_task(go)
             elif str(fix).startswith("server:"):
-                server_action_ask(str(fix)[7:],"सर्वर सुधार",True)(e)
+                # B309: Doctor only SUGGESTS; the guard (cooldown, no big restart in market hours) + the owner's tap decide.
+                action=str(fix)[7:]
+                ok_,why_=doctor_guard.allowed(action,time.time(),doctor_market_open())
+                if not ok_:
+                    page.open(ft.SnackBar(content=ft.Text("Doctor: "+why_)));return
+                res_=doctor_cache.get("result") or {}
+                before=[f["key"] for f in (res_.get("errors",[])+res_.get("warnings",[])) if f.get("fix")==fix]
+                what=" ; ".join(f["what"] for f in (res_.get("errors",[])+res_.get("warnings",[])) if f.get("fix")==fix)[:160]
+                dlg=ft.AlertDialog(title=txt("Doctor सुझाव: "+v3_server_ctl.label(action)+"?",15,GOLD,True),
+                    content=txt("कारण: "+(what or "गड़बड़ी मिली")+"\nआपके 'हाँ' पर ही चलेगा। असली ऑर्डर पर कोई असर नहीं। बाद में Doctor खुद दोबारा जाँचकर नतीजा बताएगा।",12,MUTED))
+                def yes(ev):
+                    page.close(dlg)
+                    doctor_guard.approved(action,time.time(),before,what)
+                    page.run_task(server_action_run,action)
+                dlg.actions=[ft.TextButton("हाँ, चलाएँ",on_click=yes),ft.TextButton("नहीं",on_click=lambda ev:page.close(dlg))]
+                page.open(dlg)
         return run
     def doctor_card_host():
         def build():
@@ -11340,6 +11455,8 @@ console.log('BOT KING Lightweight Charts ready');
             text,color=doctor_status_text()
             rows=[ft.Row([txt(r["summary"] if r else "स्मार्ट डॉक्टर • "+text,13,color,True)],wrap=True)]
             if doctor_cache.get("msg"):rows.append(note(doctor_cache["msg"]))
+            _gl=doctor_guard.lines(lambda t:datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M"))
+            if _gl:rows.append(txt("Doctor के सर्वर-काम (हिसाब):\n"+"\n".join(_gl[-4:]),10,MUTED))
             rows.append(ft.Row([ft.ElevatedButton("पूरी जाँच",on_click=lambda e:page.run_task(doctor_scan),bgcolor=GOLD,color=BG,disabled=doctor_cache["busy"]),
                 ft.OutlinedButton("कॉपी • गड़बड़ियाँ",on_click=doctor_copy(False)),ft.OutlinedButton("कॉपी • पूरी",on_click=doctor_copy(True))],wrap=True,spacing=6))
             if r:

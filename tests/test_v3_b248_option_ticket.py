@@ -21,7 +21,7 @@ class Ticket(unittest.TestCase):
         src = (pathlib.Path(__file__).parents[1] / "src" / "main.py").read_text()
         self.assertIn("import option_ticket", src)
         self.assertIn("ticket_card()", src)
-        self.assertIn("on_tap=(_tap(", src)
+        self.assertIn("on_tap=_tap(", src)   # B309: chain cells tap through _tap(side,leg,strike)
         i = src.index("async def ticket_server_open"); seg = src[i:i + 2500]
         self.assertIn("paper_open_option", seg)
         self.assertNotIn("live_order", seg.lower())

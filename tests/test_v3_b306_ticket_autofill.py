@@ -55,5 +55,5 @@ def test_levels_put_and_lot_rules_and_none():
 
 
 def test_chain_marks_atm_and_selected_strike_and_advice_hook():
-    assert "◀ATM" in SRC and "def _fl(v)" in SRC
+    assert "◀ATM" not in SRC and "def _fl(v)" in SRC   # B309: ATM is shown by colour only, no text that widens the column
     assert 'tk_autofill("advice",tk_adv.get("res"))' in SRC

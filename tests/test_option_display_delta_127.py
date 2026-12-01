@@ -8,11 +8,11 @@ class OptionWindowDisplay127(unittest.TestCase):
         block=SOURCE.split('    def option_chain_preview():',1)[1].split('    def options():',1)[0]
         self.assertIn('value(item["ce"],"last_price",2)',block)
         self.assertIn('value(item["pe"],"last_price",2)',block)
-        self.assertIn('oi_change(item["ce"])',block)
-        self.assertIn('oi_change(item["pe"])',block)
-        self.assertIn('previous_oi=leg.get("previous_oi")',block)
-        self.assertIn('return "—"',block)
-        self.assertIn('current_oi-previous_oi',block)
+        self.assertIn('oi_cell(item["ce"]',block)   # B309: absolute change + % in one cell
+        self.assertIn('oi_cell(item["pe"]',block)
+        self.assertIn('prev=leg.get("previous_oi")',block)
+        self.assertIn('"—"',block)
+        self.assertIn('delta=cur-prev',block)
         self.assertIn('"CE ΔOI"',block)
         self.assertIn('"PE ΔOI"',block)
         self.assertIn('NOT traded cash',block)

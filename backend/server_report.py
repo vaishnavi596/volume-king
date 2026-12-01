@@ -59,6 +59,9 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     check("boxes_complete", b.get("count") == 54 and all(len(miss.get(k, [])) <= 12 for k in "TCM"), "T/C/M missing=%s" % {k: len(miss.get(k, [])) for k in "TCM"})
     if b.get("oi_stats"):
         lines.append("ऑप्शन चेन कॉल: %s" % b["oi_stats"])
+        st_ = b["oi_stats"] if isinstance(b["oi_stats"], dict) else {}
+        if market_open and isinstance(st_.get("ok"), int) and isinstance(st_.get("fail"), int):   # B309: Dhan 502/429 on every chain call since the runner started
+            check("chain_calls", not (st_["ok"] == 0 and st_["fail"] >= 10), "ok=%s fail=%s" % (st_["ok"], st_["fail"]))
 
     s = _json(base / "scanner-latest.json") or {}
     sa = int(now - s["at"]) if isinstance(s.get("at"), (int, float)) else None
