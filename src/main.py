@@ -3052,7 +3052,8 @@ def app_main(page:ft.Page):
             desk_positions_card(),
             desk_alert_card(),
             market_board_card(),
-            server_away_section(),
+            ft.Container(content=ft.ExpansionTile(title=txt("सर्वर • आपके पीछे क्या हुआ (दबाकर खोलें)",12,GOLD,True),
+                controls=[server_away_section(),]),bgcolor=PANEL,border_radius=10),   # B316: long server log collapsed
             desk_super_five_card(),
             wrap_delta_section("dashboard_risk",risk_overview(),risk_overview),
         ]
@@ -3315,6 +3316,15 @@ def app_main(page:ft.Page):
         return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%",size=11,
                             color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
                             bgcolor=GREEN if up else RED if dn else "#3a4452",border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2))
+    def server_bar(sym,height=5):
+        # B316: thin green/red strip (green share = bullish %, red = bearish %) from the same server lean as the badge
+        r=server_lean(sym)
+        if not r:return ft.Container(height=height)
+        bias,pct,_px=r
+        b=pct if bias=="BULLISH" else (100-pct if bias=="BEARISH" else 50.0)
+        b=max(2,min(98,int(round(b))))
+        return ft.Row([ft.Container(expand=b,height=height,bgcolor=GREEN,border_radius=3),
+                       ft.Container(expand=100-b,height=height,bgcolor=RED,border_radius=3)],spacing=1)
     def watch_agree_key(x):
         try:
             r=server_lean(x)
@@ -3392,6 +3402,7 @@ def app_main(page:ft.Page):
                                       tooltip="Remove from this list",
                                       on_click=lambda e,v=sym:remove_stock(v))],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    server_bar(sym),
                     ft.ExpansionTile(title=txt("6 बॉक्स • विवरण",11,MUTED),tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),
                         controls=[five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316: thin row, details collapsed
                     bgcolor=PANEL,border_radius=8,padding=5,expand=True,
@@ -10398,11 +10409,25 @@ console.log('BOT KING Lightweight Charts ready');
             scan_status,scan_age_display,
         ],spacing=6,horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             padding=8,bgcolor=PANEL,border_radius=10,data="compact_group")
+    def scanner_verdict_card():
+        """B316: Scanner top strip: chosen share, big green/red verdict with percentage and the green/red bar (server lean)."""
+        sym=scan_symbol.value or "NIFTY"
+        r=server_lean(sym)
+        if not r:
+            return ft.Container(content=txt(sym+" • सर्वर से अभी कोई राय नहीं",13,MUTED),bgcolor=PANEL,border_radius=10,padding=8)
+        bias,pct,px=r
+        up=bias=="BULLISH";dn=bias=="BEARISH"
+        col=GREEN if up else RED if dn else MUTED
+        word=("▲ तेज़ी (BULLISH) " if up else "▼ मंदी (BEARISH) " if dn else "• बराबर ")+str(int(round(pct)))+"%"
+        return ft.Container(content=ft.Column([
+            ft.Row([txt(sym,18,WHITE,True),txt(word,18,col,True)],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+            server_bar(sym,8)],spacing=4),bgcolor=PANEL,border_radius=10,padding=8)
     def scanner_content():
         fusion_selected.controls=[safe_scanner_widget("Combined Analysis",lambda:fusion_card(scan_symbol.value or "NIFTY",scan_tf.value or "5m"))]
         scan_min.visible=scan_budget.value=="Custom"
         scan_max.visible=scan_budget.value=="Custom"
         return [heading("RULE-BASED SCANNER • Chart & Analysis"),
+            scanner_verdict_card(),
             note("Selected-source underlying candles • simulated premiums, not live contracts"),
             scanner_controls(),scan_result,
             safe_scanner_widget("Chart",scanner_compact_chart),fusion_selected,
@@ -11020,10 +11045,10 @@ console.log('BOT KING Lightweight Charts ready');
                 col=GREEN if up else RED if dn else MUTED
                 tag=("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%"
                 price=("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else (("₹"+srv_price(sym)) if srv_price(sym) else "—")
-                return ft.Container(content=ft.Row([txt(sym,13,WHITE,True),txt(price,12,MUTED),
+                return ft.Container(content=ft.Column([ft.Row([txt(sym,13,WHITE,True),txt(price,12,MUTED),
                         ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
                                      bgcolor=col,border_radius=8,padding=ft.padding.symmetric(horizontal=8,vertical=2))],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN),server_bar(sym,4)],spacing=2),
                     padding=ft.padding.symmetric(vertical=3),on_click=lambda e,v=sym:open_stock(v))
             body=[line(n,idx[n]) for n in names if idx.get(n)]+[line(x,v) for x,v in bull+bear]
             if not body:
@@ -11037,6 +11062,16 @@ console.log('BOT KING Lightweight Charts ready');
         body=[]
         if not rows:
             body.append(note("सर्वर Super Five खाली है" + (" (बाज़ार बंद)" if not sc.get("market_open") else " • अभी कोई नाम टिकाऊपन की शर्त पर पूरा नहीं उतरा") if sc else "सर्वर Scanner टेबल अभी नहीं मिली"))
+        if not rows:   # B316: the server clears Super Five after the close -> show the strongest names from the last session's server boxes instead
+            try:
+                names=[x for x in all_watch_symbols()]
+                leans=[(x,server_lean(x)) for x in names];leans=[(x,v) for x,v in leans if v and v[0] in ("BULLISH","BEARISH")]
+                leans.sort(key=lambda t:-t[1][1])
+                for x,(bias,pct,_px) in leans[:5]:
+                    up=bias=="BULLISH"
+                    rows.append((x,"▲" if up else "▼",x+" "+("▲ तेज़ी " if up else "▼ मंदी ")+str(int(round(pct)))+"% • आख़िरी सत्र (बाज़ार बंद)","green" if up else "red","सर्वर बॉक्स T/C/M/O का औसत • टिकाऊपन का अनुमान बाज़ार खुलने पर"))
+                if rows:body.clear()
+            except Exception as exc:log_error("super_five_fallback",exc)
         for sym,arrow,text,color,why in rows:
             # B315: tap a share -> Options opens (+ Scanner selects it in the background)
             body.append(ft.Container(content=ft.Column([txt(text,13,DESK_COLORS.get(color,WHITE),True),txt(why,11,MUTED)],spacing=0),
