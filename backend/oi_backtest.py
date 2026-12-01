@@ -15,8 +15,8 @@ STRIKES = ("ATM-3", "ATM-2", "ATM-1", "ATM", "ATM+1", "ATM+2", "ATM+3")
 SIDES = (("CALL", "ce"), ("PUT", "pe"))
 REQUIRED = ["open", "close", "volume", "oi", "strike", "spot"]
 DAYS_BACK = 36                     # calendar days -> about 25 trading days (B305: asked by the owner; falls back to what Dhan allows)
-RESULT_V = 2
-WINDOWS = (30, 10, 5, 2)           # days per call to try, largest first (docs examples use ~30; the real limit is found by a probe)
+RESULT_V = 3   # B309: re-run once with the corrected one-day calls
+WINDOWS = (1,)                     # B309: Dhan docs: "You can fetch up to one day of data in a single API call" (the old 30/10/5/2-day windows were always refused)
 MIN_SHARE = 0.002                  # OI change must be at least 0.2% of the OI to count as a direction (same idea as the live O box)
 
 
@@ -172,8 +172,8 @@ def render(result):
 
 
 def fetch(post, security_id, strike, option, from_date, to_date, expiry_flag):
-    payload = {"exchangeSegment": "NSE_FNO", "interval": "1", "securityId": security_id, "instrument": "OPTIDX", "expiryFlag": expiry_flag,
-               "expiryCode": 1, "strike": strike, "drvOptionType": option, "requiredData": REQUIRED, "fromDate": from_date, "toDate": to_date}
+    payload = {"exchangeSegment": "NSE_FNO", "interval": "1", "securityId": str(security_id), "instrument": "OPTIDX", "expiryFlag": expiry_flag,
+               "expiryCode": "1", "strike": strike, "drvOptionType": option, "requiredData": REQUIRED, "fromDate": from_date, "toDate": to_date}
     return post("/charts/rollingoption", payload)
 
 
@@ -195,7 +195,10 @@ def probe_window(post, sid, end, flag, sleep, pause):
     why = ""
     for win in WINDOWS:
         try:
-            resp = fetch(post, sid, "ATM", "CALL", (end - timedelta(days=win)).isoformat(), end.isoformat(), flag)
+            d0 = end - timedelta(days=max(win, 1))
+            while win == 1 and d0.weekday() >= 5:   # B309: probe on the last weekday before today
+                d0 -= timedelta(days=1)
+            resp = fetch(post, sid, "ATM", "CALL", d0.isoformat(), (d0 + timedelta(days=max(win, 1))).isoformat(), flag)
             sleep(pause)
             leg = _leg(resp, "ce")
             if leg is not None and leg.get("oi"):
@@ -209,6 +212,14 @@ def probe_window(post, sid, end, flag, sleep, pause):
 
 def fetch_range(post, sid, strike, option, key, start, end, flag, win, sleep, pause):
     leg, lo = None, start
+    if win == 1:   # B309: one trading day per call: fromDate = the day, toDate = the next day (the docs' own one-day example); weekends skipped
+        while lo <= end:
+            if lo.weekday() < 5:
+                resp = fetch(post, sid, strike, option, lo.isoformat(), (lo + timedelta(days=1)).isoformat(), flag)
+                sleep(pause)
+                leg = merge_legs(leg, _leg(resp, key))
+            lo += timedelta(days=1)
+        return leg
     while lo <= end:
         hi = min(lo + timedelta(days=win), end)
         resp = fetch(post, sid, strike, option, lo.isoformat(), hi.isoformat(), flag)

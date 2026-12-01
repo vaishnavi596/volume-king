@@ -138,21 +138,24 @@ if __name__ == "__main__":
 
 
 class Window25(unittest.TestCase):
-    def test_probe_shrinks_and_chunks(self):
+    def test_one_day_per_call_weekdays_only_and_string_params(self):
+        """B309: Dhan docs: one day per call. Every call spans exactly 1 day, no weekend start, ids and expiry code are strings."""
         import datetime as d
-        calls = []
+        calls, payloads = [], []
 
         def post(path, payload):
             a = d.date.fromisoformat(payload["fromDate"]); b = d.date.fromisoformat(payload["toDate"])
             calls.append((b - a).days)
-            if (b - a).days > 10:
+            payloads.append(payload)
+            if (b - a).days > 1:
                 raise RuntimeError("range too big")
             return {"data": {"ce": {"timestamp": [1795405500], "oi": [1], "spot": [1.0], "strike": [1.0], "open": [1], "close": [1], "volume": [1]},
                              "pe": {"timestamp": [1795405500], "oi": [1], "spot": [1.0], "strike": [1.0], "open": [1], "close": [1], "volume": [1]}}}
         ob.run(post, now=1795500000, sleep=lambda s: None)
-        self.assertEqual(calls[0], 30)          # probe starts with the biggest window
-        self.assertIn(10, calls)                # then settles on what is accepted
-        self.assertEqual(calls.count(30), 2)    # one failed 30-day probe per underlying, nothing else is that large
+        self.assertTrue(calls and set(calls) == {1})
+        self.assertTrue(all(d.date.fromisoformat(p["fromDate"]).weekday() < 5 for p in payloads))
+        self.assertTrue(all(type(p["securityId"]) is str and p["expiryCode"] == "1" for p in payloads))
+        self.assertEqual(ob.WINDOWS, (1,))
 
     def test_merge(self):
         self.assertEqual(ob.merge_legs({"oi": [1]}, {"oi": [2]})["oi"], [1, 2])
