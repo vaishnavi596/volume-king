@@ -209,7 +209,7 @@ jobs:
           AAPT="$(find "$SDK/build-tools" -maxdepth 2 -name aapt -type f | sort -V | tail -1)"
           SIGNER="$(find "$SDK/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)"
           test -x "$AAPT" && test -x "$SIGNER"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.botking\\.v3clone\\.bot_king_clone' versionCode='290' versionName='2\\.3\\.289'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.botking\\.v3clone\\.bot_king_clone' versionCode='290' versionName='2\\.3\\.290'"
           "$AAPT" dump badging "$APK" | grep -F "application-label:'BOT KING CLONE'"
           "$SIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/v3-b317-clone-sign/apk-info"
           PASS="$(cat "$RUNNER_TEMP/v3-b317-clone-sign/password")"
