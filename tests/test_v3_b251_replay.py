@@ -52,9 +52,10 @@ class OptionsPageLayout(unittest.TestCase):
         body = src[a:src.index("    # One Paper/Live selector", a)]
         self.assertNotIn("paper_trading_center()", body)
         self.assertNotIn("option_paper_action('SELL')", body)
-        self.assertLess(body.index("Strategy Selector"), body.index("content.append(ticket_card())"))
+        self.assertNotIn("Strategy Selector", body)   # B315: Options = chain -> ticket -> open orders only
         self.assertTrue(body.rstrip().endswith("return content"))
-        self.assertTrue(body.index("content.append(ticket_card())") > body.index("server_paper_section(False)"))
+        self.assertTrue(body.index("content.append(ticket_card())") < body.index("server_paper_section(False)"))   # B315: ticket sits right under the chain
+        self.assertTrue(body.index("option_chain_preview()") < body.index("content.append(ticket_card())"))
         t = src[src.index("    def ticket_card():"):src.index("    option_chart_cache={}")]
         self.assertNotIn('sidebtn("SELL"', t)
         self.assertGreater(t.index("ticket_place"), t.index("tk_result"))

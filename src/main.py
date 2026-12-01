@@ -6018,19 +6018,13 @@ def app_main(page:ft.Page):
         return section("चार्ट • "+sym,ft.Column(body,spacing=4))
     opt_chart_req={}
     def options():
-        content=[heading("Options • One scroll page"),index_strip(),symbol_search(chain_symbol),chain_symbol,option_expiry_choice,expiry,option_expiry_note,
-                 txt("Auto refresh • Dhan broker-listed expiry and option metrics • "+str(option_feed_status[0]),10,MUTED),
-                 ft.Column([option_add_symbol,ft.ElevatedButton("Add",on_click=add_option_symbol)],horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
-                 txt("Selected: "+str(chain_symbol.value)+" • "+str(expiry.value or "expiry not set"),11,MUTED)]
-        content.extend([section('Option Chain', ft.Column([ft.Column([option_chain_preview(), txt('CE/PE भाव या स्ट्राइक पर टैप → ऑर्डर टिकट (पेज के सबसे नीचे) भर जाएगा',10,GOLD), txt('चुना: '+str(option_strike.value or '—')+' '+str(option_side.value)+((' • भाव ₹'+tk['prem']) if tk['prem'] else ''),13,GOLD,True), option_chart_panel()])]))])
-        content.append(options_chart_section())
-        content.append(section('OI Analysis', option_metrics('OI')))
-        content.append(section('Put Call Ratio', option_metrics('PCR')))
-        content.append(section('Premium Money Flow • Volume activity only', option_metrics('Flow')))
-        content.append(section('Strategy Selector', ft.Column([ft.Row([ft.ElevatedButton(n, on_click=lambda e, v=n: choose_strategy(v)) for n in ['Bull Call Spread', 'Bear Put Spread', 'Iron Condor']], wrap=True), note('Selected strategy: ' + (strategy_choice[0] or 'None')), note('Educational preview only; no orders are placed')])))
-        content.extend([help_box("Options", "Every section below uses the selected symbol and expiry. CE/PE prices, OI and PCR require a verified broker feed; blank values are not zero.")])
-        content.append(server_paper_section(False))
+        # B315: only buying lives here: chain -> ticket (right under the chain) -> open orders. Chart, OI/PCR/Flow, Max Pain, strategy: Scanner page.
+        content=[symbol_search(chain_symbol),chain_symbol,option_expiry_choice,expiry,option_expiry_note,
+                 txt(str(option_feed_status[0]),10,MUTED)]
+        content.append(section('Option Chain', ft.Column([option_chain_preview(), txt('CE/PE भाव या स्ट्राइक पर टैप → ठीक नीचे ऑर्डर टिकट भर जाएगा',10,GOLD),
+                       txt('चुना: '+str(option_strike.value or '—')+' '+str(option_side.value)+((' • भाव ₹'+tk['prem']) if tk['prem'] else ''),13,GOLD,True)],spacing=4)))
         content.append(ticket_card())
+        content.append(server_paper_section(False))
         content.extend(desk_options_tiles())
         return content
     # One Paper/Live selector on the shared Trading Center; the Live option
