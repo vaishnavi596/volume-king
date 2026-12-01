@@ -1545,9 +1545,22 @@ def scanner_publish(now):
             super5.append({"symbol": r["symbol"], "bias": r["bias"], "score": r["score"], "durability": d["score"],
                            "horizon": d["horizon"], "combined": round((r["score"] + d["score"]) / 2),
                            "yes": d["yes"], "no": d["no"], "ts": r["timestamp"]})
+    super5_hist = False
+    if not super5 and not market_open:
+        # B317: market closed -> the last session's 5m lean with durability, clearly HIST (live ranking needs fresh live candles).
+        # Directional filter agreement x durability; it switches to the live list by itself once the market is open.
+        for name, row_ in rows.items():
+            f5 = row_.get("5m") or {}
+            d = durs.get(name)
+            if f5.get("bias") in ("BULLISH", "BEARISH") and isinstance(f5.get("score"), (int, float)) and f5.get("count", 0) >= 30 and d and d.get("horizon"):
+                super5.append({"symbol": name, "bias": f5["bias"], "score": f5["score"], "durability": d["score"], "horizon": d["horizon"],
+                               "combined": round((f5["score"] + d["score"]) / 2), "yes": d.get("yes"), "no": d.get("no"), "ts": f5.get("ts"), "hist": True})
+        super5_hist = bool(super5)
     super5.sort(key=lambda x: (-x["combined"], -x["durability"], x["symbol"]))
     table = {"v": 2, "at": int(now), "market_open": market_open, "filters": filters, "count": len(rows), "rows": rows,
              "top5": top, "super5": super5[:5]}
+    if super5_hist:
+        table["super5_hist"] = True
     text = json.dumps(table, separators=(",", ":"))
     if rows and len(text.encode("utf-8")) < 250000:   # B273: an empty table never replaces a good one
         atomic_write(SCANNER_FILE, text + "\n")
