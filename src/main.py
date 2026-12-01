@@ -3330,6 +3330,13 @@ def app_main(page:ft.Page):
             r=server_lean(x)
             return -r[1] if r and r[0]!="WAIT" else 1
         except Exception:return 1
+    def watch_chip_counts():
+        out={"All":0,"Bullish":0,"Bearish":0,"Neutral":0}
+        for x in watch_groups[active_watch[0]]:
+            out["All"]+=1
+            r=server_lean(x)
+            out[{"BULLISH":"Bullish","BEARISH":"Bearish"}.get(r[0],"Neutral") if r else "Neutral"]+=1
+        return out
     def fill_watch(_=None):
         watch_row_cells.clear()
         watch_list.controls.clear()
@@ -3372,6 +3379,9 @@ def app_main(page:ft.Page):
                               and math.isfinite(signal_stamp) and signal_stamp>0 and signal_counts is not None)
             signal_direction=("Bullish" if signal_counts[0]>signal_counts[1] else
                               "Bearish" if signal_counts[1]>signal_counts[0] else "Neutral") if signal_available else "Neutral"
+            if not signal_available:   # B316: no own 1m votes -> the server lean (scanner row or T/C/M/O boxes) decides the filter
+                _sl=server_lean(sym)
+                if _sl:signal_direction={"BULLISH":"Bullish","BEARISH":"Bearish"}.get(_sl[0],"Neutral")
             if watch_filter[0]!="All" and watch_filter[0]!=signal_direction:continue
             visible_count+=1
             # Mounted controls retain identity during quote/filter changes.
@@ -4301,13 +4311,10 @@ def app_main(page:ft.Page):
                               or not (dhan_feed.connected or
                                       (clone_v2_gateway.connected and not refresh_hours()))))
         watch_refresh_button[0]=refresh_btn
-        return [ft.Row([heading("Watchlist"),refresh_btn],
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-            watch_status_text,
-            watch_fresh_text,
+        return [heading("Watchlist"),   # B316: phone 'Refresh data' button + quote-check captions removed (prices/leans come from the server)
             ft.Row([ft.Container(content=ft.TextButton("List "+str(i+1),on_click=lambda e,k=i:change_watch(k),style=ft.ButtonStyle(color=GOLD if active_watch[0]==i else MUTED,padding=2)),expand=True) for i in range(5)],spacing=0),
             ft.Row([search,ft.IconButton(icon=ft.Icons.CLOSE,tooltip="Clear search",on_click=clear_watch_search)],spacing=2),
-            ft.Row([ft.TextButton(text=n,on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=GOLD if watch_filter[0]==n else MUTED,padding=4)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2),
+            ft.Row([ft.TextButton(text=n+" "+str(watch_chip_counts().get(n,0)),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(GREEN if n=="Bullish" else RED if n=="Bearish" else GOLD) if watch_filter[0]==n else MUTED,padding=4)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2),
             ft.ExpansionTile(title=note("Add symbol / Feed details"),controls=[
                 ft.Row([add_symbol,ft.ElevatedButton("Add",on_click=add_watch,bgcolor=GOLD,color=BG)]),feedback,
                 note("Filters use candle votes; neutral includes unavailable signals."),
@@ -8898,28 +8905,29 @@ def app_main(page:ft.Page):
             connection_status.value="Broker disconnected or session expired; reconnect.";connection_status.color=GOLD
         content=[heading("Settings"),status,note("Market connection and app settings; Paper Bot controls are together in the Options trading page.")]
         content.append(doctor_card_host())   # B279: ONE smart Doctor replaces the old test/diagnostic panels
+        if BUILD_ROLE!="clone":content.append(server_control_card())   # B316: server card (2 buttons) right under the Doctor
+        content.append(update_tile())
         content.append(capital_card())       # B282
+        adv=[]   # B316: rarely used items live in one collapsed 'उन्नत' tile
         # Old SENSEX-only probe removed; filter/engine errors now live in main Doctor.
         def toggle_compact_ui(e):
             prefs["compact_ui"]=bool(e.control.value);save()
             page.open(ft.SnackBar(content=ft.Text("Layout updates as each screen refreshes; switch screens to see it")))
-        content.append(section('Display', ft.Column([ft.Switch(label='Compact view (smaller text, tighter spacing)',value=compact_ui(),on_change=toggle_compact_ui)])))
+        adv.append(section('Display', ft.Column([ft.Switch(label='Compact view (smaller text, tighter spacing)',value=compact_ui(),on_change=toggle_compact_ui)])))
         if BUILD_ROLE=="clone":
             content.append(section('सर्वर से जुड़ें • CLONE', ft.Column([note('मालिक से मिला कोड एक बार डालें। उसके बाद ऐप अपने-आप जुड़ा रहेगा।'), device_code_field, ft.Row([ft.ElevatedButton('कोड से जुड़ें', on_click=lambda ev:page.run_task(redeem_clone_code), bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect', on_click=disconnect_clone_v2_gateway)], wrap=True), connection_status, ssk_remember])))
         else:
-            content.append(section('Broker & Data Source', ft.Column([broker, broker_info, source, credential_column, ft.Row([pin_mobile, pin_code], spacing=6, wrap=True), ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True), connection_status, note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
-            content.append(device_control_section())
+            adv.append(section('Broker & Data Source', ft.Column([broker, broker_info, source, credential_column, ft.Row([pin_mobile, pin_code], spacing=6, wrap=True), ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True), connection_status, note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
+            adv.append(device_control_section())
             content.append(paper_settings_card())
-            content.append(server_control_card())
-        content.append(update_tile())
-        content.extend([
+        adv.extend([
             section("BACKUP / RESTORE",ft.Column([backup_text,ft.Row([ft.TextButton("Prepare backup",on_click=export_backup),ft.TextButton("Copy backup",on_click=copy_backup)],wrap=True),restore_confirm,ft.OutlinedButton("Restore normal settings",on_click=import_backup),backup_status],spacing=6)),
             section("06  SIGNAL FILTER",ft.Column([note("Minimum directional vote agreement — not success probability"),conf])),
             note("अलर्ट: Home की 🔔 घंटी सर्वर के सिग्नल-बदलाव दिखाती है • पुश नोटिफ़िकेशन अभी नहीं • बैकटेस्ट का काम पिछले दिनों का replay (Doctor में) करता है"),
 
             note("Live broker orders OFF")
         ])
- 
+        content.append(ft.Container(content=ft.ExpansionTile(title=txt("उन्नत • बैकअप • लॉगिन • डिस्प्ले (दबाकर खोलें)",12,GOLD,True),controls=adv,initially_expanded=not clone_v2_gateway.connected),bgcolor=PANEL,border_radius=10))   # open while not logged in to the server
         return content
 
 
