@@ -86,14 +86,14 @@ class SharedAnalysisRuntimeTests(unittest.TestCase):
     def test_filter_editor_has_one_home_and_hidden_fields_do_not_leave_help_rows(self):
         _, v, _ = self.setup_app()
         v["open_filter_settings"]()
-        self.assertEqual(v["current"][0], 2)
+        self.assertEqual(v["current"][0], 3)   # B315: filter editor lives in Scanner
         v["scan_busy"][0] = True
         v["central_filter_settings"]()
         active = v["filter_selected"][0]
         v["remove_added_filter"](active)
         self.assertNotIn(active,v["filter_selected"])
         self.assertIn(active,[opt.key for opt in v["filter_choice"].options])
-        self.assertEqual(v["current"][0], 2)
+        self.assertEqual(v["current"][0], 3)
         field = v["scan_min"]
         field.visible = False
         self.assertIs(v["decorate_help"](field), field)

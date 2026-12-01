@@ -245,9 +245,10 @@ class MobileRegressionTests(unittest.TestCase):
         start = source.index("    def open_stock(sym):")
         end = source.index("    def remove_stock(sym):", start)
         block = source[start:end]
-        self.assertIn("if current[0]==5:", block)
-        self.assertIn("page.run_task(load_chart)", block)
-        self.assertIn("else:\n            select(5)", block)
+        # B315: tap opens Options directly (+ Scanner symbol set in the background); no chart fetch here
+        self.assertIn("pick_chain_index(sym)", block)
+        self.assertIn("scan_symbol.value=sym", block)
+        self.assertNotIn("select(5)", block)
 
     def test_watchlist_hides_quotes_from_previous_provider(self):
         source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text()
@@ -309,7 +310,7 @@ class MobileRegressionTests(unittest.TestCase):
         self.assertIn("def chart_selection_changed(e):", source)
         self.assertIn("symbol.on_change=chart_selection_changed", source)
         self.assertIn("timeframe.on_change=chart_selection_changed", source)
-        self.assertIn("if changed and i==5 and not chart_load_busy[0]:", source)
+        self.assertIn("if changed and i==3 and not chart_load_busy[0]:", source)
         self.assertIn("page.run_task(load_chart)", source)
         self.assertIn("log_error(\"load_chart\",exc)", source)
         self.assertIn("chart_load_pending=[False]", source)
@@ -318,11 +319,10 @@ class MobileRegressionTests(unittest.TestCase):
 
     def test_dashboard_has_three_independent_index_analysis_panels(self):
         source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text()
-        self.assertIn("def dashboard_index_analysis():", source)
-        self.assertIn("dashboard_index_analysis(),", source)
-        self.assertIn('("NIFTY","BANKNIFTY","SENSEX")', source)
-        self.assertIn("1m • HISTORICAL • NOT live", source)
-        self.assertIn("1m candle votes WAIT", source)
+        # B315: the three phone-fed index panels were replaced by ONE server-fed market board
+        self.assertIn("def market_board_card():", source)
+        self.assertIn("market_board_card(),", source)
+        self.assertIn('["NIFTY","BANKNIFTY","SENSEX","FINNIFTY"]', source)
 
     def test_dashboard_indexes_use_shared_quotes_without_duplicate_poll(self):
         source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text()

@@ -12,10 +12,10 @@ def test_dashboard_only_removes_old_three_input_fusion_card():
     ast.parse(source)
     dashboard=source.split("    def dashboard():",1)[1].split("    search=ft.TextField(",1)[0]
     assert "fusion_card(" not in dashboard
-    assert "dashboard_index_analysis()" in dashboard
+    assert "market_board_card()" in dashboard   # B315
     assert "super_five_card()" in dashboard
     assert "CANDLE ANALYSIS" not in dashboard   # B310: removed from the Dashboard (owner)
-    assert "OPTIONS DATA" in dashboard
+    assert "OPTIONS DATA" not in dashboard   # B315: moved to Scanner/Options
 
 
 def test_selected_dashboard_slots_reuse_dhan_native_candles_without_network():

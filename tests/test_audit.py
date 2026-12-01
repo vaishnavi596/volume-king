@@ -393,7 +393,7 @@ class AuditTests(unittest.TestCase):
             for c in controls:walk(c)
             return out
         options=' | '.join(texts(v['options']()))
-        for name in ['Option Chain','OI Analysis','Put Call Ratio','Premium Money Flow','Strategy Selector']:self.assertIn(name,options)
+        for name in ['Option Chain']:self.assertIn(name,options)   # B315: OI/PCR moved to Scanner; Options = chain + ticket
         home=texts(v['dashboard']());self.assertNotIn('Tools',home)
         self.assertIn("TODAY'S PAPER RISK",home)
         self.assertEqual(v['body'].horizontal_alignment,ft.CrossAxisAlignment.STRETCH)

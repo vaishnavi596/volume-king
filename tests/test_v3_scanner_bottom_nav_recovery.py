@@ -23,15 +23,15 @@ class ScannerNavigationRecoveryTests(unittest.TestCase):
         try:
             # Simulate taps made while an expensive Scanner rebuild is still
             # queued, rather than running a blocking select() per button.
-            for index in (0,2,4,5):
+            for index in (0,1,3,4):   # B315: bar positions (Home, Options, Watchlist, Settings)
                 buttons[index].on_click(event(buttons[index]))
             self.assertEqual(ui["current"][0],3)
             self.assertEqual(len(schedule.queued),1)
-            self.assertEqual(ui["nav_destination"][0],5)
+            self.assertEqual(ui["nav_destination"][0],2)
             while schedule.queued:
                 fn,args=schedule.queued.pop(0)
                 fn(*args)
-            self.assertEqual(ui["current"][0],5)
+            self.assertEqual(ui["current"][0],2)
             self.assertFalse(ui["nav_draining"][0])
             self.assertIsNone(ui["nav_destination"][0])
             # Bottom controls retain identity and can be tapped again.
@@ -53,21 +53,21 @@ class ScannerNavigationRecoveryTests(unittest.TestCase):
         old_builder=ui["pages"][1]
         ui["pages"][1]=lambda: (_ for _ in ()).throw(RuntimeError("broken destination"))
         buttons=[box.content for box in ui["navbar"].controls]
-        buttons[1].on_click(event(buttons[1]))
+        buttons[1].on_click(event(buttons[1]))   # bar position 1 = Options (page 1)
         fn,args=jobs.pop(0);fn(*args)
         self.assertEqual(ui["current"][0],3)
         self.assertFalse(ui["nav_draining"][0])
         ui["pages"][1]=old_builder
-        buttons[2].on_click(event(buttons[2]))
+        buttons[4].on_click(event(buttons[4]))   # bar position 4 = Settings (page 2)
         fn,args=jobs.pop(0);fn(*args)
         self.assertEqual(ui["current"][0],2)
 
     def test_offline_harness_keeps_synchronous_navigation(self):
         _,ui=start({"scanner_live":False})
         buttons=[box.content for box in ui["navbar"].controls]
-        for idx in (3,4,1,2,0):
-            buttons[idx].on_click(event(buttons[idx]))
-            self.assertEqual(ui["current"][0],idx)
+        for pos in (3,4,1,2,0):
+            buttons[pos].on_click(event(buttons[pos]))
+            self.assertEqual(ui["current"][0],ui["NAV_ORDER"][pos])
 
 
 if __name__=="__main__":unittest.main()

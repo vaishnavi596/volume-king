@@ -14,7 +14,8 @@ class ScreenshotAuditTests(unittest.TestCase):
 
     def test_central_settings_exposes_all_ten_filters(self):
         _, state = start({"scanner_live": False})
-        state["select"](2)
+        state["select"](3)   # B315: the filter panel lives in Scanner now
+        state["filter_panel_open"][0]=True
         text = " ".join(str(getattr(c, "label", None) or getattr(c, "value", None) or "") for root in state["body"].controls for c in walk(root) if isinstance(c, (ft.Text, ft.Checkbox)))
         for name in ("Supertrend", "EMA 9/21", "RSI 14", "MACD", "VWAP",
                      "SMC Structure", "Order Block", "Pivot Points", "FVG", "Liquidity Sweep"):
