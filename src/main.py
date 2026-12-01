@@ -750,8 +750,10 @@ def app_main(page:ft.Page):
                 # install has no earlier phone cache to fall back to. Keep
                 # regular-session requests gated by actual market validation.
                 closed_hist_gateway=(clone_v2_gateway.connected and not regular_hours())
+                server_hist_ok=bool(clone_v2_gateway.connected and server_table_fresh())   # B311: candles come from the server's own cache; no phone Dhan proof needed
                 if not (dhan_feed.connected or closed_hist_gateway):
-                    raise FeedError("Dhan disconnected; authenticated Clone SSK required for HIST")
+                    if not server_hist_ok:
+                        raise FeedError("Dhan disconnected; authenticated Clone SSK required for HIST")
                 if ticker not in DHAN_VERIFIED_SYMBOLS:
                     raise FeedError("Dhan mapping for "+str(ticker)[:32]+" not verified; no fabricated quote")
                 if interval not in ("1m","2m","3m","5m","10m","15m","30m","1h"):

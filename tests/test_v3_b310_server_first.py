@@ -139,3 +139,9 @@ def test_phone_dhan_lane_shut_while_server_tables_fresh():
     m = rd("src", "main.py")
     assert "dhan_feed.server_only=lambda:bool(server_table_fresh())" in m
     assert "except ServerOnlyError:return" in m and 'type(exc).__name__=="ServerOnlyError"' in m
+
+
+def test_chart_candles_load_through_server_even_without_phone_dhan_proof():
+    m = rd("src", "main.py")
+    assert "server_hist_ok=bool(clone_v2_gateway.connected and server_table_fresh())" in m
+    assert "if not server_hist_ok:" in m
