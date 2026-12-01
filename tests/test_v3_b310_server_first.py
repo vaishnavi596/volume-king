@@ -59,3 +59,23 @@ def test_heartbeat_keeps_features_so_waiting_order_guard_passes():
 def test_phone_report_cache_keeps_features():
     m = rd("src", "main.py")
     assert 'keep=("mode","features","uptime_seconds"' in m
+
+
+def test_doctor_auto_fix_is_guarded_and_logged():
+    import sys, pathlib
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
+    import v3_doctor_guard as g
+    d = g.DoctorGuard()
+    assert d.auto_allowed("restart_runner", 1000, True)[0]
+    assert not d.auto_allowed("restart_all", 1000, True)[0]
+    assert not d.auto_allowed("replay_now", 1000, False)[0]
+    d.approved("restart_runner", 1000, ["k"], "x", auto=True)
+    assert not d.auto_allowed("restart_runner", 1100, True)[0]
+    assert d.log[-1]["auto"] and "स्वतः" in d.log[-1]["result"]
+    d.skipped("restart_runner", 1200, "r"); d.skipped("restart_runner", 1210, "r")
+    assert sum(1 for e in d.log if e.get("skip")) == 1
+    for i in range(3):
+        d.approved("update_now" if i == 0 else "restart_gateway", 2000 + i, [], "", auto=True)
+    assert "3 बार" in d.auto_allowed("restart_gateway", 5000, True)[1] or not d.auto_allowed("restart_gateway", 5000, True)[0]
+    m = rd("src", "main.py")
+    assert "async def doctor_auto_apply" in m and "await doctor_auto_apply()" in m and "asyncio.sleep(120 if doctor_market_open()" in m

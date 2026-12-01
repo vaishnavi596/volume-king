@@ -11555,15 +11555,34 @@ console.log('BOT KING Lightweight Charts ready');
             rows.append(note("जाँच सिर्फ़ पढ़ती है • चाबी, SSK, ऑर्डर और कोड फ़ाइलों को नहीं छूती"))
             return section("स्मार्ट डॉक्टर",ft.Column(rows,spacing=4))
         return desk_host("doctor",build)
+    async def doctor_auto_apply():
+        """B310 (owner's standing yes, 01 Dec): after each scan the Doctor itself runs ONE whitelisted, guarded server action for a
+        'server:' finding and logs it; what it did not do (and why) is logged too. Paper-only; never orders, keys or code."""
+        if not prefs.get("doctor_auto_fix",True) or not clone_v2_gateway.connected or sc_state["busy"]:return
+        res_=doctor_cache.get("result") or {}
+        now=time.time()
+        for f in (res_.get("errors",[])+res_.get("warnings",[])):
+            fix=str(f.get("fix") or "")
+            if not fix.startswith("server:"):continue
+            action=fix[7:]
+            ok_,why_=doctor_guard.auto_allowed(action,now,doctor_market_open())
+            if not ok_:
+                doctor_guard.skipped(action,now,why_);continue
+            before=[x["key"] for x in (res_.get("errors",[])+res_.get("warnings",[])) if x.get("fix")==fix]
+            what=" ; ".join(x["what"] for x in (res_.get("errors",[])+res_.get("warnings",[])) if x.get("fix")==fix)[:160]
+            doctor_guard.approved(action,now,before,what,auto=True)
+            await server_action_run(action)
+            return
     async def doctor_auto_scan_poll():
         await asyncio.sleep(90)
         while True:
             try:
                 if app_active[0] and not lifecycle_background[0] and prefs.get("doctor_bg_scan",True):
                     await doctor_scan(announce=True)
+                    await doctor_auto_apply()
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("doctor_auto_scan_poll",exc)
-            await asyncio.sleep(300 if doctor_market_open() else 1200)
+            await asyncio.sleep(120 if doctor_market_open() else 1200)
     # ---- B282: capital + risk, Home position card, ticket advice captions, live advice on open orders ----
     cap_state={}
     def capital_values():
