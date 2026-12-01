@@ -1569,7 +1569,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         server so phones do not ask Dhan for them. ?symbol=SBIN returns one name."""
         authorized(x_botking_key)
         raw = read_private_text("BOTKING_CHAINS_FILE",
-            "/home/opc/botking-clone-v2-private/chains-latest.json", 262144)
+            "/home/opc/botking-clone-v2-private/chains-latest.json", 6_000_000)   # B317: ATM+-10 windows for 55 names are bigger than the old 256 KB cap (cut JSON = no chain for anyone)
         try:
             data = json.loads(raw)
             if not isinstance(data, dict):

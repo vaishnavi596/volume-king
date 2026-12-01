@@ -52,8 +52,11 @@ def window_oi_change(metrics):
     window = metrics.get("atm_window") if isinstance(metrics, dict) else None
     rows = window.get("rows") if isinstance(window, dict) else None
     if (not isinstance(window, dict) or window.get("source") != "dhan"
-            or not isinstance(rows, (list, tuple)) or len(rows) != 7):
+            or not isinstance(rows, (list, tuple)) or len(rows) < 7 or len(rows) % 2 == 0):
         return None, "Seven listed strikes unavailable"
+    if len(rows) > 7:   # B317: the chain window is ATM+-10 now; the O box reads only the centre seven strikes around ATM
+        mid = len(rows) // 2
+        rows = rows[mid - 3:mid + 4]
     delta = {"ce": 0.0, "pe": 0.0}
     total_oi = 0.0
     strikes = []
