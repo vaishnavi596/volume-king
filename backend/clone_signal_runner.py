@@ -1036,7 +1036,11 @@ def oi_loop(key):
                 stats["last"] = ("%s: %s" % (name, (snap or {}).get("reason") or "no chain"))[:80]
         except urllib.error.HTTPError as exc:
             stats["fail"] += 1
-            stats["last"] = "%s: HTTP %s" % (name, exc.code)
+            try:
+                _body = " ".join(exc.read(300).decode("utf-8", "replace").split())[:100]   # B309: the gateway's reason incl. Dhan's code
+            except Exception:
+                _body = ""
+            stats["last"] = ("%s: HTTP %s %s" % (name, exc.code, _body)).strip()[:140]
             if exc.code == 429:   # shared Dhan limit (phones, index lane): retry the same name after a longer pause
                 BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] - 1) % n
                 time.sleep(OI_BACKOFF_S)

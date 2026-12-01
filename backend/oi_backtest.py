@@ -202,7 +202,7 @@ def probe_window(post, sid, end, flag, sleep, pause):
                 return win, ""
             why = "%dd: जवाब में OI नहीं आया (%s)" % (win, str(resp)[:80])
         except Exception as exc:
-            why = "%dd: %s: %s" % (win, type(exc).__name__, str(exc)[:140])
+            why = "%dd: %s: %s%s" % (win, type(exc).__name__, str(exc)[:100], (" [" + exc.detail + "]") if getattr(exc, "detail", "") else "")   # B309: Dhan's own code
             sleep(pause)
     return None, why
 

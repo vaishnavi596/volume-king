@@ -826,6 +826,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 "token expired or data access not entitled" in str(exc)):
             raise HTTPException(
                 424, "Dhan browser authorization or data permission required") from None
+        extra = str(getattr(exc, "detail", "") or "")[:140]   # B309: Dhan's HTTP status/errorCode only (already stripped of token-like text)
+        if extra:
+            unavailable_message = unavailable_message + " [" + extra + "]"
         raise HTTPException(502, unavailable_message) from None
 
 

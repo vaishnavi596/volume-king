@@ -6,6 +6,7 @@ Market-data entitlement is checked by the provider; errors do not fall back to
 fabricated quotes. A provider token's expiry cannot be extended by this client.
 """
 import json
+import re
 from contextlib import nullcontext
 import threading
 import time
@@ -52,11 +53,35 @@ class DhanUpstreamError(DhanFeedError):
     CATEGORIES = frozenset(("upstream_http_4xx", "upstream_http_5xx",
                             "upstream_transport", "upstream_rejection",
                             "upstream_payload"))
-    def __init__(self, category, message="Dhan market data unavailable"):
+    def __init__(self, category, message="Dhan market data unavailable", detail=""):
         if category not in self.CATEGORIES:
             raise ValueError("Unsafe upstream error category")
         super().__init__(message)
         self.category = category
+        self.detail = safe_detail(detail)   # B309: HTTP status + Dhan errorCode/message only; never token or raw body
+
+
+_SECRET_LIKE = re.compile(r"(eyJ[A-Za-z0-9_\-\.]{10,}|[A-Za-z0-9_\-]{32,})")
+
+
+def safe_detail(text, limit=160):
+    """Short diagnostic for the owner: keeps codes and words, drops anything that looks like a token or a long id."""
+    try:
+        t = _SECRET_LIKE.sub("***", str(text or ""))
+    except Exception:
+        return ""
+    return " ".join(t.split())[:limit]
+
+
+def _error_fields(raw):
+    """errorCode/errorMessage/errorType from a Dhan error body; '' when it is not JSON."""
+    try:
+        d = json.loads(raw.decode("utf-8")) if isinstance(raw, (bytes, bytearray)) else raw
+        if isinstance(d, dict):
+            return " ".join(str(d.get(k)) for k in ("errorType", "errorCode", "errorMessage") if d.get(k))
+    except Exception:
+        pass
+    return ""
 
 
 class DhanFeed:
@@ -142,7 +167,11 @@ class DhanFeed:
                 raise DhanRateLimitError("Dhan rate limit reached") from None
             category = ("upstream_http_5xx" if 500 <= exc.code < 600
                         else "upstream_http_4xx")
-            raise DhanUpstreamError(category) from None
+            try:
+                body_detail = _error_fields(exc.read(2000))
+            except Exception:
+                body_detail = ""
+            raise DhanUpstreamError(category, detail="HTTP %s %s" % (exc.code, body_detail)) from None
         except (urllib.error.URLError, TimeoutError):
             raise DhanUpstreamError("upstream_transport", "Dhan market data request failed") from None
         except (ValueError, UnicodeError):
@@ -151,7 +180,8 @@ class DhanFeed:
             raise DhanUpstreamError("upstream_payload", "Invalid Dhan response")
         if result.get("errorCode") or result.get("errorType"):
             raise DhanUpstreamError("upstream_rejection",
-                                    "Dhan rejected market data request; check entitlement and instrument")
+                                    "Dhan rejected market data request; check entitlement and instrument",
+                                    detail=_error_fields(result))
         return result
 
     def batch_ltp(self, instruments):
