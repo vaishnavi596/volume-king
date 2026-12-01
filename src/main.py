@@ -10548,6 +10548,8 @@ console.log('BOT KING Lightweight Charts ready');
         # Unexpected weekday closure or lost LIVE proof is not an official
         # calendar holiday. AUTO/HISTORICAL may read already saved Dhan
         # candles, but must not send an unverified weekday provider request.
+        try:srv_ok=bool(server_table_fresh())
+        except NameError:srv_ok=False
         weekday_hist_cache_only=(
             prefs.get("source")=="Dhan"
             and prefs.get("market_display_mode","AUTO") in ("AUTO","HISTORICAL")
@@ -10555,7 +10557,7 @@ console.log('BOT KING Lightweight Charts ready');
             and regular_hours())
         if (prefs.get("source")=="Dhan" and not dhan_feed.connected
                 and not (clone_v2_gateway.connected and not regular_hours())
-                and not weekday_hist_cache_only and not server_table_fresh()):   # B312: server table needs no phone Dhan
+                and not weekday_hist_cache_only and not srv_ok):   # B312: server table needs no phone Dhan
             scan_status.value="Dhan login required • SSK authorization required for historical scan"
             page.update()
             return
