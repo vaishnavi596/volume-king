@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "backend"))
 import auto_bot as ab  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))

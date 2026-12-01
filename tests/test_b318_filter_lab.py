@@ -1,7 +1,7 @@
 """B318 filter lab: categories, ORB / PDHL / ADX signals, journal outcome and summary (shadow only)."""
 import os, sys, tempfile, unittest
 from datetime import datetime, timedelta, timezone
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "backend"))
 import filter_lab as fl  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
