@@ -56,6 +56,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     lines.append("बॉक्स टेबल: %s नाम • %s सेकंड पुराना • खाली: %s • न्यूज़ रंग %s" % (
         b.get("count", "?"), ba if ba is not None else "?", {k: len(v) for k, v in miss.items()}, tones))
     check("boxes_fresh", ba is not None and (ba <= 180 if market_open else ba <= 21600), "age=%s" % ba)
+    _why = {}
+    for r in (b.get("rows") or {}).values():   # B317: most common reasons for an empty T/C box
+        for k_, v_ in ((r.get("why") or {}) if isinstance(r, dict) else {}).items():
+            _why[k_ + ": " + str(v_)] = _why.get(k_ + ": " + str(v_), 0) + 1
+    if _why:
+        lines.append("खाली बॉक्स के कारण: %s" % dict(sorted(_why.items(), key=lambda kv: -kv[1])[:6]))
     check("boxes_complete", b.get("count") == 54 and all(len(miss.get(k, [])) <= 12 for k in "TCM"), "T/C/M missing=%s" % {k: len(miss.get(k, [])) for k in "TCM"})
     if b.get("oi_stats"):
         lines.append("ऑप्शन चेन कॉल: %s" % b["oi_stats"])

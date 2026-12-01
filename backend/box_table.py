@@ -35,7 +35,10 @@ def tech_box(bars, now):
         return None
     quality = quality_check(bars, 60, now=bars[-1][0] + 60)
     if not quality.get("usable"):
-        return None
+        # B317: one bad candle among days of data must not blank the whole box; the valid candles are used when enough remain
+        only_bad_rows = set(quality.get("reasons") or []) <= {"Invalid OHLC or volume values"}
+        if not (only_bad_rows and quality.get("completed_count", 0) >= 30):
+            return None
     result = analyze(quality["bars"], server_filters(), "1m")
     bulls = bears = 0
     seen = set()
@@ -96,14 +99,24 @@ def build_row(raw, now, fut=None, news=None, oi=None):
     bars = completed_session_bars(raw, now)
     row = {"t": int(now), "bars": len(bars)}
     row["last_bar"] = int(bars[-1][0]) if bars else None
+    why = {}   # B317: WHY a box is empty (the server report shows the most common reasons)
     try:
         row["T"] = tech_box(bars, now)
-    except Exception:
+        if row["T"] is None:
+            q = quality_check(bars, 60, now=bars[-1][0] + 60) if bars else {"reasons": ["no completed 1m bars"]}
+            why["T"] = ("; ".join(q.get("reasons") or []) or "no directional candle vote")[:80]
+    except Exception as exc:
         row["T"] = None
+        why["T"] = "error " + type(exc).__name__
     try:
         row["C"] = candle_box(raw, now)
-    except Exception:
+        if row["C"] is None:
+            why["C"] = "fewer than 5 directional candle bodies (bars=%d)" % len(bars)
+    except Exception as exc:
         row["C"] = None
+        why["C"] = "error " + type(exc).__name__
+    if why:
+        row["why"] = why
     try:
         row["M"] = m_box(bars)
     except Exception:
