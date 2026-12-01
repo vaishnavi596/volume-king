@@ -328,7 +328,7 @@ def app_main(page:ft.Page):
     from login_bootstrap import LoginBootstrapState
     login_bootstrap=LoginBootstrapState()
     angel_feed=V3DisabledLegacyBroker()  # V3: no legacy broker requests, even from old callbacks
-    from clone_v2_gateway import CloneV2Gateway, CloneDhanReadOnly
+    from clone_v2_gateway import CloneV2Gateway, CloneDhanReadOnly, ServerOnlyError
     clone_v2_gateway=CloneV2Gateway()  # Independent B2 SSK, never the original V1 connection.
     dhan_feed=CloneDhanReadOnly(clone_v2_gateway)  # B3 Dhan read-only data, clone routes only.
     renewal_health_cache={}
@@ -474,6 +474,7 @@ def app_main(page:ft.Page):
         return lines
 
     def log_error(area,exc):
+        if type(exc).__name__=="ServerOnlyError":return   # B310: expected, not an error
         # Store only exception types; never endpoint URLs, credentials or response bodies.
         # Report only allowlisted missing schema fields; never log arbitrary values or secrets.
         known_fields={"bias","reason","votes","name","vote","detail","timestamp","overall","coverage","candle","options","news","headlines","global_headlines","url","title","source","published","method","available","news_status","global_status","direction","basis","bars","quality","score"}
@@ -3695,7 +3696,8 @@ def app_main(page:ft.Page):
         try:
             snapshots=server_index_snapshots()   # B310: server price lane first; the phone calls Dhan only if the server table is stale/missing
             if snapshots is None:
-                snapshots=await asyncio.to_thread(dhan_feed.index_batch_quotes)
+                try:snapshots=await asyncio.to_thread(dhan_feed.index_batch_quotes)
+                except ServerOnlyError:return   # B310: the server owns prices now; keep the last good ones
             # A malformed/empty gateway batch is not a reason to crash the
             # index worker: retry missing symbols through the paced quote path.
             if not isinstance(snapshots,dict):
@@ -13195,6 +13197,7 @@ console.log('BOT KING Lightweight Charts ready');
             return bool(clone_v2_gateway.connected and v3_server_scan.table_ready(desk_cache.get("scanner"),time.time(),bool(refresh_hours() and regular_hours())))
         except Exception:
             return False
+    dhan_feed.server_only=lambda:bool(server_table_fresh())   # B310: phone Dhan lane (quotes/chain/expiry/futures) is shut while the server tables are fresh
     async def watch_three_minute_warmup():
         while True:
             await asyncio.sleep(2)  # owner rule: whole Watchlist up to date within ~3 min

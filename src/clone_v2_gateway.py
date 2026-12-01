@@ -617,6 +617,10 @@ def observed_quote_fields(prices, symbol):
             "timestamp_origin": "DHAN_QUOTE_LAST_TRADE_TIME" if stamp is not None else None}
 
 
+class ServerOnlyError(FeedError):
+    """B310: the phone must not call Dhan (through the gateway) while the server's own tables are fresh; the server owns that lane."""
+
+
 class CloneDhanReadOnly:
     """B3 market-data bridge. No legacy /dhan or /v2 endpoint ever contacted."""
 
@@ -631,6 +635,16 @@ class CloneDhanReadOnly:
         import threading
         self._quote_lane_lock = threading.Lock()
         self._quote_lane_last_attempt = 0.0
+        self.server_only = None   # B310: set by the app: callable -> True while the server tables are fresh
+
+    def _guard_server_only(self):
+        fn = self.server_only
+        try:
+            blocked = bool(fn()) if callable(fn) else False
+        except Exception:
+            blocked = False
+        if blocked:
+            raise ServerOnlyError("सर्वर-ही मोड: फ़ोन Dhan को नहीं छूता")
 
     @property
     def connected(self):
@@ -665,10 +679,12 @@ class CloneDhanReadOnly:
         """
         if not self.gateway.connected:
             raise FeedError("Clone SSK connection required")
-        return self._fetch(symbols)
+        return self._fetch(symbols, guard=False)   # B310: the login proof is the one phone call that is always allowed
 
-    def _fetch(self, symbols):
+    def _fetch(self, symbols, guard=True):
         import time
+        if guard:
+            self._guard_server_only()
         # Serialize index/equity/individual quotes within this phone, including
         # asyncio.to_thread callers. Never launch a queued request during a
         # previously observed provider-wide 429 cooldown.
@@ -817,6 +833,7 @@ class CloneDhanReadOnly:
             "signal_eligible": False, "live_orders_enabled": False}
 
     def option_expiries(self, symbol):
+        self._guard_server_only()
         response = self.gateway.post_market("options/expiries", {"symbol": symbol})
         dates = response.get("expiries")
         if (response.get("source") != "dhan" or response.get("symbol") != symbol or
@@ -827,6 +844,7 @@ class CloneDhanReadOnly:
         return dates
 
     def option_chain_metrics(self, symbol, expiry):
+        self._guard_server_only()
         response = self.gateway.post_market("options/chain", {
             "symbol": symbol, "expiry": expiry})
         if (response.get("source") != "dhan" or response.get("symbol") != symbol or
@@ -845,6 +863,7 @@ class CloneDhanReadOnly:
         Server mapping is operator-controlled. The phone supplies only the
         requested underlying and expiry, never a security ID.
         """
+        self._guard_server_only()
         from datetime import date
         if (not isinstance(symbol,str) or not symbol
                 or not isinstance(expiry,str)):

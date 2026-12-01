@@ -129,3 +129,13 @@ def test_order_blank_lots_no_crash_and_phone_candle_lane_off_when_server_table_f
     assert "int(float(tk_lots.value or 0))" in m and "लॉट भरें (कम से कम 1)" in m
     assert "औसत का भाव भरा है पर लॉट ख़ाली है" in m
     assert "or server_table_fresh()):   # B310" in m
+
+
+def test_phone_dhan_lane_shut_while_server_tables_fresh():
+    import sys, pathlib
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
+    c = rd("src", "clone_v2_gateway.py")
+    assert c.count("self._guard_server_only()") == 4 and "guard=False" in c and "class ServerOnlyError(FeedError)" in c
+    m = rd("src", "main.py")
+    assert "dhan_feed.server_only=lambda:bool(server_table_fresh())" in m
+    assert "except ServerOnlyError:return" in m and 'type(exc).__name__=="ServerOnlyError"' in m
