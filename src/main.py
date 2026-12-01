@@ -5050,33 +5050,57 @@ def app_main(page:ft.Page):
             tk_srv_line.value="हिसाब: फ़ोन का अनुमान • सर्वर से नहीं जाँचा"
             tk_srv_line.color=MUTED
         request_view_refresh(current[0])
-    def tk_autofill(src):
-        """B306: choosing a target (or moving the waiting price) fills avg 1/2 price+lots and SL by itself; every box stays editable."""
+    def tk_autofill(src,res=None):
+        """B308: fills waiting price, avg 1/2 (price+lots), SL and target by itself; every box stays editable.
+        Levels = 25-day swing sizes re-priced with the option model (ticket_study.levels). Before the server advice is in (or without study
+        numbers) a plain-percentage fallback is used and replaced as soon as the real numbers arrive - but only while nothing was edited."""
         def _fv(v):
             try:
                 x=float(str(v.value if hasattr(v,"value") else v).strip());return x if x>0 else None
             except (TypeError,ValueError):return None
         try:
-            entry=_fv(tk_ref())
-            if not entry:return False
             boxes=(tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots)
             av=tk.get("auto_vals")
-            fresh=(not tk.get("auto_done")) and src in ("tg_price","tg_pct","pick","chip") and not any(str(b.value).strip() for b in boxes)
-            moved=bool(av) and abs(entry-tk.get("auto_entry",entry))>1e-9 and all(str(b.value).strip()==av[i] for i,b in enumerate(boxes)) and str(tk_sl_price.value).strip()==av[4] and str(tk_tg_price.value).strip()==av[5]
-            if not (fresh or moved):return False
-            if moved:tk_tg_price.value=""   # entry moved and nothing was edited: refill every suggested box from the new price
-            lv=ticket_study.auto_levels(entry,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta") or 0.5)
-            if not lv:return False
-            vals=[format(lv["avg1"],".2f"),str(lv["lots1"]),format(lv["avg2"],".2f"),str(lv["lots2"])]
-            for b,v in zip(boxes,vals):b.value=v
-            if not tk.get("sl_touched"):
-                tk_sl_price.value=format(lv["sl"],".2f")
-                tk_sl_pct.value=str(option_ticket.pct_from_price(entry,tk_sl_price.value,tk["side"],"sl") or "")
-            if not str(tk_tg_price.value).strip():
-                tk_tg_price.value=format(lv["tg"],".2f")
-                tk_tg_pct.value=str(option_ticket.pct_from_price(entry,tk_tg_price.value,tk["side"],"tg") or "")
-            tk["auto_done"]=True;tk["auto_entry"]=entry;tk["auto_vals"]=vals+[tk_sl_price.value,tk_tg_price.value]
-            tk["auto_basis"]=lv["basis"]
+            def untouched():
+                cur=[str(b.value).strip() for b in boxes]+[str(tk_limit.value).strip(),str(tk_sl_price.value).strip(),str(tk_tg_price.value).strip(),str(tk_lots.value).strip()]
+                return bool(av) and cur==av
+            have_res=isinstance(res,dict) and res.get("ok",True) and res.get("iv") and res.get("days_to_expiry") is not None
+            lv=None
+            if have_res:
+                try:free=capital_summary()[0]["free"]
+                except Exception:free=None
+                lv=ticket_study.levels(tk["prem"],option_strike.value,option_side.value=="CE",res.get("iv"),res.get("days_to_expiry"),desk_cache.get("study"),
+                                       chain_symbol.value,res.get("agree_pct"),res.get("plan"),free,_fv(tk_unit) or 1)
+            fresh=(not tk.get("auto_done")) and src in ("tg_price","tg_pct","pick","chip","advice") and not any(str(b.value).strip() for b in boxes)
+            upgrade=bool(lv) and tk.get("auto_kind")!="model" and untouched()
+            moved=(not lv) and bool(av) and abs((_fv(tk_ref()) or 0)-tk.get("auto_entry",0))>1e-9 and untouched()
+            if not (fresh or upgrade or moved):return False
+            entry=_fv(tk["prem"])
+            if not entry:return False
+            plan=(res or {}).get("plan")
+            if lv:
+                wait=lv["wait"] if (plan!="NOW" and lv["wait"]<entry) else None
+                a1,a2,sl,tg,n0,n1,n2=lv["avg1"],lv["avg2"],lv["sl"],lv["tg"],lv["lots0"],lv["lots1"],lv["lots2"]
+                kind="model";basis=lv["basis"]
+                if wait is not None:
+                    a1=min(a1,wait);a2=min(a2,a1);sl=min(sl,a2)
+            else:
+                fb=ticket_study.auto_levels(_fv(tk_ref()) or entry,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta") or 0.5)
+                if not fb:return False
+                wait=None;a1,a2,sl,tg=fb["avg1"],fb["avg2"],fb["sl"],fb["tg"];n0=None;n1,n2=fb["lots1"],fb["lots2"];kind="pct";basis=fb["basis"]
+            tk_limit.value=format(wait,".2f") if wait is not None else ""
+            tk_lv1_price.value=format(a1,".2f");tk_lv1_lots.value=str(n1)
+            tk_lv2_price.value=format(a2,".2f");tk_lv2_lots.value=str(n2)
+            if n0 is not None:tk_lots.value=str(n0)
+            ref=wait if wait is not None else entry
+            if not tk.get("sl_touched") or upgrade or fresh:
+                tk_sl_price.value=format(sl,".2f")
+                tk_sl_pct.value=str(option_ticket.pct_from_price(ref,tk_sl_price.value,tk["side"],"sl") or "")
+            tk_tg_price.value=format(tg,".2f")
+            tk_tg_pct.value=str(option_ticket.pct_from_price(ref,tk_tg_price.value,tk["side"],"tg") or "")
+            tk["auto_done"]=True;tk["auto_kind"]=kind;tk["auto_entry"]=_fv(tk_ref()) or entry;tk["sl_touched"]=False
+            tk["auto_vals"]=[str(b.value).strip() for b in boxes]+[str(tk_limit.value).strip(),str(tk_sl_price.value).strip(),str(tk_tg_price.value).strip(),str(tk_lots.value).strip()]
+            tk["auto_basis"]=basis
             return True
         except Exception as exc:
             log_error("ticket_autofill",exc);return False
@@ -5685,6 +5709,9 @@ def app_main(page:ft.Page):
                 near=min(context["rows"],key=lambda r:abs(r["strike"]-mp_value))
                 steps=sorted({abs(x["strike"]-y["strike"]) for x in context["rows"] for y in context["rows"] if x is not y})
                 if abs(near["strike"]-mp_value)<=(steps[0]/2 if steps else 0)+1e-9:mp_strike=near["strike"]
+            def _fl(v):
+                try:return float(str(v).strip())
+                except (TypeError,ValueError):return None
             for item in context["rows"]:
                 def value(leg, field, decimals=0):
                     v=leg.get(field)
@@ -5704,14 +5731,14 @@ def app_main(page:ft.Page):
                     return (">+999%" if _pc>999 else "%+.0f%%"%_pc)   # B303/B306: short, never wider than 5 chars: ΔOI as a short % of previous OI (fits one phone width)
                 texts=(value(item["ce"],"last_price",2),value(item["ce"],"oi"),
                     oi_change(item["ce"]),
-                    f'{item["strike"]:g}'+(" ★" if mp_strike is not None and item["strike"]==mp_strike else ""),
+                    f'{item["strike"]:g}'+(" ★" if mp_strike is not None and item["strike"]==mp_strike else "")+(" ◀ATM" if context.get("atm")==item["strike"] else "")+(" ✔" if _fl(option_strike.value)==item["strike"] else ""),
                     oi_change(item["pe"]),value(item["pe"],"oi"),
                     value(item["pe"],"last_price",2))
                 def _tap(side,leg,strike=item["strike"]):
                     price=leg.get("last_price")
                     ok=type(price) in (int,float) and math.isfinite(price) and price>0
                     return lambda e:ticket_pick(strike,side,price if ok else None)
-                display_rows.append(ft.DataRow(cells=[
+                display_rows.append(ft.DataRow(color=("#2a2f12" if context.get("atm")==item["strike"] else None),cells=[
                     ft.DataCell(txt(v,9,GREEN if i==0 else RED if i==6 else GOLD if i==3 else MUTED,i in (0,3,6)),
                         on_tap=(_tap("CE" if i==0 else "PE",item["ce"] if i==0 else item["pe"]) if i in (0,6)
                                 else _tap("PE" if option_side.value=="PE" else "CE",item["pe"] if option_side.value=="PE" else item["ce"])) if i in (0,3,6) else None)
@@ -11573,6 +11600,13 @@ console.log('BOT KING Lightweight Charts ready');
                 tk_adv.update(key=key,at=time.monotonic(),res=res,sug=sug)
                 tk_adv["fail"]=key if not isinstance(res,dict) else None   # B305
             if gen!=tk_adv["gen"]:return
+            try:
+                if tk_autofill("advice",tk_adv.get("res")):
+                    tk_recalc(None);tk_note.value="अपने-आप भरा (सलाह के अनुसार): प्रतीक्षा-भाव, औसत 1/2, SL, टार्गेट • "+str(tk.get("auto_basis",""))+" • सब बदल सकते हैं"
+                    for c in (tk_limit,tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots,tk_sl_price,tk_sl_pct,tk_tg_price,tk_tg_pct,tk_lots,tk_note):
+                        if c.page is not None:c.update()
+            except Exception as exc:
+                log_error("ticket_autofill_advice",exc)
             tk_caps_render()
             for c in tk_cols():
                 if c.page is not None:c.update()

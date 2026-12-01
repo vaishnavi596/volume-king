@@ -31,3 +31,29 @@ def test_auto_levels_has_target_and_pick_hook():
     r = ticket_study.auto_levels(162.4, 1, None, "NIFTY", 0.5)
     assert r["tg"] > 162.4
     assert 'tk_autofill("pick")' in SRC and 'tk_autofill("chip")' in SRC and "sl_touched" in SRC
+
+
+STUDY = {"symbols": {"NIFTY": {"swings": {"cdf": [[1, 1]], "p50": 52, "p75": 80, "p90": 125, "days": 26}}}}
+
+
+def test_levels_match_the_hand_calculation():
+    r = ticket_study.levels(162.4, 25950, True, 0.44, 0.4, STUDY, "NIFTY", 90, "WAIT", 100000, 65)
+    assert 135 <= r["wait"] <= 138 and 122 <= r["avg1"] <= 126 and 103 <= r["avg2"] <= 107 and 84 <= r["sl"] <= 88
+    assert r["wait"] > r["avg1"] > r["avg2"] > r["sl"]
+    assert (r["lots1"], r["lots2"]) == (min(r["lots0"], 6), min(r["lots0"], 4))
+
+
+def test_levels_put_and_lot_rules_and_none():
+    put = ticket_study.levels(162.4, 25950, False, 0.44, 0.4, STUDY, "NIFTY", 50, "WAIT", 100000, 65)
+    assert put["lots0"] == 1 and put["wait"] > put["avg1"] > put["avg2"] > put["sl"]
+    mid = ticket_study.levels(162.4, 25950, True, 0.44, 0.4, STUDY, "NIFTY", 70, "WAIT", 10 ** 7, 65)
+    top = ticket_study.levels(162.4, 25950, True, 0.44, 0.4, STUDY, "NIFTY", 90, "WAIT", 10 ** 7, 65)
+    assert (mid["lots0"], top["lots0"]) == (3, 6)
+    assert ticket_study.levels(162.4, 25950, True, 0.44, 0.4, None, "NIFTY", 90, "WAIT", None, 65) is None
+    poor = ticket_study.levels(162.4, 25950, True, 0.44, 0.4, STUDY, "NIFTY", 90, "WAIT", 20000, 65)
+    assert poor["lots0"] < 6
+
+
+def test_chain_marks_atm_and_selected_strike_and_advice_hook():
+    assert "◀ATM" in SRC and "def _fl(v)" in SRC
+    assert 'tk_autofill("advice",tk_adv.get("res"))' in SRC

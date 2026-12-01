@@ -169,6 +169,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_ol.summary_lines(_v.snapshot(), _v.history()))
         except Exception:
             pass
+    if kind in ("health", "market"):   # B308: whole-day OI timeline + 25-day study of the 9:20 lean
+        try:
+            import oi_timeline as _ot
+            lines.extend(_ot.report_lines(base))
+        except Exception:
+            pass
     if kind in ("health", "market"):   # B293: last OI-at-9:20 test (written once a day by the gateway; absent until the first run)
         try:
             txt = (base / "oi-backtest.txt").read_text(encoding="utf-8")[:4000]

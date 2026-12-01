@@ -106,6 +106,75 @@ def scenario_rows(entry, lots, unit, avg_rows, sl, tg):
     return rows
 
 
+import math
+
+
+def _cdf(x):
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def bs_price(spot, strike, years, vol, call):
+    """Black-Scholes premium (zero rate) - same arithmetic the server advice uses; only turns underlying levels into premium levels."""
+    intrinsic = max(spot - strike, 0.0) if call else max(strike - spot, 0.0)
+    if years <= 0 or vol <= 0 or spot <= 0:
+        return intrinsic
+    sd = vol * math.sqrt(years)
+    d1 = (math.log(spot / strike) + 0.5 * sd * sd) / sd
+    d2 = d1 - sd
+    return spot * _cdf(d1) - strike * _cdf(d2) if call else strike * _cdf(-d2) - spot * _cdf(-d1)
+
+
+def solve_spot(premium, strike, years, vol, call):
+    """Underlying that gives `premium` at this vol (the server derived the vol from that same underlying, so this recovers it)."""
+    lo, hi = strike * 0.5, strike * 1.5
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        px = bs_price(mid, strike, years, vol, call)
+        if (px < premium) == call:      # call: price rises with spot; put: falls
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def levels(premium, strike, call, iv, days, study, symbol, agree_pct=None, plan=None, free=None, unit=1):
+    """Premium levels from arithmetic only (no risk-limit input): the 25-day swing sizes (median / 75th / 90th percentile, in underlying points)
+    are applied to the underlying behind this premium and re-priced with the option model (vol, expiry, gamma included).
+      wait = after a median swing against us, avg1 = after a 75th-percentile swing, avg2 = after a 90th-percentile swing,
+      sl   = a median swing beyond avg2, target = a 75th-percentile swing in our favour.
+    Lots follow how many of the checks agree (more agreement = more lots, within the 6/6/4 caps) and what the cash allows.
+    -> dict or None when the model cannot be run."""
+    sw = swings_of(study, symbol)
+    pm, k, v, d = _n(premium), _n(strike), _n(iv), _n(days)
+    if not (sw and pm and pm > 0 and k and v and v > 0 and d is not None and d > 0):
+        return None
+    p50, p75, p90 = _n(sw.get("p50")), _n(sw.get("p75")), _n(sw.get("p90"))
+    if not (p50 and p75 and p90):
+        return None
+    yrs = d / 365.0
+    spot = solve_spot(pm, k, yrs, v, call)
+    adv = -1.0 if call else 1.0          # an adverse underlying move is down for a call, up for a put
+    px = lambda move: max(round(bs_price(spot + move, k, yrs, v, call), 2), 0.05)
+    out = {"wait": px(adv * p50), "avg1": px(adv * p75), "avg2": px(adv * p90), "sl": px(adv * (p90 + p50)), "tg": px(-adv * p75),
+           "spot": round(spot, 1), "pts": {"wait": p50, "avg1": p75, "avg2": p90, "sl": p90 + p50, "tg": p75},
+           "basis": "%s दिन के स्विंग (आम %g / बड़ा %g / सबसे बड़ा %g अंक) + विकल्प-मॉडल" % (sw.get("days", "?"), p50, p75, p90)}
+    out["avg1"] = min(out["avg1"], out["wait"])
+    out["avg2"] = min(out["avg2"], out["avg1"])
+    out["sl"] = min(out["sl"], out["avg2"])
+    pct = _n(agree_pct)
+    n0 = 1 if pct is None or pct < 60 else 3 if pct < 80 else LOT_CAPS[0]
+    if plan == "AVOID":
+        n0 = 1
+    n1, n2 = min(n0, LOT_CAPS[1]), min(n0, LOT_CAPS[2])
+    f, u = _n(free), _n(unit) or 1
+    if f and f > 0:                       # cash check only: all three buys together must be payable
+        while n0 > 1 and (n0 * out["wait"] + n1 * out["avg1"] + n2 * out["avg2"]) * u > f:
+            n0 -= 1
+            n1, n2 = min(n0, LOT_CAPS[1]), min(n0, LOT_CAPS[2])
+    out.update({"lots0": n0, "lots1": n1, "lots2": n2})
+    return out
+
+
 def auto_levels(entry, lots, study, symbol, delta, sl_gap_pct=4.0):
     """Suggested boxes for a ticket (the owner edits them afterwards).
     Averages sit at the median / 75th-percentile 25-day swing (underlying points x delta), clamped to 3-15 % of the entry;

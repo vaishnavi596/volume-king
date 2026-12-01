@@ -41,7 +41,7 @@ class Lock(unittest.TestCase):
         r = self.v.snapshot()["slots"]["0920"]["NIFTY"]
         self.assertEqual((r["lean"], r["px"], r["b"]), ("BULL", 25010, 70))
         self.assertEqual(self.v.update("NIFTY", snap, metrics(0, 100), 25020, ts(23, 9, 40)), [])               # slot window over
-        self.assertEqual(self.v.update("SBIN", snap, metrics(0, 100), 800, ts(23, 9, 26)), ["0925"])
+        self.assertEqual(self.v.update("SBIN", snap, metrics(0, 100), 800, ts(23, 9, 26)), ["0920", "0925"])   # B308: 9:20 window is 10 min
 
     def test_no_usable_reading_waits_inside_window(self):
         self.assertEqual(self.v.update("SBIN", {}, {}, 800, ts(23, 9, 20)), [])

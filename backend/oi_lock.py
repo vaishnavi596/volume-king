@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
 SLOTS = (("0915", 9 * 60 + 15), ("0920", 9 * 60 + 20), ("0925", 9 * 60 + 25))
-SLOT_WINDOW_MIN = 8            # a reading counts for a slot if it is taken within 8 minutes after it (a full chain pass takes a few minutes)
+SLOT_WINDOWS = {"0915": 5, "0920": 10, "0925": 8}   # minutes after the slot start in which a reading still counts           # a reading counts for a slot if it is taken within 8 minutes after it (a full chain pass takes a few minutes)
 CLOSE_FROM, CLOSE_TO = 15 * 60 + 20, 15 * 60 + 31
 KEEP_DAYS = 10
 CLEAR_LEAN = 60                # bullish% >= 60 -> bullish, <= 40 -> bearish, else "no clear lean"
@@ -119,7 +119,7 @@ class OiLock:
             ch = side_change(metrics)
             bullish = (snap or {}).get("bullish") if isinstance(snap, dict) else None
             for i, (key, start) in enumerate(SLOTS):
-                end = SLOTS[i + 1][1] if i + 1 < len(SLOTS) else start + SLOT_WINDOW_MIN   # a slot lasts until the next one starts
+                end = start + SLOT_WINDOWS[key]   # B308: the 9:20 window is 10 min and may overlap 9:25 - a full chain pass of 54 names takes ~3 min and Dhan 502s skip names; only 12/54 names made the 5-minute window on 30 Nov
                 if start <= mod < end and name not in self.day["slots"][key]:
                     if ch["ce"] is None and ch["pe"] is None:
                         continue                                  # nothing usable yet: keep waiting inside the window

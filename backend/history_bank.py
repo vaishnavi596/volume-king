@@ -2,7 +2,7 @@
 
 Why: the app should learn from its own experience instead of asking for history again and again. Every trading day it keeps, in the private
 directory (outside the code, so installs/uninstalls/updates never touch it):
-  * snapshots at 09:20, 10:30, 12:00, 13:30, 15:20 and 15:32 IST: the six boxes of all 54 names, prices, option-chain summaries
+  * snapshots at 09:20, then every 30-60 minutes to 15:20, and 15:32 IST (13 a day, B308): the six boxes of all 54 names, prices, option-chain summaries
     (PCR, max pain, OI totals, the 7 ATM strikes with previous OI), scanner top/Super Five and per-name 5m bias, the OI lock;
   * after the close: the whole day's 1-minute candles of every name.
 Nothing here feeds back into votes or advice; it is raw experience for later study (hit rates, OI behaviour, what the market did next day)."""
@@ -16,7 +16,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 IST = timezone(timedelta(hours=5, minutes=30))
-SLOTS = (("0920", 9 * 60 + 20), ("1030", 10 * 60 + 30), ("1200", 12 * 60), ("1330", 13 * 60 + 30), ("1520", 15 * 60 + 20), ("1532", 15 * 60 + 32))
+SLOTS = (("0920", 9 * 60 + 20), ("1000", 10 * 60), ("1030", 10 * 60 + 30), ("1100", 11 * 60), ("1130", 11 * 60 + 30), ("1200", 12 * 60),
+         ("1300", 13 * 60), ("1330", 13 * 60 + 30), ("1400", 14 * 60), ("1430", 14 * 60 + 30), ("1500", 15 * 60), ("1520", 15 * 60 + 20),
+         ("1532", 15 * 60 + 32))   # B308: 13 snapshots a day (was 6): the owner wants every OI / move step from 9:20 to the close kept
 SLOT_WINDOW_MIN = 12        # a slot is written if the runner is alive within 12 minutes after it (restarts, slow cycles)
 KEEP_DAYS = 800
 MAX_DAY_BYTES = 3_000_000

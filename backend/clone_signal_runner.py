@@ -103,6 +103,11 @@ try:   # B294: OI lock (display only, never a vote); the runner keeps working wi
     OI_LOCK = _oi_lock.OiLock(os.environ.get("BOTKING_OI_LOCK_OUT", str(OUT_FILE.parent / "oi-lock.json")))
 except Exception:
     OI_LOCK = None
+try:   # B308: whole-day OI timeline behind the 9:20 lock (study only, never a vote); the runner keeps working without it
+    import oi_timeline as _oi_timeline
+    OI_TIMELINE = _oi_timeline.OiTimeline(os.environ.get("BOTKING_OI_TIMELINE_DIR", str(OUT_FILE.parent)))
+except Exception:
+    OI_TIMELINE = None
 try:   # B299: 18-filter lock for the 3 indices at 9:20 (display only, never a vote); the runner keeps working without it
     import filter18 as _filter18
     F18 = _filter18.Filter18Lock(os.environ.get("BOTKING_F18_OUT", str(OUT_FILE.parent / "filter18-lock.json")))
@@ -1010,6 +1015,14 @@ def oi_loop(key):
                         F18.update(name, snap, sink["metrics"], BOX_STATE["bars"].get(name), (QUOTE_PREV.get(name) or (None,))[0], now)
                     except Exception as exc:
                         stats["last"] = ("f18 %s: %s" % (name, type(exc).__name__))[:80]
+                if OI_TIMELINE is not None:
+                    try:
+                        import oi_lock as _olx
+                        _ch = _olx.side_change(sink["metrics"])
+                        OI_TIMELINE.record(name, (QUOTE_PREV.get(name) or (None,))[0], _ch["ce"], _ch["pe"], now, (snap or {}).get("bullish"))
+                        OI_TIMELINE.tick(now)
+                    except Exception as exc:
+                        stats["last"] = ("oi_timeline %s: %s" % (name, type(exc).__name__))[:80]
                 if OI_LOCK is not None:
                     try:
                         OI_LOCK.update(name, snap, sink["metrics"], (QUOTE_PREV.get(name) or (None,))[0], now)
