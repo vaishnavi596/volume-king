@@ -4484,7 +4484,7 @@ def app_main(page:ft.Page):
             log_error("chart_ohlc",exc)
     def chart_set_bars(n,pg=5):
         chart_bars_n[0]=n;select(pg)
-    def chart_candles(sym=None,width=324,ph=ph,vol_base=vol_base,height=290,page_i=5,levels=None):
+    def chart_candles(sym=None,width=324,ph=195,vol_base=270,height=290,page_i=5,levels=None):
         sym=sym or symbol.value
         q=chart_snapshot(sym)
         bars=q.get("bars") or []
@@ -4521,7 +4521,7 @@ def app_main(page:ft.Page):
                     if 0<=yv<=205:controls.append(ft.Container(left=x+1,top=yv,width=3,height=3,bgcolor=ft.Colors.CYAN_300,border_radius=2))
             controls.append(ft.Container(left=x-1,top=0,width=max(5,width/len(bars)),height=vol_base,on_click=lambda e,b=(_,o,h,l,c,v):chart_show_ohlc(b)))
         # Per-symbol filter lines (same scanner_engine maths as the Home mini-chart).
-        controls+=overlay_dots(sym,full_bars,len(bars),lambda val:(10+(high-val)/spread*ph) if 0<=10+(high-val)/spread*ph<=205 else None,width)
+        controls+=overlay_dots(sym,full_bars,len(bars),lambda val:(10+(high-val)/spread*ph) if 0<=10+(high-val)/spread*ph<=ph+10 else None,width)
         # Fixed candle-derived reference guides, not interactive touch drawings.
         for _lv in (levels or []):
             try:
