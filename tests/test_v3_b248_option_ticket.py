@@ -22,7 +22,7 @@ class Ticket(unittest.TestCase):
         self.assertIn("import option_ticket", src)
         self.assertIn("ticket_card()", src)
         self.assertIn("on_tap=_tap(", src)   # B309: chain cells tap through _tap(side,leg,strike)
-        i = src.index("async def ticket_server_open"); seg = src[i:i + 2500]
+        i = src.index("async def ticket_server_open"); seg = src[i:i + 3400]
         self.assertIn("paper_open_option", seg)
         self.assertNotIn("live_order", seg.lower())
         self.assertLess(src.index("def ticket_pick"), src.index("\n    select(current[0])"))

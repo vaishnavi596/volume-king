@@ -5042,11 +5042,11 @@ def app_main(page:ft.Page):
         try:
             levels=[]
             for pr,n in ((tk_lv1_price.value,tk_lv1_lots.value),(tk_lv2_price.value,tk_lv2_lots.value)):
-                if str(pr).strip():levels.append({"price":float(pr),"lots":int(n)})
+                if str(pr).strip():levels.append({"price":float(pr),"lots":int(float(n or 0))})
             tga=float(tk_tga_price.value) if str(tk_tga_price.value).strip() else None
             sla=float(tk_sla_price.value) if str(tk_sla_price.value).strip() else None
             res=await asyncio.to_thread(clone_v2_gateway.paper_preview_option,chain_symbol.value,expiry.value,float(option_strike.value),
-                option_side.value,int(tk_lots.value),float(tk_ref()),float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla)
+                option_side.value,int(float(tk_lots.value or 0)),float(tk_ref()),float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla)
             if gen!=tk_srv["gen"]:return
             if not res.get("ok") or not res.get("rows"):
                 tk_srv_line.value="हिसाब: फ़ोन का अनुमान • सर्वर से नहीं जाँचा ("+str(res.get("detail") or res.get("reason"))[:60]+")"
@@ -5181,14 +5181,16 @@ def app_main(page:ft.Page):
         tk["busy"]=True;tk_note.value="⏳ BUY भेजा जा रहा है… 1-2 सेकंड रुकें, दोबारा न दबाएँ";request_view_refresh(current[0])
         try:
             if tk["side"]!="BUY":raise ValueError("अभी सिर्फ़ BUY (खरीदा हुआ CE/PE) चलता है")
-            strike=float(option_strike.value);lots=int(tk_lots.value)
+            strike=float(option_strike.value);lots=int(float(tk_lots.value or 0))
+            if lots<1:raise ValueError("लॉट भरें (कम से कम 1)")
             r=option_ticket.ticket_summary(tk_ref(),"BUY",lots,tk_unit.value,tk_sl_price.value,tk_tg_price.value)
             if not (r["valid"] and r["sl_ok"] and r["tg_ok"]):raise ValueError("SL नीचे और टारगेट ऊपर का भाव भरें")
             if not expiry.value:raise ValueError("एक्सपायरी अभी लोड नहीं हुई")
             levels=[]
             for pr,n in ((tk_lv1_price.value,tk_lv1_lots.value),(tk_lv2_price.value,tk_lv2_lots.value)):
                 if str(pr).strip():
-                    levels.append({"price":float(pr),"lots":int(n)})
+                    if not str(n).strip():raise ValueError("औसत का भाव भरा है पर लॉट ख़ाली है — लॉट भरें या भाव मिटाएँ")
+                    levels.append({"price":float(pr),"lots":int(float(n))})
             tga=float(tk_tga_price.value) if str(tk_tga_price.value).strip() else None
             sla=float(tk_sla_price.value) if str(tk_sla_price.value).strip() else None
             lim=float(tk_limit.value) if str(tk_limit.value).strip() else None
@@ -13310,7 +13312,8 @@ console.log('BOT KING Lightweight Charts ready');
             try:
                 generation=provider_generation[0]
                 if (watch_bootstrap_stop_requested()
-                        or prefs.get("source")!="Dhan" or not dhan_feed.connected):
+                        or prefs.get("source")!="Dhan" or not dhan_feed.connected
+                        or server_table_fresh()):   # B310: server table feeds the Watchlist; no phone candle bootstrap
                     continue
                 if watch_login_bootstrap_generation[0]!=generation:
                     watch_login_bootstrap_attempts[0]=0

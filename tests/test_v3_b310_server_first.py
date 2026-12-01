@@ -121,3 +121,11 @@ def test_autofill_fallback_line_is_not_swallowed_by_a_comment():
     line = next(l for l in m.splitlines() if 'wait=fb.get("wait");a1,a2,sl,tg=fb["avg1"]' in l)
     code = line.split("#")[0]
     assert 'n0=None' in code and 'kind="pct"' in code and 'basis=fb["basis"]' in code
+
+
+def test_order_blank_lots_no_crash_and_phone_candle_lane_off_when_server_table_fresh():
+    m = rd("src", "main.py")
+    assert "invalid literal" not in m
+    assert "int(float(tk_lots.value or 0))" in m and "लॉट भरें (कम से कम 1)" in m
+    assert "औसत का भाव भरा है पर लॉट ख़ाली है" in m
+    assert "or server_table_fresh()):   # B310" in m
