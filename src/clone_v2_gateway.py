@@ -101,7 +101,7 @@ class CloneV2Gateway:
         except (OSError,URLError,ValueError,UnicodeError,RecursionError):
             return {"reachable":False,"reason":"HEARTBEAT_UNAVAILABLE"}
 
-    _READ_ONLY_EXTRA=("snapshot/oi-lock","snapshot/scanner","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result")
+    _READ_ONLY_EXTRA=("snapshot/oi-lock","snapshot/scanner","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result","review")
     _ACTIONS=("status","update_now","restart_runner","restart_gateway","restart_all","log_runner","log_gateway","log_updater","replay_now")
 
     def _paper_call(self, method, path, body=None, params=None, limit=65536):
@@ -289,6 +289,9 @@ class CloneV2Gateway:
 
     def paper_report(self, period="day", days=5, mode=None):
         return self._paper_call("GET","report",params={"period":period,"days":days,"mode":mode})
+
+    def server_review(self, id=None):
+        return self._paper_call("GET","review",params={"id":id,"limit":20})
 
     def paper_events(self, since=0):
         return self._paper_call("GET","events",params={"since":since})

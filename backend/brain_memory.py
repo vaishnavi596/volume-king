@@ -179,6 +179,17 @@ class BrainMemory:
         self._last_advice.pop(p["id"], None)
 
     # ---- readers ----
+    def closed_rows(self, limit=40, pid=None):
+        """B312: closed trades (newest first) with the columns the trade review needs."""
+        cols = "id,symbol,side,reason,pnl,r_final,mfe_r,mae_r,hold_min,averaged,ctx,closed_at"
+        with self.lock:
+            if pid:
+                cur = self.db.execute("SELECT %s FROM trades WHERE id=? AND status='CLOSED'" % cols, (pid,))
+            else:
+                cur = self.db.execute("SELECT %s FROM trades WHERE status='CLOSED' ORDER BY closed_at DESC LIMIT ?" % cols, (int(limit),))
+            names = [d[0] for d in cur.description]
+            return [dict(zip(names, r)) for r in cur.fetchall()]
+
     def summary(self):
         with self.lock:
             c = self.db.cursor()

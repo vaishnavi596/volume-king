@@ -1223,6 +1223,13 @@ def telegram_loop(key):
                 TELEGRAM_STATE["last_err"] = "events:" + type(exc).__name__   # B310: no longer silent
             for ev in evs:
                 txt = ta.event_text(ev)
+                try:   # B312: add WHY (from the trade review) to the close message; never blocks the message
+                    rv = (gateway_get("/clone-v2/paper/review?id=%s" % ev.get("id"), key).get("reviews") or [None])[0]
+                    if txt and rv:
+                        import trade_review as _tr
+                        txt += "\n" + _tr.text_line(rv)
+                except Exception:
+                    pass
                 sent_ok = True
                 if txt:
                     ok_, why_ = ta.send(cfg, txt)

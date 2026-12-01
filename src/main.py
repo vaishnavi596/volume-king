@@ -10555,7 +10555,7 @@ console.log('BOT KING Lightweight Charts ready');
             and regular_hours())
         if (prefs.get("source")=="Dhan" and not dhan_feed.connected
                 and not (clone_v2_gateway.connected and not regular_hours())
-                and not weekday_hist_cache_only):
+                and not weekday_hist_cache_only and not server_table_fresh()):   # B312: server table needs no phone Dhan
             scan_status.value="Dhan login required • SSK authorization required for historical scan"
             page.update()
             return
@@ -11377,12 +11377,32 @@ console.log('BOT KING Lightweight Charts ready');
         items=(desk_cache.get("advice") or {}).get("items") or []
         act=sum(1 for it in items if it.get("level")=="act")
         return ("%d खुले • %d पर कार्रवाई"%(len(items),act)) if items else "कोई खुला ऑर्डर नहीं"
+    def desk_review_sub():
+        r=desk_cache.get("review") or {}
+        return ("%d सौदे जाँचे"%len(r.get("reviews") or [])) if r.get("ok") else ""
+    def desk_review_body():
+        r=desk_cache.get("review") or {}
+        if not r.get("ok"):return note("अभी जाँच उपलब्ध नहीं")
+        rows=[]
+        for rv in (r.get("reviews") or [])[:20]:
+            lines=[str(x) for x in (rv.get("why") or [])]
+            col=[txt(str(rv.get("symbol",""))+" • "+(lines[0] if lines else ""),12,GOLD,True)]+[txt(x,11,WHITE,False) for x in lines[1:]]
+            if rv.get("right"):col.append(txt("सही संकेत: "+", ".join(map(str,rv["right"])),11,WHITE,False))
+            if rv.get("wrong"):col.append(txt("ग़लत संकेत: "+", ".join(map(str,rv["wrong"])),11,WHITE,False))
+            rows.append(ft.Column(col,spacing=1,tight=True))
+        sc=r.get("scoreboard") or []
+        ms=r.get("min_sample",8)
+        for it in sc:
+            ok=it.get("enough")
+            rows.append(txt("%s: %s/%s सही%s"%(it.get("name",it.get("signal","")),it.get("right",0),it.get("total",0),
+                (" • %s%%"%it.get("pct")) if ok else " • अभी सबूत नहीं (<%d)"%ms),11,GOLD,False))
+        return ft.Column(rows or [note("अभी कोई बंद सौदा नहीं")],spacing=3,tight=True)
     def desk_options_tiles():
         if not clone_v2_gateway.connected:
             return [note("सर्वर से जुड़ा नहीं • Settings में SSK/Oracle जोड़ें")]
         request_desk_refresh(False)
         desk_cache.setdefault("open",{}).setdefault("orders",True)   # B303: the dashboard is open by default
-        return [desk_tile("orders","ऑर्डर डैशबोर्ड",desk_orders_body,desk_orders_sub)]   # B283: pre-order advice lives under each ticket field now
+        return [desk_tile("orders","ऑर्डर डैशबोर्ड",desk_orders_body,desk_orders_sub),desk_tile("review","सौदा-जाँच • कैसे/क्यों",desk_review_body,desk_review_sub)]   # B283: pre-order advice lives under each ticket field now
     def desk_report_tile():
         return desk_tile("report","सर्वर रिपोर्ट • कॉपी करें",desk_report_body,None,False)
     # ---- B279: smart Doctor (one scan, errors first) + server control (whitelisted actions) ----
@@ -11887,6 +11907,8 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_cache["cards"]=await desk_fetch("paper_cards") or desk_cache.get("cards")   # B304: server-built dashboard blocks
                 if time.time()-desk_cache.get("study_at",0)>300:   # B305: nightly move study for the ticket hints (changes once a day)
                     desk_cache["study"]=await desk_fetch("paper_study") or desk_cache.get("study");desk_cache["study_at"]=time.time()
+                if time.time()-desk_cache.get("review_at",0)>60:   # B312: सौदा-जाँच
+                    desk_cache["review"]=await desk_fetch("server_review") or desk_cache.get("review");desk_cache["review_at"]=time.time()
                 desk_cache["oilock"]=await desk_fetch("server_oi_lock") or desk_cache.get("oilock")
                 desk_cache["f18"]=await desk_fetch("server_filter18") or desk_cache.get("f18")
                 if time.time()-float(desk_cache.get("beat_at",0))>300:     # B300: tiny status slip for the server report (no keys/PINs/URLs)

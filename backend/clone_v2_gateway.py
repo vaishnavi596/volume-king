@@ -1213,6 +1213,26 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         return paper_json(paper.orders(day))
 
+    @app.get("/clone-v2/paper/review")
+    def paper_review(id: Optional[str] = None, limit: int = 30, x_botking_key: Optional[str] = Header(default=None)):
+        """B312: why each closed paper trade won or lost + which entry signals were right/wrong + a scoreboard (display only)."""
+        authorized(x_botking_key)
+        b = getattr(app.state, "brain_memory", None)
+        if b is None:
+            return paper_json({"ok": False, "reason": "NO_MEMORY_BANK"})
+        try:
+            try:
+                from . import trade_review as tr
+            except ImportError:
+                import trade_review as tr
+            rows = b.closed_rows(limit=max(1, min(int(limit), 200)), pid=id)
+            reviews = [r for r in (tr.review_row(x) for x in rows) if r]
+            allrows = b.closed_rows(limit=200)
+            return paper_json({"ok": True, "reviews": reviews[:30], "scoreboard": tr.scoreboard([tr.review_row(x) for x in allrows]),
+                               "min_sample": tr.MIN_SAMPLE})
+        except Exception as exc:
+            return paper_json({"ok": False, "reason": type(exc).__name__})
+
     @app.get("/clone-v2/paper/cards")
     def paper_cards(x_botking_key: Optional[str] = Header(default=None)):
         """B304: server-built dashboard blocks (display only); the phone paints them as they are."""
