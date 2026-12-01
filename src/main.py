@@ -5061,26 +5061,35 @@ def app_main(page:ft.Page):
             if not entry:return False
             boxes=(tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots)
             av=tk.get("auto_vals")
-            fresh=(not tk.get("auto_done")) and src in ("tg_price","tg_pct") and _fv(tk_tg_price) and not any(str(b.value).strip() for b in boxes)
-            moved=bool(av) and abs(entry-tk.get("auto_entry",entry))>1e-9 and all(str(b.value).strip()==av[i] for i,b in enumerate(boxes)) and str(tk_sl_price.value).strip()==av[4]
+            fresh=(not tk.get("auto_done")) and src in ("tg_price","tg_pct","pick","chip") and not any(str(b.value).strip() for b in boxes)
+            moved=bool(av) and abs(entry-tk.get("auto_entry",entry))>1e-9 and all(str(b.value).strip()==av[i] for i,b in enumerate(boxes)) and str(tk_sl_price.value).strip()==av[4] and str(tk_tg_price.value).strip()==av[5]
             if not (fresh or moved):return False
-            lv=ticket_study.auto_levels(entry,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta"))
+            if moved:tk_tg_price.value=""   # entry moved and nothing was edited: refill every suggested box from the new price
+            lv=ticket_study.auto_levels(entry,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta") or 0.5)
             if not lv:return False
             vals=[format(lv["avg1"],".2f"),str(lv["lots1"]),format(lv["avg2"],".2f"),str(lv["lots2"])]
             for b,v in zip(boxes,vals):b.value=v
-            tk_sl_price.value=format(lv["sl"],".2f")
-            tk_sl_pct.value=str(option_ticket.pct_from_price(entry,tk_sl_price.value,tk["side"],"sl") or "")
-            tk["auto_done"]=True;tk["auto_entry"]=entry;tk["auto_vals"]=vals+[tk_sl_price.value]
+            if not tk.get("sl_touched"):
+                tk_sl_price.value=format(lv["sl"],".2f")
+                tk_sl_pct.value=str(option_ticket.pct_from_price(entry,tk_sl_price.value,tk["side"],"sl") or "")
+            if not str(tk_tg_price.value).strip():
+                tk_tg_price.value=format(lv["tg"],".2f")
+                tk_tg_pct.value=str(option_ticket.pct_from_price(entry,tk_tg_price.value,tk["side"],"tg") or "")
+            tk["auto_done"]=True;tk["auto_entry"]=entry;tk["auto_vals"]=vals+[tk_sl_price.value,tk_tg_price.value]
             tk["auto_basis"]=lv["basis"]
             return True
         except Exception as exc:
             log_error("ticket_autofill",exc);return False
+    def _f_is_sl_user(e):
+        try:return e.control in (tk_sl_price,tk_sl_pct)   # tk_limit also passes "sl_pct": that is NOT an SL edit
+        except Exception:return False
     def tk_changed(src):
         def handler(e):
+            if src in ("sl_price","sl_pct") and _f_is_sl_user(e):tk["sl_touched"]=True
             tk_recalc(src)
             if tk_autofill(src):
                 tk_recalc(None)
-                try:tk_note.value="अपने-आप भरा: औसत 1/2 और SL ("+str(tk.get("auto_basis",""))+") • सब बदल सकते हैं"
+                try:tk_note.value="अपने-आप भरा: औसत 1/2, SL, टार्गेट ("+str(tk.get("auto_basis",""))+") • सब बदल सकते हैं"
                 except Exception:pass
             page.update()
         return handler
@@ -5091,7 +5100,7 @@ def app_main(page:ft.Page):
         """Row tap: fill strike/contract/premium; SL default 4%, target left for the owner."""
         option_strike.value=f"{strike:g}";option_side.value=side
         tk["prem"]=("" if prem is None else f"{prem:.2f}")
-        tk["auto_done"]=False;tk["auto_vals"]=None
+        tk["auto_done"]=False;tk["auto_vals"]=None;tk["sl_touched"]=False
         tk_sl_pct.value=tk["sl_pct"];tk_tg_pct.value="";tk_tg_price.value="";tk_limit.value=""   # B305: a new premium never inherits the previous waiting price
         for _c in (tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots,tk_tga_price,tk_sla_price):_c.value=""
         try:
@@ -5105,6 +5114,8 @@ def app_main(page:ft.Page):
         except Exception as exc:
             log_error("ticket_lot",exc);tk["lot_from"]="हाथ से भरें"
         tk_recalc("sl_pct");tk_note.value=""
+        if tk_autofill("pick"):
+            tk_recalc(None);tk_note.value="अपने-आप भरा: औसत 1/2, SL, टार्गेट ("+str(tk.get("auto_basis",""))+") • सब बदल सकते हैं"
         request_view_refresh(current[0])
     def ticket_expiry(choice):
         option_expiry_choice.value=choice;refresh_option_expiry(object())
@@ -11464,9 +11475,10 @@ console.log('BOT KING Lightweight Charts ready');
                     tk_tga_price.value=str(sett["target"]);tk_sla_price.value=str(sett["stop"])
                     tk_recalc(None)
                 elif "sl_price" in sett:
-                    tk_sl_price.value=str(sett["sl_price"]);tk_recalc("sl_price")
+                    tk["sl_touched"]=True;tk_sl_price.value=str(sett["sl_price"]);tk_recalc("sl_price")
                 elif "tg_price" in sett:
                     tk_tg_price.value=str(sett["tg_price"]);tk_recalc("tg_price")
+                    if tk_autofill("chip"):tk_recalc(None)
                 elif "lots" in sett:
                     tk_lots.value=str(sett["lots"]);tk_recalc(None)
                 page.update()

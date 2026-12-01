@@ -25,3 +25,9 @@ def test_main_parses_and_wires_autofill():
     assert 'tk["auto_done"]=False' in SRC
     assert "[ft.Container(height=10)]+list(controls)" in SRC and "border=ft.InputBorder.UNDERLINE" in SRC
     assert '">+999%"' in SRC
+
+
+def test_auto_levels_has_target_and_pick_hook():
+    r = ticket_study.auto_levels(162.4, 1, None, "NIFTY", 0.5)
+    assert r["tg"] > 162.4
+    assert 'tk_autofill("pick")' in SRC and 'tk_autofill("chip")' in SRC and "sl_touched" in SRC
