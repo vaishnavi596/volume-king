@@ -8,7 +8,7 @@ class HealthPlacementTest(unittest.TestCase):
     def test_dashboard_has_no_health_panel(self):
         body=SOURCE.split("    def dashboard():",1)[1].split("    search=ft.TextField(",1)[0]
         self.assertNotIn("data_overview(),",body)
-        self.assertIn("dashboard_market_indices(),",body)
+        self.assertIn("market_board_card(),",body)   # B315
 
     def test_settings_has_one_diagnostic_location(self):
         body=SOURCE.split("    def settings():",1)[1].split("    # Scanner-only upgrade.",1)[0]

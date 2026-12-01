@@ -71,7 +71,7 @@ class DhanScanProgressTests(unittest.TestCase):
         self.assertIn("await asyncio.sleep(10)",resume)
         self.assertIn("max(quote_auto_last_attempt[0],watch_batch_last_attempt[0])>=60",resume)
         self.assertIn("return ft.Column(index_cards,spacing=5)",source)
-        self.assertIn("dashboard_market_indices(),",source)
+        self.assertIn("market_board_card(),",source)   # B315
         self.assertIn('def historical_vote_agreement(data,tf="5m"):',source)
         self.assertIn('rows.append(historical_vote_bar(agreement,"1m"))',source)
         self.assertIn('index_signal_row=historical_vote_bar(index_agreement,"1m")',source)

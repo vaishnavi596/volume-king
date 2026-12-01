@@ -86,7 +86,7 @@ def test_options_page_has_big_native_chart_with_filters_and_oi_levels():
     assert "def options_chart_section" in m and "content.append(options_chart_section())" not in m   # B315: the chart left the Options page
     assert "def chart_candles(sym=None,width=324,ph=195,vol_base=270,height=290" in m
     assert "chart_filter_panel_at(sym,bars,1)" in m and "रेज़िस्टेंस CE-OI" in m
-    assert "if current[0] in (1,5):request_view_refresh(current[0])" in m
+    assert "if current[0] in (0,1,3):request_view_refresh(current[0])" in m   # B315: chart page index 5 folded into Scanner
 
 
 def test_telegram_running_trade_lines_only_and_close_never_lost():

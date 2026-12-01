@@ -191,7 +191,7 @@ class OracleFiveFiltersSourceAudit(TestCase):
         # Explicit per-screen contexts replaced the old symbol-only UI call.
         # Historical percentages stay separate from Oracle evidence.
         self.assertIn('oracle_assessment_notes(sym,"watchlist")', source)
-        self.assertIn('oracle_assessment_notes(scan_symbol.value or "NIFTY","scanner")', source)
+        self.assertNotIn('oracle_assessment_notes(scan_symbol.value or "NIFTY","scanner")', source)   # B315: removed from Scanner
         self.assertIn('oracle_assessment_notes(row["symbol"],"overview")', source)
         self.assertIn('five_engine_summary(row["symbol"],display_timeframe="1m")', source)
 

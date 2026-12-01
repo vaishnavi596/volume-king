@@ -43,16 +43,15 @@ class MountedDeltaRefreshSourceTests(unittest.TestCase):
         self.assertIn("scanner_compact_chart", scanner)
         self.assertIn('wrap_delta_section("scanner_five"', scanner)
         self.assertIn('wrap_delta_section("scanner_options"', scanner)
-        self.assertIn('wrap_delta_section("scanner_assessment"', scanner)
+        self.assertNotIn('wrap_delta_section("scanner_assessment"', scanner)   # B315: Oracle block removed from Scanner
 
     def test_dashboard_sections_mounted_and_no_new_provider_request(self):
         source = self.source
         start = source.index("    def dashboard():")
         stop = source.index("    search=ft.TextField(", start)
         dashboard = source[start:stop]
-        self.assertIn('wrap_delta_section("dashboard_indices"', dashboard)
-        self.assertIn('wrap_delta_section("dashboard_analysis"', dashboard)
-        self.assertIn('wrap_delta_section("dashboard_super_five"', dashboard)
+        self.assertIn("market_board_card()", dashboard)   # B315: server board replaces the three phone-fed Home sections
+        self.assertIn("desk_super_five_card()", dashboard)
         self.assertIn('wrap_delta_section("dashboard_risk"', dashboard)
         start = source.index("    def refresh_mounted_data_sections(target):")
         stop = source.index("    refresh_pending=[False]", start)

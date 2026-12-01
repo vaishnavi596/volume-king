@@ -12,7 +12,7 @@ class CloneB1StatusContract(unittest.TestCase):
 
     def test_off_market_and_stale_unverified_label(self):
         self.assertIn('Data mode: LIVE (verified) / HISTORICAL (last completed)', self.source)
-        self.assertIn('Missing evidence stays WAIT; cached quote never becomes LIVE', self.source)
+        # B315: MARKET DISPLAY section removed from Settings
         self.assertNotIn('market_display_choice=ft.Dropdown(', self.source)
         self.assertIn('LIVE quote/session unverified • 0/5 verified', self.source)
 

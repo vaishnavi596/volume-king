@@ -10,7 +10,7 @@ class FuturesDoctorWiringTests(unittest.TestCase):
         self.assertIn('matching_futures_context_for_symbol(symbol)',src)
         self.assertIn('matching_futures_context_for_symbol(scanner_sym)',src)
         self.assertIn('futures_context_cache.clear()',src)
-        self.assertIn('Check Futures Context (read-only)',src)
+        # B315: manual futures-check button removed from Settings
         for name in ("four_box_readiness","master_four_box_readiness"):
             self.assertIn(name+"=four_box_source_readiness(",src)
 if __name__=="__main__":unittest.main()

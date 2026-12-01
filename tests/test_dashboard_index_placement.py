@@ -7,8 +7,7 @@ SOURCE = (pathlib.Path(__file__).resolve().parents[1] / "src" / "main.py").read_
 class IndexPlacementTest(unittest.TestCase):
     def test_index_cards_are_dashboard_first(self):
         dashboard = SOURCE.split("    def dashboard():", 1)[1].split("    search=ft.TextField(", 1)[0]
-        self.assertIn("dashboard_market_indices(),", dashboard)
-        self.assertLess(dashboard.index("dashboard_market_indices(),"), dashboard.index("dashboard_index_analysis(),"))
+        self.assertIn("market_board_card(),", dashboard)   # B315
         self.assertNotIn("data_overview(),", dashboard)
         builder = SOURCE.split("    def dashboard_market_indices():", 1)[1].split("    def dashboard():", 1)[0]
         self.assertIn('index_symbols=("NIFTY", "BANKNIFTY", "SENSEX")', builder)

@@ -117,7 +117,7 @@ class JointSessionRepairTests(unittest.TestCase):
         self.assertIn('note("Paper Bot: "+paper_bot_state[0]',SRC)
         self.assertIn('paper_bot_state[0]="Running"',SRC)
         self.assertIn('if not manual_contract_confirmed.value:',SRC)
-        self.assertIn('section("REAL TRADING • DISABLED"',SRC)
+        # B315: REAL TRADING section removed (live orders stay OFF; note kept)
         self.assertIn("Live broker orders OFF",SRC)
         self.assertNotIn("dhan_feed.place_order",SRC)
 

@@ -3183,14 +3183,9 @@ def app_main(page:ft.Page):
             doctor_home_strip(),
             desk_positions_card(),
             desk_alert_card(),
-            wrap_delta_section("dashboard_indices",dashboard_market_indices(),dashboard_market_indices),
-            wrap_delta_section("dashboard_analysis",dashboard_index_analysis(),dashboard_index_analysis),
+            market_board_card(),
             server_away_section(),
             desk_super_five_card(),
-            # B310: the Dashboard candle-analysis box and its caption are gone (the chart lives on the Options page now)
-            wrap_delta_section("dashboard_options",lambda:section('OPTIONS DATA • '+str(chain_symbol.value),
-                    ft.Column([note(option_feed_status[0]), option_metrics('OI')]))),
-            wrap_delta_section("dashboard_super_five",super_five_card(),super_five_card),
             wrap_delta_section("dashboard_risk",risk_overview(),risk_overview),
         ]
 
@@ -3336,16 +3331,22 @@ def app_main(page:ft.Page):
         watch_filter[0]=v
         select(4)
     def open_stock(sym):
+        # B315: tap on any share (Home / Watchlist) opens Options directly and,
+        # in the background, selects the same share in Scanner (no second tap).
         selected_watch[0]=sym
         if sym not in [o.key for o in symbol.options]:
             symbol.options.append(ft.dropdown.Option(sym))
         symbol.value=sym
-        chart_tab[0]="Chart"
-        # Avoid a second request when render_page already schedules chart loading.
-        if current[0]==5:
-            page.run_task(load_chart)
-        else:
-            select(5)
+        try:
+            if sym not in [o.key for o in scan_symbol.options]:
+                scan_symbol.options.append(ft.dropdown.Option(sym))
+            if scan_symbol.value!=sym:
+                scan_symbol.value=sym
+                prefs["scanner_symbol"]=sym
+                trigger_scan(type("ScanPick",(),{"control":scan_symbol})())
+        except Exception as exc:
+            log_error("open_stock_scanner",exc)
+        pick_chain_index(sym)
     def remove_stock(sym):
         group=watch_groups[active_watch[0]]
         if sym in group:
@@ -3418,11 +3419,25 @@ def app_main(page:ft.Page):
     watch_status_text=ft.Text("",size=11,color=MUTED,max_lines=2,
                               overflow=ft.TextOverflow.ELLIPSIS)
     watch_refresh_button=[None]
+    def server_badge(sym,tf="5m"):
+        # B315: green/red badge with agreement % from the server table (Watchlist rows); empty when the table has no row
+        try:r=v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],tf).get(sym)
+        except Exception:r=None
+        if not r:return ft.Container()
+        up=r["bias"]=="BULLISH";dn=r["bias"]=="BEARISH"
+        return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(r.get("score") or 0)))+"%",size=11,
+                            color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
+                            bgcolor=GREEN if up else RED if dn else "#3a4452",border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2))
+    def watch_agree_key(x):
+        try:
+            r=v3_server_scan.rows_for(desk_cache.get("scanner"),[x],"5m").get(x)
+            return -(r.get("score") or 0) if r and r["bias"]!="WAIT" else 1
+        except Exception:return 1
     def fill_watch(_=None):
         watch_row_cells.clear()
         watch_list.controls.clear()
         visible_count=0
-        for sym in watch_groups[active_watch[0]]:
+        for sym in sorted(watch_groups[active_watch[0]],key=watch_agree_key):   # B315: strongest agreement first
             if search.value and search.value.upper() not in sym:continue
             quote_row=quotes.get(sym) or {}
             quote_source=quote_row.get("source")
@@ -3483,7 +3498,7 @@ def app_main(page:ft.Page):
             watch_list.controls.append(ft.Row([
                 ft.Container(content=ft.Column([
                     ft.Row([ft.Icon(ft.Icons.CANDLESTICK_CHART,color=GOLD,size=18),
-                        ft.Column([txt(sym,16,WHITE,True)],expand=True),
+                        ft.Column([txt(sym,16,WHITE,True)],expand=True),server_badge(sym),
                         ft.Column([price_cell,change_cell],spacing=0,
                                   horizontal_alignment=ft.CrossAxisAlignment.END),
                         ft.IconButton(icon=ft.Icons.CLOSE,icon_size=16,icon_color=RED,
@@ -3684,7 +3699,7 @@ def app_main(page:ft.Page):
             index_last_result_generation[0]=provider_generation[0]
             index_last_result_state[0]="DEFERRED_COOLDOWN"
             display_failures["dhan_index_ltp_batch"]=f"Cooling down {index_cooldown:.0f}s • last good indices retained"
-            if current[0] in (0,4,5):
+            if current[0] in (0,4):
                 request_view_refresh(current[0])
             return
         generation=provider_generation[0]
@@ -3840,7 +3855,7 @@ def app_main(page:ft.Page):
                 index_last_result_at[0]=time.time()
                 index_last_result_generation[0]=generation
             index_refresh_busy[0]=False
-            if current[0] in (0,4,5):
+            if current[0] in (0,4):
                 request_view_refresh(current[0])
 
     manual_quote_last_attempt=[0.0]
@@ -4428,12 +4443,12 @@ def app_main(page:ft.Page):
     chart_message=txt("",12,MUTED)
     def choose_chart_tab(v):
         chart_tab[0]=v
-        select(5)
+        select(3)
     chart_style=[prefs.get("chart_type","Candlestick")]
     chart_style_picker=ft.Dropdown(label="Chart type",value=prefs.get("chart_type","Candlestick"),options=[ft.dropdown.Option(x) for x in ["Candlestick","Line"]])
     def chart_selection_changed(e):
         persist_chart_settings(e)
-        if current[0]==5:
+        if current[0]==3:
             chart_message.value="Loading selected chart candles..."
             page.run_task(load_chart)
     symbol.on_change=chart_selection_changed
@@ -4442,7 +4457,7 @@ def app_main(page:ft.Page):
         chart_style[0]=chart_style_picker.value
         prefs["chart_type"]=chart_style_picker.value
         persist_chart_settings()
-        select(5)
+        select(3)
     chart_snapshots={}
     def chart_snapshot(sym):
         return chart_snapshots.get((sym,timeframe.value,provider_generation[0])) or {}
@@ -4459,8 +4474,8 @@ def app_main(page:ft.Page):
         else:sel.append(name)
         store[sym]=sel;save();select(pg)
     def chart_filter_panel(sym,bars):
-        return chart_filter_panel_at(sym,bars,5)
-    def chart_filter_panel_at(sym,bars,pg=5):
+        return chart_filter_panel_at(sym,bars,3)
+    def chart_filter_panel_at(sym,bars,pg=3):
         """All 18 filters as chips for THIS symbol + engine verdict badges (same scanner_engine calculation)."""
         sel=chart_sym_filters(sym)
         chips=[ft.Container(content=txt(("✓ " if n in sel else "")+n,10,BG if n in sel else MUTED,n in sel),
@@ -4492,7 +4507,7 @@ def app_main(page:ft.Page):
             log_error("chart_ohlc",exc)
     def chart_set_bars(n,pg=5):
         chart_bars_n[0]=n;select(pg)
-    def chart_candles(sym=None,width=324,ph=195,vol_base=270,height=290,page_i=5,levels=None):
+    def chart_candles(sym=None,width=324,ph=195,vol_base=270,height=290,page_i=3,levels=None):
         sym=sym or symbol.value
         q=chart_snapshot(sym)
         bars=q.get("bars") or []
@@ -4562,7 +4577,7 @@ def app_main(page:ft.Page):
             chart_message.value="Candle reference guides cleared"
         else:
             chart_message.value="Selected "+v+" • reference guide uses loaded candles; not draggable"
-        select(5)
+        select(3)
     chart_quantity=ft.TextField(label="Paper quantity",value="1",width=140,keyboard_type=ft.KeyboardType.NUMBER)
     chart_sl=ft.TextField(label="Stop loss % (paper)",value="2",width=150,keyboard_type=ft.KeyboardType.NUMBER)
     chart_target=ft.TextField(label="Target % (paper)",value="4",width=150,keyboard_type=ft.KeyboardType.NUMBER)
@@ -4795,7 +4810,7 @@ def app_main(page:ft.Page):
         sym=symbol.value;tf=timeframe.value;generation=provider_generation[0]
         try:
             chart_message.value="Loading "+str(sym)+" "+str(tf)+" candles..."
-            if current[0]==5:page.update()
+            if current[0]==3:page.update()
             data=await asyncio.to_thread(get_market_data,sym,tf,"5d" if tf in ["1m","5m","15m"] else "1mo")
             if generation!=provider_generation[0] or sym!=symbol.value or tf!=timeframe.value:
                 return
@@ -4829,15 +4844,15 @@ def app_main(page:ft.Page):
                                   if saved_bars else " • no saved candles for selected timeframe"))
         finally:
             chart_load_busy[0]=False
-            if current[0] in (1,5):request_view_refresh(current[0])
+            if current[0]==3:request_view_refresh(3)
             if chart_load_pending[0]:
                 chart_load_pending[0]=False
-                if current[0]==5 and (sym!=symbol.value or tf!=timeframe.value or generation!=provider_generation[0]):
+                if current[0]==3 and (sym!=symbol.value or tf!=timeframe.value or generation!=provider_generation[0]):
                     page.run_task(load_chart)
     async def visible_chart_poll():
         while True:
             await asyncio.sleep(60)
-            if (current[0] in (1,5) and app_active[0] and refresh_hours()
+            if (current[0]==3 and app_active[0] and refresh_hours()
                     and prefs.get("source")=="Dhan" and dhan_feed.connected
                     and not chart_load_busy[0] and not dhan_history_scan_active[0]
                     and dhan_feed.cooldown_remaining("/dhan/intraday")==0):
@@ -4849,11 +4864,11 @@ def app_main(page:ft.Page):
         generation=provider_generation[0]
         if peer==symbol.value:
             chart_message.value="Choose a different symbol to compare."
-            select(5)
+            select(3)
             return
         if prefs.get("source","Dhan")=="Dhan" and peer not in DHAN_VERIFIED_SYMBOLS:
             chart_message.value="Dhan comparison mapping not verified for "+str(peer)[:32]
-            select(5)
+            select(3)
             return
         try:
             data=await asyncio.to_thread(get_market_data,peer,tf,"5d" if tf in ("1m","5m","15m") else "1mo")
@@ -4867,7 +4882,7 @@ def app_main(page:ft.Page):
             log_error("chart_comparison",exc)
             chart_message.value="Comparison data unavailable: "+safe_error(exc)
         finally:
-            if current[0]==5:request_view_refresh(5)
+            if current[0]==3:request_view_refresh(3)
     chain_symbol=ft.Dropdown(label="Index / Stock",value=prefs.get("option_symbol","NIFTY"),options=[ft.dropdown.Option(x) for x in selection_symbols()])
     option_add_symbol=ft.TextField(label="Add symbol",hint_text="e.g. HDFCBANK")
     option_expiry_choice=ft.Dropdown(label="Expiry",value=prefs.get("option_expiry_choice","Nearest"),options=[ft.dropdown.Option(x) for x in ["Nearest","Next","Manual"]])
@@ -9015,11 +9030,6 @@ def app_main(page:ft.Page):
         content.append(doctor_card_host())   # B279: ONE smart Doctor replaces the old test/diagnostic panels
         content.append(capital_card())       # B282
         # Old SENSEX-only probe removed; filter/engine errors now live in main Doctor.
-        content.append(central_filter_settings())
-        content.append(section("MARKET DISPLAY • LIVE / HIST",ft.Column([
-            market_display_choice,
-            note("Two automatic source states: verified LIVE or last completed HISTORICAL. "
-                 "Missing evidence stays WAIT; cached quote never becomes LIVE; no orders.")],spacing=5)))
         def toggle_compact_ui(e):
             prefs["compact_ui"]=bool(e.control.value);save()
             page.open(ft.SnackBar(content=ft.Text("Layout updates as each screen refreshes; switch screens to see it")))
@@ -9032,15 +9042,8 @@ def app_main(page:ft.Page):
             content.append(paper_settings_card())
             content.append(server_control_card())
         content.append(update_tile())
-        content.append(section("FUTURES • READ ONLY",ft.Column([
-            futures_symbol_input,futures_expiry_input,
-            ft.OutlinedButton("Check Futures Context (read-only)",on_click=fetch_futures_context_tap),
-            futures_context_status,
-            note("Requires verified Dhan Futures master; mapping/quote context cannot create an F vote.")],spacing=4)))
-        content.append(section("REAL TRADING • DISABLED",note("Live broker orders OFF. Paper SL / Target और ऑर्डर टिकट Options पेज के अंत में हैं (सर्वर पेपर)।")))
         content.extend([
             section("BACKUP / RESTORE",ft.Column([backup_text,ft.Row([ft.TextButton("Prepare backup",on_click=export_backup),ft.TextButton("Copy backup",on_click=copy_backup)],wrap=True),restore_confirm,ft.OutlinedButton("Restore normal settings",on_click=import_backup),backup_status],spacing=6)),
-            section("SETTING CHANGE HISTORY",ft.Column([note(display_setting_time(item["time"])+" • "+item["key"]+": "+str(item["before"])+" → "+str(item["after"])) for item in reversed(prefs.get("setting_changes",[])[-8:])]+[ft.OutlinedButton("Undo last setting change",on_click=undo_setting)])),
             section("06  SIGNAL FILTER",ft.Column([note("Minimum directional vote agreement — not success probability"),conf])),
             note("अलर्ट: Home की 🔔 घंटी सर्वर के सिग्नल-बदलाव दिखाती है • पुश नोटिफ़िकेशन अभी नहीं • बैकटेस्ट का काम पिछले दिनों का replay (Doctor में) करता है"),
 
@@ -10512,7 +10515,7 @@ console.log('BOT KING Lightweight Charts ready');
             initially_expanded=filter_panel_open[0],on_change=filter_panel_changed,controls=[filter_body]),
             bgcolor=PANEL,border_radius=10)
     def open_filter_settings(e=None):
-        select(2)
+        select(3)
     def scanner_controls():
         # No fixed card heights: fields wrap with Android text scaling.
         for control in (scan_symbol,scan_tf,scan_period,scan_budget,scan_min,scan_max,scan_expiry):
@@ -10529,14 +10532,8 @@ console.log('BOT KING Lightweight Charts ready');
         return ft.Container(content=ft.Column([
             symbol_search(scan_symbol),
             ft.ResponsiveRow([scan_symbol,scan_tf,scan_period],spacing=6,run_spacing=6),
-            ft.ExpansionTile(title=txt("Premium simulation settings",14,GOLD),controls=[
-                ft.ResponsiveRow([scan_budget,scan_expiry,scan_min,scan_max],spacing=6,run_spacing=6),
-                note("Illustrative premiums and days only; not actual exchange contracts or expiry.")]),
-            ft.Row([
-                ft.ElevatedButton("Run Scan",icon=ft.Icons.PLAY_ARROW,on_click=run_scan),
-                ft.OutlinedButton("Filters • Settings",icon=ft.Icons.TUNE,on_click=open_filter_settings),
-            ],wrap=True,spacing=8,run_spacing=5),
-            note(str(len(filter_selected))+" saved filters • unavailable evidence remains WAIT"),
+            central_filter_settings(),
+            note(str(len(filter_selected))+" फ़िल्टर चालू • उपलब्ध प्रमाण न हो तो WAIT"),
             ft.Row([scan_live,scan_refresh],wrap=True,spacing=10,run_spacing=5),
             note("Auto Scan runs only while Scanner is visible, Dhan is connected and market is open. Off-hours: saved candles only."),
             scan_status,scan_age_display,
@@ -10552,7 +10549,6 @@ console.log('BOT KING Lightweight Charts ready');
             safe_scanner_widget("Chart",scanner_compact_chart),fusion_selected,
             wrap_delta_section("scanner_five",lambda:safe_scanner_widget("Five Engine",lambda:ft.Column([(refresh_scan_boxes() and None) or five_engine_summary(scan_symbol.value or "NIFTY",display_timeframe=scan_tf.value),canonical_live_final_note(scan_symbol.value or "NIFTY",scan_tf.value),scanner_historical_final_vote()],spacing=5))),
             wrap_delta_section("scanner_options",lambda:safe_scanner_widget("Options",scanner_option_context)),
-            wrap_delta_section("scanner_assessment",lambda:safe_scanner_widget("Oracle Assessment",lambda:section("ORACLE ASSESSMENT • READ ONLY",ft.Column([note(x) for x in oracle_assessment_notes(scan_symbol.value or "NIFTY","scanner")],spacing=3)))),
             help_box("Scanner", "Analysis/Chart/Both routes a filter only to supported functions. Headline sentiment is experimental. WAIT can mean stale or missing data, not a sideways prediction.")]
     def run_scan(e):
         # The manual Run Scan button must use the SAME closed-session SSK
@@ -11149,6 +11145,34 @@ console.log('BOT KING Lightweight Charts ready');
         return txt(text,12,DESK_COLORS.get(color,MUTED))
     def desk_now_ok():
         return app_active[0] and not lifecycle_background[0] and clone_v2_gateway.connected
+    def market_board_card():
+        # B315: ONE Home board from the server table: 4 indices + 5 shares (3 strongest bullish, 2 strongest bearish).
+        def build():
+            sc=desk_cache.get("scanner") or {}
+            tf="5m"
+            names=list(dict.fromkeys(["NIFTY","BANKNIFTY","SENSEX","FINNIFTY"]))
+            idx=v3_server_scan.rows_for(sc,names,tf)
+            pool=[x for x in all_watch_symbols() if x not in names]
+            rows=v3_server_scan.rows_for(sc,pool,tf)
+            bull=sorted([r for r in rows.values() if r["bias"]=="BULLISH"],key=lambda r:-(r.get("score") or 0))[:3]
+            bear=sorted([r for r in rows.values() if r["bias"]=="BEARISH"],key=lambda r:-(r.get("score") or 0))[:2]
+            def line(r):
+                up=r["bias"]=="BULLISH";dn=r["bias"]=="BEARISH"
+                col=GREEN if up else RED if dn else MUTED
+                tag=("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(r.get("score") or 0)))+"%"
+                px=r.get("price")
+                return ft.Container(content=ft.Row([txt(r["symbol"],13,WHITE,True),
+                        txt(("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else "—",12,MUTED),
+                        ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
+                                     bgcolor=col,border_radius=8,padding=ft.padding.symmetric(horizontal=8,vertical=2))],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                    padding=ft.padding.symmetric(vertical=3),on_click=lambda e,v=r["symbol"]:open_stock(v))
+            body=[line(idx[n]) for n in names if n in idx]+[line(r) for r in bull+bear]
+            if not body:
+                body=[note("सर्वर टेबल अभी खाली/पुरानी है"+(" (बाज़ार बंद)" if not sc.get("market_open") else "")+" • आते ही यहाँ दिखेगा")]
+            body.append(note("नाम दबाएँ → Options खुलेगा (Scanner में भी वही शेयर)"))
+            return section("मार्केट बोर्ड • सर्वर • "+tf,ft.Column(body,spacing=0))
+        return desk_host("board",build)
     def desk_super_five_card():
         rows=desk.super_five_rows(desk_cache.get("scanner"),time.time())
         sc=desk_cache.get("scanner") or {}
@@ -11156,8 +11180,9 @@ console.log('BOT KING Lightweight Charts ready');
         if not rows:
             body.append(note("सर्वर Super Five खाली है" + (" (बाज़ार बंद)" if not sc.get("market_open") else " • अभी कोई नाम टिकाऊपन की शर्त पर पूरा नहीं उतरा") if sc else "सर्वर Scanner टेबल अभी नहीं मिली"))
         for sym,arrow,text,color,why in rows:
-            body.append(txt(text,13,DESK_COLORS.get(color,WHITE),True))
-            body.append(txt(why,11,MUTED))
+            # B315: tap a share -> Options opens (+ Scanner selects it in the background)
+            body.append(ft.Container(content=ft.Column([txt(text,13,DESK_COLORS.get(color,WHITE),True),txt(why,11,MUTED)],spacing=0),
+                                     on_click=lambda e,v=sym:open_stock(v),padding=ft.padding.symmetric(vertical=3)))
         body.append(note("टिकाऊपन = 9 अलग जाँचें (1m/5m/15m, VWAP, कल का बंद, 5 व 30 दिन, M60, T/C/F, न्यूज़) • अनुमान है, गारंटी नहीं"))
         return section("SUPER FIVE • सर्वर • कितनी देर टिक सकता है",ft.Column(body,spacing=2))
     # ---- B298: in-app update from GitHub Releases (check + download link only; Android asks for one install tap) ----
@@ -11549,15 +11574,33 @@ console.log('BOT KING Lightweight Charts ready');
             dlg.actions=[ft.TextButton("चलाएँ",on_click=go),ft.TextButton("रद्द",on_click=lambda ev:page.close(dlg))]
             page.open(dlg)
         return run
-    SERVER_ACTION_BUTTONS=(("status","स्थिति देखें",False),("update_now","अभी अपडेट",True),("restart_runner","रनर रीस्टार्ट",True),
-        ("restart_gateway","गेटवे रीस्टार्ट",True),("restart_all","दोनों रीस्टार्ट",True),("log_runner","रनर लॉग",False),
-        ("log_gateway","गेटवे लॉग",False),("log_updater","अपडेटर लॉग",False),("replay_now","रीप्ले अभी",True))
+    # B315: only two buttons. One click = server update, then restart of both services; second = report of what happened.
+    SERVER_ACTION_BUTTONS=(("update_restart","अपडेट + रीस्टार्ट (एक क्लिक)",True),("status","रिपोर्ट • क्या हुआ",False))
+    async def server_update_restart_run():
+        await server_action_run("update_now")
+        if sc_state["busy"] or not str(server_ctl_out.value or "").startswith("✅"):return   # refused / busy / failed: stop here, show why
+        await server_action_run("restart_all")
+        try:
+            await asyncio.sleep(15)
+            await server_action_run("status")   # health report after restart
+        except asyncio.CancelledError:raise
+        except Exception as exc:log_error("server_update_restart",exc)
     server_ctl_out=ft.TextField(multiline=True,read_only=True,min_lines=3,max_lines=16,text_size=11,color=WHITE,border_color=BORDER,value="")
     def sc_make_buttons():
         sc_state["btns"]={}
         out=[]
         for action,label,confirm in SERVER_ACTION_BUTTONS:
-            b=ft.ElevatedButton(label,on_click=server_action_ask(action,label,confirm));sc_state["btns"][action]=b;out.append(b)
+            if action=="update_restart":
+                def _ur(e,_l=label):
+                    dlg=ft.AlertDialog(title=txt(_l+"?",15,GOLD,True),content=txt("सर्वर नया कोड लेगा और दोनों सेवाएँ रीस्टार्ट होंगी। खुला पेपर-ट्रेड हो तो सर्वर मना कर देगा। असली ऑर्डर पर कोई असर नहीं।",12,WHITE))
+                    def go(ev):
+                        page.close(dlg);page.run_task(server_update_restart_run)
+                    dlg.actions=[ft.TextButton("चलाएँ",on_click=go),ft.TextButton("रद्द",on_click=lambda ev:page.close(dlg))]
+                    page.open(dlg)
+                b=ft.ElevatedButton(label,on_click=_ur)
+            else:
+                b=ft.ElevatedButton(label,on_click=server_action_ask(action,label,confirm))
+            sc_state["btns"][action]=b;out.append(b)
         try:page.run_task(sc_sync_on_open)
         except Exception as exc:log_error("sc_sync",exc)
         return out
@@ -11940,7 +11983,7 @@ console.log('BOT KING Lightweight Charts ready');
             finally:
                 desk_refresh_busy[0]=False
                 desk_cache["at"]=time.monotonic()
-            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders","positions","open_live_*","oilock","f18")   # B279: repaint tiles in place, never the page under the keyboard
+            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders","positions","open_live_*","oilock","f18","board")   # B279: repaint tiles in place, never the page under the keyboard
         page.run_task(run)
     pages=[dashboard,options,settings,scanner,watchlist,charts]
     icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]
@@ -11952,6 +11995,7 @@ console.log('BOT KING Lightweight Charts ready');
     body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=12,on_scroll=remember_scroll,on_scroll_interval=750)
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
+    if current[0]==3:current[0]=3   # B315: the Chart tab is gone
     async def restore_scroll(i):
         await asyncio.sleep(.15)
         if current[0]==i:
@@ -12007,12 +12051,15 @@ console.log('BOT KING Lightweight Charts ready');
         else:
             drain_navigation()
     nav_items=[]
+    navbar_buttons={}
+    NAV_ORDER=(0,1,3,4,2)   # B315: Home, Options, Scanner, Watchlist, Settings last; the Chart tab is gone (chart lives in Scanner)
     for j in range(len(pages)):
         icon=ft.Icon(icons[j],color=MUTED,size=19)
         label=ft.Text(names[j],size=12,color=MUTED,max_lines=1,no_wrap=True,overflow=ft.TextOverflow.ELLIPSIS,text_align=ft.TextAlign.CENTER)
         button=ft.TextButton(content=ft.Column([icon,label],horizontal_alignment=ft.CrossAxisAlignment.CENTER,spacing=2),on_click=lambda e,k=j:navigate_to(k),style=ft.ButtonStyle(padding=ft.padding.symmetric(horizontal=0,vertical=6)))
-        navbar.controls.append(ft.Container(content=button,expand=1))
+        if j in NAV_ORDER:navbar_buttons[j]=ft.Container(content=button,expand=1)
         nav_items.append((icon,label))
+    for j in NAV_ORDER:navbar.controls.append(navbar_buttons[j])
     first_render=[True]
     # Mounted data sections survive ordinary refreshes. No page-tree replacement.
     delta_hosts={}
@@ -12089,7 +12136,7 @@ console.log('BOT KING Lightweight Charts ready');
             # Open Chart immediately from exact-generation, same-timeframe cached
             # candles when present; explicit Apply/Refresh still fetches as usual.
             # No Dhan request here and no 5m-to-1m/3m relabeling.
-            if i==5 and prefs.get("source")=="Dhan":
+            if i==3 and prefs.get("source")=="Dhan":
                 chart_key=(symbol.value,timeframe.value,provider_generation[0])
                 cached_chart=chart_snapshots.get(chart_key) or {}
                 if not cached_chart.get("bars"):
@@ -12136,7 +12183,7 @@ console.log('BOT KING Lightweight Charts ready');
             page.run_task(refresh_watch_batch)
         if changed and i==4 and watch_closed_hist_resume_pending[0]:
             page.run_task(resume_interrupted_closed_watch_history)
-        if changed and i==5 and not chart_load_busy[0]:
+        if changed and i==3 and not chart_load_busy[0]:
             # A watchlist quote may carry 5m bars, but it is not necessarily
             # a loaded chart for the selected timeframe. Check the actual
             # chart snapshot key rather than suppressing the first chart load.
@@ -12365,7 +12412,7 @@ console.log('BOT KING Lightweight Charts ready');
     index_candle_last_attempt=[0.0]
     index_candle_generation=[None]
     async def warm_index_one_minute_early(generation):
-        if (current[0] not in (0,4,5) or not app_active[0]
+        if (current[0] not in (0,4) or not app_active[0]
                 or lifecycle_background[0] or prefs.get("source")!="Dhan"
                 or not dhan_feed.connected or generation!=provider_generation[0]
                 or not refresh_hours() or index_one_minute_busy[0]
@@ -12427,7 +12474,7 @@ console.log('BOT KING Lightweight Charts ready');
                             data,_scanner_timeframe="1m",historical=True,
                             live_verified=False,freshness="historical_unverified")
                         updated+=1
-                        if current[0] in (0,4,5):
+                        if current[0] in (0,4):
                             request_view_refresh(current[0])
                 except asyncio.CancelledError:
                     raise
@@ -12624,7 +12671,7 @@ console.log('BOT KING Lightweight Charts ready');
                                     and generation==provider_generation[0]):
                                 chart_snapshots[(sym,"5m",generation)]=dict(
                                     data,_scanner_timeframe="5m")
-                                if current[0] in (0,4,5):
+                                if current[0] in (0,4):
                                     request_view_refresh(current[0])
                             previous_quote=quotes.get(sym) or {}
                             previous_stamp=previous_quote.get("fetched_at")
@@ -12665,7 +12712,7 @@ console.log('BOT KING Lightweight Charts ready');
                             scan_progress.update(history_checked=market_completed[0],history_total=len(symbols),
                                 history_valid=market_completed[0]-history_failed[0],history_failed=history_failed[0],history_cached=history_cached[0])
                             scan_progress["state"]="Loading histories: "+str(market_completed[0])+" / "+str(len(symbols))+" • "+str(history_failed[0])+" failed • "+str(history_cached[0])+" cached"+(" • first: "+next(iter(failed_symbols.items()))[0]+": "+next(iter(failed_symbols.values()))[:75] if failed_symbols else "")+"; ranking follows"
-                            if current[0] in (0,4,5) and market_completed[0]%5==0:request_view_refresh(current[0])
+                            if current[0] in (0,4) and market_completed[0]%5==0:request_view_refresh(current[0])
                             return not data.get("cached")
                         except Exception as exc:
                             # Android may suspend network work mid-request when the
@@ -12686,7 +12733,7 @@ console.log('BOT KING Lightweight Charts ready');
                                 scan_progress.update(history_checked=market_completed[0],history_total=len(symbols),
                                     history_valid=market_completed[0]-history_failed[0],history_failed=history_failed[0],history_cached=history_cached[0])
                                 scan_progress["state"]="Loading histories: "+str(market_completed[0])+" / "+str(len(symbols))+" • "+str(history_failed[0])+" failed"+(" • first: "+next(iter(failed_symbols.items()))[0]+": "+next(iter(failed_symbols.values()))[:75] if failed_symbols else "")+"; ranking follows"
-                                if current[0] in (0,4,5):request_view_refresh(current[0])
+                                if current[0] in (0,4):request_view_refresh(current[0])
                             return False
                 # Fail fast on a broken Dhan history endpoint. One representative
                 # candle failure must not trigger another 50 doomed API calls.
@@ -12704,7 +12751,7 @@ console.log('BOT KING Lightweight Charts ready');
                         scan_progress.update(checked=1,total=len(symbols),valid=0,
                                              failed=1,state="Dhan historical feed unavailable • scan paused • 1 failed • "+str(max(0,len(symbols)-1))+" not attempted • first error: "+reason[:110])
                         market_status="Dhan candle history unavailable • "+reason[:110]+" • equity LTP remains separate"
-                        if current[0] in (0,4,5):request_view_refresh(current[0])
+                        if current[0] in (0,4):request_view_refresh(current[0])
                         # Honor the actual Dhan 429 retry window before probing
                         # historical candles again; preserve all saved quotes.
                         # Keep the generation pending: a failed cold-start probe
@@ -12746,7 +12793,7 @@ console.log('BOT KING Lightweight Charts ready');
                                 cycle_data[early_index]=early_data
                                 chart_snapshots[(early_index,"5m",generation)]=dict(
                                     early_data,_scanner_timeframe="5m")
-                                if current[0] in (0,4,5):request_view_refresh(current[0])
+                                if current[0] in (0,4):request_view_refresh(current[0])
                             elif generation==provider_generation[0]:
                                 # Empty index history is not a successful candle
                                 # update; report it without clearing last LTP.
@@ -12840,7 +12887,7 @@ console.log('BOT KING Lightweight Charts ready');
                         state="Dhan historical scan paused: HTTP 429 / cooldown; "
                               +str(max(0,len(symbols)-market_completed[0]))+" symbols not attempted")
                     market_status="Dhan LTP remains available; candle scan paused by provider cooldown"
-                    if current[0] in (0,4,5):request_view_refresh(current[0])
+                    if current[0] in (0,4):request_view_refresh(current[0])
                     # An incomplete rate-limited pass is not a completed generation.
                     # Otherwise the closed-market guard suppresses every retry.
                     last_scanned_generation=None
@@ -13032,7 +13079,7 @@ console.log('BOT KING Lightweight Charts ready');
                         last_scanned_generation=None
                         continue
                 try:
-                    if current[0] in (0,1,4,5):request_view_refresh(current[0])
+                    if current[0] in (0,1,4):request_view_refresh(current[0])
                 except Exception:pass
             # On a closed session, one transient all-symbol failure should not
             # strand the scanner until the user reconnects. Retry only once per
@@ -13209,7 +13256,7 @@ console.log('BOT KING Lightweight Charts ready');
                                 chart_snapshots[(index_sym,"1m",generation)]=index_history
                                 index_history_ready+=1
                                 # 5m Super Five/Watchlist ranking remains independent.
-                                if current[0] in (0,4,5):
+                                if current[0] in (0,4):
                                     request_view_refresh(current[0])
                         except asyncio.CancelledError:
                             raise
@@ -13689,7 +13736,7 @@ console.log('BOT KING Lightweight Charts ready');
                             "freshness":"historical_unverified","_server_candles":True}
                         filled+=1
                     desk_cache["candle_preload"]={"at":time.time(),"filled":filled,"names":len(rows)}
-                    if filled and current[0] in (3,4,5):request_view_refresh(current[0])
+                    if filled and current[0] in (3,4):request_view_refresh(current[0])
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("server_candles_preload",exc)
             await asyncio.sleep(600)
@@ -14094,7 +14141,7 @@ console.log('BOT KING Lightweight Charts ready');
                         else:
                             quotes[sym]=dict(data,historical=True,live_verified=False,
                                              freshness="historical_unverified")
-                if (current[0]==5 and app_active[0] and not lifecycle_background[0]
+                if (current[0]==3 and app_active[0] and not lifecycle_background[0]
                         and generation==provider_generation[0]):
                     chart_sym=symbol.value
                     chart_tf=timeframe.value

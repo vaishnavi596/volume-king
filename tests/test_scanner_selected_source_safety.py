@@ -109,11 +109,11 @@ class ScannerSelectedSourceSafetyTests(unittest.TestCase):
                       function_source("scanner_option_context"))
 
     def test_run_scan_and_filter_controls_restored_visibly(self):
+        # B315: Run Scan button and Settings link removed; the filter panel
+        # now lives inside Scanner as a collapsed tile.
         controls=function_source("scanner_controls")
-        self.assertIn('ft.ElevatedButton("Run Scan"',controls)
-        self.assertIn('on_click=run_scan',controls)
-        self.assertIn('ft.OutlinedButton("Filters • Settings"',controls)
-        self.assertIn('on_click=open_filter_settings',controls)
+        self.assertIn('central_filter_settings()',controls)
+        self.assertNotIn('open_filter_settings',controls)
         self.assertIn('ft.Row([scan_live,scan_refresh]',controls)
 
     def test_auto_refresh_toggle_and_interval_are_visible_in_scanner(self):

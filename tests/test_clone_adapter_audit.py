@@ -34,7 +34,7 @@ class CloneAdapterAudit(unittest.TestCase):
         self.assertIn('timeframe="1m"',shared)
         home=block("    def dashboard():","    search=ft.TextField(")
         self.assertNotIn("Dashboard index candles: 1m",home)   # B310: caption removed with the Dashboard candle box
-        self.assertIn('historical_vote_agreement' if False else "dashboard_index_analysis()",home)
+        self.assertIn("market_board_card()",home)   # B315: one server board replaces the Home index panels
         superfive=block("    def super_five_card():","    async def retry_failed_symbol(")
         self.assertIn('timeframe_spec("5m")',superfive)
         self.assertIn('rows=(\n',superfive)
