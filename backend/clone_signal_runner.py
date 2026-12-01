@@ -998,6 +998,62 @@ FOCUS_FILE = CHAINS_FILE.parent / "chain-focus.json"
 FOCUS_MAX_AGE_S = 25
 
 
+ORDER_LANE_EVERY_S = 3      # B317: while a paper/live order is open, its underlying is refreshed this often (candles + chain)
+
+
+def open_order_names(key, names):
+    """B317 order mode: the underlyings of the orders that are OPEN right now (from the server's own book), [] when none."""
+    try:
+        book = gateway_get("/clone-v2/paper/book", key, timeout=6)
+    except Exception:
+        return []
+    out = []
+    for o in (book or {}).get("orders") or []:
+        if isinstance(o, dict) and o.get("status") == "OPEN":
+            nm = str(o.get("symbol") or "").split()[0]
+            if nm in names and nm not in out:
+                out.append(nm)
+    return out
+
+
+def order_lane_loop(key):
+    """B317: with an open order, the market view for THAT name must be as fresh as Dhan allows (hold / raise stop / exit advice
+    depends on it); the 54-name round robin keeps running slowly in its own threads. No open order: this lane sleeps."""
+    names = list(SYMBOLS) + list(STOCK_ROSTER)
+    while True:
+        try:
+            if not bool((BOX_STATE.get("last_out") or {}).get("market_open")):
+                BOX_STATE["order_names"] = []
+                time.sleep(20)
+                continue
+            focus = open_order_names(key, set(names))
+            BOX_STATE["order_names"] = focus
+            if not focus:
+                time.sleep(6)
+                continue
+            now = time.time()
+            today_iso = datetime.fromtimestamp(now, IST).date().isoformat()
+            lo = (datetime.fromtimestamp(now, IST).date() - timedelta(days=4)).isoformat()
+            for name in focus:
+                try:
+                    resp = with_integrity(post("/clone-v2/market/candles", {
+                        "symbol": name, "interval": 1, "from_date": lo, "to_date": today_iso}, key))
+                    raw = resp.get("bars") or []
+                    if raw:
+                        BOX_STATE["rows"][name] = box_table.build_row(raw, time.time())
+                        BOX_STATE["bars"][name] = [list(b[:6]) for b in raw[-CANDLE_KEEP_BARS:]]
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 429:
+                        time.sleep(OI_BACKOFF_S)
+                except Exception:
+                    pass
+                time.sleep(0.4)
+            box_publish(time.time())
+        except Exception:
+            pass
+        time.sleep(ORDER_LANE_EVERY_S)
+
+
 def oi_focus(now, names):
     """B310: the symbol a phone is looking at right now (written by the gateway), or None. Keeps the viewed chain a few seconds old."""
     try:
@@ -1020,6 +1076,10 @@ def oi_loop(key):
     while True:
         now = time.time()
         fx = oi_focus(now, names)
+        _ord = [x for x in (BOX_STATE.get("order_names") or []) if x in names]
+        if _ord:   # B317 order mode: the open order's chain every turn (about every 3-4 s), the round robin only in between
+            fx = _ord[int(now // OI_CALL_GAP_S) % len(_ord)]
+            BOX_STATE["oi_focus_turn"] = True
         picked_focus = bool(fx) and bool(BOX_STATE.get("oi_focus_turn"))
         if picked_focus:   # B310: every other call goes to the chain a phone is viewing; the round-robin still advances on the other turns
             name = fx
@@ -1075,7 +1135,7 @@ def oi_loop(key):
         if BOX_STATE["oi_cursor"] % 8 == 0:
             stock_state_save()
             chains_save()
-        time.sleep(OI_CALL_GAP_S if len(BOX_STATE["oi"]) < OI_STEADY_COUNT else OI_STEADY_GAP_S)
+        time.sleep(OI_CALL_GAP_S if (_ord or len(BOX_STATE["oi"]) < OI_STEADY_COUNT) else OI_STEADY_GAP_S)   # B317: order mode keeps the fast gap
 
 
 def candles_save():
@@ -1505,6 +1565,7 @@ def main():
         threading.Thread(target=quote_loop, args=(key,), daemon=True).start()
         threading.Thread(target=oi_loop, args=(key,), daemon=True).start()
         threading.Thread(target=box_fetch_loop, args=(key,), daemon=True).start()
+        threading.Thread(target=order_lane_loop, args=(key,), daemon=True).start()   # B317
         threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
         threading.Thread(target=telegram_loop, args=(key,), daemon=True).start()
