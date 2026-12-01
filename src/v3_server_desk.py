@@ -72,7 +72,7 @@ def order_status(o):
             parts.append("टारगेट से ≈%.1f%% दूर" % max(d, 0.0))
     except (TypeError, ValueError, ZeroDivisionError):
         pass
-    parts.append("होल्ड: अभी न टारगेट लगा न स्टॉप")
+    parts.append("होल्ड जारी: टारगेट और स्टॉप में से अभी कोई छुआ नहीं")
     return big, col, " • ".join(parts)
 
 
