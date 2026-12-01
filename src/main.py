@@ -4444,18 +4444,20 @@ def app_main(page:ft.Page):
         sel=store.get(sym)
         if not isinstance(sel,list):sel=["VWAP"]
         return [x for x in sel if x in ALL_FILTERS]
-    def chart_toggle_filter(sym,name):
+    def chart_toggle_filter(sym,name,pg=5):
         store=prefs.setdefault("chart_filters_by_symbol",{})
         sel=chart_sym_filters(sym)
         if name in sel:sel.remove(name)
         else:sel.append(name)
-        store[sym]=sel;save();select(5)
+        store[sym]=sel;save();select(pg)
     def chart_filter_panel(sym,bars):
+        return chart_filter_panel_at(sym,bars,5)
+    def chart_filter_panel_at(sym,bars,pg=5):
         """All 18 filters as chips for THIS symbol + engine verdict badges (same scanner_engine calculation)."""
         sel=chart_sym_filters(sym)
         chips=[ft.Container(content=txt(("✓ " if n in sel else "")+n,10,BG if n in sel else MUTED,n in sel),
                             bgcolor=GOLD if n in sel else PANEL2,border_radius=12,padding=ft.padding.symmetric(horizontal=8,vertical=5),
-                            on_click=lambda e,n=n:chart_toggle_filter(sym,n)) for n in ALL_FILTERS]
+                            on_click=lambda e,n=n:chart_toggle_filter(sym,n,pg)) for n in ALL_FILTERS]
         badges=[]
         if sel and len(bars)>=30:
             try:
@@ -4480,63 +4482,70 @@ def app_main(page:ft.Page):
             chart_ohlc.update()
         except Exception as exc:
             log_error("chart_ohlc",exc)
-    def chart_set_bars(n):
-        chart_bars_n[0]=n;select(5)
-    def chart_candles():
-        q=chart_snapshot(symbol.value)
+    def chart_set_bars(n,pg=5):
+        chart_bars_n[0]=n;select(pg)
+    def chart_candles(sym=None,width=324,ph=ph,vol_base=vol_base,height=290,page_i=5,levels=None):
+        sym=sym or symbol.value
+        q=chart_snapshot(sym)
         bars=q.get("bars") or []
         if len(bars)<2:
             return ft.Container(content=ft.Column([ft.Icon(ft.Icons.CANDLESTICK_CHART,size=48,color=GOLD),txt("Candles loading / unavailable"),note("No validated OHLC history for "+str(symbol.value)+" • "+str(timeframe.value)+" • not live"),note("Check Dhan history, cooldown and selected timeframe; last valid LTP is separate")],horizontal_alignment=ft.CrossAxisAlignment.CENTER),height=210,alignment=ft.alignment.center)
         full_bars=list(bars)
         bars=bars[-chart_bars_n[0]:]
         if chart_style[0]=="Line":
-            return ft.Container(content=tiny_chart(symbol.value,chart_snapshot(symbol.value)),height=230)
+            return ft.Container(content=tiny_chart(sym,chart_snapshot(sym)),height=230)
         low=min(b[3] for b in bars);high=max(b[2] for b in bars)
         spread=max(high-low,.001)
-        width=324; height=290
         controls=[]
         for k in range(5):
-            gy=10+k*195/4
+            gy=10+k*ph/4
             controls.append(ft.Container(left=0,top=gy,width=width,height=1,bgcolor=ft.Colors.with_opacity(.18,MUTED)))
             controls.append(ft.Text(format(high-k*spread/4,",.2f"),size=9,color=MUTED,left=2,top=max(0,gy-12)))
         vmax=max([b[5] for b in bars if isinstance(b[5],(int,float))] or [0])
         pv=vv=0.0
         for i,(_,o,h,l,c,v) in enumerate(bars):
             x=i*width/len(bars)+2
-            yhigh=10+(high-h)/spread*195
-            ylow=10+(high-l)/spread*195
-            yo=10+(high-o)/spread*195
-            yc=10+(high-c)/spread*195
+            yhigh=10+(high-h)/spread*ph
+            ylow=10+(high-l)/spread*ph
+            yo=10+(high-o)/spread*ph
+            yc=10+(high-c)/spread*ph
             color=GREEN if c>=o else RED
             controls.append(ft.Container(left=x+2,top=yhigh,width=2,height=max(1,ylow-yhigh),bgcolor=color))
             controls.append(ft.Container(left=x,top=min(yo,yc),width=max(3,width/len(bars)-2),height=max(2,abs(yc-yo)),bgcolor=color))
             if vmax>0 and isinstance(v,(int,float)):
                 vh=max(1,v/vmax*50)
-                controls.append(ft.Container(left=x,top=270-vh,width=max(3,width/len(bars)-2),height=vh,bgcolor=ft.Colors.with_opacity(.55,color)))
+                controls.append(ft.Container(left=x,top=vol_base-vh,width=max(3,width/len(bars)-2),height=vh,bgcolor=ft.Colors.with_opacity(.55,color)))
                 pv+=(h+l+c)/3*v;vv+=v
-                if vv>0 and "VWAP" in chart_sym_filters(symbol.value):
-                    yv=10+(high-pv/vv)/spread*195
+                if vv>0 and "VWAP" in chart_sym_filters(sym):
+                    yv=10+(high-pv/vv)/spread*ph
                     if 0<=yv<=205:controls.append(ft.Container(left=x+1,top=yv,width=3,height=3,bgcolor=ft.Colors.CYAN_300,border_radius=2))
-            controls.append(ft.Container(left=x-1,top=0,width=max(5,width/len(bars)),height=270,on_click=lambda e,b=(_,o,h,l,c,v):chart_show_ohlc(b)))
+            controls.append(ft.Container(left=x-1,top=0,width=max(5,width/len(bars)),height=vol_base,on_click=lambda e,b=(_,o,h,l,c,v):chart_show_ohlc(b)))
         # Per-symbol filter lines (same scanner_engine maths as the Home mini-chart).
-        controls+=overlay_dots(symbol.value,full_bars,len(bars),lambda val:(10+(high-val)/spread*195) if 0<=10+(high-val)/spread*195<=205 else None,width)
+        controls+=overlay_dots(sym,full_bars,len(bars),lambda val:(10+(high-val)/spread*ph) if 0<=10+(high-val)/spread*ph<=205 else None,width)
         # Fixed candle-derived reference guides, not interactive touch drawings.
+        for _lv in (levels or []):
+            try:
+                _y=10+(high-float(_lv[0]))/spread*ph
+                if 0<=_y<=ph+10:
+                    controls.append(ft.Container(left=0,top=_y,width=width,height=1,bgcolor=_lv[2]))
+                    controls.append(ft.Text(_lv[1]+" "+format(float(_lv[0]),",.0f"),size=9,color=_lv[2],right=2,top=max(0,_y-11)))
+            except (TypeError,ValueError,IndexError):pass
         mode=drawing_mode[0]
         if mode=="Horizontal":
-            y=10+(high-bars[-1][4])/spread*195
+            y=10+(high-bars[-1][4])/spread*ph
             controls.append(ft.Container(left=0,top=y,width=width,height=1,bgcolor=GOLD))
         elif mode=="Vertical":
             x=(len(bars)-1)*width/len(bars)+2
             controls.append(ft.Container(left=x,top=0,width=1,height=height,bgcolor=GOLD))
         elif mode=="Fibonacci":
             for ratio in (0.236,0.382,0.5,0.618,0.786):
-                y=10+ratio*195
+                y=10+ratio*ph
                 controls.append(ft.Container(left=0,top=y,width=width,height=1,bgcolor=GOLD))
         guide=note("Guide: "+mode+" • candle-derived reference, not draggable") if mode in ("Horizontal","Vertical","Fibonacci") else note("Drawing overlays: none • touch drawing not implemented")
         last_candle_time=(datetime.fromtimestamp(bars[-1][0],timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                           if isinstance(bars[-1][0],(int,float)) else "unknown")
         candle_status=note(str(q.get("source","Market"))+" • "+str(timeframe.value)+" OHLC • last "+last_candle_time+" • "+str(q.get("freshness","unverified"))+" • NOT live")
-        return ft.Column([ft.Row([note(f"High {high:,.2f}"),note(f"Low {low:,.2f}")],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),ft.Container(content=ft.Stack(controls,width=width,height=height),height=height),chart_ohlc,ft.Row([ft.TextButton(text=str(n)+" कैंडल",on_click=lambda e,n=n:chart_set_bars(n),style=ft.ButtonStyle(color=GOLD if chart_bars_n[0]==n else MUTED)) for n in (24,36,60,90)],wrap=True),note("नीचे की पट्टी = वॉल्यूम • ग्रिड पर भाव • सियान = VWAP, पीला/गुलाबी = EMA 9/21, हरा/बैंगनी = SMA 5/20, हरा-नीला बिंदु = Supertrend, नारंगी रेखा = Pivot (फ़िल्टर चुनने पर)"),candle_status,guide],spacing=3)
+        return ft.Column([ft.Row([note(f"High {high:,.2f}"),note(f"Low {low:,.2f}")],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),ft.Container(content=ft.Stack(controls,width=width,height=height),height=height),chart_ohlc,ft.Row([ft.TextButton(text=str(n)+" कैंडल",on_click=lambda e,n=n:chart_set_bars(n,page_i),style=ft.ButtonStyle(color=GOLD if chart_bars_n[0]==n else MUTED)) for n in (24,36,60,90)],wrap=True),note("नीचे की पट्टी = वॉल्यूम • ग्रिड पर भाव • सियान = VWAP, पीला/गुलाबी = EMA 9/21, हरा/बैंगनी = SMA 5/20, हरा-नीला बिंदु = Supertrend, नारंगी रेखा = Pivot (फ़िल्टर चुनने पर)"),candle_status,guide],spacing=3)
     def drawing_action(v):
         drawing_mode[0]="None" if v=="Clear" else v
         if v=="Trendline":
@@ -4812,7 +4821,7 @@ def app_main(page:ft.Page):
                                   if saved_bars else " • no saved candles for selected timeframe"))
         finally:
             chart_load_busy[0]=False
-            if current[0]==5:request_view_refresh(5)
+            if current[0] in (1,5):request_view_refresh(current[0])
             if chart_load_pending[0]:
                 chart_load_pending[0]=False
                 if current[0]==5 and (sym!=symbol.value or tf!=timeframe.value or generation!=provider_generation[0]):
@@ -4820,7 +4829,7 @@ def app_main(page:ft.Page):
     async def visible_chart_poll():
         while True:
             await asyncio.sleep(60)
-            if (current[0]==5 and app_active[0] and refresh_hours()
+            if (current[0] in (1,5) and app_active[0] and refresh_hours()
                     and prefs.get("source")=="Dhan" and dhan_feed.connected
                     and not chart_load_busy[0] and not dhan_history_scan_active[0]
                     and dhan_feed.cooldown_remaining("/dhan/intraday")==0):
@@ -5942,12 +5951,53 @@ def app_main(page:ft.Page):
                 on_click=lambda e,x=sym:pick_chain_index(x)))
         return ft.Column([ft.Row([market_state_chip(),txt("कार्ड दबाएँ → उसी इंडेक्स की चेन",9,MUTED)],spacing=8),
                           ft.Row(cards,spacing=6,scroll=ft.ScrollMode.AUTO)],spacing=4)
+    def options_chart_section():
+        """B310: big native chart on the Options page for the chain symbol: 17+ filter chips, VWAP/volume, timeframe chips and
+        OI-based price lines (support = biggest PE OI strike, resistance = biggest CE OI strike, ATM, max pain). Display only."""
+        sym=chain_symbol.value or "NIFTY"
+        if symbol.value!=sym:
+            symbol.value=sym
+        q=chart_snapshot(sym)
+        if not (q.get("bars") or []) and not chart_load_busy[0] and time.monotonic()-opt_chart_req.get(sym,0)>25:
+            opt_chart_req[sym]=time.monotonic();page.run_task(load_chart)
+        levels=[]
+        try:
+            m=dhan_option_metrics if dhan_option_metrics.get("symbol")==sym else {}
+            win=[r for r in (m.get("atm_window") or []) if isinstance(r,dict)]
+            def _oi(r,side):
+                v=(r.get(side) or {}).get("oi");return v if type(v) in (int,float) else 0
+            if win:
+                sup=max(win,key=lambda r:_oi(r,"pe"));res=max(win,key=lambda r:_oi(r,"ce"))
+                if _oi(sup,"pe")>0:levels.append((sup["strike"],"सपोर्ट PE-OI",GREEN))
+                if _oi(res,"ce")>0:levels.append((res["strike"],"रेज़िस्टेंस CE-OI",RED))
+            if type(m.get("max_pain")) in (int,float):levels.append((m["max_pain"],"मैक्स-पेन",GOLD))
+            _lc=(q.get("bars") or [[0,0,0,0,0,0]])[-1][4]
+            if win and type(_lc) in (int,float) and _lc>0:
+                levels.append((min((r["strike"] for r in win if type(r.get("strike")) in (int,float)),key=lambda k:abs(k-_lc)),"ATM","#72A7F2"))
+        except Exception as exc:
+            log_error("options_chart_levels",exc)
+        bars=q.get("bars") or []
+        if bars:
+            _day=[b for b in bars if isinstance(b[0],(int,float)) and datetime.fromtimestamp(b[0],timezone(timedelta(hours=5,minutes=30))).date()==datetime.now(timezone(timedelta(hours=5,minutes=30))).date()]
+            if _day:
+                levels.append((max(b[2] for b in _day),"आज ऊँचा",ft.Colors.WHITE54));levels.append((min(b[3] for b in _day),"आज नीचा",ft.Colors.WHITE54))
+        def set_tf(v):
+            def h(e):
+                timeframe.value=v;opt_chart_req[sym]=0;select(1)
+            return h
+        tfrow=ft.Row([ft.TextButton(v,on_click=set_tf(v),style=ft.ButtonStyle(color=GOLD if timeframe.value==v else MUTED)) for v in ("1m","3m","5m","15m")],spacing=2)
+        body=[ft.Row([txt(sym+" • "+str(timeframe.value)+" • नीचे की पट्टी वॉल्यूम",11,MUTED),tfrow],alignment=ft.MainAxisAlignment.SPACE_BETWEEN,wrap=True),
+              chart_candles(sym,width=372,ph=300,vol_base=380,height=400,page_i=1,levels=levels)]
+        body.append(chart_filter_panel_at(sym,bars,1))
+        return section("चार्ट • "+sym,ft.Column(body,spacing=4))
+    opt_chart_req={}
     def options():
         content=[heading("Options • One scroll page"),index_strip(),symbol_search(chain_symbol),chain_symbol,option_expiry_choice,expiry,option_expiry_note,
                  txt("Auto refresh • Dhan broker-listed expiry and option metrics • "+str(option_feed_status[0]),10,MUTED),
                  ft.Column([option_add_symbol,ft.ElevatedButton("Add",on_click=add_option_symbol)],horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
                  txt("Selected: "+str(chain_symbol.value)+" • "+str(expiry.value or "expiry not set"),11,MUTED)]
         content.extend([section('Option Chain', ft.Column([ft.Column([option_chain_preview(), txt('CE/PE भाव या स्ट्राइक पर टैप → ऑर्डर टिकट (पेज के सबसे नीचे) भर जाएगा',10,GOLD), txt('चुना: '+str(option_strike.value or '—')+' '+str(option_side.value)+((' • भाव ₹'+tk['prem']) if tk['prem'] else ''),13,GOLD,True), option_chart_panel()])]))])
+        content.append(options_chart_section())
         content.append(section('OI Analysis', option_metrics('OI')))
         content.append(section('Put Call Ratio', option_metrics('PCR')))
         content.append(section('Premium Money Flow • Volume activity only', option_metrics('Flow')))
