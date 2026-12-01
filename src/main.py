@@ -13730,13 +13730,14 @@ console.log('BOT KING Lightweight Charts ready');
         closed=[x for x in paper_hb_cache.get("positions",[]) if x.get("status")=="CLOSED"][-5:]
         for _k in [k for k in desk_hosts if k.startswith("open_live_")]:desk_hosts.pop(_k,None)   # B282: rebuilt with the rows below
         for x in opens:
-            ctr.append(ft.Row([ft.Column([txt(x["symbol"]+" • "+x["side"]+" ×"+str(x["qty"]),14,GOLD,True),
+            ctr.append(ft.Column([ft.Column([txt(x["symbol"]+" • "+x["side"]+" ×"+str(x["qty"]),14,GOLD,True),
                 note(("औसत ₹" if x.get("averaged") else "Entry ₹")+format(x["entry"],",.2f")   # B283: SL/target values + live captions are in the host below
                      +((" • औसत पर टारगेट ₹"+format(x["target_if_averaged"],",.2f")) if x.get("target_if_averaged") else "")
                      +((" • औसत पर नया SL ₹"+format(x["stop_if_averaged"],",.2f")) if x.get("stop_if_averaged") else "")),
-                *([note("औसत बाक़ी: "+", ".join("₹"+format(l["price"],",.2f")+"×"+str(l["lots"])+" लॉट" for l in x["levels"])+" • शाम 15:30 पर रद्द")] if x.get("levels") else []),position_live_host(x["id"])],spacing=2,expand=True),
-                ft.OutlinedButton("सुधारें",on_click=lambda e,p_=x:paper_edit_dialog(p_)),
-                ft.OutlinedButton("Close",on_click=lambda e,i=x["id"]:page.run_task(paper_server_close,i))]))
+                *([note("औसत बाक़ी: "+", ".join("₹"+format(l["price"],",.2f")+"×"+str(l["lots"])+" लॉट" for l in x["levels"])+" • शाम 15:30 पर रद्द")] if x.get("levels") else []),position_live_host(x["id"])],spacing=2),
+                # B310 (owner 11:33): text uses the FULL width; the two buttons sit in one row under it (was: buttons beside a squeezed text column)
+                ft.Row([ft.OutlinedButton("सुधारें",on_click=lambda e,p_=x:paper_edit_dialog(p_),height=34),
+                        ft.OutlinedButton("Close",on_click=lambda e,i=x["id"]:page.run_task(paper_server_close,i),height=34)],spacing=8)],spacing=4))
         if not opens:ctr.append(note("No open server paper positions"))
         for x in reversed(closed):
             ctr.append(note("Closed "+x["symbol"]+" "+x["side"]+" • "+inadv.closed_lines(x)[0]["text"]))

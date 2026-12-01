@@ -108,3 +108,9 @@ def test_live_order_speed_server_and_phone():
     assert "time.sleep(5)   # B310" in g
     m = rd("src", "main.py")
     assert "async def live_orders_fast_poll" in m and "page.run_task(live_orders_fast_poll)" in m and "await asyncio.sleep(3)" in m
+
+
+def test_open_order_tile_uses_full_width():
+    m = rd("src", "main.py")
+    assert "text uses the FULL width" in m
+    assert 'ctr.append(ft.Column([ft.Column([txt(x["symbol"]+" • "+x["side"]' in m
