@@ -27,6 +27,14 @@ def datetime_iso(ts):
 
 class Report(unittest.TestCase):
     def test_healthy_report_and_no_secrets(self):
+        # The holiday-list warning is date-driven (it starts 1 Dec 2026 on purpose); this test is about the other checks,
+        # so the 2027 list is stubbed as "present" here. A separate test below pins the warning itself.
+        import unittest.mock as _m
+        sys.path.insert(0, str(ROOT / "src"))
+        import v3_equity_session_calendar as _cal
+        _p = _m.patch.object(_cal, "EQUITY_HOLIDAYS_2027", frozenset(), create=True)
+        _p.start()
+        self.addCleanup(_p.stop)
         now = time.time()
         with tempfile.TemporaryDirectory() as d:
             lay(d, now)
@@ -58,3 +66,18 @@ class Report(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HolidayWarning(unittest.TestCase):
+    def test_missing_2027_list_is_reported_from_december(self):
+        import datetime as _dt
+        sys.path.insert(0, str(ROOT / "src"))
+        import v3_equity_session_calendar as _cal
+        if hasattr(_cal, "EQUITY_HOLIDAYS_2027"):
+            self.skipTest("2027 list added")
+        ist = _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+        now = _dt.datetime(2026, 12, 2, 11, 0, tzinfo=ist).timestamp()
+        with tempfile.TemporaryDirectory() as d:
+            lay(d, now)
+            out = sr.build(d, now, True, {"open_count": 0, "closed_count": 0, "last_eval_age_seconds": 3, "last_error": None})
+        self.assertTrue(any(c["name"] == "holiday_calendar" and not c["ok"] for c in out["checks"]))
