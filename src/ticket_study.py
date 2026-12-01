@@ -175,7 +175,7 @@ def levels(premium, strike, call, iv, days, study, symbol, agree_pct=None, plan=
     return out
 
 
-def auto_levels(entry, lots, study, symbol, delta, sl_gap_pct=4.0):
+def auto_levels(entry, lots, study, symbol, delta, sl_gap_pct=4.0, with_wait=False):
     """Suggested boxes for a ticket (the owner edits them afterwards).
     Averages sit at the median / 75th-percentile 25-day swing (underlying points x delta), clamped to 3-15 % of the entry;
     without study numbers: 5 % and 10 % below. SL is sl_gap_pct below the last average. Lots follow the 6/6/4 caps.
@@ -191,9 +191,13 @@ def auto_levels(entry, lots, study, symbol, delta, sl_gap_pct=4.0):
         g2 = min(15.0, max(g1 + 2.0, sw["p75"] * d / e * 100.0))
         basis = "%s दिन के स्विंग से" % sw.get("days", "?")
     a1, a2 = e * (1 - g1 / 100.0), e * (1 - g2 / 100.0)
+    wait = None
+    if with_wait:   # B309: the waiting price is the first pull-back; the averages sit one and two steps further down (same order as ticket_study.levels)
+        g3 = min(25.0, max(g2 + 2.0, g2 * 1.5))
+        wait, a1, a2 = e * (1 - g1 / 100.0), e * (1 - g2 / 100.0), e * (1 - g3 / 100.0)
     gt = 20.0
     if sw and d and d > 0 and _n(sw.get("p75")):
         gt = min(30.0, max(10.0, sw["p75"] * d / e * 100.0))
     return {"tg": round(e * (1 + gt / 100.0), 2), "avg1": round(a1, 2), "avg2": round(a2, 2),
             "lots1": int(min(max(n, 1), LOT_CAPS[1])), "lots2": int(min(max(n, 1), LOT_CAPS[2])),
-            "sl": round(a2 * (1 - sl_gap_pct / 100.0), 2), "basis": basis}
+            "sl": round(a2 * (1 - sl_gap_pct / 100.0), 2), "basis": basis, "wait": (round(wait, 2) if wait is not None else None)}

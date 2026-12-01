@@ -5084,13 +5084,13 @@ def app_main(page:ft.Page):
             if lv:
                 wait=lv["wait"] if (plan!="NOW" and lv["wait"]<entry) else None
                 a1,a2,sl,tg,n0,n1,n2=lv["avg1"],lv["avg2"],lv["sl"],lv["tg"],lv["lots0"],lv["lots1"],lv["lots2"]
-                kind="model";basis=lv["basis"]
+                kind="model";basis=lv["basis"]+(" • सलाह 'अभी लें' है, इसलिए प्रतीक्षा-भाव खाली" if plan=="NOW" else "")
                 if wait is not None:
                     a1=min(a1,wait);a2=min(a2,a1);sl=min(sl,a2)
             else:
-                fb=ticket_study.auto_levels(_fv(tk_ref()) or entry,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta") or 0.5)
+                fb=ticket_study.auto_levels(_fv(tk_ref()) or entry,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta") or 0.5,with_wait=True)
                 if not fb:return False
-                wait=None;a1,a2,sl,tg=fb["avg1"],fb["avg2"],fb["sl"],fb["tg"];n0=None;n1,n2=fb["lots1"],fb["lots2"];kind="pct";basis=fb["basis"]
+                wait=fb.get("wait");a1,a2,sl,tg=fb["avg1"],fb["avg2"],fb["sl"],fb["tg"]   # B309: waiting price is filled in the fallback too;n0=None;n1,n2=fb["lots1"],fb["lots2"];kind="pct";basis=fb["basis"]
             tk_limit.value=format(wait,".2f") if wait is not None else ""
             tk_lv1_price.value=format(a1,".2f");tk_lv1_lots.value=str(n1)
             tk_lv2_price.value=format(a2,".2f");tk_lv2_lots.value=str(n2)

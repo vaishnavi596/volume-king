@@ -57,3 +57,11 @@ def test_index_strip_and_market_state_present():
     for name in ("Nifty 50", "Sensex", "Nifty Bank", "Finnifty"):
         assert name in SRC
     assert "बाज़ार खुला" in SRC and "खुलने वाला" in SRC and "बाज़ार बंद" in SRC
+
+
+def test_fallback_fills_waiting_price_in_order():
+    import ticket_study as ts
+    fb = ts.auto_levels(160.0, 1, None, "NIFTY", 0.5, with_wait=True)
+    assert fb["wait"] < 160.0 and fb["avg1"] < fb["wait"] and fb["avg2"] < fb["avg1"] and fb["sl"] < fb["avg2"] and fb["tg"] > 160.0
+    assert ts.auto_levels(160.0, 1, None, "NIFTY", 0.5)["wait"] is None      # old callers unchanged
+    assert "with_wait=True" in SRC and "फ़ॉलबैक" not in SRC
