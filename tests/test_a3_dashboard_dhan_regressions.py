@@ -14,7 +14,7 @@ def test_dashboard_only_removes_old_three_input_fusion_card():
     assert "fusion_card(" not in dashboard
     assert "dashboard_index_analysis()" in dashboard
     assert "super_five_card()" in dashboard
-    assert "CANDLE ANALYSIS" in dashboard
+    assert "CANDLE ANALYSIS" not in dashboard   # B310: removed from the Dashboard (owner)
     assert "OPTIONS DATA" in dashboard
 
 

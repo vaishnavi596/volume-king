@@ -54,3 +54,14 @@ def test_wiring():
     code = open(os.path.join(ROOT, "src", "v3_doctor_guard.py"), encoding="utf-8").read()
     for bad in ("token", "order", "subprocess", "requests", "open("):
         assert bad not in code.replace("orders", "").lower().replace("# ", ""), bad
+
+
+def test_phone_lane_probes_are_normal_when_server_feeds_the_app():
+    active = {"error_report": [{"point": "CONNECTION", "status": "PENDING_OR_ERROR", "reason": "Dhan live feed off"},
+                               {"point": "OPTIONS_CHAIN_AGE", "status": "PENDING_OR_ERROR", "reason": "NIFTY option chain 507s old"}]}
+    f, ok = ds.phone_findings({}, active, {"server_connected": True, "phone_dhan": False, "market_open": True})
+    texts = " ".join(x["what"] for x in f)
+    assert "OPTIONS_CHAIN_AGE" in texts and "507s" in texts and "CONNECTION" not in texts
+    assert any("CONNECTION" in o and "सामान्य" in o for o in ok)
+    f2, _ = ds.phone_findings({}, active, {"server_connected": False, "phone_dhan": False, "market_open": True})
+    assert any("CONNECTION" in x["what"] for x in f2)       # without the server it is a real problem

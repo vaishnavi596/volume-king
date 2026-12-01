@@ -33,8 +33,8 @@ class CloneAdapterAudit(unittest.TestCase):
         self.assertIn('historical_vote_agreement(history,"1m")',shared)
         self.assertIn('timeframe="1m"',shared)
         home=block("    def dashboard():","    search=ft.TextField(")
-        self.assertIn("Dashboard index candles: 1m",home)
-        self.assertIn("Scanner has independent timeframe",home)
+        self.assertNotIn("Dashboard index candles: 1m",home)   # B310: caption removed with the Dashboard candle box
+        self.assertIn('historical_vote_agreement' if False else "dashboard_index_analysis()",home)
         superfive=block("    def super_five_card():","    async def retry_failed_symbol(")
         self.assertIn('timeframe_spec("5m")',superfive)
         self.assertIn('rows=(\n',superfive)

@@ -1,0 +1,41 @@
+"""B310: the phone reads the chain and the 17 filters from the server first; server focuses the viewed chain."""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+import v3_server_scan as vs  # noqa: E402
+
+rd = lambda *a: open(os.path.join(ROOT, *a), encoding="utf-8").read()
+SRC = rd("src", "main.py")
+
+
+def test_scanner_detail_uses_server_table_for_any_timeframe():
+    table = {"at": 1000, "rows": {("N%d" % i): {"1m": {"bias": "BULLISH", "score": 70, "count": 17, "ts": 990, "price": 1.0, "votes": [["RSI 14", 1]]}} for i in range(45)}}
+    assert vs.table_ready(table, 1100, True)
+    row = vs.rows_for(table, ["N1"], "1m")["N1"]
+    assert row["timeframe"] == "1m" and row["from_server"] is True and row["live_verified"] is False
+    assert 'v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],scan_tf.value or "5m")' in SRC
+    assert '(desk_cache.get("scanner") or {}).get("at"))' in SRC
+
+
+def test_phone_chain_from_server_first_and_labelled():
+    assert "async def server_chain_apply" in SRC and "clone_v2_gateway.server_chains,sym" in SRC
+    assert 'option_expiry_choice.value=="Nearest" and clone_v2_gateway.connected' in SRC
+    assert "फ़ोन ने Dhan को नहीं छुआ" in SRC and "0<=age<=75" in SRC
+
+
+def test_server_focus_every_other_call_and_no_wrong_retry():
+    r = rd("backend", "clone_signal_runner.py")
+    assert "def oi_focus(" in r and "FOCUS_MAX_AGE_S = 25" in r and 'BOX_STATE["oi_focus_turn"]' in r
+    assert "if not picked_focus:" in r
+    g = rd("backend", "clone_v2_gateway.py")
+    assert "chain-focus.json" in g and "symbol.replace" in g
+
+
+def test_gateway_chain_lane_cooldown_is_separate():
+    g = rd("backend", "clone_v2_gateway.py")
+    assert "chain_cooldown_until" in g and 'quota_guard("chain")' in g and 'getattr(exc, "lane", None)' in g
+    assert g.count('quota_guard("chain")') == 2
+    f = rd("backend", "dhan_feed.py")
+    assert '_rl.lane = "chain"' in f

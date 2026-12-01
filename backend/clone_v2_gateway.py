@@ -167,19 +167,24 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     market_cache = {}
     last_request = [0.0]
     provider_cooldown_until = [0.0]
+    chain_cooldown_until = [0.0]   # B310: a 429 on the option-chain/expiry lane only pauses that lane; quotes and candles keep flowing
     quota_lock = threading.Lock()
 
-    def quota_remaining():
+    def quota_remaining(lane=None):
         with quota_lock:
-            return max(0.0, provider_cooldown_until[0] - time.monotonic())
+            until = max(provider_cooldown_until[0], chain_cooldown_until[0]) if lane == "chain" else provider_cooldown_until[0]
+            return max(0.0, until - time.monotonic())
 
-    def quota_start(seconds=30):
+    def quota_start(seconds=30, lane=None):
         with quota_lock:
-            provider_cooldown_until[0] = max(
-                provider_cooldown_until[0], time.monotonic() + seconds)
+            if lane == "chain":
+                chain_cooldown_until[0] = max(chain_cooldown_until[0], time.monotonic() + seconds)
+            else:
+                provider_cooldown_until[0] = max(
+                    provider_cooldown_until[0], time.monotonic() + seconds)
 
-    def quota_guard():
-        remaining = quota_remaining()
+    def quota_guard(lane=None):
+        remaining = quota_remaining(lane)
         if remaining > 0:
             raise HTTPException(429, "Clone Dhan provider cooldown",
                 headers={"Retry-After": str(max(1, math.ceil(remaining))),
@@ -195,7 +200,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         elif isinstance(exc, DhanCooldownError):
             stage, seconds = "PROVIDER_COOLDOWN", exc.retry_seconds
         else:
-            quota_start()
+            quota_start(30, getattr(exc, "lane", None))
             stage, seconds = "PROVIDER_QUOTA", 30
         raise HTTPException(429, "Clone Dhan request deferred",
             headers={"Retry-After": str(seconds),
@@ -1028,7 +1033,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         if body.symbol not in option_known or option_known[body.symbol][0] not in ("IDX_I", "BSE_I", "NSE_EQ"):
             raise HTTPException(422, "Unmapped Clone option underlying")
         try:
-            quota_guard()
+            quota_guard("chain")
             dates = provider().option_expiries(*option_known[body.symbol])
         except HTTPException:
             raise
@@ -1055,7 +1060,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             except ImportError:
                 from dhan_option_metrics import (calculate_option_metrics, listed_atm_window,
                                                  OptionMetricsUnavailable)
-            quota_guard()
+            quota_guard("chain")
             raw = provider().option_chain(*option_known[body.symbol], body.expiry.isoformat())
             metrics = calculate_option_metrics(raw)
             raw_data = raw.get("data", {})
@@ -1554,6 +1559,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         rows = data.get("rows")
         if symbol is not None and isinstance(rows, dict):
             data = dict(data, rows={symbol: rows[symbol]} if symbol in rows else {})
+            if symbol in (rows or {}) and len(symbol) <= 20 and symbol.replace("-", "").replace("&", "").isalnum():
+                # B310: the runner refreshes the chain a phone is looking at every other call (see clone_signal_runner.oi_focus)
+                try:
+                    fbase = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+                    ftmp = os.path.join(fbase, "chain-focus.json.tmp")
+                    with open(ftmp, "w", encoding="utf-8") as fh:
+                        json.dump({"symbol": symbol, "at": time.time()}, fh)
+                    os.replace(ftmp, os.path.join(fbase, "chain-focus.json"))
+                except OSError:
+                    pass
         return paper_json(data)
 
     @app.get("/clone-v2/snapshot/filter18")

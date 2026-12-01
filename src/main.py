@@ -3169,10 +3169,7 @@ def app_main(page:ft.Page):
             wrap_delta_section("dashboard_analysis",dashboard_index_analysis(),dashboard_index_analysis),
             server_away_section(),
             desk_super_five_card(),
-            note('Dashboard index candles: 1m • Scanner has independent timeframe (' + (scan_tf.value or '1m') + ')'),
-            wrap_delta_section("dashboard_scan",lambda:section('CANDLE ANALYSIS • ' + scan_shared['direction'],
-                    ft.Column([note(scan_shared['symbol'] + ' • ' + scan_shared['tf'] + ' candles'),
-                               note(scan_shared['basis'])], spacing=4))),
+            # B310: the Dashboard candle-analysis box and its caption are gone (the chart lives on the Options page now)
             wrap_delta_section("dashboard_options",lambda:section('OPTIONS DATA • '+str(chain_symbol.value),
                     ft.Column([note(option_feed_status[0]), option_metrics('OI')]))),
             wrap_delta_section("dashboard_super_five",super_five_card(),super_five_card),
@@ -5296,6 +5293,32 @@ def app_main(page:ft.Page):
     DHAN_VERIFIED_OPTION_SYMBOLS = DHAN_VERIFIED_SYMBOLS | {"FINNIFTY"}
 
     option_ssk_attempted=set()
+    async def server_chain_apply():
+        """B310: for the nearest expiry the phone reads the chain the SERVER already holds (the runner refreshes the viewed chain every
+        other call) instead of calling Dhan itself, so phone and runner no longer collide on the 1-call-per-3-s limit. True = applied."""
+        generation=provider_generation[0];sym=chain_symbol.value
+        try:
+            got=await asyncio.to_thread(clone_v2_gateway.server_chains,sym)
+        except Exception as exc:
+            log_error("server_chain_read",exc);return False
+        srow=((got or {}).get("rows") or {}).get(sym)
+        if not isinstance(srow,dict):return False
+        m=srow.get("metrics");t=srow.get("t");chosen=srow.get("expiry")
+        if not isinstance(m,dict) or type(t) not in (int,float) or not isinstance(chosen,str) or not chosen:return False
+        age=time.time()-float(t)
+        if not 0<=age<=75 or not option_chain_display_context(m).get("available"):return False
+        if generation!=provider_generation[0] or sym!=chain_symbol.value or option_expiry_choice.value!="Nearest":return False
+        expiry.value=chosen;expiry.read_only=True;prefs["option_expiry"]=chosen;save()
+        option_expiry_note.value="सर्वर की चेन • "+chosen
+        data=dict(m);data["observed_at"]=float(t)
+        dhan_option_metrics.clear();dhan_option_metrics.update(data)
+        dhan_option_context_cache[(generation,sym,chosen)]=dict(data)
+        while len(dhan_option_context_cache)>80:del dhan_option_context_cache[next(iter(dhan_option_context_cache))]
+        for _tf in ("1m","3m","5m"):refresh_directional_vote_components(sym,_tf)
+        option_feed.clear();option_snapshots.pop(sym,None)
+        option_feed_status[0]="सर्वर से चेन • %d सेकंड पुरानी • फ़ोन ने Dhan को नहीं छुआ • signals और live orders OFF"%age
+        if current[0] in (0,1,3):request_view_refresh(current[0])
+        return True
     async def refresh_selected_options():
         # Dhan-only read-only option metrics. No Angel One fallback.
         if option_feed_busy[0]:
@@ -5305,6 +5328,11 @@ def app_main(page:ft.Page):
             option_feed_status[0]="Dhan disconnected • Connect / Check in Settings; option auto-refresh will resume."
             if current[0]==1:request_view_refresh(1)
             return
+        if option_expiry_choice.value=="Nearest" and clone_v2_gateway.connected and app_active[0]:
+            option_feed_busy[0]=True
+            try:applied=await server_chain_apply()
+            finally:option_feed_busy[0]=False
+            if applied:return
         option_key=(provider_generation[0],chain_symbol.value,option_expiry_choice.value,
                     expiry.value if option_expiry_choice.value=="Manual" else "")
         wait=max(0,option_retry_until.get(option_key,0.0)-time.monotonic())
@@ -9702,9 +9730,12 @@ console.log('BOT KING Lightweight Charts ready');
             return
         if not dhan_feed.connected:
             sym=scan_symbol.value or "NIFTY"
-            disconnected_identity=("disconnected",provider_generation[0],sym,scan_tf.value)
+            disconnected_identity=("disconnected",provider_generation[0],sym,scan_tf.value,(desk_cache.get("scanner") or {}).get("at"))
             if selected_report_identity[0]!=disconnected_identity:
                 prior=watch_signal_cache.get(sym) if scan_tf.value=="5m" else None
+                if prior is None and v3_server_scan.table_ready(desk_cache.get("scanner"),time.time(),bool(refresh_hours() and regular_hours())):
+                    # B310: any timeframe (1m/5m/15m) comes from the server's 17-filter table when the phone's own Dhan lane is off
+                    prior=v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],scan_tf.value or "5m").get(sym)
                 publish_selected_result(sym,scan_tf.value or "5m",prior or
                     {"source":"Dhan","bias":"WAIT","reason":"Dhan connection required"})
                 selected_report_identity[0]=disconnected_identity
@@ -11851,7 +11882,7 @@ console.log('BOT KING Lightweight Charts ready');
     def refresh_mounted_data_sections(target):
         start_refresh=time.perf_counter()
         if target==0:
-            names=("dashboard_indices", "dashboard_analysis", "dashboard_scan",
+            names=("dashboard_indices", "dashboard_analysis",
                    "dashboard_options", "dashboard_super_five", "dashboard_risk")
         elif target==3:
             # Scanner control/search/auto timer and chart WebView stay mounted.
@@ -11943,7 +11974,7 @@ console.log('BOT KING Lightweight Charts ready');
         body.controls[:]=(list(controls) if i==2 else [ft.Container(height=10)]+list(controls))   # B306: spacer so a floating label is not clipped at the top (Settings: first control is the Language picker, underlined instead)
         # Drop detached page-host entries; only the newly built view is kept.
         delta_hosts_keys=(
-            ("dashboard_indices","dashboard_analysis","dashboard_scan",
+            ("dashboard_indices","dashboard_analysis",
              "dashboard_options","dashboard_super_five","dashboard_risk")
             if i==0 else
             ("scanner_five","scanner_options","scanner_assessment")

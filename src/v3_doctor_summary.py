@@ -23,6 +23,7 @@ SERVER_CHECK_TEXT = {
     "chain_calls": ("सर्वर ऑप्शन चेन कॉल", "बाज़ार खुला है और चेन के सारे कॉल फेल (Dhan 502/429)", "गेटवे रीस्टार्ट करें; न सुधरे तो कुछ मिनट रुककर दोबारा जाँचें", "server:restart_gateway"),
     "paper_error": ("सर्वर पेपर इंजन", "पेपर इंजन ने त्रुटि दर्ज की", "गेटवे रीस्टार्ट करें; लॉग देखें", "server:restart_gateway"),
 }
+PHONE_LANE_POINTS = ("CONNECTION", "EQUITY_QUOTE_COVERAGE", "WATCHLIST_FAIR_REFRESH", "CONTINUOUS_QUOTE_AND_CANDLE_FRESHNESS", "HISTORICAL_INDEX_WORKER")
 ERROR_SERVER_CHECKS = ("updater", "token", "paper_error", "quotes_fresh", "boxes_fresh")
 
 
@@ -155,6 +156,12 @@ def phone_findings(master, active, ctx):
         else:
             out.append(_f("warn", "जाँच", name, str(it)[:120], "सुधारें दबाएँ", "safe_repair", "act_" + name))
     for row in (active or {}).get("error_report") or []:
+        if isinstance(row, dict) and row.get("point"):   # B310: readable text; the phone's own Dhan lane is switched off by design when the server feeds the app
+            point = str(row.get("point"))
+            if point in PHONE_LANE_POINTS and ctx.get("server_connected") and not ctx.get("phone_dhan"):
+                ok.append("फ़ोन की अपनी Dhan लेन (%s) बंद — सर्वर से चल रहा है (सामान्य)" % point)
+                continue
+            row = {"title": point + ": " + str(row.get("reason") or row.get("status") or "")[:80]}
         text = row if isinstance(row, str) else (row.get("title") or row.get("what") or row.get("check") or str(row)) if isinstance(row, dict) else str(row)
         out.append(_f("warn", "ऐप", str(text)[:90], "ऐक्टिव जाँच ने पकड़ा", "सुधारें दबाएँ", "safe_repair", "ae_" + str(text)[:30]))
     return out, ok

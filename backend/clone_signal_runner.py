@@ -994,6 +994,23 @@ def chains_save():
         pass
 
 
+FOCUS_FILE = CHAINS_FILE.parent / "chain-focus.json"
+FOCUS_MAX_AGE_S = 25
+
+
+def oi_focus(now, names):
+    """B310: the symbol a phone is looking at right now (written by the gateway), or None. Keeps the viewed chain a few seconds old."""
+    try:
+        with open(FOCUS_FILE, encoding="utf-8") as fh:
+            d = json.load(fh)
+        sym, at = d.get("symbol"), d.get("at")
+        if isinstance(sym, str) and sym in names and isinstance(at, (int, float)) and 0 <= now - at <= FOCUS_MAX_AGE_S:
+            return sym
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
 def oi_loop(key):
     """B264/B268: option-chain OI leans and the full chain summaries in their own thread, one name every ~OI_CALL_GAP_S s
     (Dhan allows one chain call per ~3 s), so the minute cycle is never delayed. Phones read the result, not Dhan."""
@@ -1002,8 +1019,15 @@ def oi_loop(key):
     n = len(names)
     while True:
         now = time.time()
-        name = names[BOX_STATE["oi_cursor"] % n]
-        BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] + 1) % n
+        fx = oi_focus(now, names)
+        picked_focus = bool(fx) and bool(BOX_STATE.get("oi_focus_turn"))
+        if picked_focus:   # B310: every other call goes to the chain a phone is viewing; the round-robin still advances on the other turns
+            name = fx
+            BOX_STATE["oi_focus_turn"] = False
+        else:
+            name = names[BOX_STATE["oi_cursor"] % n]
+            BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] + 1) % n
+            BOX_STATE["oi_focus_turn"] = True
         try:
             today_iso = datetime.fromtimestamp(now, IST).date().isoformat()
             sink = {}
@@ -1042,7 +1066,8 @@ def oi_loop(key):
                 _body = ""
             stats["last"] = ("%s: HTTP %s %s" % (name, exc.code, _body)).strip()[:140]
             if exc.code == 429:   # shared Dhan limit (phones, index lane): retry the same name after a longer pause
-                BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] - 1) % n
+                if not picked_focus:
+                    BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] - 1) % n
                 time.sleep(OI_BACKOFF_S)
         except Exception as exc:
             stats["fail"] += 1

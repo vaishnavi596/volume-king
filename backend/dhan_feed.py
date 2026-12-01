@@ -170,7 +170,10 @@ class DhanFeed:
                         DhanFeed._chain_retry_after = max(DhanFeed._chain_retry_after, time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS)
                     else:
                         DhanFeed._retry_after = max(DhanFeed._retry_after, time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS)
-                raise DhanRateLimitError("Dhan rate limit reached") from None
+                _rl = DhanRateLimitError("Dhan rate limit reached")
+                if is_chain:
+                    _rl.lane = "chain"   # B310: the gateway cools only the chain lane
+                raise _rl from None
             category = ("upstream_http_5xx" if 500 <= exc.code < 600
                         else "upstream_http_4xx")
             try:
