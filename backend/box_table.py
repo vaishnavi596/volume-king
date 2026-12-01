@@ -135,13 +135,20 @@ def build_row(raw, now, fut=None, news=None, oi=None):
         if row["T"] is None:
             q = quality_check(bars, 60, now=bars[-1][0] + 60) if bars else {"reasons": ["no completed 1m bars"]}
             why["T"] = ("; ".join(q.get("reasons") or []) or "no directional candle vote")[:80]
+            try:   # B317: the engine's own reason, vote count and the candle-filter votes (so the report names the real cause)
+                _r = analyze(q.get("bars") or filled, server_filters(), "1m")
+                _cv = [(v.get("name"), v.get("vote")) for v in (_r.get("votes") or []) if isinstance(v, dict) and v.get("name") in CANDLE_FILTERS]
+                why["T"] += " | engine: %s | votes=%d candle=%s | filled=%d" % (str(_r.get("reason"))[:60], len(_r.get("votes") or []), str(_cv)[:90], len(filled) - len(bars))
+            except Exception as exc2:
+                why["T"] += " | diag error " + type(exc2).__name__
     except Exception as exc:
         row["T"] = None
         why["T"] = "error " + type(exc).__name__
     try:
         row["C"] = candle_box(filled if filled else raw, now)
         if row["C"] is None:
-            why["C"] = "fewer than 5 directional candle bodies (bars=%d)" % len(bars)
+            _o = completed_timeframe_candle_balance({"source": "Dhan", "_scanner_timeframe": "1m", "bars": filled if filled else raw}, "1m", now=now)
+            why["C"] = "fewer than 5 directional candle bodies (bars=%d) | %s" % (len(bars), str({k: _o.get(k) for k in list(_o)[:6]} if isinstance(_o, dict) else _o)[:140])
     except Exception as exc:
         row["C"] = None
         why["C"] = "error " + type(exc).__name__
