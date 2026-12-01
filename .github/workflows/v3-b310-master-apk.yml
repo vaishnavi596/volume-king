@@ -243,3 +243,4 @@ jobs:
           path: dist/v3-b310-master/**/*.apk
           if-no-files-found: error
           retention-days: 14
+# rebuild after chart_candles fix
