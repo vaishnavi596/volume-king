@@ -114,3 +114,10 @@ def test_open_order_tile_uses_full_width():
     m = rd("src", "main.py")
     assert "text uses the FULL width" in m
     assert 'ctr.append(ft.Column([ft.Column([txt(x["symbol"]+" • "+x["side"]' in m
+
+
+def test_autofill_fallback_line_is_not_swallowed_by_a_comment():
+    m = rd("src", "main.py")
+    line = next(l for l in m.splitlines() if 'wait=fb.get("wait");a1,a2,sl,tg=fb["avg1"]' in l)
+    code = line.split("#")[0]
+    assert 'n0=None' in code and 'kind="pct"' in code and 'basis=fb["basis"]' in code
