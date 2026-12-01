@@ -5292,7 +5292,10 @@ def app_main(page:ft.Page):
         if generation!=provider_generation[0] or sym!=chain_symbol.value or option_expiry_choice.value!="Nearest":return False
         expiry.value=chosen;expiry.read_only=True;prefs["option_expiry"]=chosen;save()
         option_expiry_note.value="सर्वर की चेन • "+chosen
-        data=dict(m);data["observed_at"]=float(t)
+        data=dict(m);data["observed_at"]=float(t);data["symbol"]=sym;data["expiry"]=chosen   # B317: the preview matches on symbol+expiry
+        try:data["server_label"]=("सर्वर की चेन • %d सेकंड पुरानी • signals WAIT"%age if age<600 else
+                                  "सर्वर की आख़िरी चेन • "+datetime.fromtimestamp(float(t),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")+" IST • बाज़ार बंद • signals WAIT")
+        except (OverflowError,OSError,ValueError):data["server_label"]="सर्वर की चेन"
         dhan_option_metrics.clear();dhan_option_metrics.update(data)
         dhan_option_context_cache[(generation,sym,chosen)]=dict(data)
         while len(dhan_option_context_cache)>80:del dhan_option_context_cache[next(iter(dhan_option_context_cache))]
@@ -5725,11 +5728,11 @@ def app_main(page:ft.Page):
         headings=["CE Premium","CE OI","Strike","PE OI","PE Premium"]
         strike=str(option_strike.value or "").strip() or "—"
         context=option_chain_display_context(dhan_option_metrics)
-        live_chain=(prefs.get("source") == "Dhan" and dhan_feed.connected
+        live_chain=(prefs.get("source") == "Dhan" and (dhan_feed.connected or clone_v2_gateway.connected)   # B317: the server feeds the chain; the phone's own Dhan lane is off
                 and dhan_option_metrics.get("symbol") == chain_symbol.value
                 and dhan_option_metrics.get("expiry") == expiry.value
                 and context.get("available"))
-        hist_chain_label=""
+        hist_chain_label=str(dhan_option_metrics.get("server_label") or "") if live_chain else ""   # B317: server chain age/market-closed label
         mp_value=dhan_option_metrics.get("max_pain")   # B298: Dhan's own Max Pain (full chain), marked with a star
         preview_expiry=expiry.value
         if not preview_expiry:
