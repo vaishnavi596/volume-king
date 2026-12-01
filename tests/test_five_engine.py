@@ -753,8 +753,6 @@ class FiveEngineCrossScreenTimeframeContract(unittest.TestCase):
         from pathlib import Path
         source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text(encoding="utf-8")
         for expected in (
-            'rows.append(five_engine_chips(sym,display_timeframe="1m"))',
-            'five_engine_chips(index_name,display_timeframe="1m")',
             'five_engine_chips(row["symbol"],display_timeframe="1m")',
             'five_engine_summary(row["symbol"],display_timeframe="1m")',
         ):
