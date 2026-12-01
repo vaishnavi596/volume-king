@@ -3035,7 +3035,8 @@ def app_main(page:ft.Page):
             for e in reversed(events):
                 try:when=datetime.fromtimestamp(int(e.get("t")),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")
                 except Exception:when="?"
-                ctr.append(note(when+" IST • "+str(e.get("symbol"))+" "+str(e.get("frame"))+" • "+str(e.get("from") or "—")+" → "+str(e.get("to"))))
+                _fresh=(" • अभी पलटा" if time.time()-float(e.get("t") or 0)<=300 else "")   # B318: confirmed flip within the last 5 minutes
+                ctr.append(note(when+" IST • "+str(e.get("symbol"))+" "+str(e.get("frame"))+" • "+str(e.get("from") or "—")+" → "+str(e.get("to"))+_fresh))
         closed=[x for x in paper_hb_cache.get("positions",[]) if x.get("status")=="CLOSED"][-3:]
         for x in reversed(closed):
             ctr.append(note("Server paper closed "+str(x.get("symbol"))+" • "+str(x.get("reason"))+" • P&L ₹"+format(x.get("pnl",0),",.2f")))
@@ -4919,6 +4920,8 @@ def app_main(page:ft.Page):
     tk_srv_line=txt("",11,MUTED)
     tk_result=txt("Chain में CE/PE भाव पर टैप करें",13,MUTED)
     tk_note=txt("",12,MUTED)
+    tk_stat_profit=txt("टारगेट पर मुनाफ़ा —",14,GREEN,True)   # B318: the two numbers that matter, always at the bottom
+    tk_stat_loss=txt("सबसे बुरा नुकसान —",14,RED,True)
     tk_limit=ft.TextField(label="प्रतीक्षा-भाव ₹ (खाली = अभी खरीदें)",expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
     tk_partial_on=ft.Switch(label="टारगेट के आधे रास्ते पर आधे लॉट का मुनाफ़ा बुक करें",value=True,scale=0.9)
     tk_partial_pct=ft.TextField(label="कितने % रास्ते पर",value="50",width=120,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
@@ -4978,6 +4981,16 @@ def app_main(page:ft.Page):
                     tk_avg_lines.controls.append(txt(line,12,GOLD))
         except Exception as exc:
             log_error("ticket_avg",exc)
+        try:   # B318: bottom line = profit at target and the worst case (every average filled, then SL); the rest sits under "▸ विवरण"
+            _rw=locals().get("_rows") or []
+            _pf=_rw[-1].get("profit") if _rw else None
+            _ls=_rw[-1].get("loss") if _rw else None
+            if _pf is None and r.get("valid"):_pf=r.get("profit")
+            if _ls is None and r.get("valid"):_ls=r.get("loss")
+            tk_stat_profit.value="टारगेट पर मुनाफ़ा "+("+₹"+format(_pf,",.0f") if _pf else "—")
+            tk_stat_loss.value="सबसे बुरा नुकसान "+("−₹"+format(_ls,",.0f") if _ls else "—")
+        except Exception as exc:
+            log_error("ticket_stats",exc)
         try:
             tk_srv["gen"]+=1
             if tk["prem"] and clone_v2_gateway.connected and expiry.value and r.get("valid") and r.get("sl_ok") and r.get("tg_ok"):
@@ -5072,6 +5085,10 @@ def app_main(page:ft.Page):
             tk_lv2_price.value=format(a2,".2f");tk_lv2_lots.value=str(n2)
             if n0 is not None:tk_lots.value=str(n0)
             ref=wait if wait is not None else entry
+            _cap=round(ref*1.40,2)   # B318: a target above +40% of the entry premium is not realistic for one move (same clamp as the server auto-bot)
+            if tg>_cap:
+                basis=str(basis)+" • टारगेट +"+format(100*(tg/ref-1),".0f")+"% अवास्तविक था → +40% पर सीमित"
+                tg=_cap
             if not tk.get("sl_touched") or upgrade or fresh:
                 tk_sl_price.value=format(sl,".2f")
                 tk_sl_pct.value=str(option_ticket.pct_from_price(ref,tk_sl_price.value,tk["side"],"sl") or "")
@@ -5143,12 +5160,16 @@ def app_main(page:ft.Page):
             if not (r["valid"] and r["sl_ok"] and r["tg_ok"]):raise ValueError("SL नीचे और टारगेट ऊपर का भाव भरें")
             if not expiry.value:raise ValueError("एक्सपायरी अभी लोड नहीं हुई")
             levels=[]
+            _ref=float(tk_ref());_slv=float(tk_sl_price.value)
             for pr,n in ((tk_lv1_price.value,tk_lv1_lots.value),(tk_lv2_price.value,tk_lv2_lots.value)):
                 if str(pr).strip():
                     if not str(n).strip():raise ValueError("औसत का भाव भरा है पर लॉट ख़ाली है — लॉट भरें या भाव मिटाएँ")
-                    levels.append({"price":float(pr),"lots":int(float(n))})
-            tga=float(tk_tga_price.value) if str(tk_tga_price.value).strip() else None
-            sla=float(tk_sla_price.value) if str(tk_sla_price.value).strip() else None
+                    _p=float(pr);_n=int(float(n))
+                    # B318: the server only accepts SL < level < entry and lots >= 1; the same rule here so it can never answer "averaging level invalid"
+                    if _n<1 or not (_slv<_p<_ref) or any(abs(_p-x["price"])<1e-9 for x in levels):continue
+                    levels.append({"price":_p,"lots":_n})
+            tga=float(tk_tga_price.value) if (str(tk_tga_price.value).strip() and levels) else None   # B318: averaged target/SL only make sense with a level
+            sla=float(tk_sla_price.value) if (str(tk_sla_price.value).strip() and levels) else None
             lim=float(tk_limit.value) if str(tk_limit.value).strip() else None
             part=(float(tk_partial_pct.value) if (tk_partial_on.value and lots>=2 and str(tk_partial_pct.value).strip()) else None)   # B304: needs 2+ lots
             feats=(paper_hb_cache.get("report") or {}).get("features") or []
@@ -5205,16 +5226,20 @@ def app_main(page:ft.Page):
                 ft.Row([tk_limit],spacing=10),txt("प्रतीक्षा-भाव डालें तो अभी BUY नहीं होगा: भाव उस तक आते ही सर्वर खुद BUY करेगा (SL, टारगेट, औसत सब पहले से सेव)।",11,MUTED),tk_cap_wait,
                 ft.Row([tk_lots,tk_unit],spacing=10),tk_cap_lots,
                 txt("औसत (वही CE/PE, नीचे के भाव पर और लॉट) • खाली छोड़ें तो औसत नहीं",12,MUTED),
-                ft.Row([tk_lv1_price,tk_lv1_lots],spacing=10),
-                ft.Row([tk_lv2_price,tk_lv2_lots],spacing=10),tk_cap_avg,
+                ft.ExpansionTile(title=txt("▸ औसत 1/2 (वैकल्पिक)",12,GOLD,True),initially_expanded=bool(str(tk_lv1_price.value).strip()),   # B318: collapsed unless filled
+                    tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),controls=[
+                    ft.Row([tk_lv1_price,tk_lv1_lots],spacing=10),
+                    ft.Row([tk_lv2_price,tk_lv2_lots],spacing=10),tk_cap_avg,
+                    ft.Row([tk_tga_price],spacing=10),ft.Row([tk_sla_price],spacing=10)]),
                 ft.Row([tk_tg_price,tk_tg_pct],spacing=10),tk_cap_tg,
                 ft.Row([tk_partial_on,tk_partial_pct],spacing=10,wrap=True),
                 txt("2+ लॉट हों तो: भाव टारगेट के इतने % रास्ते पर पहुँचते ही छोटा आधा हिस्सा (5 में से 2) बिक जाता है; बचे लॉट वही SL/टारगेट पर चलते हैं; भाव गिरकर पहले औसत-स्तर पर आए तो कटे लॉट एक बार वापस जुड़ते हैं।",11,MUTED),
-                ft.Row([tk_tga_price],spacing=10),ft.Row([tk_sla_price],spacing=10),
-                ft.Row([tk_sl_price,tk_sl_pct],spacing=10),tk_cap_sl],spacing=14,data="compact_group"),
-            tk_result,tk_avg_lines,tk_srv_line,tk_cap_cash,
-            note("Units/lot: "+str(tk.get("lot_from","हाथ से भरें"))+" • LIVE ऑर्डर हमेशा बंद • सिर्फ़ ख़रीदा हुआ CE/PE"),tk_note,
-            ft.ElevatedButton("⏳ BUY भेजा जा रहा है…" if tk["busy"] else "सर्वर PAPER BUY • बाज़ार खुले में",on_click=ticket_place,bgcolor=GREEN,color=BG,disabled=tk["busy"])],spacing=8))
+                ft.Row([tk_sl_price,tk_sl_pct],spacing=10),tk_cap_sl],spacing=6,data="compact_group"),
+            ft.Row([ft.Container(tk_stat_profit,expand=True),ft.Container(tk_stat_loss,expand=True)],spacing=6),   # B318: only the two essential numbers
+            ft.ExpansionTile(title=txt("▸ विवरण",12,MUTED),initially_expanded=False,tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),controls=[
+                tk_result,tk_avg_lines,tk_srv_line,tk_cap_cash,
+                note("Units/lot: "+str(tk.get("lot_from","हाथ से भरें"))+" • LIVE ऑर्डर हमेशा बंद • सिर्फ़ ख़रीदा हुआ CE/PE")]),tk_note,
+            ft.ElevatedButton("⏳ BUY भेजा जा रहा है…" if tk["busy"] else "सर्वर PAPER BUY • बाज़ार खुले में",on_click=ticket_place,bgcolor=GREEN,color=BG,disabled=tk["busy"])],spacing=4))
     option_chart_cache={}
     option_chart_busy=[False]
     option_chart_feedback={}
@@ -5921,6 +5946,7 @@ def app_main(page:ft.Page):
         content.append(section('Option Chain', ft.Column([option_chain_preview(), txt('CE/PE भाव या स्ट्राइक पर टैप → ठीक नीचे ऑर्डर टिकट भर जाएगा',10,GOLD),
                        txt('चुना: '+str(option_strike.value or '—')+' '+str(option_side.value)+((' • भाव ₹'+tk['prem']) if tk['prem'] else ''),13,GOLD,True)],spacing=4)))
         content.append(ticket_card())
+        content.append(auto_bot_card())   # B318
         content.append(server_paper_section(False))
         content.extend(desk_options_tiles())
         return content
@@ -6263,6 +6289,67 @@ def app_main(page:ft.Page):
         return section("पेपर सीमा • सर्वर",ft.Column([
             note("सिर्फ़ पेपर ट्रेड पर लागू • लाइव ऑर्डर हमेशा बंद • घाटा सीमा पार होते ही नए पेपर ट्रेड रुक जाते हैं"),
             pset_loss,pset_sq,ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(pset_save,ev),bgcolor=GOLD,color=BG),pset_msg],spacing=4))
+    # ---- B318: paper AUTO-BOT rule card (server does the trading; the phone only sets rules and shows status) ----
+    ab_on=ft.Switch(label="ऑटो-बोट चालू (सिर्फ़ पेपर)",value=False)
+    ab_name=ft.Dropdown(label="नाम",value="NIFTY",dense=True,width=130,options=[ft.dropdown.Option(x) for x in ("NIFTY","BANKNIFTY","SENSEX")])
+    ab_box=ft.TextField(label="6 बॉक्स ≥ %",value="70",dense=True,width=100,keyboard_type=ft.KeyboardType.NUMBER)
+    ab_flt=ft.TextField(label="फ़िल्टर ≥ %",value="70",dense=True,width=100,keyboard_type=ft.KeyboardType.NUMBER)
+    ab_lots=ft.TextField(label="लॉट",value="1",dense=True,width=70,keyboard_type=ft.KeyboardType.NUMBER)
+    ab_start=ft.TextField(label="शुरू HH:MM",value="09:20",dense=True,width=105)
+    ab_end=ft.TextField(label="अंत HH:MM",value="14:30",dense=True,width=105)
+    ab_day=ft.Dropdown(label="दिन में",value="4",dense=True,width=95,options=[ft.dropdown.Option(str(i)) for i in (1,2,3,4)])
+    ab_open=ft.Dropdown(label="एक साथ",value="2",dense=True,width=95,options=[ft.dropdown.Option(str(i)) for i in (1,2)])
+    ab_msg=ft.Text("",size=12,color=MUTED)
+    ab_status=ft.Column([],spacing=1)
+    ab_rules={}
+    def ab_paint_status(st):
+        ab_status.controls=[]
+        if not isinstance(st,dict) or not st.get("ok",True) and not st.get("names"):
+            ab_status.controls.append(note("स्थिति नहीं मिली"));return
+        ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"चालू" if st.get("enabled") else "बंद"),12,GOLD,True))
+        for nm,v in (st.get("names") or {}).items():
+            ab_status.controls.append(txt("%s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s"%(nm,v.get("box","—"),v.get("filter","—"),v.get("cats","—"),v.get("why","")),11,MUTED))
+        for line in (st.get("log") or [])[-6:]:
+            ab_status.controls.append(txt(str(line),11,GREEN if "सौदा" in str(line) or "@" in str(line) else MUTED))
+    async def ab_load(e=None):
+        res=await asyncio.to_thread(clone_v2_gateway.auto_config)
+        if res.get("ok",True) and "rules" in res:
+            ab_on.value=bool(res.get("enabled"));ab_day.value=str(res.get("max_day",4));ab_open.value=str(res.get("max_open",2))
+            ab_rules.clear();ab_rules.update({r["name"]:r for r in res.get("rules",[])})
+            ab_fill(ab_name.value)
+            ab_msg.value="सर्वर पर अभी यही लागू है"
+        else:ab_msg.value="नियम नहीं मिले ("+str(res.get("reason"))+")"
+        ab_paint_status(await asyncio.to_thread(clone_v2_gateway.auto_status))
+        try:page.update()
+        except Exception as exc:log_error("auto_bot_paint",exc)
+    def ab_fill(name):
+        r=ab_rules.get(name)
+        if r:
+            ab_box.value=str(int(r["min_box"]));ab_flt.value=str(int(r["min_filter"]));ab_lots.value=str(r["lots"]);ab_start.value=r["start"];ab_end.value=r["end"]
+    def ab_name_changed(e):
+        ab_fill(ab_name.value);page.update()
+    ab_name.on_change=ab_name_changed
+    async def ab_save(e=None):
+        try:
+            rule={"name":ab_name.value,"min_box":float(ab_box.value),"min_filter":float(ab_flt.value),"lots":int(float(ab_lots.value)),"start":ab_start.value.strip(),"end":ab_end.value.strip()}
+        except (TypeError,ValueError):
+            ab_msg.value="% और लॉट अंकों में लिखें";page.update();return
+        ab_rules[rule["name"]]=rule
+        cfg={"enabled":bool(ab_on.value),"max_day":int(ab_day.value),"max_open":int(ab_open.value),"rules":list(ab_rules.values())}
+        res=await asyncio.to_thread(clone_v2_gateway.auto_config,cfg)
+        ab_msg.value=("सेव हुआ • %s नियम • %s"%(len(res.get("rules",[])),"चालू" if res.get("enabled") else "बंद")) if "rules" in res else "सेव नहीं हुआ: "+str(res.get("reason") or res.get("detail") or res)[:140]
+        ab_paint_status(await asyncio.to_thread(clone_v2_gateway.auto_status))
+        try:page.update()
+        except Exception as exc:log_error("auto_bot_paint",exc)
+    ab_last=[0.0]
+    def auto_bot_card():
+        if time.time()-ab_last[0]>20:   # the card repaints with the page; ask the server at most every 20 s
+            ab_last[0]=time.time();page.run_task(ab_load)
+        return section("ऑटो-बोट • पेपर • सर्वर",ft.Column([
+            note("शर्त: 6 बॉक्स और 17 फ़िल्टर दोनों सीमा से ऊपर, एक दिशा, 4 में से 3 वर्ग सहमत • ATM CE/PE • एवरेज नहीं • आधा मुनाफ़ा बुक → बाकी ट्रेल • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
+            ab_on,ft.Row([ab_name,ab_box,ab_flt],spacing=6,wrap=True),ft.Row([ab_lots,ab_start,ab_end],spacing=6,wrap=True),ft.Row([ab_day,ab_open],spacing=6,wrap=True),
+            ft.Row([ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(ab_save,ev),bgcolor=GOLD,color=BG),
+                    ft.OutlinedButton("स्थिति ताज़ा करें",on_click=lambda ev:page.run_task(ab_load,ev))],spacing=8,wrap=True),ab_msg,ab_status],spacing=4))
     def device_control_section():
         page.run_task(devices_refresh)
         page.run_task(pin_sessions_refresh)

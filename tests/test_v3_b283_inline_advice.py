@@ -148,8 +148,8 @@ class Wiring(unittest.TestCase):
         a = s.index("def ticket_card():")
         seg = s[s.index("return section(", a):a + 6000]
         # B305 order: waiting price -> lots -> average 1, 2 -> target -> stop-loss LAST -> summary -> cash
-        order = ("tk_cap_entry", "tk_cap_wait", "tk_lots,tk_unit],spacing=10),tk_cap_lots", "tk_lv1_price", "tk_lv2_lots],spacing=10),tk_cap_avg",
-                 "tk_tg_price,tk_tg_pct],spacing=10),tk_cap_tg", "tk_sla_price", "tk_sl_price,tk_sl_pct],spacing=10),tk_cap_sl", "tk_result", "tk_cap_cash")
+        order = ("tk_cap_entry", "tk_cap_wait", "tk_lots,tk_unit],spacing=10),tk_cap_lots", "tk_lv1_price", "tk_lv2_lots],spacing=10),tk_cap_avg", "tk_sla_price",   # B318: averaged target/SL sit inside the collapsed "औसत 1/2" tile
+                 "tk_tg_price,tk_tg_pct],spacing=10),tk_cap_tg", "tk_sl_price,tk_sl_pct],spacing=10),tk_cap_sl", "tk_stat_profit", "tk_result", "tk_cap_cash")
         pos = [seg.index(x) for x in order]
         self.assertEqual(pos, sorted(pos))
         self.assertNotIn("tk_adv_col", s)

@@ -39,7 +39,7 @@ class ClientMethods(unittest.TestCase):
     def test_paths_are_read_only_snapshots(self):
         src = (ROOT / "src" / "clone_v2_gateway.py").read_text()
         self.assertIn('"snapshot/boxes","snapshot/quotes"', src)
-        self.assertIn('path.startswith(("signals/","snapshot/"))', src)
+        self.assertIn('path.startswith(("signals/","snapshot/","auto/"))', src)
 
 
 class AppContract(unittest.TestCase):

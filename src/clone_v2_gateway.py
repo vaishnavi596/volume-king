@@ -108,7 +108,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","cards","study")+self._READ_ONLY_EXTRA:
+        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","cards","study","auto/config","auto/status")+self._READ_ONLY_EXTRA:
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -116,7 +116,7 @@ class CloneV2Gateway:
         if path in ("server-report","server-action","server-action/result"):
             url=origin+"/clone-v2/"+path
         else:
-            url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/")) else "paper/"+path)
+            url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/","auto/")) else "paper/"+path)
         if params:
             from urllib.parse import urlencode
             url=url+"?"+urlencode({str(k):str(v) for k,v in params.items() if v is not None})
@@ -275,6 +275,16 @@ class CloneV2Gateway:
         if daily_loss is None or square_off is None:
             return self._paper_call("GET","settings")
         return self._paper_call("POST","settings",body={"daily_loss":float(daily_loss),"square_off":bool(square_off)})
+
+    def auto_config(self, config=None):
+        """B318: read (no args) or save the PAPER auto-bot rules (server side; paper only, never a live order)."""
+        if config is None:
+            return self._paper_call("GET","auto/config")
+        return self._paper_call("POST","auto/config",body=config)
+
+    def auto_status(self):
+        """B318: today's auto-bot trades, per-name reason it is waiting, and its short log."""
+        return self._paper_call("GET","auto/status")
 
     def paper_cards(self):
         """B304: server-built dashboard blocks (display only)."""

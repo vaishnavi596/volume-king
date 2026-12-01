@@ -58,5 +58,22 @@ class LabTests(unittest.TestCase):
         self.assertEqual(fl.Lab(path).rows[0]["o"], 1)                        # persisted
 
 
+class FlipDebounceTests(unittest.TestCase):
+    def test_flicker_is_not_journalled_but_a_held_flip_is(self):
+        import importlib
+        runner = importlib.import_module("clone_signal_runner")
+        def cyc(bias):
+            return {"market_open": True, "symbols": {"NIFTY": {"1m": {"bias": bias, "state": "LIVE_VERIFIED", "bullish": 5, "bearish": 5}}}}
+        state, prev, events = {}, cyc("BULLISH"), []
+        for i, b in enumerate(["BULLISH", "BEARISH", "BULLISH", "BEARISH", "BEARISH", "BULLISH", "BEARISH", "BEARISH", "BEARISH"]):
+            out = cyc(b)
+            events += runner.change_events(prev, out, 1000 + i * 60, state)
+            prev = out
+        self.assertEqual(len(events), 1)                       # only the last three BEARISH in a row
+        self.assertEqual((events[0]["from"], events[0]["to"], events[0]["flip"]), ("BULLISH", "BEARISH", True))
+        # without a state the old behaviour (every change) is unchanged
+        self.assertEqual(len(runner.change_events(cyc("BULLISH"), cyc("BEARISH"), 1)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

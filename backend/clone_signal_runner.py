@@ -547,8 +547,14 @@ def cycle(key, now, minute_index, previous):
     return out
 
 
-def change_events(previous, out, now):
-    """Pure: bias/state changes between two cycles -> list of journal rows (B246)."""
+BIAS_STATE = {}   # B318: (symbol, frame) -> {"stable": bias, "cand": bias, "n": cycles the new direction has held}
+BIAS_NEED = {"1m": 3, "5m": 2, "15m": 2}
+
+
+def change_events(previous, out, now, state=None):
+    """Pure: bias/state changes between two cycles -> list of journal rows (B246).
+    B318: with a `state` dict a change counts only after the NEW direction has held for 2-3 cycles (1m needs 3), so a 1-minute flicker
+    is not journalled and the raw bias is untouched; the journal row says it was confirmed ("flip": True) for the phone's "अभी पलटा" mark."""
     events = []
     if not isinstance(previous, dict) or not out.get("market_open"):
         return events
@@ -556,10 +562,23 @@ def change_events(previous, out, now):
         for frame, row in (frames or {}).items():
             old = ((previous.get("symbols") or {}).get(symbol) or {}).get(frame) or {}
             new_bias, old_bias = row.get("bias"), old.get("bias")
-            if row.get("state") == "LIVE_VERIFIED" and new_bias and new_bias != old_bias:
-                events.append({"t": int(now), "symbol": symbol, "frame": frame,
-                               "event": "BIAS", "from": old_bias, "to": new_bias,
-                               "bullish": row.get("bullish"), "bearish": row.get("bearish")})
+            if row.get("state") != "LIVE_VERIFIED" or not new_bias:
+                continue
+            if state is None:
+                if new_bias != old_bias:
+                    events.append({"t": int(now), "symbol": symbol, "frame": frame, "event": "BIAS", "from": old_bias, "to": new_bias,
+                                   "bullish": row.get("bullish"), "bearish": row.get("bearish")})
+                continue
+            st = state.setdefault((symbol, frame), {"stable": old_bias or new_bias, "cand": None, "n": 0})
+            if new_bias == st["stable"]:
+                st["cand"], st["n"] = None, 0
+                continue
+            st["n"] = st["n"] + 1 if st["cand"] == new_bias else 1
+            st["cand"] = new_bias
+            if st["n"] >= BIAS_NEED.get(frame, 2):
+                events.append({"t": int(now), "symbol": symbol, "frame": frame, "event": "BIAS", "from": st["stable"], "to": new_bias,
+                               "bullish": row.get("bullish"), "bearish": row.get("bearish"), "flip": True})
+                st["stable"], st["cand"], st["n"] = new_bias, None, 0
     return events
 
 
@@ -1679,7 +1698,7 @@ def main():
             except Exception:
                 pass
             try:
-                append_journal(change_events(previous, out, now))
+                append_journal(change_events(previous, out, now, BIAS_STATE))
             except Exception:
                 pass  # journal is best-effort; never stop the runner
             previous = out
