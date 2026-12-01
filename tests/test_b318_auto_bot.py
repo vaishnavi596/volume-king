@@ -1,0 +1,134 @@
+"""B318 paper auto-bot: rules, dual confidence gate, limits, level clamps (paper only)."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+import auto_bot as ab  # noqa: E402
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def ts(h, m, day=(2026, 12, 2)):
+    return datetime(*day, h, m, tzinfo=IST).timestamp()
+
+
+BULL_BOX = {k: {"b": 80, "s": 20} for k in ab.BOXES}
+BULL_SCAN = {"5m": {"votes": [["f%d" % i, 1] for i in range(15)] + [["g", -1], ["h", -1]]}}
+
+
+def make(clock, box=BULL_BOX, scan=BULL_SCAN, plan="NOW", opened=None):
+    opened = opened if opened is not None else []
+    live = set()
+
+    def do_open(name, expiry, strike, side, lots, stop, target, partial):
+        pos = {"id": "p%d" % (len(opened) + 1)}
+        opened.append((name, strike, side, lots, stop, target, partial))
+        live.add(pos["id"])
+        return pos
+
+    deps = {"signals": lambda n: (box, scan), "spot": lambda n: 24510.0,
+            "strikes": lambda n: ("2026-12-03", [24400.0, 24450.0, 24500.0, 24550.0]),
+            "plan": lambda *a: {"ok": True, "plan": plan, "text": "t", "premium": 100.0, "stop_premium": 60.0, "target_premium": 153.0},
+            "open": do_open, "open_ids": lambda: set(live), "today_net": lambda: 0.0}
+    bot = ab.AutoBot(os.path.join(tempfile.mkdtemp(), "a.json"), deps, clock=clock)
+    return bot, opened, live
+
+
+class Tests(unittest.TestCase):
+    def rule(self, **kw):
+        r = {"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}
+        r.update(kw)
+        return r
+
+    def test_confidence_helpers(self):
+        self.assertEqual(ab.box_confidence(BULL_BOX), (1, 80.0, 6))
+        self.assertEqual(ab.box_confidence({"T": {"b": 60, "s": 40}})[0], 0)   # fewer than 4 boxes
+        d, p, n = ab.filter_confidence(BULL_SCAN)
+        self.assertEqual((d, n), (1, 17))
+        self.assertAlmostEqual(p, 88.2, 1)
+
+    def test_clamps_unrealistic_target_and_far_stop(self):
+        stop, target, notes = ab.realistic_levels(100.0, 40.0, 153.0)
+        self.assertEqual((stop, target), (75.0, 140.0))
+        self.assertEqual(len(notes), 2)
+
+    def test_takes_trade_after_two_confirmations_with_clamped_levels(self):
+        t = [ts(9, 30)]
+        bot, opened, _ = make(lambda: t[0])
+        bot.set_config(True, 4, 2, [self.rule()])
+        bot.step()
+        self.assertEqual(opened, [])
+        t[0] += 20
+        bot.step()
+        self.assertEqual(len(opened), 1)
+        name, strike, side, lots, stop, target, partial = opened[0]
+        self.assertEqual((name, strike, side, lots, stop, target, partial), ("NIFTY", 24500.0, "CE", 2, 75.0, 140.0, 50.0))
+
+    def test_bearish_buys_pe_and_disagreement_blocks(self):
+        t = [ts(10, 0)]
+        bear_box = {k: {"b": 15, "s": 85} for k in ab.BOXES}
+        bear_scan = {"5m": {"votes": [["f%d" % i, -1] for i in range(15)] + [["g", 1]] * 2}}
+        bot, opened, _ = make(lambda: t[0], bear_box, bear_scan)
+        bot.set_config(True, 4, 2, [self.rule(lots=1)])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened[0][2], "PE")
+        bot2, opened2, _ = make(lambda: t[0], bear_box, BULL_SCAN)
+        bot2.set_config(True, 4, 2, [self.rule()])
+        bot2.step(); t[0] += 20; bot2.step()
+        self.assertEqual(opened2, [])
+        self.assertIn("उल्टी दिशा", bot2.status()["names"]["NIFTY"]["why"])
+
+    def test_threshold_window_plan_and_disabled(self):
+        t = [ts(10, 0)]
+        bot, opened, _ = make(lambda: t[0])
+        bot.set_config(True, 4, 2, [self.rule(min_box=90)])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened, [])
+        bot.set_config(True, 4, 2, [self.rule(start="11:00", end="12:00")])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened, [])
+        bot3, op3, _ = make(lambda: t[0], plan="WAIT")
+        bot3.set_config(True, 4, 2, [self.rule()])
+        bot3.step(); t[0] += 20; bot3.step()
+        self.assertEqual(op3, [])
+        bot4, op4, _ = make(lambda: t[0])
+        bot4.set_config(False, 4, 2, [self.rule()])
+        bot4.step(); t[0] += 20; bot4.step()
+        self.assertEqual(op4, [])
+
+    def test_one_open_per_name_and_cooldown_and_day_limit(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0])
+        bot.set_config(True, 1, 2, [self.rule()])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 1)
+        t[0] += 20; bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 1)       # open already / day limit 1
+        live.clear()
+        t[0] += 2000; bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 1)       # max_day 1 reached
+        self.assertIn("सौदे पूरे", bot.status()["names"]["NIFTY"]["why"])
+
+    def test_config_validation_and_paper_only(self):
+        bot, _, _ = make(lambda: ts(10, 0))
+        for bad in (self.rule(name="FINNIFTY"), self.rule(min_box=10), self.rule(lots=0), self.rule(start="08:00"), self.rule(end="15:25"),
+                    self.rule(start="12:00", end="11:00")):
+            with self.assertRaises(ValueError):
+                bot.set_config(True, 4, 2, [bad])
+        with self.assertRaises(ValueError):
+            bot.set_config(True, 5, 2, [])
+        self.assertTrue(bot.status()["paper_only"])
+
+    def test_restart_keeps_config(self):
+        bot, _, _ = make(lambda: ts(10, 0))
+        bot.set_config(True, 3, 1, [self.rule()])
+        again = ab.AutoBot(bot.path, bot.deps, clock=lambda: ts(10, 0))
+        self.assertEqual(again.get_config()["max_day"], 3)
+        self.assertTrue(again.get_config()["enabled"])
+
+
+if __name__ == "__main__":
+    unittest.main()

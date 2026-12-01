@@ -1965,12 +1965,110 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 except Exception:
                     pass
 
+    # ---- B318: paper AUTO-BOT (rules set by the owner; paper only, never a live order) ----
+    try:
+        from .auto_bot import AutoBot
+    except ImportError:
+        from auto_bot import AutoBot
+    own_key = key_bytes.decode("ascii")
+
+    def auto_signals(name):
+        base = "/home/opc/botking-clone-v2-private/"
+        box = (advice_file("BOTKING_BOXES_FILE", base + "boxes-latest.json").get("rows") or {}).get(name)
+        scan = (advice_file("BOTKING_SCANNER_FILE", base + "scanner-latest.json").get("rows") or {}).get(name)
+        return box, scan
+
+    def auto_strikes(name):
+        option_contract(name, "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
+        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        by_expiry = {}
+        for k in list(contract_cache["data"]):
+            parts = k.split("|")
+            if len(parts) == 4 and parts[0] == name and parts[3] == "CE" and parts[1] >= today:
+                try:
+                    by_expiry.setdefault(parts[1], []).append(float(parts[2]))
+                except ValueError:
+                    pass
+        if not by_expiry:
+            return None
+        expiry = min(by_expiry)
+        return expiry, sorted(by_expiry[expiry])
+
+    def auto_plan(name, expiry_iso, strike, side):
+        try:
+            res = paper_option_entry(name, date.fromisoformat(expiry_iso), strike, side, None, x_botking_key=own_key)
+            return json.loads(res.body.decode("utf-8"))
+        except HTTPException as exc:
+            return {"ok": False, "reason": str(exc.detail)}
+
+    def auto_open(name, expiry_iso, strike, side, lots, stop, target, partial):
+        body = PaperOpenOption(underlying=name, expiry=date.fromisoformat(expiry_iso), strike=strike, side=side, lots=lots,
+                               stop=stop, target=target, partial_pct=partial)
+        try:
+            res = paper_open_option(body, x_botking_key=own_key)
+        except HTTPException as exc:
+            raise RuntimeError(str(exc.detail)) from None
+        return json.loads(res.body.decode("utf-8"))["position"]
+
+    def auto_open_ids():
+        with paper.lock:
+            return {p["id"] for p in paper.positions if p.get("status") in ("OPEN", "PENDING")}
+
+    _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
+    auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
+                   {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0],
+                    "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "today_net": paper._today_net})
+
+    class AutoRuleIn(BaseModel):
+        name: str
+        min_box: float = 70
+        min_filter: float = 70
+        lots: int = 1
+        start: str
+        end: str
+    globals()['AutoRuleIn'] = AutoRuleIn
+
+    class AutoConfigIn(BaseModel):
+        enabled: bool
+        max_day: int = 4
+        max_open: int = 2
+        rules: List[AutoRuleIn] = []
+    globals()['AutoConfigIn'] = AutoConfigIn
+
+    @app.get("/clone-v2/auto/config")
+    def auto_config_get(x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        return paper_json(auto.get_config())
+
+    @app.post("/clone-v2/auto/config")
+    def auto_config_set(body: AutoConfigIn, x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        try:
+            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules]))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.get("/clone-v2/auto/status")
+    def auto_status(x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        return paper_json(auto.status())
+
+    def auto_loop():
+        while True:
+            time.sleep(20)
+            try:
+                auto.step()
+            except Exception:
+                pass
+
     if os.environ.get("BOTKING_PAPER_POLL") == "1":
         threading.Thread(target=paper_poll_loop, name="paper-poll", daemon=True).start()
         threading.Thread(target=paper_fast_loop, name="paper-fast", daemon=True).start()
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
         threading.Thread(target=oi_backtest_loop, name="oi-backtest", daemon=True).start()
+        threading.Thread(target=auto_loop, name="auto-bot", daemon=True).start()
     app.state.paper_engine = paper
+    app.state.auto_bot = auto
     app.state.brain_memory = brain
     app.state.paper_poll_once = paper_poll_once
     app.state.paper_fast_once = paper_fast_once
