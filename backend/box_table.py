@@ -29,6 +29,30 @@ def completed_session_bars(raw, now):
     return [b for b in bars if isinstance(b, (list, tuple)) and len(b) >= 6 and b[0] + 60 <= now]
 
 
+IST_TZ = None
+
+
+def fill_gaps(bars, max_gap_min=6):
+    """B317: Dhan sends NO candle for a minute without a trade, and the filter engine rejects a series with one missing minute
+    inside a session. A quiet minute = price unchanged: fill it with a flat zero-volume candle (open=high=low=close=previous close).
+    A hole longer than max_gap_min inside one session is not filled: only the bars AFTER it are kept. Overnight gaps are untouched."""
+    from datetime import datetime, timedelta, timezone
+    tz = timezone(timedelta(hours=5, minutes=30))
+    out = []
+    for b in bars:
+        if out:
+            prev = out[-1]
+            if datetime.fromtimestamp(prev[0], tz).date() == datetime.fromtimestamp(b[0], tz).date():
+                missing = int(round((b[0] - prev[0]) / 60.0)) - 1
+                if missing > max_gap_min:
+                    out = []
+                elif missing > 0:
+                    for k in range(1, missing + 1):
+                        out.append([prev[0] + 60 * k, prev[4], prev[4], prev[4], prev[4], 0.0])
+        out.append(list(b[:6]))
+    return out
+
+
 def tech_box(bars, now):
     """Phone rule: quality check, analyze with the filter set, canonical candle filters only, >= 1 directional vote."""
     if not bars:
@@ -97,11 +121,17 @@ def m_box(bars):
 def build_row(raw, now, fut=None, news=None, oi=None):
     """One symbol's row. Missing parts stay None (shown as WAIT with a reason by the phone)."""
     bars = completed_session_bars(raw, now)
+    try:
+        filled = fill_gaps(bars) if bars else bars   # B317: quiet shares have missing minutes
+    except Exception:
+        filled = bars
     row = {"t": int(now), "bars": len(bars)}
+    if len(filled) != len(bars):
+        row["filled"] = len(filled) - len(bars)
     row["last_bar"] = int(bars[-1][0]) if bars else None
     why = {}   # B317: WHY a box is empty (the server report shows the most common reasons)
     try:
-        row["T"] = tech_box(bars, now)
+        row["T"] = tech_box(filled, now)
         if row["T"] is None:
             q = quality_check(bars, 60, now=bars[-1][0] + 60) if bars else {"reasons": ["no completed 1m bars"]}
             why["T"] = ("; ".join(q.get("reasons") or []) or "no directional candle vote")[:80]
@@ -109,7 +139,7 @@ def build_row(raw, now, fut=None, news=None, oi=None):
         row["T"] = None
         why["T"] = "error " + type(exc).__name__
     try:
-        row["C"] = candle_box(raw, now)
+        row["C"] = candle_box(filled if filled else raw, now)
         if row["C"] is None:
             why["C"] = "fewer than 5 directional candle bodies (bars=%d)" % len(bars)
     except Exception as exc:
