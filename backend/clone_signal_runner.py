@@ -173,6 +173,32 @@ def quote_loop(key):
         time.sleep(QUOTE_EVERY_S if live else QUOTE_CLOSED_EVERY_S)
 
 
+try:
+    import filter_lab
+except ImportError:   # pragma: no cover
+    filter_lab = None
+LAB = filter_lab.Lab(str(Path(os.environ.get("BOTKING_LAB_OUT", str(OUT_FILE.parent / "filter-lab.json"))))) if filter_lab else None
+VIX_FILE = Path(os.environ.get("BOTKING_VIX_OUT", str(OUT_FILE.parent / "vix-latest.json")))
+VIX_EVERY_S = 60
+
+
+def vix_loop(key):
+    """B318: India VIX (Dhan IDX_I) every minute in the session: a risk control for the paper auto-bot, never a vote.
+    A wrong id or no data just leaves the file stale/absent and the bot runs without the VIX rule."""
+    while True:
+        now = time.time()
+        try:
+            if in_session(now):
+                resp = post("/clone-v2/market/quotes", {"symbols": ["INDIAVIX"]}, key, timeout=10)
+                q = ((resp or {}).get("quotes") or {}).get("INDIAVIX")
+                if isinstance(q, dict) and type(q.get("ltp")) in (int, float) and q["ltp"] > 0:
+                    atomic_write(VIX_FILE, json.dumps({"at": int(now), "ltp": q["ltp"],
+                                                       "chg": q.get("change_pct") if type(q.get("change_pct")) in (int, float) else None}) + "\n")
+        except Exception:
+            pass
+        time.sleep(VIX_EVERY_S)
+
+
 SCANNER_FILE = Path(os.environ.get("BOTKING_SCANNER_OUT", str(OUT_FILE.parent / "scanner-latest.json")))
 SCANNER_BARS = 300
 DAILY_FILE = Path(os.environ.get("BOTKING_DAILY_OUT", str(OUT_FILE.parent / "daily-latest.json")))
@@ -1536,6 +1562,11 @@ def scanner_publish(now):
             row["dur"] = {"s": dur["score"], "h": dur["horizon"]}
         if row:
             rows[name] = row
+        if LAB is not None and market_open and name in SYMBOLS and row.get("5m") and done:
+            try:   # B318: shadow filter lab (never trades)
+                LAB.step(name, row["5m"]["votes"], done, now)
+            except Exception:
+                pass
     top = {tf: [{"symbol": r["symbol"], "bias": r["bias"], "score": r["score"], "ts": r["timestamp"]}
                 for r in rank_candidates(ranked_in[tf], 5, 180 if tf == "1m" else 600)] for tf in ("1m", "5m")}
     super5 = []
@@ -1579,6 +1610,7 @@ def main():
         threading.Thread(target=oi_loop, args=(key,), daemon=True).start()
         threading.Thread(target=box_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=order_lane_loop, args=(key,), daemon=True).start()   # B317
+        threading.Thread(target=vix_loop, args=(key,), daemon=True).start()          # B318
         threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
         threading.Thread(target=telegram_loop, args=(key,), daemon=True).start()

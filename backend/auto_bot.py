@@ -19,6 +19,11 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+try:
+    from .filter_lab import CATEGORY, category_agreement
+except ImportError:
+    from filter_lab import CATEGORY, category_agreement
+
 IST = timezone(timedelta(hours=5, minutes=30))
 NAMES = ("NIFTY", "BANKNIFTY", "SENSEX")
 BOXES = ("T", "C", "M", "F", "N", "O")
@@ -86,18 +91,34 @@ def box_confidence(row):
 
 
 def filter_confidence(scan_row):
-    """(direction, % of directional votes on the leading side, votes counted) from the 5m 17-filter frame."""
-    votes = ((scan_row or {}).get("5m") or {}).get("votes") or []
-    bull = sum(1 for v in votes if isinstance(v, (list, tuple)) and len(v) == 2 and v[1] == 1)
-    bear = sum(1 for v in votes if isinstance(v, (list, tuple)) and len(v) == 2 and v[1] == -1)
+    """(direction, % of directional votes on the leading side, votes counted) from the 5m frame, counting only the
+    categorised filters (SMA, Order Block, FVG, Pivot are info-only after the B318 audit)."""
+    votes = [v for v in (((scan_row or {}).get("5m") or {}).get("votes") or [])
+             if isinstance(v, (list, tuple)) and len(v) == 2 and v[0] in CATEGORY]
+    bull = sum(1 for v in votes if v[1] == 1)
+    bear = sum(1 for v in votes if v[1] == -1)
     total = bull + bear
-    if total < 5:
+    if total < 4:
         return 0, 0.0, total
     if bull > bear:
         return 1, round(100.0 * bull / total, 1), total
     if bear > bull:
         return -1, round(100.0 * bear / total, 1), total
     return 0, 50.0, total
+
+
+def vix_rule(vix, direction):
+    """(skip_reason or None, lots_factor, note). VIX is a risk control, never a direction vote. No data = no restriction."""
+    if not isinstance(vix, dict) or not isinstance(vix.get("ltp"), (int, float)):
+        return None, 1.0, "VIX डेटा नहीं"
+    level, chg = vix["ltp"], vix.get("chg") if isinstance(vix.get("chg"), (int, float)) else 0.0
+    if level >= 25:
+        return "VIX %.1f ≥ 25: बहुत घबराहट" % level, 1.0, ""
+    if direction > 0 and chg >= 3:
+        return "VIX %.1f चढ़ रहा है (+%.1f%%) जबकि संकेत तेज़ी का: रुकिए" % (level, chg), 1.0, ""
+    if level >= 15 or chg >= 8:
+        return None, 0.5, "VIX %.1f (%+.1f%%): आधे लॉट" % (level, chg)
+    return None, 1.0, "VIX %.1f" % level
 
 
 def realistic_levels(premium, stop, target):
@@ -293,6 +314,12 @@ class AutoBot:
             st["why"] = "बॉक्स और फ़िल्टर उल्टी दिशा में"
             self.state["seen"].pop(name, None)
             return
+        cd, ncat, _sign = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
+        st["cats"] = ncat
+        if cd != bd:
+            st["why"] = "4 में से केवल %d वर्ग एक दिशा में (चाहिए 3)" % ncat
+            self.state["seen"].pop(name, None)
+            return
         if bp < rule["min_box"] or fp < rule["min_filter"]:
             st["why"] = "भरोसा कम: बॉक्स %.0f%% (चाहिए %.0f), फ़िल्टर %.0f%% (चाहिए %.0f)" % (bp, rule["min_box"], fp, rule["min_filter"])
             self.state["seen"].pop(name, None)
@@ -313,6 +340,11 @@ class AutoBot:
             return
         expiry, strikes = pick
         strike = min(strikes, key=lambda k: abs(k - spot))
+        vix_get = self.deps.get("vix")
+        skip, vfactor, vnote = vix_rule(vix_get() if vix_get else None, bd)
+        if skip:
+            st["why"] = skip
+            return
         plan = self.deps["plan"](name, expiry, strike, side)
         if not plan or not plan.get("ok"):
             st["why"] = "प्लान नहीं मिला: %s" % ((plan or {}).get("reason") or "अज्ञात")
@@ -323,7 +355,8 @@ class AutoBot:
         premium = plan["premium"]
         strength = (bp + fp) / 2.0
         stop, target, factor, label, notes = context_levels(premium, plan, strength, plan.get("agree_pct") or 0)
-        lots = max(1, int(round(rule["lots"] * factor)))
+        notes.append(vnote)
+        lots = max(1, int(round(rule["lots"] * factor * vfactor)))
         partial = 50.0 if lots >= 2 else None
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
@@ -335,4 +368,4 @@ class AutoBot:
         mine_open.append({"id": pos["id"], "name": name})
         st["why"] = "सौदा लिया"
         self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [%s: बॉक्स %.0f%%, फ़िल्टर %.0f%%, सलाहकार %s%%]%s" % (
-            name, strike, side, lots, premium, stop, target, label, bp, fp, plan.get("agree_pct"), (" | " + "; ".join(notes)) if notes else ""))
+            name, strike, side, lots, premium, stop, target, label, bp, fp, plan.get("agree_pct"), (" | " + "; ".join(n for n in notes if n)) if any(notes) else ""))

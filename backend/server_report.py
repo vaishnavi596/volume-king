@@ -76,6 +76,19 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     check("scanner_ok", s.get("count", 0) >= 40 and len(s.get("filters") or []) == 17, "count=%s" % s.get("count"))
     check("scanner_fresh", sa is not None and (sa <= 300 if market_open else sa <= 21600), "age=%s" % sa)
 
+    try:   # B318: shadow filter lab + India VIX (informational)
+        try:
+            from . import filter_lab as _fl
+        except ImportError:
+            import filter_lab as _fl
+        lab = _fl.Lab()
+        lab.rows = (_json(base / "filter-lab.json") or {}).get("rows") or []
+        lines.extend(lab.summary())
+        vx = _json(base / "vix-latest.json") or {}
+        lines.append("India VIX: %s" % (("%s (बदलाव %s%%) • %s सेकंड पुराना" % (vx.get("ltp"), vx.get("chg"), int(now - vx["at"]))) if vx.get("at") else "डेटा नहीं (Dhan आईडी/सत्र जाँचें)"))
+    except Exception as exc:
+        lines.append("फ़िल्टर-लैब: पढ़ नहीं सके (%s)" % type(exc).__name__)
+
     ch = _json(base / "chains-latest.json") or {}
     lines.append("ऑप्शन चेन भंडार: %s नाम" % len(ch.get("rows") or {}))
     check("chains", len(ch.get("rows") or {}) >= 45, "n=%s" % len(ch.get("rows") or {}))

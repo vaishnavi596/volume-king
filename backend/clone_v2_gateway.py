@@ -159,6 +159,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 "/opt/bot-king-backups/registry-audit/dhan_equity_registry.json")))
     known = dict(registry)
     known.update(indices)
+    known["INDIAVIX"] = ("IDX_I", 21)   # B318: India VIX, read-only risk control for the paper auto-bot (not a dashboard index)
     # FINNIFTY is an options underlying (Dhan IDX_I/27), not a fourth
     # dashboard index. Keep it out of the three-index quote/candle lanes.
     option_known = dict(known)
@@ -2021,6 +2022,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def auto_close(pos_id, price):
         paper.close(pos_id, price)
 
+    def auto_vix():
+        try:
+            data = json.loads(read_private_text("BOTKING_VIX_FILE", "/home/opc/botking-clone-v2-private/vix-latest.json", 4096))
+            if time.time() - float(data["at"]) <= 300 and float(data["ltp"]) > 0:
+                return {"ltp": float(data["ltp"]), "chg": data.get("chg")}
+        except (ValueError, KeyError, TypeError):
+            pass
+        return None
+
     def auto_open_ids():
         with paper.lock:
             return {p["id"] for p in paper.positions if p.get("status") in ("OPEN", "PENDING")}
@@ -2028,7 +2038,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0],
-                    "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position,
+                    "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net})
 
     class AutoRuleIn(BaseModel):

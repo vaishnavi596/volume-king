@@ -16,7 +16,7 @@ def ts(h, m, day=(2026, 12, 2)):
 
 
 BULL_BOX = {k: {"b": 80, "s": 20} for k in ab.BOXES}
-BULL_SCAN = {"5m": {"votes": [["f%d" % i, 1] for i in range(15)] + [["g", -1], ["h", -1]]}}
+BULL_SCAN = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["RSI 14", 1], ["SMC Structure", 1], ["Liquidity Sweep", 1], ["VWAP", 1], ["Volume", -1]]}}
 
 
 def make(clock, box=BULL_BOX, scan=BULL_SCAN, plan="NOW", opened=None, agree=80):
@@ -47,8 +47,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(ab.box_confidence(BULL_BOX), (1, 80.0, 6))
         self.assertEqual(ab.box_confidence({"T": {"b": 60, "s": 40}})[0], 0)   # fewer than 4 boxes
         d, p, n = ab.filter_confidence(BULL_SCAN)
-        self.assertEqual((d, n), (1, 17))
-        self.assertAlmostEqual(p, 88.2, 1)
+        self.assertEqual((d, n), (1, 8))
+        self.assertAlmostEqual(p, 87.5, 1)
 
     def test_clamps_unrealistic_target_and_far_stop(self):
         stop, target, notes = ab.realistic_levels(100.0, 40.0, 153.0)
@@ -72,6 +72,34 @@ class Tests(unittest.TestCase):
         bot.set_config(True, 4, 2, [self.rule(lots=2)])
         bot.step(); t[0] += 20; bot.step()
         self.assertEqual(opened[0][3:], (1, 85.0, 115.0, None))
+
+    def test_category_gate_needs_three_of_four(self):
+        t = [ts(10, 0)]
+        two_cats = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["RSI 14", 1], ["SMC Structure", -1], ["Liquidity Sweep", -1],
+                                       ["VWAP", 1], ["Volume", 1], ["Pivot Points", 1], ["SMA 5/20", 1]]}}
+        bot, opened, _ = make(lambda: t[0], scan=two_cats)
+        bot.set_config(True, 4, 2, [self.rule()])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 1)                       # trend, momentum, level up; structure down = 3 categories
+        only_trend = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["RSI 14", -1], ["SMC Structure", -1], ["Liquidity Sweep", -1], ["VWAP", -1], ["Volume", -1]]}}
+        bot2, op2, _ = make(lambda: t[0], scan=only_trend)
+        bot2.set_config(True, 4, 2, [self.rule()])
+        bot2.step(); t[0] += 20; bot2.step()
+        self.assertEqual(op2, [])
+        self.assertEqual(ab.category_agreement(only_trend["5m"]["votes"])[0], 0)
+
+    def test_vix_controller(self):
+        self.assertEqual(ab.vix_rule(None, 1)[1], 1.0)
+        self.assertIsNotNone(ab.vix_rule({"ltp": 26.0, "chg": 0}, 1)[0])
+        self.assertIsNotNone(ab.vix_rule({"ltp": 13.0, "chg": 4.0}, 1)[0])       # bullish call while VIX rises
+        self.assertIsNone(ab.vix_rule({"ltp": 13.0, "chg": 4.0}, -1)[0])         # bearish call with rising VIX is consistent
+        self.assertEqual(ab.vix_rule({"ltp": 16.0, "chg": 0}, 1)[1], 0.5)
+        t = [ts(10, 0)]
+        bot, opened, _ = make(lambda: t[0])
+        bot.deps["vix"] = lambda: {"ltp": 16.0, "chg": 1.0}
+        bot.set_config(True, 4, 2, [self.rule(lots=2)])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened[0][3], 1)                      # 2 lots x 0.5
 
     def test_manage_breakeven_trail_and_time_stop(self):
         t = [ts(10, 0)]
@@ -112,7 +140,7 @@ class Tests(unittest.TestCase):
     def test_bearish_buys_pe_and_disagreement_blocks(self):
         t = [ts(10, 0)]
         bear_box = {k: {"b": 15, "s": 85} for k in ab.BOXES}
-        bear_scan = {"5m": {"votes": [["f%d" % i, -1] for i in range(15)] + [["g", 1]] * 2}}
+        bear_scan = {"5m": {"votes": [[n, -1] for n in ("Supertrend", "EMA 9/21", "MACD", "RSI 14", "SMC Structure", "Liquidity Sweep", "VWAP")] + [["Volume", 1]]}}
         bot, opened, _ = make(lambda: t[0], bear_box, bear_scan)
         bot.set_config(True, 4, 2, [self.rule(lots=1)])
         bot.step(); t[0] += 20; bot.step()
