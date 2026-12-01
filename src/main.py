@@ -5365,6 +5365,15 @@ def app_main(page:ft.Page):
             try:applied=await server_chain_apply()
             finally:option_feed_busy[0]=False
             if applied:return
+            try:srv_only=bool(server_table_fresh())
+            except NameError:srv_only=False
+            if srv_only:   # B312: the phone has no Dhan lane now -> wait for the server's chain, never show a raw ServerOnlyError
+                option_feed_status[0]="सर्वर "+str(chain_symbol.value)+" की चेन ला रहा है • हर 12 सेकंड में दोबारा देखेगा • फ़ोन Dhan को नहीं छूता"
+                async def server_chain_retry():
+                    await asyncio.sleep(12)   # no page rebuild here: a heavy Options page repainted every few seconds is the freeze suspect
+                    if current[0]==1 and app_active[0] and not option_feed_busy[0]:await refresh_selected_options()
+                page.run_task(server_chain_retry)
+                return
         option_key=(provider_generation[0],chain_symbol.value,option_expiry_choice.value,
                     expiry.value if option_expiry_choice.value=="Manual" else "")
         wait=max(0,option_retry_until.get(option_key,0.0)-time.monotonic())
@@ -13634,6 +13643,15 @@ console.log('BOT KING Lightweight Charts ready');
             try:record_analysis(sym,"5m",result=row,stage="server scanner table",candle_count=0)
             except Exception as exc:log_error("server_scan_audit",exc)
         scan_progress.update(checked=used,total=used,valid=used,failed=0,cached=0,state=v3_server_scan.status_text(table,now_,used))
+        try:   # B312: Scanner page analysis for the chosen name/timeframe also comes from the server table (the phone has no candle lane)
+            _sym=scan_symbol.value or "NIFTY";_tf=scan_tf.value or "5m"
+            _row=v3_server_scan.rows_for(table,[_sym],_tf if _tf in ("1m","5m","15m") else "5m").get(_sym)
+            if _row:
+                _votes=_row.get("votes") or []
+                _b=sum(1 for v in _votes if str(v.get("vote","")).upper() in ("BUY","BULLISH","1"));_s=sum(1 for v in _votes if str(v.get("vote","")).upper() in ("SELL","BEARISH","-1"))
+                scan_shared.update(symbol=_sym,tf=_row.get("timeframe",_tf),direction=_row.get("bias","WAIT"),timestamp=_row.get("timestamp"),
+                    basis="सर्वर तालिका • %s %s • %s • खरीद %d / बिक्री %d (कुल %d फ़िल्टर)"%(_sym,_row.get("timeframe",_tf),_row.get("bias","WAIT"),_b,_s,len(_votes)))
+        except Exception as exc:log_error("server_scan_shared",exc)
         return used>0
     async def server_scanner_poll():
         """B278: the server Scanner/Super Five table (about 40 KB) every 20 s in market hours, 5 min otherwise."""

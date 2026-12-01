@@ -1015,7 +1015,7 @@ def oi_loop(key):
     """B264/B268: option-chain OI leans and the full chain summaries in their own thread, one name every ~OI_CALL_GAP_S s
     (Dhan allows one chain call per ~3 s), so the minute cycle is never delayed. Phones read the result, not Dhan."""
     stats = BOX_STATE.setdefault("oi_stats", {"ok": 0, "fail": 0, "none": 0, "last": ""})
-    names = oi_names()
+    names = oi_names() + ["FINNIFTY"]   # B312: the phone's FINNIFTY chain comes from the server too (option-only underlying)
     n = len(names)
     while True:
         now = time.time()
