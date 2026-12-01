@@ -15,7 +15,7 @@ STRIKES = ("ATM-3", "ATM-2", "ATM-1", "ATM", "ATM+1", "ATM+2", "ATM+3")
 SIDES = (("CALL", "ce"), ("PUT", "pe"))
 REQUIRED = ["open", "close", "volume", "oi", "strike", "spot"]
 DAYS_BACK = 36                     # calendar days -> about 25 trading days (B305: asked by the owner; falls back to what Dhan allows)
-RESULT_V = 3   # B309: re-run once with the corrected one-day calls
+RESULT_V = 4   # B317: re-run once: all days listed, put-vs-call reading and base rate added
 WINDOWS = (1,)                     # B309: Dhan docs: "You can fetch up to one day of data in a single API call" (the old 30/10/5/2-day windows were always refused)
 MIN_SHARE = 0.002                  # OI change must be at least 0.2% of the OI to count as a direction (same idea as the live O box)
 
@@ -114,9 +114,11 @@ def judge(days):
     def sign(a, b):
         return None if not (_num(a) and _num(b) and a != b) else (1 if b > a else -1)
     stats = {}
-    for name in ("ce", "pe", "both"):
+    for name in ("ce", "pe", "both", "rel"):   # B317: 'rel' = whichever side built MORE OI (put % vs call %) - the plain put-up reading is almost always 'up'
         for horizon in ("day", "next"):
             stats["%s_%s" % (name, horizon)] = [0, 0]
+    stats["up_day"] = [0, 0]      # base rate: how often the index closed above its 9:20 level
+    stats["up_next"] = [0, 0]
     table = []
     for r in days:
         ce, pe = r["ce"], r["pe"]
@@ -127,7 +129,14 @@ def judge(days):
             both = ce_dir if ce_dir == pe_dir else None          # only when both sides agree
         day_move = sign(r["spot_920"], r["spot_close"])
         next_move = sign(r["spot_close"], r["next_close"])
-        for name, d in (("ce", ce_dir), ("pe", pe_dir), ("both", both)):
+        rel = None
+        if ce and pe and ce["pct"] != pe["pct"]:
+            rel = 1 if pe["pct"] > ce["pct"] else -1
+        for key_, mv_ in (("up_day", day_move), ("up_next", next_move)):
+            if mv_ is not None:
+                stats[key_][1] += 1
+                stats[key_][0] += 1 if mv_ == 1 else 0
+        for name, d in (("ce", ce_dir), ("pe", pe_dir), ("both", both), ("rel", rel)):
             for horizon, mv in (("day", day_move), ("next", next_move)):
                 if d is not None and mv is not None:
                     stats["%s_%s" % (name, horizon)][1] += 1
@@ -163,10 +172,13 @@ def render(result):
                 r["date"][5:], f("ce"), _arrow(r.get("ce_dir")), f("pe"), _arrow(r.get("pe_dir")), _arrow(r.get("both")), move or "दिन का डेटा अधूरा", nxt))
         st = u["stats"]
         def hit(k):
-            h, n = st[k]
+            h, n = st.get(k) or (0, 0)
             return "%d/%d" % (h, n)
         lines.append("  सही निकला (दिन): कॉल %s • पुट %s • दोनों-सहमत %s" % (hit("ce_day"), hit("pe_day"), hit("both_day")))
         lines.append("  सही निकला (अगला दिन): कॉल %s • पुट %s • दोनों-सहमत %s" % (hit("ce_next"), hit("pe_next"), hit("both_next")))
+        if st.get("rel_day"):   # B317: fairer reading + base rate
+            lines.append("  पुट बनाम कॉल (जिस तरफ़ ज़्यादा OI बढ़ा) सही: दिन %s • अगला दिन %s • आधार: बाज़ार 9:20 से ऊपर बंद हुआ %s दिन, अगले दिन ऊपर %s" % (
+                hit("rel_day"), hit("rel_next"), hit("up_day"), hit("up_next")))
     lines.append("नोट: सिर्फ़ कुछ दिन का नमूना है — रुझान देखने के लिए, सबूत नहीं। असली सलाह में अभी इसका कोई वज़न नहीं।")
     return lines
 
@@ -266,7 +278,7 @@ def run(post, now=None, sleep=time.sleep, pause=1.2):
             continue
         days = analyse(per)
         table, stats = judge(days)
-        info.update(ok=True, expiry_flag=flag_used, table=table[-6:], stats=stats)
+        info.update(ok=True, expiry_flag=flag_used, table=table[-30:], stats=stats)
     return out
 
 
