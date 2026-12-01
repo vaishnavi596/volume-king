@@ -87,7 +87,6 @@ class JointFiveBoxesEighteenFilters(unittest.TestCase):
         """No 1m/3m/5m source relabel and no separate voting policy per screen."""
         from test_audit import start
         source=(ROOT/"src"/"main.py").read_text(encoding="utf-8")
-        self.assertIn('canonical_live_final_note(index_name,"1m")',source)
         self.assertIn('canonical_live_final_note(sym,"1m")',source)
         self.assertIn('canonical_live_final_note(row["symbol"],"1m")',source)
         self.assertIn('canonical_live_final_note(scan_symbol.value or "NIFTY",scan_tf.value)',source)

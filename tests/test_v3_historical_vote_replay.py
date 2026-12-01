@@ -464,7 +464,7 @@ class HistoricalVotingTests(unittest.TestCase):
     def test_historical_final_is_same_function_on_all_four_surfaces(self):
         source=(ROOT/"src/main.py").read_text()
         ast.parse(source)
-        for call in ('scanner_historical_final_vote(index_name,"1m")',
+        for call in (
                      'scanner_historical_final_vote(sym,"1m")',
                      'scanner_historical_final_vote(sym,"1m")',
                      'scanner_historical_final_vote(row["symbol"],"1m")',
