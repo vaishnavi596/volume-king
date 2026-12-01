@@ -1146,6 +1146,8 @@ def app_main(page:ft.Page):
             control.controls=[decorate_help(c,isinstance(control,ft.Row) and bool(control.wrap)) for c in control.controls]
         elif isinstance(control,ft.Container) and control.content is not None:
             control.content=decorate_help(control.content)
+        elif isinstance(control,ft.ExpansionTile):
+            control.controls=[decorate_help(c) for c in control.controls]   # B316: collapsed 'उन्नत' tile fields keep their help rows
         return control
     scan_shared=market_store.get("analysis",prefs.get("scanner_symbol","NIFTY"),prefs.get("scanner_timeframe","1m")) or {"direction":"WAIT","basis":"Awaiting automatic scan","tf":"—","symbol":"NIFTY"}
     if scan_shared.get("timestamp"):scan_shared["basis"]="HISTORICAL • "+age_label(scan_shared["timestamp"])+" • "+scan_shared["basis"]

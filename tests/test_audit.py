@@ -305,7 +305,7 @@ class AuditTests(unittest.TestCase):
         self.assertIsNone(v['scan_next_refresh'][0])
         self.assertIn('PAUSED',v['scan_age_display'].value)
         self.assertIn('15 sec ago',v['scan_age_display'].value)
-        top=v['scanner']()[2].content.controls
+        top=v['scanner']()[3].content.controls
         row=next(c for c in top if isinstance(c,ft.ResponsiveRow))
         self.assertEqual(row.controls,[v['scan_symbol'],v['scan_tf'],v['scan_period']])
         self.assertNotIn(v['scan_refresh'],top);self.assertNotIn(v['scan_live'],top)
