@@ -34,22 +34,36 @@ IST_TZ = None
 
 def fill_gaps(bars, max_gap_min=6):
     """B317: Dhan sends NO candle for a minute without a trade, and the filter engine rejects a series with one missing minute
-    inside a session. A quiet minute = price unchanged: fill it with a flat zero-volume candle (open=high=low=close=previous close).
-    A hole longer than max_gap_min inside one session is not filled: only the bars AFTER it are kept. Overnight gaps are untouched."""
+    inside a session (and a stray after-close candle). Per trading day: keep only regular-session candles (09:15-15:29), fill a quiet
+    minute (gap <= max_gap_min) with a flat zero-volume candle (open=high=low=close=previous close), and keep the LONGEST unbroken run;
+    a longer hole is never filled. Days are joined back in time order (overnight gaps are normal for the engine)."""
     from datetime import datetime, timedelta, timezone
     tz = timezone(timedelta(hours=5, minutes=30))
-    out = []
+    by_day = {}
     for b in bars:
-        if out:
-            prev = out[-1]
-            if datetime.fromtimestamp(prev[0], tz).date() == datetime.fromtimestamp(b[0], tz).date():
-                missing = int(round((b[0] - prev[0]) / 60.0)) - 1
+        d = datetime.fromtimestamp(b[0], tz)
+        if (9, 15) <= (d.hour, d.minute) < (15, 30):
+            by_day.setdefault(d.date(), []).append(b)
+    out = []
+    for day in sorted(by_day):
+        runs, cur = [], []
+        for b in sorted(by_day[day], key=lambda x: x[0]):
+            if cur:
+                missing = int(round((b[0] - cur[-1][0]) / 60.0)) - 1
+                if missing < 0:
+                    continue                      # duplicate minute
                 if missing > max_gap_min:
-                    out = []
-                elif missing > 0:
+                    runs.append(cur)
+                    cur = []
+                else:
+                    prev = cur[-1]
                     for k in range(1, missing + 1):
-                        out.append([prev[0] + 60 * k, prev[4], prev[4], prev[4], prev[4], 0.0])
-        out.append(list(b[:6]))
+                        cur.append([prev[0] + 60 * k, prev[4], prev[4], prev[4], prev[4], 0.0])
+            cur.append(list(b[:6]))
+        if cur:
+            runs.append(cur)
+        if runs:
+            out.extend(max(runs, key=len))
     return out
 
 
@@ -126,8 +140,7 @@ def build_row(raw, now, fut=None, news=None, oi=None):
     except Exception:
         filled = bars
     row = {"t": int(now), "bars": len(bars)}
-    if len(filled) != len(bars):
-        row["filled"] = len(filled) - len(bars)
+    row["used"] = len(filled)   # B317: candles the T/C boxes actually used (quiet minutes filled, stray/after-close candles dropped)
     row["last_bar"] = int(bars[-1][0]) if bars else None
     why = {}   # B317: WHY a box is empty (the server report shows the most common reasons)
     try:
@@ -136,9 +149,9 @@ def build_row(raw, now, fut=None, news=None, oi=None):
             q = quality_check(bars, 60, now=bars[-1][0] + 60) if bars else {"reasons": ["no completed 1m bars"]}
             why["T"] = ("; ".join(q.get("reasons") or []) or "no directional candle vote")[:80]
             try:   # B317: the engine's own reason, vote count and the candle-filter votes (so the report names the real cause)
-                _r = analyze(q.get("bars") or filled, server_filters(), "1m")
+                _r = analyze(filled, server_filters(), "1m")
                 _cv = [(v.get("name"), v.get("vote")) for v in (_r.get("votes") or []) if isinstance(v, dict) and v.get("name") in CANDLE_FILTERS]
-                why["T"] += " | engine: %s | votes=%d candle=%s | filled=%d" % (str(_r.get("reason"))[:60], len(_r.get("votes") or []), str(_cv)[:90], len(filled) - len(bars))
+                why["T"] += " | engine: %s | votes=%d candle=%s | used=%d" % (str(_r.get("reason"))[:60], len(_r.get("votes") or []), str(_cv)[:90], len(filled))
             except Exception as exc2:
                 why["T"] += " | diag error " + type(exc2).__name__
     except Exception as exc:
