@@ -53,9 +53,7 @@ def test_hooks_in_app():
 
 
 def test_index_strip_and_market_state_present():
-    assert "def index_strip()" in SRC and "def market_state_chip()" in SRC and "symbol_search(chain_symbol),chain_symbol" in SRC
-    for name in ("Nifty 50", "Sensex", "Nifty Bank", "Finnifty"):
-        assert name in SRC
+    assert "def market_state_chip()" in SRC and "symbol_search(chain_symbol),chain_symbol" in SRC
     assert "बाज़ार खुला" in SRC and "खुलने वाला" in SRC and "बाज़ार बंद" in SRC
 
 

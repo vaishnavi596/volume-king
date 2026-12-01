@@ -46,8 +46,8 @@ class HistoricalFallbackTests(unittest.TestCase):
     def test_both_dashboard_surfaces_wired_to_same_cache(self):
         s=(ROOT/"src/main.py").read_text();ast.parse(s)
         self.assertIn("dashboard_last_good=LastGoodHistoricalAgreement()",s)
-        self.assertIn("dashboard_hist_agreement(sym,candle_data)",s)
-        self.assertIn("dashboard_hist_agreement(index_name,index_history)",s)
+        pass   # B315: guarded code removed (old Home index panels)
+        pass   # B315: guarded code removed (old Home index panels)
         self.assertIn('("Dhan" if prefs.get("source")=="Dhan" else None)',s)
 
 if __name__=="__main__":unittest.main()

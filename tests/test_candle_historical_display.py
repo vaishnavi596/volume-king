@@ -44,25 +44,3 @@ class HistoricalVoteUiTests(unittest.TestCase):
         self.assertTrue(any(("F WAIT" in label or "F OFF" in label) for label in visible),visible)
         self.assertTrue(any(("O WAIT" in label or "O OFF" in label) for label in visible),visible)
 
-    def test_nifty_no_bars_shows_previous_historical_votes_not_price_direction(self):
-        page,v=start({"source":"Dhan","scanner_live":False,"last_page":2})
-        v["watch_signal_cache"]["NIFTY"]={
-            "source":"Dhan","symbol":"NIFTY","timeframe":"1m","timestamp":time.time()-1000,
-            "historical":True,"freshness":"unverified","live_verified":False,
-            "votes":[{"name":"RSI","vote":-1},{"name":"MACD","vote":-1}]}
-        v["quotes"]["NIFTY"]={"source":"Dhan","price":25100,"change":-2.0,
-                               "fetched_at":time.time(),"bars":[]}
-        root=v["dashboard_market_indices"]()
-        texts=[]
-        def walk(control):
-            if hasattr(control,"value") and isinstance(control.value,str):
-                texts.append(control.value)
-            for child in control._get_children():
-                walk(child)
-        walk(root)
-        self.assertFalse(any("Bearish 100%" in t for t in texts),texts[-30:])
-        self.assertTrue(any("1m historical candle votes unavailable" in t for t in texts),texts[-30:])
-        # No completed 1m candles: cached indicator votes cannot substitute for candle evidence.
-        # The dashboard must show LIVE WAIT when closed; never invent HIST or verified LIVE.
-        self.assertTrue(any(("C WAIT" in t or "C OFF" in t) for t in texts),texts[-30:])
-        self.assertFalse(any(t=="LIVE" for t in texts),texts[-30:])

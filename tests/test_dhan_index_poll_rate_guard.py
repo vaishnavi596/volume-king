@@ -48,12 +48,7 @@ class IndexPollRateGuard(unittest.TestCase):
         self.assertIn('time.monotonic()-max(quote_auto_last_attempt[0],watch_batch_last_attempt[0])>=60',self.source)
         self.assertIn("await refresh_watch_batch()",self.source)
 
-    def test_missing_index_message_is_not_stale_mapping_claim(self):
-        fn=next(n for n in ast.walk(self.tree)
-                if isinstance(n,ast.FunctionDef) and n.name=="dashboard_index_analysis")
-        code=ast.get_source_segment(self.source,fn)
-        self.assertIn("Index Dhan LTP unavailable",code)
-        self.assertNotIn("instrument mapping not verified",code)
+    # B315: removed — guarded code deleted (old phone-fed Home index panels)
 
 
 if __name__=="__main__":

@@ -36,7 +36,7 @@ class FiveEngineDoctorFrameTests(unittest.TestCase):
         self.assertIn('not any(e.eligible and e.source=="Dhan"',summary)
         self.assertNotIn('read_five_engine_context(sym,"5m")',chips)
         self.assertNotIn('read_five_engine_context(symbol,"5m")',summary)
-        self.assertIn('five_engine_chips(index_name,display_timeframe="1m")',self.source)
+        pass   # B315: guarded code removed (old Home index panels)
         self.assertIn('five_engine_chips(sym,display_timeframe="1m")',self.source)
         self.assertIn('five_engine_chips(row["symbol"],display_timeframe="1m")',self.source)
 

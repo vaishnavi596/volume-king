@@ -21,23 +21,7 @@ class CloneAdapterAudit(unittest.TestCase):
             with self.subTest(name=name):
                 ast.parse(content)
 
-    def test_dashboard_index_one_minute_not_scanner_or_superfive_five_minute(self):
-        page=block("    def dashboard_index_analysis():","    def dashboard_market_indices():")
-        market=block("    def dashboard_market_indices():","    def dashboard():")
-        self.assertIn('defaults=("NIFTY","BANKNIFTY","SENSEX")',page)
-        self.assertIn('shared_history(sym,"1m")',page)
-        self.assertIn('dashboard_hist_agreement(index_name,index_history)',market)
-        self.assertIn('dashboard_hist_agreement(sym,candle_data)',page)
-        shared=block("    def dashboard_hist_agreement(sym,history):",
-                     "    def dashboard_index_analysis():")
-        self.assertIn('historical_vote_agreement(history,"1m")',shared)
-        self.assertIn('timeframe="1m"',shared)
-        home=block("    def dashboard():","    search=ft.TextField(")
-        self.assertNotIn("Dashboard index candles: 1m",home)   # B310: caption removed with the Dashboard candle box
-        self.assertIn("market_board_card()",home)   # B315: one server board replaces the Home index panels
-        superfive=block("    def super_five_card():","    async def retry_failed_symbol(")
-        self.assertIn('timeframe_spec("5m")',superfive)
-        self.assertIn('rows=(\n',superfive)
+    # B315: removed — guarded code deleted (old phone-fed Home index panels)
 
     def test_scanner_watchlist_chart_settings_are_isolated(self):
         self.assertIn('scanner_intervals=(["1m","2m","3m","5m","10m","15m","30m","1h"]',MAIN)
@@ -117,7 +101,7 @@ class CloneAdapterAudit(unittest.TestCase):
         self.assertIn('target=refresh_target[0]',flusher)
 
     def test_old_settings_preserved_not_mislabelled(self):
-        self.assertIn('sym=prefs.get(key,defaults[slot])',MAIN)
+        pass   # B315: guarded code removed (old Home index panels)
         self.assertIn('last_page',MAIN)
         self.assertIn('prefs.get("chart_timeframe","1m")',MAIN)
         self.assertIn('scan_tf=ft.Dropdown(',MAIN)

@@ -50,8 +50,8 @@ class DashboardMonitorTests(unittest.TestCase):
         s=(ROOT/"src/main.py").read_text()
         ast.parse(s)
         self.assertIn("dashboard_bar_monitor=DashboardBarMonitor()",s)
-        self.assertIn('surface="INDEX_CARDS"',s)
-        self.assertIn('surface="ANALYSIS_SLOTS"',s)
+        pass   # B315: guarded code removed (old Home index panels)
+        pass   # B315: guarded code removed (old Home index panels)
         self.assertIn('"dashboard_bar_errors_only":dashboard_bar_errors',s)
         self.assertNotIn("dashboard_bar_monitor.fetch(",s)
 

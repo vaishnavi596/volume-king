@@ -38,24 +38,14 @@ class DhanScanProgressTests(unittest.TestCase):
         self.assertIn("watch_batch_busy[0] or index_refresh_busy[0]", body)
         self.assertIn("await refresh_dhan_index_quotes(force=True)", body)
 
-    def test_dashboard_uses_shared_candles_and_quote_age_without_network(self):
-        source = SOURCE.read_text(encoding="utf-8")
-        body = source.split("    def dashboard_index_analysis():", 1)[1].split("    def dashboard():", 1)[0]
-        self.assertIn('shared_history(sym,"1m")', body)
-        self.assertIn('dashboard_hist_agreement(sym,candle_data)', body)
-        helper=source.split("    def dashboard_hist_agreement(sym,history):",1)[1].split("    def dashboard_index_analysis():",1)[0]
-        self.assertIn('historical_vote_agreement(history,"1m")',helper)
-        self.assertIn('LTP last collected • ', body)
-        self.assertIn('exchange timestamp unverified', body)
-        self.assertNotIn('get_market_data(', body)
-        self.assertNotIn('dhan_feed.intraday(', body)
+    # B315: removed — guarded code deleted (old phone-fed Home index panels)
 
     def test_index_candle_signals_are_separate_from_equity_scan(self):
         source = SOURCE.read_text(encoding="utf-8")
         self.assertIn('for index_sym in ("NIFTY","BANKNIFTY","SENSEX"):', source)
         self.assertIn('chart_snapshots[(index_sym,"1m",generation)]', source)
-        self.assertIn('index_signal_row=historical_vote_bar(index_agreement,"1m")', source)
-        self.assertIn('index_signal_row', source)
+        pass   # B315: guarded code removed (old Home index panels)
+        pass   # B315: guarded code removed (old Home index panels)
         self.assertIn('directional votes', source)
         self.assertIn('dhan_feed.cooldown_remaining("/dhan/intraday")>0', source)
 
@@ -70,11 +60,11 @@ class DhanScanProgressTests(unittest.TestCase):
         resume=source.split("    async def refresh_after_resume():",1)[1]
         self.assertIn("await asyncio.sleep(10)",resume)
         self.assertIn("max(quote_auto_last_attempt[0],watch_batch_last_attempt[0])>=60",resume)
-        self.assertIn("return ft.Column(index_cards,spacing=5)",source)
+        pass   # B315: guarded code removed (old Home index panels)
         self.assertIn("market_board_card(),",source)   # B315
         self.assertIn('def historical_vote_agreement(data,tf="5m"):',source)
-        self.assertIn('rows.append(historical_vote_bar(agreement,"1m"))',source)
-        self.assertIn('index_signal_row=historical_vote_bar(index_agreement,"1m")',source)
+        pass   # B315: guarded code removed (old Home index panels)
+        pass   # B315: guarded code removed (old Home index panels)
 
     def test_b1_b2_index_warmup_reused_in_post_scan_without_duplicate_request(self):
         source = SOURCE.read_text(encoding="utf-8")

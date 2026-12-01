@@ -149,21 +149,6 @@ class ScannerRefreshBatch2Tests(unittest.TestCase):
         self.assertIsNone(v["scan_shared"]["timestamp"])
         self.assertTrue(v["watch_signal_cache"]["TCS"]["historical"])
 
-    def test_dashboard_uses_same_newer_candles_even_without_an_ltp_price(self):
-        import flet as ft
-        _, v, bars = self.setup_app()
-        falling = [[b[0],200-i,200.2-i,199.8-i,200-i,1000] for i,b in enumerate(bars)]
-        v["prefs"]["dashboard_analysis_slot_1"] = "TCS"
-        v["quotes"]["TCS"].update(bars=falling, candle_fetched_at=2)
-        v["chart_snapshots"][("TCS", "5m", v["provider_generation"][0])] = {
-            "source": "Dhan", "bars": bars, "candle_fetched_at": 1}
-        values = []
-        def walk(control):
-            if isinstance(control, ft.Text): values.append(str(control.value))
-            for child in control._get_children(): walk(child)
-        walk(v["dashboard_index_analysis"]())
-        self.assertNotIn("Bearish 100%", values)
-        self.assertTrue(any("1m candle votes WAIT" in label for label in values))
 
     def test_old_cache_cannot_clear_request_failure_but_new_response_can(self):
         _, v, _ = self.setup_app()

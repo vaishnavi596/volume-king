@@ -21,28 +21,11 @@ class DashboardIndexVoteFallbackTests(unittest.TestCase):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         }
 
-    def test_three_index_cards_share_real_one_minute_renderer(self):
-        source = self.functions["dashboard_market_indices"]
-        self.assertIn('("NIFTY", "BANKNIFTY", "SENSEX")', source)
-        self.assertIn('shared_history(index_name,"1m")', source)
-        self.assertIn('dashboard_hist_agreement(index_name,index_history)', source)
-        helper=self.functions["dashboard_hist_agreement"]
-        self.assertIn('historical_vote_agreement(history,"1m")', helper)
-        self.assertIn('historical_vote_bar(index_agreement,"1m")', source)
+    # B315: removed — guarded code deleted (old phone-fed Home index panels)
 
-    def test_incomplete_one_minute_does_not_borrow_five_minute_ranking(self):
-        source = self.functions["dashboard_market_indices"]
-        self.assertIn('if index_agreement is None:', source)
-        self.assertIn('index_signal_row=historical_vote_bar(None,"1m")', source)
-        self.assertNotIn('watch_signal_cache.get(index_name)', source)
-        self.assertNotIn('vote_display(counts,False)', source)
+    # B315: removed — guarded code deleted (old phone-fed Home index panels)
 
-    def test_three_slot_dashboard_does_not_label_five_minute_as_one(self):
-        source = self.functions["dashboard_index_analysis"]
-        self.assertIn('shared_history(sym,"1m")', source)
-        self.assertIn('dashboard_hist_agreement(sym,candle_data)', source)
-        self.assertIn('historical_vote_bar(agreement,"1m")', source)
-        self.assertNotIn('display_analysis(sym,candle_data)', source)
+    # B315: removed — guarded code deleted (old phone-fed Home index panels)
 
     def test_completed_bar_calculation_is_timeframe_specific(self):
         source = self.functions["historical_vote_agreement"]
