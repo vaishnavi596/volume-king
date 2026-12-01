@@ -1935,7 +1935,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def paper_poll_loop():
         while True:
-            time.sleep(20)
+            time.sleep(5)   # B310: option contracts of OPEN trades are not in the server quote file; one paced batch call every 5 s (was 20 s)
             try:
                 paper_poll_once()
             except Exception as exc:  # keep the engine alive; never raise

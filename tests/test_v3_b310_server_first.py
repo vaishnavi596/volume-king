@@ -87,3 +87,24 @@ def test_options_page_has_big_native_chart_with_filters_and_oi_levels():
     assert "def chart_candles(sym=None,width=324,ph=195,vol_base=270,height=290" in m
     assert "chart_filter_panel_at(sym,bars,1)" in m and "रेज़िस्टेंस CE-OI" in m
     assert "if current[0] in (1,5):request_view_refresh(current[0])" in m
+
+
+def test_telegram_running_trade_lines_only_and_close_never_lost():
+    import sys, pathlib
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
+    import telegram_alerts as ta
+    book = {"orders": [{"status": "OPEN", "symbol": "NIFTY 26050 CE", "side": "BUY", "qty": 195, "entry": 51.45, "ltp": 48.2, "floating_pnl": -633.75},
+                       {"status": "CLOSED", "symbol": "X"}, {"status": "PENDING", "symbol": "Y"}]}
+    lines = ta.open_trades_lines(book)
+    assert len(lines) == 1 and "नुकसान ₹634" in lines[0] and "अभी 48.2" in lines[0]
+    assert ta.open_trades_lines({"orders": [{"status": "CLOSED"}]}) == []
+    r = rd("backend", "clone_signal_runner.py")
+    assert "telegram-last-event.json" in r and "no repeated" in r and "if lines:" in r
+    assert "break   # keep it and try the same close again" in r
+
+
+def test_live_order_speed_server_and_phone():
+    g = rd("backend", "clone_v2_gateway.py")
+    assert "time.sleep(5)   # B310" in g
+    m = rd("src", "main.py")
+    assert "async def live_orders_fast_poll" in m and "page.run_task(live_orders_fast_poll)" in m and "await asyncio.sleep(3)" in m

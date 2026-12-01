@@ -1192,7 +1192,12 @@ def telegram_loop(key):
     """B305: market line every N seconds while the market is open + an instant note when a paper trade closes. Needs the private
     telegram.json (made by ops/install_telegram_20261130.sh); without it this loop just idles."""
     import telegram_alerts as ta
-    TELEGRAM_STATE["last_ev"] = time.time()
+    # B310: the last closed trade already told about is kept in a file, so a runner restart no longer loses a close message
+    ev_file = TELEGRAM_FILE.with_name("telegram-last-event.json")
+    try:
+        TELEGRAM_STATE["last_ev"] = float(json.loads(ev_file.read_text(encoding="utf-8")).get("t"))
+    except Exception:
+        TELEGRAM_STATE["last_ev"] = time.time()
     while True:
         time.sleep(2)
         try:
@@ -1213,22 +1218,36 @@ def telegram_loop(key):
                 time.sleep(60); TELEGRAM_STATE["fails"] = 0
             try:
                 evs = gateway_get("/clone-v2/paper/events?since=%s" % TELEGRAM_STATE["last_ev"], key).get("events") or []
-            except Exception:
+            except Exception as exc:
                 evs = []
+                TELEGRAM_STATE["last_err"] = "events:" + type(exc).__name__   # B310: no longer silent
             for ev in evs:
                 txt = ta.event_text(ev)
+                sent_ok = True
                 if txt:
-                    telegram_note(*ta.send(cfg, txt))
+                    ok_, why_ = ta.send(cfg, txt)
+                    telegram_note(ok_, why_)
+                    sent_ok = bool(ok_)
+                if not sent_ok:
+                    break   # keep it and try the same close again next round (never skipped)
                 TELEGRAM_STATE["last_ev"] = max(TELEGRAM_STATE["last_ev"], float(ev.get("closed_at") or 0))
-            if in_session(now) and now - TELEGRAM_STATE["last_at"] >= cfg["interval_s"]:
-                quotes = json.loads(QUOTES_FILE.read_text(encoding="utf-8"))
                 try:
-                    cards = gateway_get("/clone-v2/paper/cards", key)
+                    atomic_write(ev_file, json.dumps({"t": TELEGRAM_STATE["last_ev"]}) + "\n")
                 except Exception:
-                    cards = None
-                line = ta.market_line(quotes, ta.trades_text(cards), now)
-                if line and quotes.get("market_open"):
-                    telegram_note(*ta.send(cfg, line))
+                    pass
+            if in_session(now) and now - TELEGRAM_STATE["last_at"] >= cfg["interval_s"]:
+                # B310 (owner 11:25): ONLY while a trade is running — its price and profit/loss every interval. Nothing is sent
+                # when no trade runs (no repeated "no trade"/"closed" lines); a close is told once by the event above.
+                try:
+                    lines = ta.open_trades_lines(gateway_get("/clone-v2/paper/book", key))
+                except Exception as exc:
+                    lines = []
+                    TELEGRAM_STATE["last_err"] = "book:" + type(exc).__name__
+                if lines:
+                    quotes = json.loads(QUOTES_FILE.read_text(encoding="utf-8"))
+                    if quotes.get("market_open"):
+                        t_ = time.strftime("%H:%M:%S", time.gmtime(now + 19800))
+                        telegram_note(*ta.send(cfg, "सौदा चल रहा • " + t_ + "\n" + "\n".join(lines)))
                 TELEGRAM_STATE["last_at"] = now
         except Exception as exc:
             TELEGRAM_STATE["last_err"] = type(exc).__name__

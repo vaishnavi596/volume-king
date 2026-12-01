@@ -66,6 +66,22 @@ def trades_text(cards):
     return None
 
 
+def open_trades_lines(book):
+    """B310: one line per RUNNING paper trade with price and profit/loss, from /paper/book. [] when nothing is running."""
+    out = []
+    for o in (book or {}).get("orders") or []:
+        if not isinstance(o, dict) or o.get("status") != "OPEN":
+            continue
+        fp, px, en = o.get("floating_pnl"), o.get("ltp"), o.get("entry")
+        if _num(fp):
+            res = "%s ₹%s" % ("मुनाफ़ा" if fp >= 0 else "नुकसान", format(abs(fp), ",.0f"))
+        else:
+            res = "भाव का इंतज़ार"
+        out.append("%s %s×%s • एंट्री %s • अभी %s • %s" % (o.get("symbol", ""), o.get("side", ""), o.get("qty", ""),
+                                                           ("%g" % en) if _num(en) else "-", ("%g" % px) if _num(px) else "-", res))
+    return out
+
+
 def event_text(ev):
     """Message for one closed paper trade (dict from the paper engine events)."""
     if not isinstance(ev, dict):

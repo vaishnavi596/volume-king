@@ -244,3 +244,4 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 # rebuild after chart_candles fix
+# rebuild with Telegram + fast order poll

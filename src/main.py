@@ -13567,6 +13567,22 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_hosts_refresh("advice","positions","open_live_*")
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("server_desk_poll",exc)
+    async def live_orders_fast_poll():
+        """B310 (owner 11:25): while a paper trade is OPEN the Home/Options P&L must move faster than every 10 s: only the order book and
+        the server-built cards are re-read every 3 s (our own server, no Dhan), and only the order tiles repaint."""
+        while True:
+            await asyncio.sleep(3)
+            try:
+                if (not app_active[0] or lifecycle_background[0] or not clone_v2_gateway.connected or current[0] not in (0,1)
+                        or desk_cache.get("typing") or not (server_boxes_cache.get("table") or {}).get("market_open")):
+                    continue
+                if not any(o.get("status") in ("OPEN","PENDING") for o in ((desk_cache.get("book") or {}).get("orders") or [])):
+                    continue
+                desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
+                desk_cache["cards"]=await desk_fetch("paper_cards") or desk_cache.get("cards")
+                desk_hosts_refresh("orders","positions","open_live_*")
+            except asyncio.CancelledError:raise
+            except Exception as exc:log_error("live_orders_fast_poll",exc)
     def server_scan_apply(table):
         """B295: fill Watchlist/Scanner rows from the server table at once (HIST-tagged, never LIVE); newer local rows win."""
         now_=time.time()
@@ -13822,6 +13838,7 @@ console.log('BOT KING Lightweight Charts ready');
     page.run_task(server_boxes_poll)
     page.run_task(server_quotes_poll)
     page.run_task(server_desk_poll)
+    page.run_task(live_orders_fast_poll)
     page.run_task(doctor_auto_scan_poll)
     page.run_task(server_candles_preload_poll)
     page.run_task(server_scanner_poll)
