@@ -3287,19 +3287,38 @@ def app_main(page:ft.Page):
     watch_status_text=ft.Text("",size=11,color=MUTED,max_lines=2,
                               overflow=ft.TextOverflow.ELLIPSIS)
     watch_refresh_button=[None]
+    def server_lean(sym):
+        """B316: (bias, percent) for a share from the server: scanner table 5m row first, else the average of the server boxes T/C/M/O that carry B/S numbers; None when the server has nothing."""
+        try:
+            r=v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],"5m").get(sym)
+            if r and r["bias"] in ("BULLISH","BEARISH"):return r["bias"],float(r.get("score") or 0),r.get("price")
+        except Exception:pass
+        try:
+            row=srv_box_row(sym);bs=[];ss=[]
+            for k in "TCMO":
+                e=row.get(k) or {}
+                if type(e.get("b")) in (int,float) and type(e.get("s")) in (int,float):bs.append(float(e["b"]));ss.append(float(e["s"]))
+            if bs:
+                b=sum(bs)/len(bs);sv=sum(ss)/len(ss)
+                px=(v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],"5m").get(sym) or {}).get("price")
+                if b>sv:return "BULLISH",b,px
+                if sv>b:return "BEARISH",sv,px
+                return "WAIT",50.0,px
+        except Exception:pass
+        return None
     def server_badge(sym,tf="5m"):
-        # B315: green/red badge with agreement % from the server table (Watchlist rows); empty when the table has no row
-        try:r=v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],tf).get(sym)
-        except Exception:r=None
+        # B315/B316: green/red badge with agreement % from the server (scanner row, else server boxes); empty when the server has nothing
+        r=server_lean(sym)
         if not r:return ft.Container()
-        up=r["bias"]=="BULLISH";dn=r["bias"]=="BEARISH"
-        return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(r.get("score") or 0)))+"%",size=11,
+        bias,pct,_px=r
+        up=bias=="BULLISH";dn=bias=="BEARISH"
+        return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%",size=11,
                             color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
                             bgcolor=GREEN if up else RED if dn else "#3a4452",border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2))
     def watch_agree_key(x):
         try:
-            r=v3_server_scan.rows_for(desk_cache.get("scanner"),[x],"5m").get(x)
-            return -(r.get("score") or 0) if r and r["bias"]!="WAIT" else 1
+            r=server_lean(x)
+            return -r[1] if r and r[0]!="WAIT" else 1
         except Exception:return 1
     def fill_watch(_=None):
         watch_row_cells.clear()
@@ -3373,7 +3392,8 @@ def app_main(page:ft.Page):
                                       tooltip="Remove from this list",
                                       on_click=lambda e,v=sym:remove_stock(v))],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                    five_cell,assessment_cell,signal_cell,freshness_cell],spacing=2),
+                    ft.ExpansionTile(title=txt("6 बॉक्स • विवरण",11,MUTED),tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),
+                        controls=[five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316: thin row, details collapsed
                     bgcolor=PANEL,border_radius=8,padding=5,expand=True,
                     on_click=lambda e,v=sym:open_stock(v))
             ],spacing=2))
@@ -4667,6 +4687,19 @@ def app_main(page:ft.Page):
         return content
     chart_load_busy=[False]
     chart_load_pending=[False]
+    def resample_bars(bars,minutes):
+        """B316: build N-minute candles from the server's 1m candles (phone never asks Dhan for a chart). Bars are [ts,o,h,l,c,v]."""
+        if minutes<=1:return [list(b) for b in bars]
+        out=[];cur=None;step=minutes*60
+        for b in bars:
+            try:ts,o,h,l,c=float(b[0]),float(b[1]),float(b[2]),float(b[3]),float(b[4]);v=float(b[5]) if len(b)>5 and b[5] is not None else 0.0
+            except (TypeError,ValueError,IndexError):continue
+            k=int(ts//step)
+            if cur is None or cur[0]!=k:
+                cur=[k,[k*step,o,h,l,c,v]];out.append(cur[1])
+            else:
+                row=cur[1];row[2]=max(row[2],h);row[3]=min(row[3],l);row[4]=c;row[5]+=v
+        return out
     async def load_chart():
         if chart_load_busy[0]:
             # Queue the latest selection instead of silently dropping it.
@@ -4679,7 +4712,19 @@ def app_main(page:ft.Page):
         try:
             chart_message.value="Loading "+str(sym)+" "+str(tf)+" candles..."
             if current[0]==3:page.update()
-            data=await asyncio.to_thread(get_market_data,sym,tf,"5d" if tf in ["1m","5m","15m"] else "1mo")
+            data=None
+            try:srv_only=bool(dhan_feed.server_only())
+            except Exception:srv_only=False
+            if srv_only:   # B316: server mode -> chart from the server's 1m candles, no phone Dhan request
+                base=chart_snapshots.get((sym,"1m",generation)) or {}
+                mins={"1m":1,"2m":2,"3m":3,"5m":5,"10m":10,"15m":15,"30m":30,"1h":60}.get(tf)
+                if base.get("bars") and mins:
+                    data=dict(base,interval=tf,bars=resample_bars(base["bars"],mins),_scanner_timeframe=tf)
+                else:
+                    chart_message.value="सर्वर के "+str(sym)+" कैंडल अभी नहीं आए • आते ही चार्ट दिखेगा • फ़ोन Dhan को नहीं छूता"
+                    return
+            if data is None:
+                data=await asyncio.to_thread(get_market_data,sym,tf,"5d" if tf in ["1m","5m","15m"] else "1mo")
             if generation!=provider_generation[0] or sym!=symbol.value or tf!=timeframe.value:
                 return
             # An empty/partial response must not erase the last valid selected chart.
@@ -5221,7 +5266,9 @@ def app_main(page:ft.Page):
         m=srow.get("metrics");t=srow.get("t");chosen=srow.get("expiry")
         if not isinstance(m,dict) or type(t) not in (int,float) or not isinstance(chosen,str) or not chosen:return False
         age=time.time()-float(t)
-        if not 0<=age<=75 or not option_chain_display_context(m).get("available"):return False
+        try:open_now=bool(refresh_hours() and regular_hours())
+        except NameError:open_now=True
+        if not 0<=age<=(75 if open_now else 4*86400) or not option_chain_display_context(m).get("available"):return False   # B316: after the close show the server's LAST chain (labelled), not an endless 'loading'
         if generation!=provider_generation[0] or sym!=chain_symbol.value or option_expiry_choice.value!="Nearest":return False
         expiry.value=chosen;expiry.read_only=True;prefs["option_expiry"]=chosen;save()
         option_expiry_note.value="सर्वर की चेन • "+chosen
@@ -5231,7 +5278,7 @@ def app_main(page:ft.Page):
         while len(dhan_option_context_cache)>80:del dhan_option_context_cache[next(iter(dhan_option_context_cache))]
         for _tf in ("1m","3m","5m"):refresh_directional_vote_components(sym,_tf)
         option_feed.clear();option_snapshots.pop(sym,None)
-        option_feed_status[0]="सर्वर से चेन • %d सेकंड पुरानी • फ़ोन ने Dhan को नहीं छुआ • signals और live orders OFF"%age
+        option_feed_status[0]=("सर्वर से चेन • %d सेकंड पुरानी"%age if age<600 else "सर्वर की आख़िरी चेन • %d मिनट पुरानी (बाज़ार बंद)"%(age//60) if age<86400 else "सर्वर की आख़िरी चेन • %.1f दिन पुरानी (बाज़ार बंद)"%(age/86400))+" • फ़ोन ने Dhan को नहीं छुआ • signals और live orders OFF"
         if current[0] in (0,1,3):request_view_refresh(current[0])
         return True
     async def refresh_selected_options():
@@ -10958,32 +11005,31 @@ console.log('BOT KING Lightweight Charts ready');
     def desk_now_ok():
         return app_active[0] and not lifecycle_background[0] and clone_v2_gateway.connected
     def market_board_card():
-        # B315: ONE Home board from the server table: 4 indices + 5 shares (3 strongest bullish, 2 strongest bearish).
+        # B315/B316: ONE Home board from the server: 4 indices + 5 shares (3 strongest bullish, 2 strongest bearish).
         def build():
             sc=desk_cache.get("scanner") or {}
-            tf="5m"
-            names=list(dict.fromkeys(["NIFTY","BANKNIFTY","SENSEX","FINNIFTY"]))
-            idx=v3_server_scan.rows_for(sc,names,tf)
+            names=["NIFTY","BANKNIFTY","SENSEX","FINNIFTY"]
+            idx={n:server_lean(n) for n in names}
             pool=[x for x in all_watch_symbols() if x not in names]
-            rows=v3_server_scan.rows_for(sc,pool,tf)
-            bull=sorted([r for r in rows.values() if r["bias"]=="BULLISH"],key=lambda r:-(r.get("score") or 0))[:3]
-            bear=sorted([r for r in rows.values() if r["bias"]=="BEARISH"],key=lambda r:-(r.get("score") or 0))[:2]
-            def line(r):
-                up=r["bias"]=="BULLISH";dn=r["bias"]=="BEARISH"
+            leans={x:server_lean(x) for x in pool}
+            bull=sorted([(x,v) for x,v in leans.items() if v and v[0]=="BULLISH"],key=lambda t:-t[1][1])[:3]
+            bear=sorted([(x,v) for x,v in leans.items() if v and v[0]=="BEARISH"],key=lambda t:-t[1][1])[:2]
+            def line(sym,v):
+                bias,pct,px=v
+                up=bias=="BULLISH";dn=bias=="BEARISH"
                 col=GREEN if up else RED if dn else MUTED
-                tag=("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(r.get("score") or 0)))+"%"
-                px=r.get("price")
-                return ft.Container(content=ft.Row([txt(r["symbol"],13,WHITE,True),
-                        txt(("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else "—",12,MUTED),
+                tag=("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%"
+                price=("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else (("₹"+srv_price(sym)) if srv_price(sym) else "—")
+                return ft.Container(content=ft.Row([txt(sym,13,WHITE,True),txt(price,12,MUTED),
                         ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
                                      bgcolor=col,border_radius=8,padding=ft.padding.symmetric(horizontal=8,vertical=2))],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                    padding=ft.padding.symmetric(vertical=3),on_click=lambda e,v=r["symbol"]:open_stock(v))
-            body=[line(idx[n]) for n in names if n in idx]+[line(r) for r in bull+bear]
+                    padding=ft.padding.symmetric(vertical=3),on_click=lambda e,v=sym:open_stock(v))
+            body=[line(n,idx[n]) for n in names if idx.get(n)]+[line(x,v) for x,v in bull+bear]
             if not body:
                 body=[note("सर्वर टेबल अभी खाली/पुरानी है"+(" (बाज़ार बंद)" if not sc.get("market_open") else "")+" • आते ही यहाँ दिखेगा")]
             body.append(note("नाम दबाएँ → Options खुलेगा (Scanner में भी वही शेयर)"))
-            return section("मार्केट बोर्ड • सर्वर • "+tf,ft.Column(body,spacing=0))
+            return section("मार्केट बोर्ड • सर्वर • 5m",ft.Column(body,spacing=0))
         return desk_host("board",build)
     def desk_super_five_card():
         rows=desk.super_five_rows(desk_cache.get("scanner"),time.time())
