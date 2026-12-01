@@ -65,3 +65,7 @@ def test_fallback_fills_waiting_price_in_order():
     assert fb["wait"] < 160.0 and fb["avg1"] < fb["wait"] and fb["avg2"] < fb["avg1"] and fb["sl"] < fb["avg2"] and fb["tg"] > 160.0
     assert ts.auto_levels(160.0, 1, None, "NIFTY", 0.5)["wait"] is None      # old callers unchanged
     assert "with_wait=True" in SRC and "फ़ॉलबैक" not in SRC
+
+
+def test_order_latency_shown():
+    assert SRC.count("order_latency.append(") == 2 and "ऑर्डर की रफ़्तार" in SRC and "सेकंड" in SRC

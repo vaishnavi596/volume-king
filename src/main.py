@@ -2778,6 +2778,7 @@ def app_main(page:ft.Page):
     from v3_doctor_repairs import StuckFlagWatch, RepairLedger, MAJOR_ACTIONS
     doctor_stuck_watch=StuckFlagWatch()
     doctor_repair_ledger=RepairLedger()
+    order_latency=[]   # B309: (kind, seconds, time, ok) of the last paper BUY/CLOSE taps; last 20 kept
     doctor_guard=v3_doctor_guard.DoctorGuard()   # B309: audit trail + limits for Doctor-suggested server actions
     doctor_repair_busy=[False]
     doctor_repair_last_lines=["No safe repair run yet"]
@@ -5177,8 +5178,11 @@ def app_main(page:ft.Page):
             if lim is not None and "limit_entry" not in feats:   # B305: a waiting price must NEVER turn into a buy-now; an old/unknown server gets no order at all
                 raise ValueError("प्रतीक्षा-ऑर्डर भेजा ही नहीं गया (पैसा नहीं लगा): सर्वर अभी नया कोड नहीं चला रहा या उसकी स्थिति नहीं मिली। सर्वर अपडेट के बाद फिर लगाइए।")
             if part is not None and "partial_profit" not in feats:part=None
+            _t0=time.time()
             res=await asyncio.to_thread(clone_v2_gateway.paper_open_option,chain_symbol.value,expiry.value,strike,
                 option_side.value,lots,float(tk_sl_price.value),float(tk_tg_price.value),levels,tga,sla,lim,part)
+            _dt=time.time()-_t0   # B309: tap -> server answer, shown and kept in the Doctor card
+            order_latency.append(("BUY" if lim is None else "प्रतीक्षा-BUY",_dt,time.time(),bool(res.get("ok"))))
             if res.get("ok"):
                 tk["last_key"]=key;tk["last_at"]=time.time()
                 pos=res.get("position") or {}
@@ -5191,9 +5195,10 @@ def app_main(page:ft.Page):
                 else:
                   tk_note.value=("✅ BUY हो गया • सर्वर पेपर BUY खुला • "+str(pos.get("symbol"))+" • entry ₹"+format(pos.get("entry",0),",.2f")
                                  +" (सर्वर का लाइव भाव) • फ़ोन बंद हो तब भी SL/टारगेट चलेंगे • असली ऑर्डर नहीं")
+                tk_note.value=str(tk_note.value)+" • ⏱ टैप से सर्वर-जवाब तक %.1f सेकंड"%_dt
                 await paper_server_refresh()
             else:
-                tk_note.value="नहीं खुला: "+v3_server_ctl.paper_refusal(res)
+                tk_note.value="नहीं खुला: "+v3_server_ctl.paper_refusal(res)+" • ⏱ %.1f सेकंड"%_dt
         except Exception as exc:
             tk_note.value="नहीं खुला: "+str(exc)[:120]
         finally:
@@ -11457,6 +11462,8 @@ console.log('BOT KING Lightweight Charts ready');
             if doctor_cache.get("msg"):rows.append(note(doctor_cache["msg"]))
             _gl=doctor_guard.lines(lambda t:datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M"))
             if _gl:rows.append(txt("Doctor के सर्वर-काम (हिसाब):\n"+"\n".join(_gl[-4:]),10,MUTED))
+            del order_latency[:-20]
+            if order_latency:rows.append(txt("ऑर्डर की रफ़्तार (टैप → सर्वर-जवाब):\n"+"\n".join("%s • %.1f सेकंड • %s%s"%(k,d,datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M:%S"),"" if ok else " • नहीं हुआ") for k,d,t,ok in order_latency[-5:]),10,MUTED))
             rows.append(ft.Row([ft.ElevatedButton("पूरी जाँच",on_click=lambda e:page.run_task(doctor_scan),bgcolor=GOLD,color=BG,disabled=doctor_cache["busy"]),
                 ft.OutlinedButton("कॉपी • गड़बड़ियाँ",on_click=doctor_copy(False)),ft.OutlinedButton("कॉपी • पूरी",on_click=doctor_copy(True))],wrap=True,spacing=6))
             if r:
@@ -13524,9 +13531,12 @@ console.log('BOT KING Lightweight Charts ready');
             if res.get("ok") else "Server paper not opened: "+v3_server_ctl.paper_refusal(res))
         await paper_server_refresh();request_view_refresh(current[0])
     async def paper_server_close(pos_id):
+        _t0=time.time()
         res=await asyncio.to_thread(clone_v2_gateway.paper_close,pos_id,None)
-        srv_paper_status.value=("Server paper position closed" if res.get("ok")
-            else "Server paper not closed: "+str(res.get("detail") or res.get("reason")))
+        _dt=time.time()-_t0   # B309: close tap -> server answer
+        order_latency.append(("CLOSE",_dt,time.time(),bool(res.get("ok"))))
+        srv_paper_status.value=(("Server paper position closed" if res.get("ok")
+            else "Server paper not closed: "+str(res.get("detail") or res.get("reason")))+" • ⏱ %.1f सेकंड"%_dt)
         await paper_server_refresh();request_view_refresh(current[0])
     def paper_edit_dialog(x):
         """B255: the trade (side, qty, entry) is fixed; only protection levels are editable, and only for OPEN positions."""
