@@ -330,7 +330,7 @@ def oi_snapshot(key, symbol, today_iso, expiry_cache, gap_s=0, chain_sink=None):
     metrics = post("/clone-v2/market/options/chain", {"symbol": symbol, "expiry": exp[1]}, key)
     share, reason = window_oi_change(metrics)
     if chain_sink is not None:   # B268: the whole chain summary is kept on the server (phones read it, not Dhan)
-        chain_sink["metrics"] = {k: metrics.get(k) for k in ("ce_oi", "pe_oi", "pcr", "max_pain", "strike_count", "atm_window", "atm_window_status") if k in metrics}
+        chain_sink["metrics"] = {k: metrics.get(k) for k in ("ce_oi", "pe_oi", "pcr", "max_pain", "strike_count", "atm_window", "atm_window_status", "source", "freshness", "signal_eligible") if k in metrics}   # B317: the phone rejects a chain without source/freshness/signal_eligible
     row = {"expiry": exp[1], "pcr": metrics.get("pcr"), "max_pain": metrics.get("max_pain"), "reason": reason}
     if share:
         row.update(bullish=share[0], bearish=share[1])
