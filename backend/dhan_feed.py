@@ -100,6 +100,7 @@ class DhanFeed:
     # for the 1/s Quote API. 0.35 s (about 3/s) keeps a wide margin; any 429 still starts the 30 s cooldown.
     HISTORY_MIN_INTERVAL_SECONDS = 0.35
     _retry_after = 0.0
+    _chain_retry_after = 0.0   # B309: a 429 on the option-chain lane (1 call / 3 s) must not freeze index/stock quotes and candles
     _option_next_allowed = 0.0
     OPTION_CHAIN_INTERVAL_SECONDS = 3.0
     RATE_LIMIT_COOLDOWN_SECONDS = 30
@@ -115,9 +116,11 @@ class DhanFeed:
     def _post(self, endpoint, payload):
         if endpoint not in ("/marketfeed/ltp", "/marketfeed/quote", "/charts/intraday", "/charts/historical", "/optionchain", "/optionchain/expirylist", "/charts/rollingoption"):
             raise DhanFeedError("Unsupported read-only endpoint")
+        is_chain = endpoint in ("/optionchain", "/optionchain/expirylist")
         with self._rate_lock:
-            if time.monotonic() < self._retry_after:
-                raise DhanCooldownError(self._retry_after - time.monotonic())
+            _until = max(self._retry_after, DhanFeed._chain_retry_after) if is_chain else self._retry_after
+            if time.monotonic() < _until:
+                raise DhanCooldownError(_until - time.monotonic())
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         request = urllib.request.Request(
             self.ROOT + endpoint,
@@ -163,7 +166,10 @@ class DhanFeed:
                 raise DhanFeedError("Dhan token expired or data access not entitled") from None
             if exc.code == 429:
                 with self._rate_lock:
-                    DhanFeed._retry_after = max(DhanFeed._retry_after, time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS)
+                    if is_chain:
+                        DhanFeed._chain_retry_after = max(DhanFeed._chain_retry_after, time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS)
+                    else:
+                        DhanFeed._retry_after = max(DhanFeed._retry_after, time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS)
                 raise DhanRateLimitError("Dhan rate limit reached") from None
             category = ("upstream_http_5xx" if 500 <= exc.code < 600
                         else "upstream_http_4xx")

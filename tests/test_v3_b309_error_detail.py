@@ -19,3 +19,10 @@ def test_reports_carry_it():
     assert "getattr(exc, \"detail\"" in src("backend", "clone_v2_gateway.py")
     assert "exc.read(300)" in src("backend", "clone_signal_runner.py")
     assert "exc.detail" in src("backend", "oi_backtest.py")
+
+
+def test_chain_429_does_not_freeze_quotes():
+    """B309: a 429 on the option-chain lane only cools the chain lane; quotes/candles keep their own cooldown."""
+    src = open(os.path.join(ROOT, "backend", "dhan_feed.py"), encoding="utf-8").read()
+    assert "_chain_retry_after" in src and 'is_chain = endpoint in ("/optionchain", "/optionchain/expirylist")' in src
+    assert "if is_chain:" in src
