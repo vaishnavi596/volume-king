@@ -316,6 +316,10 @@ def app_main(page:ft.Page):
         finally:
             building_doctor.counters["page_updates"]+=1
             building_doctor.observe("page_submit_python_ms",(time.perf_counter()-started)*1000)
+            try:
+                if time.perf_counter()-started>0.5:   # B312: a slow page update is the page-freeze suspect; name it in the Doctor error list
+                    diagnostics.append(time.strftime("%H:%M:%S")+" SLOW page.update %.1fs page=%s"%(time.perf_counter()-started,current[0]))
+            except Exception:pass
     page.update=localized_update
     diagnostics=[]
     display_failures={}  # Safe operation names/types only; never response bodies.
@@ -13610,8 +13614,10 @@ console.log('BOT KING Lightweight Charts ready');
                     continue
                 if not any(o.get("status") in ("OPEN","PENDING") for o in ((desk_cache.get("book") or {}).get("orders") or [])):
                     continue
+                old_sig=(repr(desk_cache.get("book")),repr(desk_cache.get("cards")))
                 desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
                 desk_cache["cards"]=await desk_fetch("paper_cards") or desk_cache.get("cards")
+                if old_sig==(repr(desk_cache.get("book")),repr(desk_cache.get("cards"))):continue   # B312: nothing moved -> no repaint (fewer page updates, no stuck pages)
                 desk_hosts_refresh("orders","positions","open_live_*")
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("live_orders_fast_poll",exc)
