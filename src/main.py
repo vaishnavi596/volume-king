@@ -5360,6 +5360,12 @@ def app_main(page:ft.Page):
             option_feed_status[0]="Dhan disconnected • Connect / Check in Settings; option auto-refresh will resume."
             if current[0]==1:request_view_refresh(1)
             return
+        try:srv_fresh=bool(server_table_fresh())
+        except NameError:srv_fresh=False
+        if srv_fresh and clone_v2_gateway.connected and option_expiry_choice.value!="Nearest":
+            # B312: the server holds only the nearest expiry; Next/Manual would hit the closed phone lane in a tight retry loop (page freeze).
+            option_expiry_choice.value="Nearest";expiry.read_only=True;prefs["option_expiry_choice"]="Nearest";save()
+            option_expiry_note.value="सर्वर सिर्फ़ नज़दीकी एक्सपायरी की चेन देता है • Nearest पर लौटा दिया"
         if option_expiry_choice.value=="Nearest" and clone_v2_gateway.connected and app_active[0]:
             option_feed_busy[0]=True
             try:applied=await server_chain_apply()
@@ -5474,6 +5480,7 @@ def app_main(page:ft.Page):
                        max(30,dhan_feed.cooldown_remaining("/dhan/option-expiries"),
                            dhan_feed.cooldown_remaining("/dhan/option-chain"))
                        if "429" in detail or "cooldown" in detail.lower() else 0)
+                if isinstance(exc,ServerOnlyError) or "ServerOnly" in detail:delay=60   # B314: never retry a closed lane in a tight loop
                 if delay:
                     option_retry_until[option_key]=time.monotonic()+delay
                     # Bounded per-session error memory, not persisted.
@@ -12195,6 +12202,7 @@ console.log('BOT KING Lightweight Charts ready');
     building_doctor.milestone("app_shell_submitted")
     # Initialize the provider queue guard before starting scanner tasks.
     dhan_history_scan_active=[False]
+    server_paper_section=lambda *_a,**_k:ft.Container()   # B314: placeholder; the real one is defined near the end. Without it the FIRST render of Options (last page) hit a NameError and the page stayed stuck.
     select(current[0])
     if scan_live.value:
         page.run_task(auto_scan_loop,scan_auto_generation[0])
@@ -14162,6 +14170,7 @@ console.log('BOT KING Lightweight Charts ready');
                 page.run_task(resume_interrupted_closed_watch_history)
         page.update()
     page.on_app_lifecycle_state_change=lifecycle_changed
+    select(current[0])   # B314: repaint once everything is defined (the first render used placeholders)
 
 def main(page: ft.Page):
     try:
