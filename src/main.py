@@ -359,6 +359,17 @@ def app_main(page:ft.Page):
                 and type(at) in (int,float) and 0<=time.time()-at<=(30 if q.get("market_open") else 21600)):
             return f'{row["ltp"]:,.2f}'
         return None
+    def server_index_snapshots():
+        """B310: NIFTY/BANKNIFTY/SENSEX from the server's price file (fresh <=20 s, market open) in the same shape as index_batch_quotes; None = not usable."""
+        if not clone_v2_gateway.connected:return None
+        q=server_quotes_cache.get("table") or {};at=q.get("at");rows=q.get("rows")
+        if not isinstance(rows,dict) or type(at) not in (int,float) or not q.get("market_open") or not 0<=time.time()-at<=20:return None
+        out={}
+        for n in ("NIFTY","BANKNIFTY","SENSEX"):
+            r=rows.get(n)
+            if not isinstance(r,dict) or type(r.get("ltp")) not in (int,float) or isinstance(r.get("ltp"),bool) or not math.isfinite(r["ltp"]) or r["ltp"]<=0:return None
+            out[n]={"symbol":n,"price":float(r["ltp"]),"source":"Dhan"}
+        return out
     area_stamps={"scan_done":None,"top5":None,"wl_progress":None}
     clone_v2_connect_busy=[False]
     broker_retry=[0.0]
@@ -3682,7 +3693,9 @@ def app_main(page:ft.Page):
         index_last_attempt[0]=now
         index_refresh_generation[0]=generation
         try:
-            snapshots=await asyncio.to_thread(dhan_feed.index_batch_quotes)
+            snapshots=server_index_snapshots()   # B310: server price lane first; the phone calls Dhan only if the server table is stale/missing
+            if snapshots is None:
+                snapshots=await asyncio.to_thread(dhan_feed.index_batch_quotes)
             # A malformed/empty gateway batch is not a reason to crash the
             # index worker: retry missing symbols through the paced quote path.
             if not isinstance(snapshots,dict):
@@ -5497,6 +5510,7 @@ def app_main(page:ft.Page):
             await asyncio.sleep(8)
             try:
                 if (not app_active[0] or lifecycle_background[0] or option_feed_busy[0]
+                        or clone_v2_gateway.connected  # B310: the server already holds every chain; the phone never polls Dhan for them
                         or prefs.get("source")!="Dhan" or not dhan_feed.connected
                         or not refresh_hours() or not regular_hours()
                         or dhan_history_scan_active[0]
@@ -5568,6 +5582,23 @@ def app_main(page:ft.Page):
         generation=provider_generation[0]
         if sym not in DHAN_VERIFIED_SYMBOLS or option_feed_busy[0]:
             return False
+        if clone_v2_gateway.connected:
+            # B310: server-first — copy the server's chain row into the context cache; the phone makes no Dhan call.
+            try:
+                got=await asyncio.to_thread(clone_v2_gateway.server_chains,sym)
+            except Exception as exc:
+                log_error("server_chain_roster",exc);return False
+            srow=((got or {}).get("rows") or {}).get(sym)
+            if not isinstance(srow,dict):
+                roster_option_none[(generation,sym)]=time.monotonic();return False
+            m=srow.get("metrics");t=srow.get("t");chosen=srow.get("expiry")
+            if (not isinstance(m,dict) or type(t) not in (int,float) or not isinstance(chosen,str) or not chosen
+                    or not 0<=time.time()-float(t)<=120 or generation!=provider_generation[0]):
+                return False
+            data=dict(m);data["observed_at"]=float(t)
+            dhan_option_context_cache[(generation,sym,chosen)]=data
+            while len(dhan_option_context_cache)>80:del dhan_option_context_cache[next(iter(dhan_option_context_cache))]
+            return True
         option_feed_busy[0]=True
         try:
             cached=top5_expiry_cache.get((generation,sym))

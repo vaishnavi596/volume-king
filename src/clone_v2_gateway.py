@@ -721,6 +721,25 @@ class CloneDhanReadOnly:
     def equity_quotes_for_watchlist(self, symbols):
         if not symbols:
             return {}
+        # B310: the server price file first (fresh <=20 s, market open, every name present); Dhan route only if not.
+        try:
+            table = self.gateway.server_quotes() if hasattr(self.gateway, "server_quotes") else None
+            rows = (table or {}).get("rows")
+            at = (table or {}).get("at")
+            if (isinstance(rows, dict) and table.get("market_open") and type(at) in (int, float)
+                    and 0 <= time.time() - at <= 20):
+                out = {}
+                for n in symbols:
+                    r = rows.get(n)
+                    p = r.get("ltp") if isinstance(r, dict) else None
+                    if type(p) not in (int, float) or isinstance(p, bool) or not math.isfinite(p) or p <= 0:
+                        out = None
+                        break
+                    out[n] = {"symbol": n, "price": float(p), "source": "Dhan"}
+                if out:
+                    return out
+        except Exception:
+            pass
         return self.selected_equity_quotes(symbols)
 
     def verified_equity_symbol(self, symbol):

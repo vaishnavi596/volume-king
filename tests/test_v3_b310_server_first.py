@@ -39,3 +39,13 @@ def test_gateway_chain_lane_cooldown_is_separate():
     assert g.count('quota_guard("chain")') == 2
     f = rd("backend", "dhan_feed.py")
     assert '_rl.lane = "chain"' in f
+
+
+def test_phone_chain_loops_and_index_quotes_are_server_first():
+    m = rd("src", "main.py")
+    assert "or clone_v2_gateway.connected  # B310" in m
+    assert "def server_index_snapshots" in m and "snapshots=server_index_snapshots()" in m
+    assert "server_chain_roster" in m
+def test_watchlist_quotes_server_first():
+    c = rd("src", "clone_v2_gateway.py")
+    assert "B310: the server price file first" in c
