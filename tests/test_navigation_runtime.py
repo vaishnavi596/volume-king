@@ -73,7 +73,7 @@ class NavigationRuntimeTests(unittest.TestCase):
     def test_navigation_buttons_remain_stable_and_open_each_page(self):
         _,v=start({'scanner_live':False})
         buttons=[c.content for c in v['navbar'].controls]
-        expected={0:'NIFTY',1:'Options • One scroll page',2:'Settings',3:'RULE-BASED SCANNER • Chart & Analysis',4:'Watchlist'}
+        expected={0:'मार्केट बोर्ड • सर्वर • 5m',1:'Options • One scroll page',2:'Settings',3:'RULE-BASED SCANNER • Chart & Analysis',4:'Watchlist'}
         # B315: bottom bar order is Home, Options, Scanner, Watchlist, Settings (no Chart tab)
         self.assertEqual(list(v['NAV_ORDER']),[0,1,3,4,2])
         for pos,button in enumerate(buttons):
