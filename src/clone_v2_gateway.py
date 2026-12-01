@@ -94,7 +94,7 @@ class CloneV2Gateway:
             if (not isinstance(data,dict) or data.get("mode")!="PAPER"
                     or data.get("live_orders_enabled") is not False):
                 raise ValueError("Invalid heartbeat contract")
-            keep=("mode","uptime_seconds","last_eval_age_seconds","open_count","closed_count","open_symbols","last_error")
+            keep=("mode","features","uptime_seconds","last_eval_age_seconds","open_count","closed_count","open_symbols","last_error")   # B310: "features" was dropped here, so the waiting-order guard never saw limit_entry
             return dict({k:data.get(k) for k in keep},reachable=True,live_orders_enabled=False)
         except HTTPError as exc:
             return {"reachable":False,"reason":"HEARTBEAT_ROUTE_HTTP_"+str(exc.code)}

@@ -13561,7 +13561,7 @@ console.log('BOT KING Lightweight Charts ready');
             state={"ok":False,"reason":"PAPER_POLL_FAILED"}
         if state.get("ok") and isinstance(state.get("heartbeat"),dict):
             hb=state["heartbeat"]
-            keep=("mode","uptime_seconds","last_eval_age_seconds","open_count","closed_count","open_symbols","last_error")
+            keep=("mode","features","uptime_seconds","last_eval_age_seconds","open_count","closed_count","open_symbols","last_error")   # B310: features must reach the waiting-order guard
             result=dict({k:hb.get(k) for k in keep},reachable=True,live_orders_enabled=False)
             positions=[x for x in state.get("positions",[]) if isinstance(x,dict)][-30:]
         else:

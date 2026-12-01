@@ -49,3 +49,13 @@ def test_phone_chain_loops_and_index_quotes_are_server_first():
 def test_watchlist_quotes_server_first():
     c = rd("src", "clone_v2_gateway.py")
     assert "B310: the server price file first" in c
+
+
+def test_heartbeat_keeps_features_so_waiting_order_guard_passes():
+    c = rd("src", "clone_v2_gateway.py")
+    assert 'keep=("mode","features",' in c
+
+
+def test_phone_report_cache_keeps_features():
+    m = rd("src", "main.py")
+    assert 'keep=("mode","features","uptime_seconds"' in m
