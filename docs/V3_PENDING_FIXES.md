@@ -179,3 +179,5 @@
 133. B333 (02 Dec 20:50): pool board rows got the green/red bullish-bearish strip back (server row field `bull`); Doctor strip shows the real failure text when the scan fails/cancels (60 s cap on report collection). Root cause of 'अभी जाँच नहीं हुई' still to confirm from the next screenshot.
 
 134. B338-B339 (02 Dec 22:10): HIST-close label memo (watchlist freeze), Doctor first scan 12 s, three badge colours, 18 filters -> 12 (Theta, VWAP spot/premium, EMA9 premium, Depth, SMC removed: no data feed).
+
+135. B340 (02 Dec 22:17): Options page = ONE page, two modes (ऑर्डर | ऑटो); mode switch only changes the view; auto status strip in both modes; auto mode also shows the pool board. Open-trade 'A' mark for bot trades NOT done (needs server card change).

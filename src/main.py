@@ -6001,12 +6001,32 @@ def app_main(page:ft.Page):
     opt_chart_req={}
     def options():
         # B315: only buying lives here: chain -> ticket (right under the chain) -> open orders. Chart, OI/PCR/Flow, Max Pain, strategy: Scanner page.
-        content=[symbol_search(chain_symbol),chain_symbol,option_expiry_choice,expiry,option_expiry_note,
+        # B340 (owner 02 Dec 22:17): ONE page, two modes. The switch only changes what is shown: it saves no rule and places no order.
+        # The auto-bot ON/OFF stays a server setting; the strip below tells its state in both modes.
+        mode_now=prefs.get("opt_mode","order") if prefs.get("opt_mode","order") in ("order","auto") else "order"
+        def set_opt_mode(v):
+            def run(e):
+                if prefs.get("opt_mode","order")==v:return
+                prefs["opt_mode"]=v;save();select(1)
+            return run
+        def mode_btn(label,v):
+            on=mode_now==v
+            return ft.Container(content=ft.Text(label,size=13,weight=ft.FontWeight.BOLD,color=BG if on else WHITE,text_align=ft.TextAlign.CENTER),
+                                expand=True,bgcolor=GOLD if on else PANEL2,border_radius=8,padding=ft.padding.symmetric(vertical=7),alignment=ft.alignment.center,on_click=set_opt_mode(v))
+        ab_refresh_due()
+        _sm=ab_summary[0]
+        strip_txt=("ऑटो: %s • आज %s/%s सौदे"%("चालू" if _sm[0] else "बंद",_sm[1],_sm[2])) if _sm else "ऑटो: स्थिति आ रही है…"
+        head_rows=[ft.Row([mode_btn("ऑर्डर","order"),mode_btn("ऑटो","auto")],spacing=6),
+                   ft.Container(content=txt(strip_txt,11,GREEN if (_sm and _sm[0]) else MUTED,True),on_click=set_opt_mode("auto"),padding=ft.padding.symmetric(vertical=2))]
+        if mode_now=="auto":
+            content=head_rows+[auto_bot_card(),market_board_card(),server_paper_section(False)]
+            content.extend(desk_options_tiles())
+            return content
+        content=head_rows+[symbol_search(chain_symbol),chain_symbol,option_expiry_choice,expiry,option_expiry_note,
                  txt(str(option_feed_status[0]),10,MUTED)]
         content.append(section('Option Chain', ft.Column([option_chain_preview(), txt('CE/PE भाव या स्ट्राइक पर टैप → ठीक नीचे ऑर्डर टिकट भर जाएगा',10,GOLD),
                        txt('चुना: '+str(option_strike.value or '—')+' '+str(option_side.value)+((' • भाव ₹'+tk['prem']) if tk['prem'] else ''),13,GOLD,True)],spacing=4)))
         content.append(ticket_card())
-        content.append(auto_bot_card())   # B318
         content.append(server_paper_section(False))
         content.extend(desk_options_tiles())
         return content
@@ -6362,11 +6382,13 @@ def app_main(page:ft.Page):
     ab_msg=ft.Text("",size=12,color=MUTED)
     ab_status=ft.Column([],spacing=1)
     ab_rules={}
+    ab_summary=[None]   # B340: (on, trades today, max/day) for the strip shown in BOTH Options modes
     def ab_paint_status(st):
         ab_status.controls=[]
         if not isinstance(st,dict) or not st.get("ok",True) and not st.get("names"):
             ab_status.controls.append(note("स्थिति नहीं मिली"));return
         ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"चालू" if st.get("enabled") else "बंद"),12,GOLD,True))
+        ab_summary[0]=(bool(st.get("enabled")),st.get("trades_today",0),st.get("max_day","?"))
         for nm,v in (st.get("names") or {}).items():
             ab_status.controls.append(txt("%s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s"%(nm,v.get("box","—"),v.get("filter","—"),v.get("cats","—"),v.get("why","")),11,MUTED))
         for line in (st.get("log") or [])[-6:]:
@@ -6402,9 +6424,11 @@ def app_main(page:ft.Page):
         try:page.update()
         except Exception as exc:log_error("auto_bot_paint",exc)
     ab_last=[0.0]
-    def auto_bot_card():
-        if time.time()-ab_last[0]>20:   # the card repaints with the page; ask the server at most every 20 s
+    def ab_refresh_due():
+        if time.time()-ab_last[0]>20:   # the page repaints often; ask the server at most every 20 s
             ab_last[0]=time.time();page.run_task(ab_load)
+    def auto_bot_card():
+        ab_refresh_due()
         return section("ऑटो-बोट • पेपर • सर्वर",ft.Column([
             note("शर्त: 6 बॉक्स और 17 फ़िल्टर दोनों सीमा से ऊपर, एक दिशा, 4 में से 3 वर्ग सहमत • ATM CE/PE • एवरेज नहीं • आधा मुनाफ़ा बुक → बाकी ट्रेल • दिशा 3 मिनट टिके, 15 मिनट में 1 से ज़्यादा पलटी नहीं • सुबह 09:17–09:25 में सख़्त शर्त (80%+), आधे लॉट, 09:30 पर निकास • लगातार 2 हार पर आधे लॉट • दिन की हानि-सीमा पार होते ही नए सौदे बंद • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
             ab_on,ft.Row([ab_name,ab_box,ab_flt],spacing=6,wrap=True),ft.Row([ab_lots,ab_start,ab_end],spacing=6,wrap=True),ft.Row([ab_day,ab_open],spacing=6,wrap=True),
