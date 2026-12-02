@@ -753,6 +753,12 @@ class AutoBot:
                 open_ids = set(self.deps["open_ids"]())
             except Exception:
                 return
+            for t in self.state["taken"]:     # B326: the 15-minute pause counts from the EXIT too (HDFCLIFE was re-bought one minute after its time-stop exit)
+                if t["id"] in open_ids:
+                    t["seen_open"] = True
+                elif t.get("seen_open") and not t.get("exit_seen"):
+                    t["exit_seen"] = True
+                    self.state["last_trade"][t["name"]] = now
             mine_open = [t for t in self.state["taken"] if t["id"] in open_ids]
             self._morning_exit(mine_open, minute, now)
             mine_open = [t for t in mine_open if not t.get("closed_by_bot")]
