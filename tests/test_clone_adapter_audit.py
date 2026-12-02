@@ -24,7 +24,7 @@ class CloneAdapterAudit(unittest.TestCase):
     # B315: removed — guarded code deleted (old phone-fed Home index panels)
 
     def test_scanner_watchlist_chart_settings_are_isolated(self):
-        self.assertIn('scanner_intervals=(["1m","2m","3m","5m","10m","15m","30m","1h"]',MAIN)
+        self.assertIn('scanner_intervals=(["1m","5m","15m"]',MAIN)   # B341: only the frames the server builds
         self.assertIn('watch_three_minute_signal(sym)',MAIN)
         self.assertIn('chart_snapshots[(sym,selected_tf,generation)]',MAIN)
         self.assertIn('if tf not in ("1m","2m","3m","5m","10m","15m","30m","1h"):',MAIN)
