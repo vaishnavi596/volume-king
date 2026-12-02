@@ -197,6 +197,7 @@ def doctor_loop():
 
 VIX_FILE = Path(os.environ.get("BOTKING_VIX_OUT", str(OUT_FILE.parent / "vix-latest.json")))
 VIX_EVERY_S = 60
+VIX_ID_FILE = Path(os.environ.get("BOTKING_VIX_ID_OUT", str(OUT_FILE.parent / "vix-id.json")))
 
 
 def vix_loop(key):
@@ -918,7 +919,7 @@ def load_lot_sizes(now):
     except (OSError, ValueError):
         has_stock_fut = False
     if (now - float(cached.get("fetched", 0) or 0) < LOT_REFRESH_S and cached.get("lots")
-            and CONTRACT_FILE.exists() and has_stock_fut):
+            and CONTRACT_FILE.exists() and has_stock_fut and VIX_ID_FILE.exists()):
         return cached["lots"]
     try:
         with urllib.request.urlopen(MASTER_URL, timeout=180) as resp:
@@ -935,6 +936,16 @@ def load_lot_sizes(now):
                                                           separators=(",", ":")) + "\n")
             except Exception:
                 pass  # contracts are best-effort
+            try:   # B318: India VIX id straight from the scrip master (no guessing): the gateway reads it at start
+                for row in csv.DictReader(io.StringIO(text, newline="")):
+                    if str(row.get("SEM_TRADING_SYMBOL", "")).strip().upper() in ("INDIA VIX", "INDIAVIX") and str(row.get("SEM_INSTRUMENT_NAME", "")).upper() == "INDEX":
+                        atomic_write(VIX_ID_FILE, json.dumps({"id": int(float(row["SEM_SMST_SECURITY_ID"])), "segment": str(row.get("SEM_SEGMENT", "")),
+                                                              "symbol": str(row.get("SEM_TRADING_SYMBOL", ""))}) + "\n")
+                        break
+                else:
+                    atomic_write(VIX_ID_FILE, json.dumps({"id": None, "note": "INDIA VIX row not found in the scrip master"}) + "\n")
+            except Exception:
+                pass
             try:
                 futs = parse_future_contracts(io.StringIO(text, newline=""), today)
                 if futs:

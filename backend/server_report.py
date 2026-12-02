@@ -109,6 +109,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         lab = _fl.Lab()
         lab.rows = (_json(base / "filter-lab.json") or {}).get("rows") or []
         lines.extend(lab.summary())
+        vid = _json(base / "vix-id.json") or {}
+        lines.append("VIX आईडी (scrip master): %s" % (vid.get("id") if vid.get("id") else vid.get("note", "अभी तय नहीं (रनर master पढ़ेगा)")))
         vx = _json(base / "vix-latest.json") or {}
         lines.append("India VIX: %s" % (("%s (बदलाव %s%%) • %s सेकंड पुराना" % (vx.get("ltp"), vx.get("chg"), int(now - vx["at"]))) if vx.get("at") else "डेटा नहीं (Dhan आईडी/सत्र जाँचें)"))
     except Exception as exc:

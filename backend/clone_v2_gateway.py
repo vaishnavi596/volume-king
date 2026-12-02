@@ -159,7 +159,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 "/opt/bot-king-backups/registry-audit/dhan_equity_registry.json")))
     known = dict(registry)
     known.update(indices)
-    known["INDIAVIX"] = ("IDX_I", 21)   # B318: India VIX, read-only risk control for the paper auto-bot (not a dashboard index)
+    _vix_id = 21   # B318: India VIX, read-only risk control for the paper auto-bot (not a dashboard index); the runner writes the real id from the scrip master
+    try:
+        _vd = json.loads(read_private_text("BOTKING_VIX_ID_FILE", "/home/opc/botking-clone-v2-private/vix-id.json", 4096))
+        if isinstance(_vd.get("id"), int) and _vd["id"] > 0:
+            _vix_id = _vd["id"]
+    except Exception:
+        pass
+    known["INDIAVIX"] = ("IDX_I", _vix_id)
     # FINNIFTY is an options underlying (Dhan IDX_I/27), not a fourth
     # dashboard index. Keep it out of the three-index quote/candle lanes.
     option_known = dict(known)
