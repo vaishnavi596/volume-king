@@ -363,21 +363,23 @@ class PoolTests(unittest.TestCase):
         bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
         for _ in range(4):
             bot.step(); t[0] += 20
-        self.assertEqual(len(opened), 1)   # only ONE trade at a time even though three indices qualify
-        self.assertEqual(opened[0][0], "NIFTY")
+        names_ = [o[0] for o in opened]
+        self.assertGreaterEqual(len(names_), 2)           # several different names run in parallel ...
+        self.assertEqual(len(names_), len(set(names_)))   # ... but never two trades in the same name
+        self.assertEqual(names_[0], "NIFTY")
         names = {r["name"] for r in bot._active_rules()}
         self.assertEqual(names, {"NIFTY", "BANKNIFTY", "SENSEX"})
 
-    def test_one_index_and_one_share_run_together_not_two_of_a_kind(self):
+    def test_parallel_trades_one_per_name_up_to_limit(self):
         t = [ts(9, 30)]
         bot, opened, _l = self.bot(t, trade_stocks=True)
         bot.set_config(True, 30, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
-        for _ in range(8):
+        for _ in range(10):
             bot.step(); t[0] += 20
-        kinds = sorted(n in ab.NAMES for n, *_ in opened)
-        self.assertLessEqual(len(opened), 2)
-        self.assertEqual(len(kinds), len(set(kinds)))        # never two indices or two shares together
-        self.assertEqual(bot._max_open(), 2)
+        names_ = [o[0] for o in opened]
+        self.assertEqual(len(names_), len(set(names_)))
+        self.assertLessEqual(len(names_), ab.POOL_MAX_OPEN)
+        self.assertEqual(bot._max_open(), ab.POOL_MAX_OPEN)
 
     def test_trade_stocks_switch_adds_stocks_with_one_lot(self):
         t = [ts(9, 30)]

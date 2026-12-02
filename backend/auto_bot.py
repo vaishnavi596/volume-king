@@ -31,7 +31,8 @@ MAX_GAIN_PCT = 40.0     # target is never more than +40% of the entry premium
 MAX_LOSS_PCT = 25.0     # stop is never more than -25% below the entry premium
 MIN_BOXES = 4
 CONFIRM_CYCLES = 2
-COOLDOWN_S = 120    # B326 (owner 02 Dec: more trades = more learning): short per-name pause counted from the EXIT; other names never wait
+COOLDOWN_S = 900    # same name: 15 min after its EXIT (owner 02 Dec: no need to re-enter the same name); other names never wait
+POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
 TIME_STOP_S = 25 * 60
 TRAIL_PCT = 8.0
 MIN_STOP_PCT = 10.0
@@ -504,7 +505,7 @@ class AutoBot:
         return out
 
     def _max_open(self):
-        return 2 if self._pool_cfg().get("enabled") else self.cfg["max_open"]    # B326 (owner 02 Dec): pool mode = at most 1 index + 1 share at a time
+        return POOL_MAX_OPEN if self._pool_cfg().get("enabled") else self.cfg["max_open"]
 
     # ---- persistence ----
     def _load(self):
@@ -834,9 +835,6 @@ class AutoBot:
             return
         if any(t["name"] == name for t in mine_open):
             st["why"] = "इस नाम का सौदा पहले से खुला"
-            return
-        if self._pool_cfg().get("enabled") and any((t["name"] in NAMES) == (name in NAMES) for t in mine_open):
-            st["why"] = "%s का एक सौदा पहले से खुला (एक इंडेक्स + एक शेयर साथ चलते हैं)" % ("इंडेक्स" if name in NAMES else "शेयर")
             return
         gap = now - self.state["last_trade"].get(name, 0)
         if gap < COOLDOWN_S:
