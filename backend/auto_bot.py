@@ -881,8 +881,11 @@ class AutoBot:
         side = "CE" if bd > 0 else "PE"
         pick = self.deps["strikes"](name)
         spot = self.deps["spot"](name)
-        if not pick or not spot:
-            st["why"] = "भाव / कॉन्ट्रैक्ट सूची उपलब्ध नहीं"
+        if not pick:
+            st["why"] = "कॉन्ट्रैक्ट सूची में इस नाम के ऑप्शन नहीं"
+            return
+        if not spot:
+            st["why"] = "अंडरलाइंग का ताज़ा भाव नहीं (भाव-लेन धीमी / Dhan cooldown)"
             return
         expiry, strikes = pick
         strike = min(strikes, key=lambda k: abs(k - spot))
