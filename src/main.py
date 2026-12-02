@@ -3426,7 +3426,7 @@ def app_main(page:ft.Page):
             # The symbol label, action button, rows and scroll position stay put.
             price_cell=txt(watch_price_and_status(sym)[0] if prefs.get("source")=="Dhan" else quote_price(sym) if quote_source==expected_quote_source else "—",
                            16,price_color(sym) if quote_source==expected_quote_source else (WHITE if watch_price_and_status(sym)[0] not in ("—",None) else MUTED),True)
-            change_cell=txt("CONNECT DHAN" if dhan_offline() else
+            change_cell=txt(("सर्वर डेटा" if clone_v2_gateway.connected else "CONNECT DHAN") if dhan_offline() else
                             quote_change(sym) if quote_source==expected_quote_source else "SOURCE MISMATCH",
                             10,price_color(sym) if quote_source==expected_quote_source else MUTED)
             five_cell=ft.Container(content=ft.Column([
@@ -4282,7 +4282,7 @@ def app_main(page:ft.Page):
                     q=quotes.get(sym) or {}
                     same=q.get("source")==expected
                     p=watch_price_and_status(sym)[0] if prefs.get("source")=="Dhan" else quote_price(sym) if same else "—"
-                    c="CONNECT DHAN" if dhan_offline() else quote_change(sym) if same else "SOURCE MISMATCH"
+                    c=("सर्वर डेटा" if clone_v2_gateway.connected else "CONNECT DHAN") if dhan_offline() else quote_change(sym) if same else "SOURCE MISMATCH"
                     color=price_color(sym) if same else MUTED
                     for cell,val,col in ((price,p,color),(change,c,color)):
                         if cell.value!=val or cell.color!=col:
