@@ -11337,7 +11337,7 @@ console.log('BOT KING Lightweight Charts ready');
             snap=desk_cache.get("f18")
             lock=((snap or {}).get("day") or {}).get("lock") or {}
             labels=(snap or {}).get("labels") or []
-            body=[txt("18 फ़िल्टर • 9:20 लॉक • NIFTY / BANKNIFTY / SENSEX",13,GOLD,True)]
+            body=[txt("12 फ़िल्टर • 9:20 लॉक • NIFTY / BANKNIFTY / SENSEX",13,GOLD,True)]
             if not snap:
                 body.append(note("सर्वर से अभी नहीं मिला" if clone_v2_gateway.connected else "सर्वर से जुड़ने पर दिखेगा"))
             else:

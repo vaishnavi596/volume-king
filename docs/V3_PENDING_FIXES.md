@@ -177,3 +177,5 @@
 132. (B332 ऐप, 02 Dec 20:55) ✅ Doctor की doctor_missing_hist_symbols (Home को 1.6–3.7 s रोकती थी): सर्वर-तालिका ताज़ा हो तो छोड़ती है, वरना हर बार 10 नाम (घूमकर); "आज का पेपर जोखिम" कार्ड सीधे हिंदी में।
 
 133. B333 (02 Dec 20:50): pool board rows got the green/red bullish-bearish strip back (server row field `bull`); Doctor strip shows the real failure text when the scan fails/cancels (60 s cap on report collection). Root cause of 'अभी जाँच नहीं हुई' still to confirm from the next screenshot.
+
+134. B338-B339 (02 Dec 22:10): HIST-close label memo (watchlist freeze), Doctor first scan 12 s, three badge colours, 18 filters -> 12 (Theta, VWAP spot/premium, EMA9 premium, Depth, SMC removed: no data feed).

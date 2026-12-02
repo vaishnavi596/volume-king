@@ -19,10 +19,11 @@ CLOSE_FROM, CLOSE_TO = 15 * 60 + 20, 15 * 60 + 31
 KEEP_DAYS = 10
 MOVE_PCT = 0.10          # spot/price-action move that counts as a direction
 NEAR_PCT = 0.15          # 'near' a pivot level
+# B339 (owner 02 Dec 22:12): only filters that can carry data. Theta, VWAP spot/premium, EMA9 premium, Depth and SMC were always empty
+# (the server does not collect their inputs) and were removed from the count: 18 -> 12. Add one back only together with its data feed.
 INDICATORS = (("oi", "OI"), ("oichg", "OI बदलाव %"), ("pcr", "PCR"), ("pivot", "Pivot"), ("res", "Resistance"),
-              ("spot", "Spot"), ("volume", "Volume"), ("pa", "Price Action"), ("smc", "SMC"), ("vix", "VIX"),
-              ("vwap_spot", "VWAP स्पॉट"), ("vwap_prem", "VWAP प्रीमियम"), ("ema9_prem", "EMA9 प्रीमियम"), ("fib", "Fibonacci"),
-              ("depth", "Market Depth"), ("sup", "Support"), ("theta", "Theta"), ("iv", "IV"))
+              ("spot", "Spot"), ("volume", "Volume"), ("pa", "Price Action"), ("vix", "VIX"),
+              ("fib", "Fibonacci"), ("sup", "Support"), ("iv", "IV"))
 LABEL = dict(INDICATORS)
 
 
@@ -109,7 +110,7 @@ def compute(snap, metrics, bars, price, now, vix=None):
     grade = "STRONG" if computed >= 8 and top / computed >= 0.75 else "MID" if computed >= 6 and top / computed >= 0.6 else "NONE"
     if grade == "NONE":
         lean = "NONE"
-    return {"ind": ind, "bull": bull, "bear": bear, "computed": computed, "lean": lean, "grade": grade,
+    return {"ind": ind, "total": len(INDICATORS), "bull": bull, "bear": bear, "computed": computed, "lean": lean, "grade": grade,
             "px": px if _num(px) else None}
 
 

@@ -33,7 +33,7 @@ class F18(unittest.TestCase):
         self.assertEqual(r["ind"]["oichg"], 1)
         self.assertEqual(r["ind"]["pivot"], 1)
         self.assertEqual(r["lean"], "BULL")
-        for k in ("volume", "vix", "iv", "theta", "smc", "vwap_spot", "depth"):
+        for k in ("volume", "vix", "iv"):
             self.assertIsNone(r["ind"][k])            # never invented
         self.assertEqual(r["computed"], 9)
 
@@ -59,7 +59,9 @@ class F18(unittest.TestCase):
 
     def test_ui_text(self):
         r = f.compute({"bullish": 70}, METRICS, bars(), 107.0, ts(30, 9, 20))
-        self.assertIn("/18 पास", ui.head_line("NIFTY", r))
+        self.assertIn("/12 पास", ui.head_line("NIFTY", r))
+        self.assertEqual(len(f.INDICATORS), 12)
+        self.assertEqual(r["total"], 12)
         self.assertIn("डेटा नहीं", ui.mark_line(r, list(f.INDICATORS)))
         self.assertIn("अभी नहीं", ui.head_line("SENSEX", None))
 
@@ -89,7 +91,7 @@ class F18VolumeIvVixB332(unittest.TestCase):
         self.assertEqual(r["ind"]["volume"], 1)             # put volume 1.5x call volume
         self.assertEqual(r["ind"]["iv"], -1)                # put IV 1.5 points above call IV = fear
         self.assertEqual(r["ind"]["vix"], 1)                # VIX -3% on the day
-        self.assertIsNone(r["ind"]["theta"])
+        self.assertNotIn("theta", r["ind"])      # B339: removed from the 12-filter list
         r2 = f.compute({"bullish": 70}, self.metrics(150, 100, 15.5, 14.0), bars(), 107.0, ts(30, 9, 20), {"ltp": 16, "chg": 2.5})
         self.assertEqual((r2["ind"]["volume"], r2["ind"]["iv"], r2["ind"]["vix"]), (-1, 1, -1))
         r3 = f.compute({"bullish": 70}, self.metrics(100, 105, 14.0, 14.4), bars(), 107.0, ts(30, 9, 20), {"ltp": 16, "chg": 0.5})
