@@ -1925,6 +1925,11 @@ def app_main(page:ft.Page):
                     # no separate Dhan call occurs in this local observer.
                     last_fingerprint=None
                     continue
+                if server_table_fresh():
+                    # B327: the server table is the ranking source (B322) and Home shows the server pool board -> no local 51-name analysis
+                    # on the phone while the server table is fresh (it froze the page for 2-3 s). Falls back to local when the server is away.
+                    last_fingerprint=None
+                    continue
                 generation=provider_generation[0]
                 expected_source={"Dhan":"Dhan","Broker API":"Angel One",
                                  "Yahoo Finance":"Yahoo Finance"}.get(prefs.get("source"))
@@ -3077,7 +3082,6 @@ def app_main(page:ft.Page):
             market_board_card(),
             ft.Container(content=ft.ExpansionTile(title=txt("सर्वर • आपके पीछे क्या हुआ (दबाकर खोलें)",12,GOLD,True),
                 controls=[server_away_section(),]),bgcolor=PANEL,border_radius=10),   # B316: long server log collapsed
-            desk_super_five_card(),
             wrap_delta_section("dashboard_risk",risk_overview(),risk_overview),
             ft.Container(content=ft.ExpansionTile(title=txt("9:20 एक नज़र • पीछे की निगरानी (दबाकर खोलें)",12,MUTED,True),
                 controls=[oi_lock_card(),f18_card()]),bgcolor=PANEL,border_radius=10),   # B320: background watch cards moved to the bottom, collapsed
@@ -10110,9 +10114,10 @@ console.log('BOT KING Lightweight Charts ready');
                 # Market-closed: do not recalculate 51 symbols repeatedly.
                 # Still render a selected symbol's SAVED chart on demand,
                 # including its bounded local WebView recovery.
-                if regular_hours() and app_active[0] and current[0] in (0,3):
+                if regular_hours() and app_active[0] and (current[0]==3 or (current[0]==0 and not server_table_fresh())):
                     # Do not recompute the entire shared 5m universe for
                     # inactive dashboard/scanner pages every 2 seconds.
+                    # B327: Home no longer needs the phone's own 51-name analysis while the server table is fresh.
                     await refresh_shared_analysis(only=scan_symbol.value if current[0]==3 else None)
                 if current[0]==3 and app_active[0]:
                     await sync_visible_chart()
@@ -11159,9 +11164,49 @@ console.log('BOT KING Lightweight Charts ready');
         return txt(text,12,DESK_COLORS.get(color,MUTED))
     def desk_now_ok():
         return app_active[0] and not lifecycle_background[0] and clone_v2_gateway.connected
+    def pool_board_rows():
+        """B327: the pool board the SERVER built (3 indices + chosen shares). None when absent/old -> the old server-table board is used."""
+        c=desk_cache.get("cards")
+        b=(c or {}).get("board") if isinstance(c,dict) else None
+        if not isinstance(b,dict) or not isinstance(b.get("rows"),list) or not b["rows"]:return None
+        if time.time()-float(b.get("at") or 0)>180:return None
+        return b
+    def pool_board_view(b):
+        rows=[]
+        head=[txt("पूल बोर्ड • %d नाम"%len(b["rows"]),13,GOLD,True)]
+        opened=int(b.get("open_n") or 0)
+        if opened:head.append(ft.Container(content=ft.Text("● खुले सौदे %d"%opened,size=10,color=BG,weight=ft.FontWeight.BOLD,no_wrap=True),bgcolor=GREEN,border_radius=8,padding=ft.padding.symmetric(horizontal=6,vertical=1)))
+        if b.get("next_change"):head.append(txt("अगला बदलाव ~%s"%b["next_change"],10,MUTED))
+        rows.append(ft.Row(head,spacing=8,wrap=True,run_spacing=2))
+        for r in b["rows"][:16]:
+            if not isinstance(r,dict) or not r.get("n"):continue
+            d=r.get("d") or 0;pct=r.get("pct")
+            up=d==1;dn=d==-1
+            tag=("▲ %s%%"%pct) if up else ("▼ %s%%"%pct) if dn else ("• बराबर" if pct is None else "• %s%%"%pct)
+            px=r.get("px");price=("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else "—"
+            cats=r.get("cats")
+            mark=ft.Container(content=ft.Text("●",size=11,color=GREEN),width=12) if r.get("open") else ft.Container(width=12)
+            line=ft.Row([mark,ft.Container(content=txt(str(r["n"])[:12],13,WHITE,True),width=104),
+                         ft.Container(content=txt(price,12,MUTED),expand=True),
+                         txt(("%s/4"%cats) if isinstance(cats,int) else "",10,MUTED),
+                         ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
+                                      bgcolor=GREEN if up else RED if dn else "#3a4452",border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2),width=78,alignment=ft.alignment.center)],
+                        spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            why=str(r.get("why") or "")
+            col=[line]+([txt(why,9,MUTED)] if why else [])
+            rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=2),on_click=lambda e,v=r["n"]:open_stock(v)))
+            if r.get("idx") and r is b["rows"][min(2,len(b["rows"])-1)] and len(b["rows"])>3:
+                rows.append(ft.Divider(height=1,color=BORDER))
+        rows.append(note("● = पेपर सौदा खुला • % = बॉक्स व फ़िल्टर में से कम वाला भरोसा • x/4 = कितने वर्ग एक दिशा में • नाम दबाएँ → Options"))
+        return section("",ft.Column(rows,spacing=0))
     def market_board_card():
-        # B315/B316: ONE Home board from the server: 4 indices + 5 shares (3 strongest bullish, 2 strongest bearish).
+        # B327 (owner 02 Dec): ONE live pool board (3 fixed indices + the chosen shares) replaces the old market board AND Super Five.
+        # Built on the server from the bot's own signals; the old server-table board below is only the fallback while the server has no pool data.
         def build():
+            _pb=pool_board_rows()
+            if _pb:
+                try:return pool_board_view(_pb)
+                except Exception as exc:log_error("pool_board",exc)
             sc=desk_cache.get("scanner") or {}
             names=["NIFTY","BANKNIFTY","SENSEX","FINNIFTY"]
             idx={n:server_lean(n) for n in names}

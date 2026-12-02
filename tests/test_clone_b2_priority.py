@@ -30,7 +30,7 @@ class TestB2Priority(unittest.TestCase):
         source=(ROOT/"src/main.py").read_text()
         ast.parse(source)
         self.assertIn('if not app_active[0] or current[0]!=0:',source)
-        self.assertIn('if regular_hours() and app_active[0] and current[0] in (0,3):',source)
+        self.assertIn('if regular_hours() and app_active[0] and (current[0]==3 or (current[0]==0 and not server_table_fresh())):',source)   # B327: Home skips the local 51-name analysis while the server table is fresh
         self.assertIn('refresh_shared_analysis(only=scan_symbol.value if current[0]==3 else None)',source)
         self.assertIn('if current[0]!=3:', source)
         self.assertIn('scan_next_refresh[0]=None', source)

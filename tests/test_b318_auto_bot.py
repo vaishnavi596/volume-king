@@ -1,4 +1,5 @@
 """B318 paper auto-bot: rules, dual confidence gate, limits, level clamps (paper only)."""
+import json
 import os
 import sys
 import tempfile
@@ -551,3 +552,56 @@ class BackupTests(unittest.TestCase):
             for i in range(10):
                 sd.daily_backup(base, now + (i + 1) * 86400)
             self.assertLessEqual(len(os.listdir(os.path.join(base, "backups"))), sd.BACKUP_KEEP_DAYS)
+
+
+class PoolBoardTests(unittest.TestCase):
+    """B327: the live pool board the phone paints (server-built; the phone does no analysis for it)."""
+
+    def test_board_has_three_indices_then_chosen_shares_with_price_lean_and_open_marker(self):
+        t = [ts(9, 30)]
+        bot, opened, _l = PoolTests().bot(t, trade_stocks=True)
+        bot.set_config(True, 30, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
+        for _ in range(4):
+            bot.step(); t[0] += 20
+        b = bot.board()
+        names = [r["n"] for r in b["rows"]]
+        self.assertEqual(names[:3], list(ab.NAMES))
+        self.assertEqual(len(names), 3 + 8)
+        self.assertTrue(all(r["idx"] for r in b["rows"][:3]) and not any(r["idx"] for r in b["rows"][3:]))
+        row = b["rows"][0]
+        self.assertEqual(row["px"], 100.0)
+        self.assertIn(row["d"], (1, -1, 0))
+        self.assertEqual(b["open_n"], len({o[0] for o in opened}) if opened else 0)
+        self.assertEqual(sum(1 for r in b["rows"] if r["open"]), b["open_n"])
+        self.assertTrue(b["next_change"])           # a HH:MM once the first pick exists
+
+    def test_board_is_just_the_three_indices_before_the_pool_is_picked_and_never_raises(self):
+        t = [ts(9, 10)]
+        bot, _o, _l = PoolTests().bot(t)
+        bot.deps["signals"] = lambda n: (_ for _ in ()).throw(RuntimeError("table missing"))
+        bot.deps["spot"] = lambda n: None
+        b = bot.board()
+        self.assertEqual([r["n"] for r in b["rows"]], list(ab.NAMES))
+        self.assertTrue(all(r["px"] is None and r["d"] == 0 for r in b["rows"]))
+
+    def test_board_is_read_only(self):
+        t = [ts(9, 30)]
+        bot, _o, _l = PoolTests().bot(t)
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
+        bot.step()
+        before = json.dumps(bot.state, sort_keys=True, default=str)
+        bot.board()
+        self.assertEqual(before, json.dumps(bot.state, sort_keys=True, default=str))
+
+    def test_app_and_gateway_wiring(self):
+        main = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
+        gw = open(os.path.join(os.path.dirname(__file__), "..", "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        dash = main[main.index("    def dashboard():"):main.index("    search=ft.TextField(")]
+        self.assertIn("market_board_card()", dash)
+        self.assertNotIn("desk_super_five_card()", dash)
+        self.assertIn('payload["board"] = app.state.auto_bot.board()', gw)
+        self.assertIn("def pool_board_view", main)
+        # the phone's own 51-name Home analysis stays off while the server table is fresh
+        seg = main[main.index("async def super_five_minute_refresh"):main.index("def historical_five_minute_technical")]
+        self.assertIn("if server_table_fresh():", seg)
+        self.assertIn("current[0]==0 and not server_table_fresh()", main)

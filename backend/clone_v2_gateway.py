@@ -1262,7 +1262,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             from . import server_cards as _sc
         except ImportError:
             import server_cards as _sc
-        return paper_json(_sc.build(paper.orders(), time.time(), paper.price_age()))
+        payload = _sc.build(paper.orders(), time.time(), paper.price_age())
+        try:   # B327: the live pool board rides along with the cards the phone already fetches (no new route, no new poller)
+            payload["board"] = app.state.auto_bot.board()
+        except Exception:
+            pass
+        return paper_json(payload)
 
     @app.get("/clone-v2/paper/study")
     def paper_study(x_botking_key: Optional[str] = Header(default=None)):

@@ -104,7 +104,7 @@ on:
       - .github/workflows/v3-b323-master-apk.yml
       - .github/workflows/v3-b324-master-apk.yml
       - .github/workflows/v3-b325-master-apk.yml
-      - .github/workflows/v3-b326-master-apk.yml
+      - .github/workflows/v3-b327-master-apk.yml
       - .github/workflows/v3-b229-side-by-side-preview-apk.yml
       - .github/workflows/v3-b217-side-by-side-preview-apk.yml
       - .github/workflows/v3-b211-side-by-side-preview-apk.yml

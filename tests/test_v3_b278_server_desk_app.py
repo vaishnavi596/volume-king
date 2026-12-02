@@ -69,7 +69,7 @@ class Wiring(unittest.TestCase):
     def test_desk_page_is_registered_with_pollers(self):
         self.assertIn("pages=[dashboard,options,settings,scanner,watchlist,charts]", MAIN)   # B279: back to 6 tabs
         self.assertNotIn('"Desk"', MAIN)
-        for t in ("page.run_task(server_desk_poll)", "page.run_task(server_scanner_poll)", "server_quotes_since", "desk_super_five_card(),"):
+        for t in ("page.run_task(server_desk_poll)", "page.run_task(server_scanner_poll)", "server_quotes_since", "market_board_card(),"):
             self.assertIn(t, MAIN)
         self.assertEqual(MAIN.index("def desk_options_tiles():") < MAIN.index("pages=[dashboard"), True)
 

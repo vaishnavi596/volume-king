@@ -496,6 +496,54 @@ class AutoBot:
         with self.lock:
             return pool_summary(self.cfg, self.state)
 
+    def board(self):
+        """B327: the live pool board for the phone (3 fixed indices + the chosen shares): price, lean, open-trade marker, next change time.
+        Built on the server from the same box / scanner rows the bot decides on, so the phone does no analysis of its own."""
+        now = self.clock()
+        with self.lock:
+            pc = self._pool_cfg()
+            pool = dict(self.state.get("pool") or {})
+            extras = list(pool.get("extras") or []) if pc.get("enabled") else []
+            opened = {t["name"] for t in self._open_mine()}
+            status = dict(self.state.get("status") or {})
+        ranks = pool.get("ranks") or {}
+        rows = []
+        for n in list(NAMES) + extras:
+            row = {"n": n, "idx": n in NAMES, "open": n in opened, "d": 0, "pct": None, "cats": None, "px": None, "why": ""}
+            try:
+                box_row, scan_row = self.deps["signals"](n)
+                bd, bp, _bn = box_confidence(box_row)
+                fd, fp, _fn = filter_confidence(scan_row)
+                cd, ncat, _s = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
+                row["cats"] = ncat
+                if bd and bd == fd:
+                    row["d"], row["pct"] = bd, round(min(bp, fp))
+                elif bd or fd:
+                    row["d"], row["pct"] = 0, round(max(bp, fp))
+                    row["why"] = "बॉक्स/फ़िल्टर अलग"
+            except Exception:
+                pass
+            try:
+                spot = self.deps["spot"](n)
+                if isinstance(spot, (int, float)) and not isinstance(spot, bool) and spot > 0:
+                    row["px"] = round(float(spot), 2)
+            except Exception:
+                pass
+            why = str((status.get(n) or {}).get("why") or "")
+            if why and not row["why"]:
+                row["why"] = why[:40]
+            if n in ranks:
+                row["rank"] = ranks[n]
+            rows.append(row)
+        nxt = None
+        if pool.get("changed"):
+            nxt = int(pool["changed"] + POOL_CHANGE_S)
+            if nxt < now:
+                nxt = int(now) + 60 if datetime.fromtimestamp(now, IST).hour * 60 + datetime.fromtimestamp(now, IST).minute < 15 * 60 + 30 else None
+        ist = lambda ts: datetime.fromtimestamp(ts, IST).strftime("%H:%M") if ts else ""
+        return {"at": int(now), "enabled": bool(pc.get("enabled")), "trade_stocks": bool(pc.get("trade_stocks")), "rows": rows,
+                "open_n": len(opened), "next_change": ist(nxt), "picked": ist(pool.get("picked"))}
+
     def _active_rules(self):
         """Owner rules + (B322) inheritance: one saved rule drives every pool name; best-ranked first."""
         rules = list(self.cfg["rules"])
