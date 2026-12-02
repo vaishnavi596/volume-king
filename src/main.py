@@ -11758,7 +11758,23 @@ console.log('BOT KING Lightweight Charts ready');
         book=desk_cache.get("book") or {}
         orders=book.get("orders") or []
         opens=[o for o in orders if o.get("status")=="OPEN"]
-        if not clone_v2_gateway.connected or not opens:return ft.Container()
+        if not clone_v2_gateway.connected:return ft.Container()
+        sp_=desk.dashboard_split(orders)
+        def day_rows():
+            """B320 (owner 02 Dec): today's result stays on Home after the trades close - total, wins/losses, each closed trade, auto-bot line."""
+            big_,col_,det_=desk.pnl_head(sp_)
+            out=[txt("आज का हिसाब • "+big_,15,DESK_COLORS.get(col_,WHITE),True),note(det_)]
+            for c_ in sorted(sp_["closed"],key=lambda x:x.get("closed_at") or 0):
+                t_,k_=desk.order_line(c_)
+                nv_=c_.get("net_pnl")
+                out.append(txt(t_+((" • खर्च काटकर %+.0f"%nv_) if isinstance(nv_,(int,float)) else ""),11,DESK_COLORS.get(k_,WHITE)))
+            if time.time()-ab_last[0]>20:
+                ab_last[0]=time.time();page.run_task(ab_load)   # the auto-bot status is read from the server here too (not only on the Options page)
+            out.extend(txt(str(c_.value),11,MUTED) for c_ in ab_status.controls[:3] if hasattr(c_,"value"))   # copies, never the Options card's own controls
+            return out
+        if not opens:
+            if not sp_["closed"] and not sp_["cancelled"]:return ft.Container()
+            return section("आज का हिसाब",ft.Column(day_rows(),spacing=3))
         summ,cap,rp=capital_summary()
         adv={it.get("id"):it for it in ((desk_cache.get("advice") or {}).get("items") or [])}
         act=sum(1 for it in adv.values() if it.get("level")=="act")
@@ -11794,6 +11810,7 @@ console.log('BOT KING Lightweight Charts ready');
                 paper_edit_dialog(full)
             col.append(ft.Row([ft.OutlinedButton("सुधारें",on_click=_home_edit,height=34),ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8))
             rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8))
+        if sp_["closed"]:rows.extend(day_rows()[2:])   # B320: closed trades of today stay under the open ones
         rows.append(note("सुधारें = SL/टारगेट बदलें • बंद करें = अभी निकलें • सलाह अनुमान है, गारंटी नहीं"))
         return section("मेरी पोज़िशन • पूँजी",ft.Column(rows,spacing=3))
     def desk_positions_card():
