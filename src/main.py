@@ -14015,8 +14015,9 @@ console.log('BOT KING Lightweight Charts ready');
     def freeze_watchdog():
         import threading as _th,sys as _sys,os as _os
         reported=[0.0]
+        _tick=_th.Event()   # Event.wait, not time.sleep: tests that patch time.sleep must not see this thread
         while True:
-            time.sleep(0.5)
+            _tick.wait(0.5)
             try:
                 last=freeze_beat[0];tid=freeze_beat[1]
                 if not tid or not app_active[0] or lifecycle_background[0]:continue
