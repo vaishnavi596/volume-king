@@ -311,7 +311,14 @@ def app_main(page:ft.Page):
         started=time.perf_counter()
         try:
             with view_lock:
+                _l0=time.perf_counter()
                 for root in page.controls:localize_tree(root,prefs.get("language","English"))
+                _lms=(time.perf_counter()-_l0)*1000
+                if _lms>150:   # B322: how much of a slow page.update is the language walk (and how big the tree is)
+                    try:
+                        from i18n import LOCALIZE_STATS as _ls
+                        diagnostics.append(time.strftime("%H:%M:%S")+" SLOW localize %d ms (%s controls)"%(_lms,_ls.get("nodes")))
+                    except Exception:pass
                 return original_page_update(*args,**kwargs)
         finally:
             building_doctor.counters["page_updates"]+=1

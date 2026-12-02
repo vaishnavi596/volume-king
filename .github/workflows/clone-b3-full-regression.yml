@@ -101,6 +101,7 @@ on:
       - .github/workflows/v3-b321-master-apk.yml
       - .github/workflows/v3-b321-clone-apk.yml
       - .github/workflows/v3-b322-master-apk.yml
+      - .github/workflows/v3-b323-master-apk.yml
       - .github/workflows/v3-b229-side-by-side-preview-apk.yml
       - .github/workflows/v3-b217-side-by-side-preview-apk.yml
       - .github/workflows/v3-b211-side-by-side-preview-apk.yml

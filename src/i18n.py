@@ -270,28 +270,46 @@ def _translate_uncached(text,language):
     if re.fullmatch(r"\d+ Lots?",result):return result.split()[0]+" लॉट"
     return result
 
+_LOC_TYPES={}
+LOCALIZE_STATS={"nodes":0,"last_ms":0.0}
+
+def _loc_types():
+    if not _LOC_TYPES:
+        import flet as ft
+        _LOC_TYPES.update(text=ft.Text,buttons=(ft.TextButton,ft.ElevatedButton,ft.OutlinedButton),option=ft.dropdown.Option,
+                          fields=(ft.TextField,ft.Dropdown,ft.Checkbox,ft.Switch))
+    return _LOC_TYPES
+
 def localize_tree(control,language):
     # Keep originals separately so switching language is reversible and dynamic
     # status updates are not overwritten by a previous translation.
-    import flet as ft
-    attrs=[]
-    if isinstance(control,ft.Text):attrs.append("value")
-    if isinstance(control,(ft.TextButton,ft.ElevatedButton,ft.OutlinedButton)):attrs.append("text")
-    if isinstance(control,ft.dropdown.Option):
-        if control.text is None:control.text=control.key
-        attrs.append("text")
-    if isinstance(control,(ft.TextField,ft.Dropdown,ft.Checkbox,ft.Switch)):
-        attrs += ["hint_text"] if getattr(control,"_bk_external_label",False) else ["label","hint_text"]
-    for attr in attrs:
-        try:value=getattr(control,attr,None)
-        except AttributeError:continue
-        if not isinstance(value,str):continue
-        original=getattr(control,"_bk_original_"+attr,value)
-        last=getattr(control,"_bk_last_"+attr,None)
-        if last is not None and value!=last:original=value
-        setattr(control,"_bk_original_"+attr,original)
-        translated=translate(original,language)
-        setattr(control,attr,translated);setattr(control,"_bk_last_"+attr,translated)
-    for child in control._get_children():localize_tree(child,language)
-
-
+    # B322: iterative walk (no deep recursion) and a per-attribute fast path: a control whose text is still the one we translated for
+    # this language is skipped without translate() or any setattr (the whole page tree is walked on every page.update).
+    t=_loc_types()
+    stack=[control];nodes=0
+    while stack:
+        control=stack.pop();nodes+=1
+        attrs=()
+        if isinstance(control,t["text"]):attrs=("value",)
+        elif isinstance(control,t["buttons"]):attrs=("text",)
+        elif isinstance(control,t["option"]):
+            if control.text is None:control.text=control.key
+            attrs=("text",)
+        elif isinstance(control,t["fields"]):
+            attrs=("hint_text",) if getattr(control,"_bk_external_label",False) else ("label","hint_text")
+        for attr in attrs:
+            try:value=getattr(control,attr,None)
+            except AttributeError:continue
+            if not isinstance(value,str):continue
+            last=getattr(control,"_bk_last_"+attr,None)
+            if last is not None and value==last and getattr(control,"_bk_lang_"+attr,None)==language:continue
+            original=getattr(control,"_bk_original_"+attr,value)
+            if last is not None and value!=last:original=value
+            setattr(control,"_bk_original_"+attr,original)
+            translated=translate(original,language)
+            if translated!=value:setattr(control,attr,translated)
+            setattr(control,"_bk_last_"+attr,translated);setattr(control,"_bk_lang_"+attr,language)
+        try:kids=control._get_children()
+        except Exception:kids=()
+        if kids:stack.extend(kids)
+    LOCALIZE_STATS["nodes"]=nodes
