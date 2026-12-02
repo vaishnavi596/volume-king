@@ -95,7 +95,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         else:
             lines.append("ऑटो-बोट: %s • नियम %s • आज %s/%s सौदे (एक साथ ≤%s)" % (
                 "चालू" if cfg.get("enabled") else "बंद", ", ".join("%s %s%%/%s%% %s–%s %sलॉट" % (x["name"], int(x["min_box"]), int(x["min_filter"]), x["start"], x["end"], x["lots"]) for x in cfg.get("rules", [])) or "—",
-                len(ast.get("taken") or []), cfg.get("max_day"), (_abp.POOL_MAX_OPEN if (cfg.get("pool") or {}).get("enabled", True) else cfg.get("max_open"))))
+                len(ast.get("taken") or []), cfg.get("max_day"), (((cfg.get("max_open") if cfg.get("max_open", 0) > 2 else _abp.POOL_MAX_OPEN)) if (cfg.get("pool") or {}).get("enabled", True) else cfg.get("max_open"))))
             for nm, v in (ast.get("status") or {}).items():
                 lines.append("  %s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s" % (nm, v.get("box", "—"), v.get("filter", "—"), v.get("cats", "—"), v.get("why", "")))
             lines.extend("  " + l for l in (ast.get("log") or [])[-8:])

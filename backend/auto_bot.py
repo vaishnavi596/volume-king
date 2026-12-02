@@ -505,7 +505,9 @@ class AutoBot:
         return out
 
     def _max_open(self):
-        return POOL_MAX_OPEN if self._pool_cfg().get("enabled") else self.cfg["max_open"]
+        if self._pool_cfg().get("enabled"):   # pool mode: the app value counts from 3 up; the old 1-2 (legacy default) means POOL_MAX_OPEN
+            return self.cfg["max_open"] if self.cfg["max_open"] > 2 else POOL_MAX_OPEN
+        return self.cfg["max_open"]
 
     # ---- persistence ----
     def _load(self):
@@ -546,8 +548,8 @@ class AutoBot:
             raise ValueError("चालू/बंद सही नहीं")
         if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 30:
             raise ValueError("दिन के अधिकतम सौदे 1 से 30")
-        if isinstance(max_open, bool) or not isinstance(max_open, int) or not 1 <= max_open <= 2:
-            raise ValueError("एक साथ खुले 1 से 2")
+        if isinstance(max_open, bool) or not isinstance(max_open, int) or not 1 <= max_open <= 10:
+            raise ValueError("एक साथ खुले 1 से 10")
         cleaned = [clean_rule(r) for r in (rules or [])]
         if len({r["name"] for r in cleaned}) != len(cleaned):
             raise ValueError("हर नाम का एक ही नियम")
