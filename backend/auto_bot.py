@@ -421,9 +421,10 @@ class AutoBot:
         keep_open = {t["name"] for t in mine_open}
         if not pool.get("extras"):
             cur = order[:want]
-            pool["picked"] = int(now)
-            pool["changed"] = int(now)
-            self._log("पूल पहली बार चुना: %s" % ", ".join(cur))
+            if cur:                                # B324: nothing to pick (no optionable stocks yet) -> try again, no empty "first pick" log
+                pool["picked"] = int(now)
+                pool["changed"] = int(now)
+                self._log("पूल पहली बार चुना: %s" % ", ".join(cur))
         elif now - pool.get("changed", 0) >= POOL_CHANGE_S:
             swaps = []
             for n in order:

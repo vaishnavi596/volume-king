@@ -842,14 +842,17 @@ FUTURES_FILE = Path(os.environ.get("BOTKING_FUTURES_CONTRACTS", str(OUT_FILE.par
 
 def parse_option_contracts(lines, today_iso, keep_expiries=3):
     """Pure: scrip-master lines -> {"NIFTY|2026-12-02|24500|CE": [segment, security_id, lot]} for
-    the nearest `keep_expiries` expiries of each index underlying. Never raises on bad rows."""
+    the nearest `keep_expiries` expiries of each index underlying (B324: and the nearest expiry of each roster share). Never raises on bad rows."""
     per = {}
     for row in csv.DictReader(lines):
-        if row.get("SEM_INSTRUMENT_NAME") != "OPTIDX":
+        kind = row.get("SEM_INSTRUMENT_NAME")
+        if kind not in ("OPTIDX", "OPTSTK"):
             continue
         name = str(row.get("SEM_TRADING_SYMBOL", "")).split("-")[0].strip().upper()
-        if name not in CONTRACT_UNDERLYINGS:
+        if kind == "OPTIDX" and name not in CONTRACT_UNDERLYINGS:
             continue
+        if kind == "OPTSTK" and (name not in STOCK_ROSTER or str(row.get("SEM_EXM_EXCH_ID", "")).strip().upper() != "NSE"):
+            continue   # B324: share options (nearest expiry only) for the 11-name pool
         side = str(row.get("SEM_OPTION_TYPE", "")).strip().upper()
         exch = str(row.get("SEM_EXM_EXCH_ID", "")).strip().upper()
         expiry = str(row.get("SEM_EXPIRY_DATE", ""))[:10]
@@ -866,7 +869,7 @@ def parse_option_contracts(lines, today_iso, keep_expiries=3):
             ("%s|%s|%g|%s" % (name, expiry, strike, side), [exch + "_FNO", sid, lot]))
     out = {}
     for name, by_exp in per.items():
-        for expiry in sorted(by_exp)[:keep_expiries]:
+        for expiry in sorted(by_exp)[:(keep_expiries if name in CONTRACT_UNDERLYINGS else 1)]:
             out.update(dict(by_exp[expiry]))
     return out
 
@@ -918,8 +921,12 @@ def load_lot_sizes(now):
                             for k in STOCK_ROSTER) if FUTURES_FILE.exists() else False
     except (OSError, ValueError):
         has_stock_fut = False
+    try:   # B324: an older contract file holds the indices only; force one refresh so the share options appear
+        has_stock_opt = '"stocks":1' in CONTRACT_FILE.read_text(encoding="utf-8")[:80] if CONTRACT_FILE.exists() else False
+    except OSError:
+        has_stock_opt = False
     if (now - float(cached.get("fetched", 0) or 0) < LOT_REFRESH_S and cached.get("lots")
-            and CONTRACT_FILE.exists() and has_stock_fut and VIX_ID_FILE.exists()):
+            and CONTRACT_FILE.exists() and has_stock_fut and has_stock_opt and VIX_ID_FILE.exists()):
         return cached["lots"]
     try:
         with urllib.request.urlopen(MASTER_URL, timeout=180) as resp:
@@ -932,7 +939,7 @@ def load_lot_sizes(now):
                 today = datetime.fromtimestamp(now, IST).date().isoformat()
                 contracts = parse_option_contracts(io.StringIO(text, newline=""), today)
                 if contracts:
-                    atomic_write(CONTRACT_FILE, json.dumps({"fetched": int(now), "contracts": contracts},
+                    atomic_write(CONTRACT_FILE, json.dumps({"stocks": 1, "fetched": int(now), "contracts": contracts},
                                                           separators=(",", ":")) + "\n")
             except Exception:
                 pass  # contracts are best-effort

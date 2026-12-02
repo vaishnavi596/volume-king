@@ -96,7 +96,8 @@ class Contracts(unittest.TestCase):
         self.assertEqual(out["NIFTY|2026-12-02|24500|CE"], ["NSE_FNO", 100, 65])
         self.assertNotIn("NIFTY|2026-12-23|24500|CE", out)
         self.assertEqual(out["SENSEX|2026-12-04|80000|PE"], ["BSE_FNO", 900, 25])
-        self.assertEqual(len(out), 4)
+        self.assertEqual(len(out), 5)   # B324: the roster share (RELIANCE) is kept now
+        self.assertEqual(out["RELIANCE|2026-12-30|1500|CE"], ["NSE_FNO", 6, 500])
 
 class GatewayContract(unittest.TestCase):
     def test_route_and_poller_wiring(self):

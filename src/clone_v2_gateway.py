@@ -797,6 +797,7 @@ class CloneDhanReadOnly:
     def intraday(self, symbol, interval, from_date, to_date):
         if interval not in (1, 5, 15, 25, 60):
             raise FeedError("Clone unsupported candle interval")
+        self._guard_server_only()   # B324: 789 phone candle calls in 10 min caused 429s for the server too; candles come from the server's own cache
         response = self.gateway.post_market("candles", {
             "symbol": symbol, "interval": interval,
             "from_date": str(from_date), "to_date": str(to_date)})
