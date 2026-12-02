@@ -11,11 +11,32 @@ from math import isfinite
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
+_MEMO = {}
+
+
 def completed_three_minute_bars(minute_bars, *, now_epoch):
+    """B344: memoised per (series identity, size, first/last row, 3-minute slot). The watchlist tick rebuilt 51 names x 3 calls
+    from days of 1m bars on the UI thread (58 s tick, 03 Dec 01:12 report); the answer cannot change inside one 3-minute slot."""
     if not isinstance(minute_bars, (tuple, list)):
         return []
     if type(now_epoch) not in (int, float) or not isfinite(now_epoch):
         return []
+    try:
+        key = (id(minute_bars), len(minute_bars), repr(minute_bars[0]) if minute_bars else "", repr(minute_bars[-1]) if minute_bars else "",
+               int(now_epoch // 180))
+    except Exception:
+        key = None
+    if key is not None and key in _MEMO:
+        return list(_MEMO[key])
+    out = _build(minute_bars, now_epoch)
+    if key is not None:
+        if len(_MEMO) > 160:
+            _MEMO.clear()
+        _MEMO[key] = tuple(out)
+    return out
+
+
+def _build(minute_bars, now_epoch):
     grouped = {}
     duplicate_buckets = set()
     for row in minute_bars:

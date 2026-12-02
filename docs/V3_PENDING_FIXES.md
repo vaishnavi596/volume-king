@@ -187,3 +187,5 @@
 137. B342 (02 Dec 22:40): server cards mark the bot's own trades with 🤖 (open + closed lists of today); hand trades unmarked. Server only.
 
 138. B343 (03 Dec 01:15): OTA 'stuck at 300' root cause - ota_boot counts a start as bad unless it stays up 25 s; 2 quick restarts quarantine the bundle and staging only began at 40 s. Timers now 8 s / 10 s. ota_boot.py itself is APK-only (MAX_BAD_STARTS=2 unchanged) - consider raising it in the next full APK.
+
+139. B344 (03 Dec 01:25): completed_three_minute_bars memoised per 3-minute slot (watch tick took 58 s: 51 names x 3 rebuilds from days of 1m bars).
