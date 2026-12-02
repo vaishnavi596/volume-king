@@ -11837,7 +11837,7 @@ console.log('BOT KING Lightweight Charts ready');
             await server_action_run(action)
             return
     async def doctor_auto_scan_poll():
-        await asyncio.sleep(90)
+        await asyncio.sleep(12)   # B337: first check shortly after start (was 90 s: the strip kept saying 'अभी जाँच नहीं हुई')
         while True:
             try:
                 if app_active[0] and not lifecycle_background[0] and prefs.get("doctor_bg_scan",True):
@@ -11845,7 +11845,7 @@ console.log('BOT KING Lightweight Charts ready');
                     await doctor_auto_apply()
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("doctor_auto_scan_poll",exc)
-            await asyncio.sleep(120 if doctor_market_open() else 1200)
+            await asyncio.sleep(120 if doctor_market_open() else 600)
     # ---- B282: capital + risk, Home position card, ticket advice captions, live advice on open orders ----
     cap_state={}
     def capital_values():
