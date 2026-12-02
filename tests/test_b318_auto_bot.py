@@ -147,6 +147,27 @@ class Tests(unittest.TestCase):
         self.assertIn("शिखर", text); self.assertIn("स्टॉप लगा", text); self.assertIn("क्यों", text)
         self.assertIn("1 लॉट बँटता नहीं", text)   # 1 lot cannot be split -> explains why the top was not booked
 
+    def test_stale_data_blocks_entry_and_tape_records_decisions_and_outcomes(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0], agree=80)
+        spot = {"v": 24510.0}
+        bot.deps["spot"] = lambda n: spot["v"]
+        age = {"v": 200.0}
+        bot.deps["age"] = lambda n: age["v"]
+        bot.set_config(True, 4, 2, [self.rule()])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened, [])
+        self.assertIn("पुराने", bot.state["status"]["NIFTY"]["why"])
+        self.assertEqual(bot.tape[-1]["c"], "stale")
+        # fast move gets its own event, outcomes resolve 5 and 15 minutes later
+        spot["v"] = 24510.0 * 1.004; t[0] += 60; bot.step()
+        self.assertTrue(any(r.get("k") == "m" for r in bot.tape))
+        t[0] += 900; bot.step()
+        first = [r for r in bot.tape if r.get("k") == "d"][0]
+        self.assertIn("o5", first); self.assertIn("o15", first)
+        lines = ab.tape_summary(bot.tape)
+        self.assertTrue(any("stale" in l for l in lines)); self.assertTrue(any("तेज़ चालें" in l for l in lines))
+
     def test_category_gate_needs_three_of_four(self):
         t = [ts(10, 0)]
         two_cats = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["RSI 14", 1], ["SMC Structure", -1], ["Liquidity Sweep", -1],

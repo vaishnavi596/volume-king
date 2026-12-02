@@ -1986,6 +1986,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         scan = (advice_file("BOTKING_SCANNER_FILE", base + "scanner-latest.json").get("rows") or {}).get(name)
         return box, scan
 
+    def auto_age(name):
+        """Seconds since the boxes / scanner table were last written (the older of the two)."""
+        base = "/home/opc/botking-clone-v2-private/"
+        ages = []
+        for env, fname in (("BOTKING_BOXES_FILE", "boxes-latest.json"), ("BOTKING_SCANNER_FILE", "scanner-latest.json")):
+            at = advice_file(env, base + fname).get("at")
+            if isinstance(at, (int, float)):
+                ages.append(time.time() - at)
+        return max(ages) if ages else None
+
     def auto_strikes(name):
         option_contract(name, "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
         today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
@@ -2063,7 +2073,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0],
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info})
+                    "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age})
 
     class AutoRuleIn(BaseModel):
         name: str

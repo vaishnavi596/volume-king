@@ -39,6 +39,10 @@ LOG_KEEP = 40
 STABLE_S = 180            # B320: the direction must have held this long (no flip) before an entry
 MORNING_STABLE_S = 120
 MAX_FLIPS_15M = 1         # more flips than this in 15 minutes = a choppy market: wait
+STALE_S = 90              # B320: boxes / scanner older than this -> no entry (the data is not live)
+TAPE_EVERY_S = 60         # one tape row per name per minute (and at once when the decision changes)
+TAPE_KEEP = 4500
+MOVE_PCT = 0.25           # a spot move of this size within 3 minutes is a "fast move" event
 MORNING_DEFAULT = {"enabled": True, "start": "09:17", "last_entry": "09:25", "exit": "09:30", "min_box": 80.0, "min_filter": 80.0}
 
 
@@ -175,7 +179,89 @@ class AutoBot:
         self.lock = threading.Lock()
         self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT)}
         self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": []}
+        self.tape = []
+        self._tape_saved = 0.0
+        self._spots = {}
         self._load()
+        self._tape_load()
+
+    # ---- B320: decision tape (every decision, every minute, and what the market did next) ----
+    def _tape_path(self):
+        return (self.path + ".tape.json") if self.path else None
+
+    def _tape_load(self):
+        tp = self._tape_path()
+        if not tp:
+            return
+        try:
+            with open(tp, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, list):
+                self.tape = data[-TAPE_KEEP:]
+        except (OSError, ValueError):
+            pass
+
+    def _tape_save(self, now, force=False):
+        tp = self._tape_path()
+        if not tp or (not force and now - self._tape_saved < 60):
+            return
+        self._tape_saved = now
+        try:
+            tmp = tp + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self.tape[-TAPE_KEEP:], fh, separators=(",", ":"))
+            os.replace(tmp, tp)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _code(why):
+        why = str(why or "")
+        for key, code in (("सौदा लिया", "taken"), ("झूल", "choppy"), ("दिशा अभी बनी", "unstable"), ("भरोसा कम", "low_conf"), ("वर्ग", "categories"),
+                          ("उल्टी दिशा", "disagree"), ("आँकड़े पुराने", "stale"), ("आँकड़े अधूरे", "incomplete"), ("VIX", "vix"), ("प्लान", "plan"),
+                          ("ठहराव", "cooldown"), ("पुष्टि", "confirming"), ("समय-सीमा", "time"), ("पहले से खुला", "open"), ("सौदे पूरे", "day_limit"),
+                          ("एक साथ", "max_open")):
+            if key in why:
+                return code
+        return why[:14] or "-"
+
+    def _tape_row(self, name, st, now, spot, taken):
+        code = "taken" if taken else self._code(st.get("why"))
+        fresh = st.get("at") == int(now)
+        last = next((r for r in reversed(self.tape) if r.get("n") == name and r.get("k") == "d"), None)
+        if last and last["c"] == code and now - last["t"] < TAPE_EVERY_S and not taken:
+            return
+        self.tape.append({"k": "d", "t": int(now), "n": name, "s": spot, "c": code,
+                          "bp": st.get("box") if fresh else None, "fp": st.get("filter") if fresh else None,
+                          "bd": st.get("box_dir") if fresh else None, "fd": st.get("filter_dir") if fresh else None,
+                          "cat": st.get("cats") if fresh else None})
+        del self.tape[:-TAPE_KEEP]
+
+    def _tape_resolve(self, prices, now):
+        for r in self.tape:
+            if r.get("k") != "d" or not r.get("s"):
+                continue
+            px = prices.get(r["n"])
+            if px is None:
+                continue
+            age = now - r["t"]
+            if "o5" not in r and 300 <= age <= 1200:
+                r["o5"] = round(100.0 * (px - r["s"]) / r["s"], 3)
+            if "o15" not in r and 900 <= age <= 2700:
+                r["o15"] = round(100.0 * (px - r["s"]) / r["s"], 3)
+
+    def _watch_moves(self, name, spot, now, st, mine_open):
+        """A fast move (>= MOVE_PCT in 3 minutes) is recorded with what the bot knew and did at that moment."""
+        hist = self._spots.setdefault(name, [])
+        hist.append((now, spot))
+        del hist[:-40]
+        ref = next((v for t, v in hist if now - t <= 180), None)
+        if ref is None or not ref:
+            return
+        mv = 100.0 * (spot - ref) / ref
+        if abs(mv) >= MOVE_PCT and not any(r.get("k") == "m" and r["n"] == name and now - r["t"] < 300 for r in self.tape[-40:]):
+            self.tape.append({"k": "m", "t": int(now), "n": name, "s": spot, "mv": round(mv, 3), "bd": st.get("box_dir"), "fd": st.get("filter_dir"),
+                              "why": str(st.get("why") or "")[:60], "in_trade": any(t["name"] == name for t in mine_open)})
 
     # ---- persistence ----
     def _load(self):
@@ -429,12 +515,33 @@ class AutoBot:
                 name = rule["name"]
                 st = self.state["status"].setdefault(name, {})
                 try:
-                    self._one(rule, name, st, now, minute, mine_open)
+                    before = len(self.state["taken"])
+                    try:
+                        self._one(rule, name, st, now, minute, mine_open)
+                    finally:
+                        spot_ = None
+                        try:
+                            spot_ = self.deps["spot"](name)
+                        except Exception:
+                            pass
+                        if isinstance(spot_, (int, float)) and spot_ > 0:
+                            self._tape_row(name, st, now, spot_, len(self.state["taken"]) > before)
+                            self._watch_moves(name, spot_, now, st, mine_open)
                 except RuntimeError as exc:   # the paper engine refused (daily loss limit, closed market, ...): shown, retried next cycle
                     st["why"] = "रुका: %s" % str(exc)[:120]
                     self._log("%s: %s" % (name, st["why"]))
                 except Exception as exc:    # one bad cycle never stops the loop
                     st["why"] = "त्रुटि: %s" % type(exc).__name__
+            try:
+                prices = {}
+                for rule in self.cfg["rules"]:
+                    v = self.deps["spot"](rule["name"])
+                    if isinstance(v, (int, float)):
+                        prices[rule["name"]] = v
+                self._tape_resolve(prices, now)
+                self._tape_save(now)
+            except Exception:
+                pass
             self._save()
 
     def loss_streak(self):
@@ -476,6 +583,16 @@ class AutoBot:
         if gap < COOLDOWN_S:
             st["why"] = "ठहराव: %d मिनट बाकी" % ((COOLDOWN_S - gap) // 60 + 1)
             return
+        age_get = self.deps.get("age")
+        if age_get:
+            try:
+                age = age_get(name)
+            except Exception:
+                age = None
+            if isinstance(age, (int, float)) and age > STALE_S:
+                st["why"] = "आँकड़े पुराने (%d सेकंड) — लाइव नहीं, सौदा नहीं" % age
+                self.state["seen"].pop(name, None)
+                return
         box_row, scan_row = self.deps["signals"](name)
         bd, bp, bn = box_confidence(box_row)
         fd, fp, fn = filter_confidence(scan_row)
@@ -565,3 +682,34 @@ class AutoBot:
         st["why"] = "सौदा लिया"
         self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [%s: बॉक्स %.0f%%, फ़िल्टर %.0f%%, सलाहकार %s%%]%s" % (
             name, strike, side, lots, premium, stop, target, label, bp, fp, plan.get("agree_pct"), (" | " + "; ".join(n for n in notes if n)) if any(notes) else ""))
+
+
+def tape_summary(rows, day_start=None):
+    """Plain Hindi lines from the decision tape: per decision code, how often and how often the lean was right 15 minutes later;
+    fast moves and whether the bot had a signal / a trade at that moment."""
+    rows = [r for r in rows or [] if isinstance(r, dict) and (day_start is None or r.get("t", 0) >= day_start)]
+    dec = [r for r in rows if r.get("k") == "d"]
+    mv = [r for r in rows if r.get("k") == "m"]
+    if not dec and not mv:
+        return []
+    out = ["ऑटो-बोट टेप (हर मिनट का फ़ैसला और 15 मिनट बाद बाज़ार की चाल):"]
+    codes = {}
+    for r in dec:
+        codes.setdefault(r["c"], []).append(r)
+    for code, rs in sorted(codes.items(), key=lambda kv: -len(kv[1])):
+        judged = right = 0
+        for r in rs:
+            d = r.get("bd") or r.get("fd")
+            o = r.get("o15")
+            if d and o is not None and abs(o) >= 0.03:
+                judged += 1
+                right += 1 if (o > 0) == (d > 0) else 0
+        out.append("  %-11s %3d बार%s" % (code, len(rs), (" • झुकाव 15 मिनट बाद सही %d%% (%d में)" % (round(100.0 * right / judged), judged)) if judged else ""))
+    if mv:
+        had = sum(1 for r in mv if (r.get("bd") or r.get("fd")) and ((r["mv"] > 0) == ((r.get("bd") or r.get("fd")) > 0)))
+        intr = sum(1 for r in mv if r.get("in_trade"))
+        out.append("  तेज़ चालें (3 मिनट में ≥%.2f%%): %d • सही दिशा का संकेत था: %d • बोट सौदे में था: %d" % (MOVE_PCT, len(mv), had, intr))
+        for r in mv[-4:]:
+            out.append("    %s %s %+.2f%% (%s) — संकेत %s • %s" % (datetime.fromtimestamp(r["t"], IST).strftime("%H:%M"), r["n"], r["mv"], r["s"],
+                       {1: "तेज़ी", -1: "मंदी"}.get(r.get("bd") or r.get("fd"), "नहीं"), r.get("why") or "-"))
+    return out

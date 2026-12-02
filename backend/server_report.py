@@ -88,6 +88,16 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             for nm, v in (ast.get("status") or {}).items():
                 lines.append("  %s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s" % (nm, v.get("box", "—"), v.get("filter", "—"), v.get("cats", "—"), v.get("why", "")))
             lines.extend("  " + l for l in (ast.get("log") or [])[-8:])
+            try:   # B320: decision tape summary (reasons for waiting + how the market moved after)
+                tape = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json.tape.json") or []
+                try:
+                    from . import auto_bot as _ab
+                except ImportError:
+                    import auto_bot as _ab
+                day0 = datetime.fromtimestamp(now, _ab.IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+                lines.extend(_ab.tape_summary(tape, day0))
+            except Exception as exc:
+                lines.append("ऑटो-बोट टेप पढ़ नहीं सके (%s)" % type(exc).__name__)
             jr = ast.get("journal") or []
             if jr:   # B320: per-trade review for the after-market analysis
                 lines.append("ऑटो-बोट सौदा-जाँच (हर सौदे की चाल, घटनाएँ, निकास और क्यों):")
