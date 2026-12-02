@@ -3352,8 +3352,8 @@ def app_main(page:ft.Page):
         bias,pct,_px=r
         up=bias=="BULLISH";dn=bias=="BEARISH"
         return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%",size=11,
-                            color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
-                            bgcolor=GREEN if up else RED if dn else "#3a4452",border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2))
+                            color=BG,weight=ft.FontWeight.BOLD,no_wrap=True),
+                            bgcolor=GREEN if up else RED if dn else GOLD,border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2))   # B336: 3 colours - green call side, red put side, yellow equal
     def server_bar(sym,height=5):
         # B316: thin green/red strip (green share = bullish %, red = bearish %) from the same server lean as the badge
         r=server_lean(sym)
@@ -10572,7 +10572,7 @@ console.log('BOT KING Lightweight Charts ready');
             return ft.Container(content=txt(sym+" • सर्वर से अभी कोई राय नहीं",13,MUTED),bgcolor=PANEL,border_radius=10,padding=8)
         bias,pct,px=r
         up=bias=="BULLISH";dn=bias=="BEARISH"
-        col=GREEN if up else RED if dn else MUTED
+        col=GREEN if up else RED if dn else GOLD
         word=("▲ तेज़ी (BULLISH) " if up else "▼ मंदी (BEARISH) " if dn else "• बराबर ")+str(int(round(pct)))+"%"
         return ft.Container(content=ft.Column([
             ft.Row([txt(sym,18,WHITE,True),txt(word,18,col,True)],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
@@ -11210,8 +11210,8 @@ console.log('BOT KING Lightweight Charts ready');
             line=ft.Row([mark,ft.Container(content=txt(str(r["n"])[:12],13,WHITE,True),width=104),
                          ft.Container(content=txt(price,12,MUTED),expand=True),
                          txt(("%s/4"%cats) if isinstance(cats,int) else "",10,MUTED),
-                         ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
-                                      bgcolor=GREEN if up else RED if dn else "#3a4452",border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2),width=78,alignment=ft.alignment.center)],
+                         ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn or pct is not None) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
+                                      bgcolor=GREEN if up else RED if dn else GOLD if pct is not None else "#3a4452",border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2),width=78,alignment=ft.alignment.center)],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
             why=str(r.get("why") or "")
             if why.startswith("समय-सीमा के बाहर"):why=""   # said once in the header instead of on every row
@@ -11249,7 +11249,7 @@ console.log('BOT KING Lightweight Charts ready');
             def line(sym,v):
                 bias,pct,px=v
                 up=bias=="BULLISH";dn=bias=="BEARISH"
-                col=GREEN if up else RED if dn else MUTED
+                col=GREEN if up else RED if dn else GOLD
                 tag=("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%"
                 price=("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else (("₹"+srv_price(sym)) if srv_price(sym) else "—")
                 return ft.Container(content=ft.Column([ft.Row([txt(sym,13,WHITE,True),txt(price,12,MUTED),
