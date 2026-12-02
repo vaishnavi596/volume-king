@@ -104,6 +104,7 @@ on:
       - .github/workflows/v3-b323-master-apk.yml
       - .github/workflows/v3-b324-master-apk.yml
       - .github/workflows/v3-b325-master-apk.yml
+      - .github/workflows/v3-b326-master-apk.yml
       - .github/workflows/v3-b229-side-by-side-preview-apk.yml
       - .github/workflows/v3-b217-side-by-side-preview-apk.yml
       - .github/workflows/v3-b211-side-by-side-preview-apk.yml
@@ -256,3 +257,37 @@ jobs:
 # B161 full source-head gate: corrected Doctor WAIT label assertion, 3-track B160 safety.
 
 # ML5-CACHE C1: exact-head regression after skipped implementation commits; journal-only changes do not trigger this gate.
+
+  # B326: only when the whole gate above is green, publish this commit's src/*.py as release "ota-latest"
+  # (manifest.json + bundle.zip) for the in-app code updater. Not an APK.
+  ota-publish:
+    needs: clone-full-regression
+    if: github.ref == 'refs/heads/pilot/v1-pure-original-clone-phone-20261120'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build bundle and manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, zipfile
+          ver = re.search(r'^version = "([^"]+)"', open("pyproject.toml", encoding="utf-8").read(), re.M).group(1)
+          base_min = open("ops/ota_base_min.txt").read().strip()
+          skip = {"ota_boot.py", "_build_version.py", "_build_role.py"}
+          names = sorted(n for n in os.listdir("src") if n.endswith(".py") and n not in skip)
+          files = {n: hashlib.sha256(open("src/" + n, "rb").read()).hexdigest() for n in names}
+          with zipfile.ZipFile("bundle.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+              for n in names:
+                  zf.write("src/" + n, n)
+          zsha = hashlib.sha256(open("bundle.zip", "rb").read()).hexdigest()
+          json.dump({"ota": int(os.environ["GITHUB_RUN_NUMBER"]), "sha": os.environ["GITHUB_SHA"], "version": ver,
+                     "base_min": base_min, "files": files, "zip_sha256": zsha}, open("manifest.json", "w"))
+          print(ver, base_min, len(names), "files")
+          PY
+      - name: Publish release ota-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ota-latest --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create ota-latest bundle.zip manifest.json --target "$GITHUB_SHA" --prerelease --title "OTA code bundle" --notes "Gate-verified src bundle for the in-app code updater (not an APK)."

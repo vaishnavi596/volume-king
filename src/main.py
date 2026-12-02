@@ -1,3 +1,18 @@
+try:   # B326: code updates without a new APK (see ota_boot.py); no-op when nothing is staged
+    import ota_boot
+    _OTA_ON = ota_boot.prepare()
+except Exception:
+    ota_boot = None
+    _OTA_ON = False
+if _OTA_ON and not globals().get("_OTA_EXEC"):
+    _ota_src = ota_boot.patched_main_source()
+    if _ota_src:
+        try:
+            globals()["_OTA_EXEC"] = True
+            exec(compile(_ota_src, "main_ota.py", "exec"), globals())
+            raise SystemExit
+        except Exception as _ota_exc:      # patched code broke while loading: switch it off, run the bundled code below
+            ota_boot.fail(repr(_ota_exc))
 import flet as ft
 import json
 import time
@@ -11213,6 +11228,7 @@ console.log('BOT KING Lightweight Charts ready');
             rows.append(note("साइज़ करीब %s MB • बटन दबाएँ → डाउनलोड होगा → खुली फ़ाइल पर \"इंस्टॉल\" दबाएँ। डेटा और PIN बने रहते हैं।"%res.get("size_mb")))
             if res.get("notes"):rows.append(note(res["notes"]))
             rows.append(ft.ElevatedButton("नया वर्ज़न %s डाउनलोड करें"%res.get("version"),on_click=update_open,bgcolor=GOLD,color=BG))
+        if ota_boot:rows.append(note(ota_boot.status()+((" • जाँच: "+OTA_LAST["text"]) if OTA_LAST["text"] else "")))
         rows.append(ft.OutlinedButton("अपडेट जाँचें",on_click=update_run_check,disabled=upd["busy"]))
         return ft.Column(rows,spacing=4)
     def update_tile():
@@ -12303,7 +12319,7 @@ console.log('BOT KING Lightweight Charts ready');
     header=ft.Container(
         content=ft.Row([
             ft.Icon(ft.Icons.EMOJI_EVENTS,color=GOLD,size=16),
-            ft.Row([txt("BOT KING",13,GOLD,True),txt("v"+str(APP_VERSION),10,MUTED),
+            ft.Row([txt("BOT KING",13,GOLD,True),txt("v"+str(APP_VERSION)+(ota_boot.label() if ota_boot else ""),10,MUTED),
                     ft.Container(content=txt("MASTER" if BUILD_ROLE=="master" else "CLONE",9,BG,True),
                         bgcolor=GOLD if BUILD_ROLE=="master" else "#4FC3F7",border_radius=5,padding=ft.padding.symmetric(horizontal=5,vertical=0))],spacing=6,wrap=False),
             ft.Container(expand=True),
@@ -14348,10 +14364,30 @@ console.log('BOT KING Lightweight Charts ready');
     page.on_app_lifecycle_state_change=lifecycle_changed
     select(current[0])   # B314: repaint once everything is defined (the first render used placeholders)
 
+OTA_LAST={"text":"","failed":False}
+
+
+def ota_background():
+    """B326: stage newer gate-verified code for the next start; mark this start good after it stayed up."""
+    import threading
+    def mark():
+        if not OTA_LAST["failed"] and ota_boot:ota_boot.mark_ok()
+    def loop():
+        while True:
+            try:OTA_LAST["text"]=ota_boot.check_and_stage()
+            except Exception:pass
+            time.sleep(1200)
+    if ota_boot:
+        t=threading.Timer(25,mark);t.daemon=True;t.start()
+        t2=threading.Timer(40,loop);t2.daemon=True;t2.start()
+
+
 def main(page: ft.Page):
     try:
+        ota_background()
         app_main(page)
     except Exception:
+        OTA_LAST["failed"]=True
         error=traceback.format_exc()
         print("BOT KING STARTUP ERROR:"+error,flush=True)
         page.controls.clear()
