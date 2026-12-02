@@ -3885,7 +3885,8 @@ def app_main(page:ft.Page):
                     break
                 finished=0
                 attempted=0
-                for sym in selected:
+                for _i,sym in enumerate(selected):
+                    if _i and _i%4==0:await asyncio.sleep(0)   # B334: let the UI loop breathe (21:02 report: 2.9 s freeze scanning all names in one go)
                     if valid_candle_history(shared_history(sym,"3m").get("bars")):
                         finished+=1
                     elif (generation,sym) in watch_three_minute_warm_attempts:
