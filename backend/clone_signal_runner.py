@@ -1409,12 +1409,17 @@ def box_fetch_loop(key):
     """B268: every name's 1m candles in their own thread (Dhan Data API: 5/s, we use about 3/s at most), so the table and
     the candle store stay about a minute fresh without delaying the minute cycle."""
     names = list(SYMBOLS) + list(STOCK_ROSTER)
+    sweep = 0
     while True:
         started = time.time()
+        sweep += 1
         today_iso = datetime.fromtimestamp(started, IST).date().isoformat()
         lo = (datetime.fromtimestamp(started, IST).date() - timedelta(days=4)).isoformat()
+        _open_now = bool((BOX_STATE.get("last_out") or {}).get("market_open"))
         for i, name in enumerate(names):
             now = time.time()
+            if _open_now and sweep % 2 == 0 and name in STOCK_ROSTER:
+                continue   # B325: share candles every 2nd sweep while the market is open (indices every sweep): ~half the Dhan Data-API calls, quotes/orders keep their quota
             try:
                 resp = with_integrity(post("/clone-v2/market/candles", {
                     "symbol": name, "interval": 1, "from_date": lo, "to_date": today_iso}, key))

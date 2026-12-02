@@ -176,17 +176,25 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     last_request = [0.0]
     provider_cooldown_until = [0.0]
     chain_cooldown_until = [0.0]   # B310: a 429 on the option-chain/expiry lane only pauses that lane; quotes and candles keep flowing
+    candles_cooldown_until = [0.0]   # B325: same for the candle (Data API) lane: a candle 429 no longer blocks quotes and paper entries
     quota_lock = threading.Lock()
 
     def quota_remaining(lane=None):
         with quota_lock:
-            until = max(provider_cooldown_until[0], chain_cooldown_until[0]) if lane == "chain" else provider_cooldown_until[0]
+            if lane == "chain":
+                until = max(provider_cooldown_until[0], chain_cooldown_until[0])
+            elif lane == "candles":
+                until = max(provider_cooldown_until[0], candles_cooldown_until[0])
+            else:
+                until = provider_cooldown_until[0]
             return max(0.0, until - time.monotonic())
 
     def quota_start(seconds=30, lane=None):
         with quota_lock:
             if lane == "chain":
                 chain_cooldown_until[0] = max(chain_cooldown_until[0], time.monotonic() + seconds)
+            elif lane == "candles":
+                candles_cooldown_until[0] = max(candles_cooldown_until[0], time.monotonic() + seconds)
             else:
                 provider_cooldown_until[0] = max(
                     provider_cooldown_until[0], time.monotonic() + seconds)
@@ -871,11 +879,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     "fromDate": body.from_date.isoformat() + " 09:15:00",
                     "toDate": (body.to_date + timedelta(days=1)).isoformat() + " 00:00:00"}
             try:
-                quota_guard()
+                quota_guard("candles")
                 result = provider().intraday(args)
             except HTTPException:
                 raise
             except Exception as exc:
+                if getattr(exc, "lane", None) is None and type(exc).__name__ == "DhanRateLimitError":
+                    quota_start(30, "candles")   # B325: only the candle lane waits
+                    market_diagnostic("candles", body.symbol, "provider", "rate_limited")
+                    raise HTTPException(429, "Clone Dhan request deferred",
+                        headers={"Retry-After": "30", "X-BotKing-429-Stage": "CANDLE_LANE_QUOTA"}) from None
                 try:
                     from .dhan_feed import DhanRateLimitError, DhanFeedError
                 except ImportError:

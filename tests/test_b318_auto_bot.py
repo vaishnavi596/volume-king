@@ -417,3 +417,17 @@ class SnapshotValidMemoTests(unittest.TestCase):
         before = calls[0]
         st.get("market", "NIFTY", "1m"); st.get("market", "NIFTY", "1m"); st.get("market", "NIFTY", "1m")
         self.assertLessEqual(calls[0] - before, 1)
+
+
+class StockRuleTests(unittest.TestCase):
+    def test_pool_share_needs_box60_filter80_not_70(self):
+        t = [ts(10, 0)]
+        box = {k: {"b": 66, "s": 34} for k in "TCMFNO"}   # 66% bullish: below 70, above 60
+        bot, opened, _l = make(lambda: t[0], box=box)
+        bot.cfg["pool"] = {"enabled": True, "extras": 8, "trade_stocks": True}
+        bot.deps["universe"] = lambda: ["CIPLA", "NIFTY", "BANKNIFTY", "SENSEX"]
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
+        bot.state["pool"] = {"extras": ["CIPLA"], "ranks": {"CIPLA": 99.0}}
+        for _ in range(4):
+            bot.step(); t[0] += 20
+        self.assertEqual([o[0] for o in opened], ["CIPLA"])   # the share traded at 66%; the indices (need 70) did not

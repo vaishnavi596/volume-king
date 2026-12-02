@@ -51,6 +51,8 @@ POOL_RERANK_S = 300            # re-rank every 5 minutes (in memory, no API cost
 POOL_CHANGE_S = 1800           # but the shortlist itself may change at most once per 30 minutes
 POOL_REVIEW_S = 1800           # selection review (chosen vs not chosen) every 30 minutes and at the close
 POOL_EXTRAS = 8
+STOCK_MIN_BOX = 60.0         # B325: pool shares (not the 3 indices) need only this much box confidence ...
+STOCK_MIN_FILTER = 80.0      # ... but more filter agreement
 POOL_MARGIN = 10.0             # a newcomer must out-rank the weakest member by this much to replace it
 POOL_SNAP_KEEP = 400
 POOL_DEFAULT = {"enabled": True, "extras": POOL_EXTRAS, "trade_stocks": True}   # owner 02 Dec 12:02: paper only, so the chosen stocks trade too (1 lot); set False to go back to shadow
@@ -861,6 +863,9 @@ class AutoBot:
             return
         need_box = max(rule["min_box"], float(morn.get("min_box", 80))) if in_morning else rule["min_box"]
         need_flt = max(rule["min_filter"], float(morn.get("min_filter", 80))) if in_morning else rule["min_filter"]
+        is_stock = name not in NAMES
+        if is_stock and not in_morning:   # B325 experiment (owner 02 Dec): shares' boxes are thinner (F/N/O often empty) -> box 60 / filter 80, with the 3-of-4 categories gate unchanged
+            need_box, need_flt = STOCK_MIN_BOX, STOCK_MIN_FILTER
         stable, why_unstable = self._direction_stable(name, bd, now, MORNING_STABLE_S if in_morning else STABLE_S)
         if bp < need_box or fp < need_flt:
             st["why"] = "भरोसा कम: बॉक्स %.0f%% (चाहिए %.0f), फ़िल्टर %.0f%% (चाहिए %.0f)%s" % (bp, need_box, fp, need_flt, " • सुबह की खिड़की" if in_morning else "")
@@ -905,6 +910,9 @@ class AutoBot:
         strength = (bp + fp) / 2.0
         stop, target, factor, label, notes = context_levels(premium, plan, strength, plan.get("agree_pct") or 0)
         notes.append(vnote)
+        if is_stock:
+            notes.append("शेयर-प्रयोग: बॉक्स≥%d / फ़िल्टर≥%d" % (STOCK_MIN_BOX, STOCK_MIN_FILTER))
+            label = label + " शेयर"
         streak = self.loss_streak()
         sfactor = 0.5 if streak >= 2 else 1.0   # B320: two losses in a row -> half size (never bigger after a loss)
         if streak >= 2:
