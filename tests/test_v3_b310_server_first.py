@@ -22,7 +22,7 @@ def test_scanner_detail_uses_server_table_for_any_timeframe():
 def test_phone_chain_from_server_first_and_labelled():
     assert "async def server_chain_apply" in SRC and "clone_v2_gateway.server_chains,sym" in SRC
     assert 'option_expiry_choice.value=="Nearest" and clone_v2_gateway.connected' in SRC
-    assert "फ़ोन ने Dhan को नहीं छुआ" in SRC and "0<=age<=(75 if open_now else 4*86400)" in SRC   # B316: after close the last chain is shown
+    assert "फ़ोन ने Dhan को नहीं छुआ" in SRC and "0<=age<=(300 if open_now else 4*86400)" in SRC   # B316: after close the last chain is shown
 
 
 def test_server_focus_every_other_call_and_no_wrong_retry():

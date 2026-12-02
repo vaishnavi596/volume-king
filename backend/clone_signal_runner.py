@@ -1151,7 +1151,11 @@ def oi_loop(key):
         fx = oi_focus(now, names)
         _ord = [x for x in (BOX_STATE.get("order_names") or []) if x in names]
         if _ord:   # B317 order mode: the open order's chain every turn (about every 3-4 s), the round robin only in between
-            fx = _ord[int(now // OI_CALL_GAP_S) % len(_ord)]
+            _turn = int(now // OI_CALL_GAP_S)
+            if fx and fx not in _ord and _turn % 3 == 2:   # B320: every 3rd turn the chain a phone is viewing (the owner opened NIFTY while the order was on another name: blank chain)
+                pass
+            else:
+                fx = _ord[_turn % len(_ord)]
             BOX_STATE["oi_focus_turn"] = True
         picked_focus = bool(fx) and bool(BOX_STATE.get("oi_focus_turn"))
         if picked_focus:   # B310: every other call goes to the chain a phone is viewing; the round-robin still advances on the other turns

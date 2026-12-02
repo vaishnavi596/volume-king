@@ -5316,7 +5316,7 @@ def app_main(page:ft.Page):
         age=time.time()-float(t)
         try:open_now=bool(refresh_hours() and regular_hours())
         except NameError:open_now=True
-        if not 0<=age<=(75 if open_now else 4*86400) or not option_chain_display_context(m).get("available"):return False   # B316: after the close show the server's LAST chain (labelled), not an endless 'loading'
+        if not 0<=age<=(300 if open_now else 4*86400) or not option_chain_display_context(m).get("available"):return False   # B316: after the close show the server's LAST chain (labelled), not an endless 'loading'
         if generation!=provider_generation[0] or sym!=chain_symbol.value or option_expiry_choice.value!="Nearest":return False
         expiry.value=chosen;expiry.read_only=True;prefs["option_expiry"]=chosen;save()
         option_expiry_note.value="सर्वर की चेन • "+chosen
