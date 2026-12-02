@@ -26,9 +26,32 @@ def _valid_bars(rows, *, minimum=30):
     return True
 
 
+_VALID_CACHE = {}
+
+
 def valid_candle_history(rows):
-    """Enough ordered OHLCV bars to support completed-candle filter analysis."""
-    return _valid_bars(rows)
+    """Enough ordered OHLCV bars to support completed-candle filter analysis.
+
+    B320: the full walk over every bar of every name ran on the app loop many times a second (freeze watchdog: 2 s stalls in
+    _valid_bars via shared_history/capture). The verdict is remembered per list while its length, first bar and last bar are
+    unchanged - the live last bar is part of the key, so an updated bar is always re-checked.
+    """
+    if not isinstance(rows, (list, tuple)) or len(rows) < 30:
+        return False
+    try:
+        key = id(rows)
+        sig = (len(rows), tuple(rows[0]) if isinstance(rows[0], (list, tuple)) else None,
+               tuple(rows[-1]) if isinstance(rows[-1], (list, tuple)) else None)
+    except TypeError:
+        return _valid_bars(rows)
+    hit = _VALID_CACHE.get(key)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+    ok = _valid_bars(rows)
+    if len(_VALID_CACHE) > 600:
+        _VALID_CACHE.clear()
+    _VALID_CACHE[key] = (sig, ok)
+    return ok
 
 
 def retain_candle_history(incoming,previous,*,provider="Dhan"):

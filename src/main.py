@@ -3049,16 +3049,16 @@ def app_main(page:ft.Page):
         repair_board_signature[0]=None
         return [
             update_bar(),
-            oi_lock_card(),
-            f18_card(),
+            desk_positions_card(),   # B320 (owner 02 Dec): orders / profit / loss is the fixed heading at the very top
             doctor_home_strip(),
-            desk_positions_card(),
             desk_alert_card(),
             market_board_card(),
             ft.Container(content=ft.ExpansionTile(title=txt("सर्वर • आपके पीछे क्या हुआ (दबाकर खोलें)",12,GOLD,True),
                 controls=[server_away_section(),]),bgcolor=PANEL,border_radius=10),   # B316: long server log collapsed
             desk_super_five_card(),
             wrap_delta_section("dashboard_risk",risk_overview(),risk_overview),
+            ft.Container(content=ft.ExpansionTile(title=txt("9:20 एक नज़र • पीछे की निगरानी (दबाकर खोलें)",12,MUTED,True),
+                controls=[oi_lock_card(),f18_card()]),bgcolor=PANEL,border_radius=10),   # B320: background watch cards moved to the bottom, collapsed
         ]
 
     search=ft.TextField(label="Search in selected list",hint_text="e.g. RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2)
@@ -11785,8 +11785,9 @@ console.log('BOT KING Lightweight Charts ready');
             out.extend(txt(str(c_.value),11,MUTED) for c_ in ab_status.controls[:3] if hasattr(c_,"value"))   # copies, never the Options card's own controls
             return out
         if not opens:
-            if not sp_["closed"] and not sp_["cancelled"]:return ft.Container()
-            return section("आज का हिसाब",ft.Column(day_rows(),spacing=3))
+            _rows=day_rows()   # B320 (owner 02 Dec): the heading is fixed - it shows even before any order (zero result + auto-bot status)
+            if not sp_["closed"] and not sp_["cancelled"]:_rows.append(note("आज अभी कोई सौदा नहीं"))
+            return section("आज का हिसाब",ft.Column(_rows,spacing=3))
         summ,cap,rp=capital_summary()
         adv={it.get("id"):it for it in ((desk_cache.get("advice") or {}).get("items") or [])}
         act=sum(1 for it in adv.values() if it.get("level")=="act")
