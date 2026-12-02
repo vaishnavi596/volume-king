@@ -13823,8 +13823,10 @@ console.log('BOT KING Lightweight Charts ready');
         return used>0
     async def server_scanner_poll():
         """B278: the server Scanner/Super Five table (about 40 KB) every 20 s in market hours, 5 min otherwise."""
+        got_once=False
         while True:
-            await asyncio.sleep(20 if (server_boxes_cache.get("table") or {}).get("market_open") else 300)
+            # B326 (owner 02 Dec): after a full restart the first fetch used to wait 20-300 s -> empty Scanner/Options until a manual symbol switch.
+            await asyncio.sleep(20 if (got_once and (server_boxes_cache.get("table") or {}).get("market_open")) else (300 if got_once else 3))
             if not desk_now_ok():continue
             table=await desk_fetch("server_scanner")
             if table:
@@ -13832,6 +13834,11 @@ console.log('BOT KING Lightweight Charts ready');
                 try:server_scan_apply(table)
                 except Exception as exc:log_error("server_scan_apply",exc)
                 if current[0] in (0,3,4):request_view_refresh(current[0])
+                if not got_once:
+                    got_once=True
+                    try:   # the app restarted on the Options page: nothing loads the chain until the page changes, so start it here
+                        if current[0]==1 and not option_feed_busy[0] and app_active[0] and prefs.get("source")=="Dhan":page.run_task(refresh_selected_options)
+                    except Exception as exc:log_error("first_chain_kick",exc)
             try:   # B295: the OI lock card refreshes on the same cadence (20 s open / 5 min closed)
                 lock=await desk_fetch("server_oi_lock")
                 if lock:
