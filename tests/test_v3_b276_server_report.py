@@ -44,6 +44,19 @@ class Report(unittest.TestCase):
         self.assertNotIn("SECRET", json.dumps(out))
         self.assertTrue(all(c["ok"] for c in out["checks"]))
 
+    def test_autobot_lines_do_not_crash_when_rules_exist(self):
+        now = time.time()
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root) / "priv"; base.mkdir()
+            rt = Path(root) / "botking-clone-v2-runtime"; rt.mkdir()
+            lay(base, now)
+            cfg = {"enabled": True, "max_day": 30, "max_open": 2, "pool": {"enabled": True},
+                   "rules": [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "start": "09:20", "end": "14:30", "lots": 1}]}
+            (rt / "paper_state.json.auto.json").write_text(json.dumps({"cfg": cfg, "state": {"taken": [], "status": {}, "log": []}}))
+            out = sr.build(str(base), now, True, {"open_count": 0, "closed_count": 0, "last_eval_age_seconds": 3, "last_error": None})
+        self.assertIn("एक साथ ≤5", out["text"])
+        self.assertNotIn("UnboundLocalError", out["text"])
+
     def test_problems_are_named(self):
         now = time.time()
         with tempfile.TemporaryDirectory() as d:

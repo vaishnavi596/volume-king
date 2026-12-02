@@ -93,6 +93,10 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         if not cfg:
             lines.append("ऑटो-बोट: नियम सेट नहीं (ऐप → Options → ऑटो-बोट)")
         else:
+            try:
+                from . import auto_bot as _abp
+            except ImportError:
+                import auto_bot as _abp
             lines.append("ऑटो-बोट: %s • नियम %s • आज %s/%s सौदे (एक साथ ≤%s)" % (
                 "चालू" if cfg.get("enabled") else "बंद", ", ".join("%s %s%%/%s%% %s–%s %sलॉट" % (x["name"], int(x["min_box"]), int(x["min_filter"]), x["start"], x["end"], x["lots"]) for x in cfg.get("rules", [])) or "—",
                 len(ast.get("taken") or []), cfg.get("max_day"), (((cfg.get("max_open") if cfg.get("max_open", 0) > 2 else _abp.POOL_MAX_OPEN)) if (cfg.get("pool") or {}).get("enabled", True) else cfg.get("max_open"))))
@@ -100,10 +104,6 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.append("  %s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s" % (nm, v.get("box", "—"), v.get("filter", "—"), v.get("cats", "—"), v.get("why", "")))
             lines.extend("  " + l for l in (ast.get("log") or [])[-8:])
             try:   # B322: 11-name pool (3 fixed + 8 picked), ranks, selection review
-                try:
-                    from . import auto_bot as _abp
-                except ImportError:
-                    import auto_bot as _abp
                 lines.extend(_abp.pool_summary(cfg, ast))
             except Exception as exc:
                 lines.append("पूल की स्थिति पढ़ नहीं सके (%s)" % type(exc).__name__)
