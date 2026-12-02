@@ -97,7 +97,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             import server_doctor as _sd
         doc = _sd.Doctor(str(base), now_fn=lambda: now)
         lines.extend(doc.lines(now))
-        check("doctor_alive", (not market_open) or (doc.state["last_check"] and now - doc.state["last_check"] <= 180), "last=%s" % doc.state["last_check"])
+        if doc.state["last_check"]:   # only once the doctor has run on this server (a fresh install has no log yet)
+            check("doctor_alive", (not market_open) or now - doc.state["last_check"] <= 180, "last=%s" % doc.state["last_check"])
     except Exception as exc:
         lines.append("सर्वर-डॉक्टर लॉग पढ़ नहीं सके (%s)" % type(exc).__name__)
     try:   # B318: shadow filter lab + India VIX (informational)
