@@ -504,7 +504,7 @@ class AutoBot:
         return out
 
     def _max_open(self):
-        return 1 if self._pool_cfg().get("enabled") else self.cfg["max_open"]
+        return 2 if self._pool_cfg().get("enabled") else self.cfg["max_open"]    # B326 (owner 02 Dec): pool mode = at most 1 index + 1 share at a time
 
     # ---- persistence ----
     def _load(self):
@@ -828,6 +828,9 @@ class AutoBot:
             return
         if any(t["name"] == name for t in mine_open):
             st["why"] = "इस नाम का सौदा पहले से खुला"
+            return
+        if self._pool_cfg().get("enabled") and any((t["name"] in NAMES) == (name in NAMES) for t in mine_open):
+            st["why"] = "%s का एक सौदा पहले से खुला (एक इंडेक्स + एक शेयर साथ चलते हैं)" % ("इंडेक्स" if name in NAMES else "शेयर")
             return
         gap = now - self.state["last_trade"].get(name, 0)
         if gap < COOLDOWN_S:
