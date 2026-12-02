@@ -269,9 +269,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build bundle and manifest
+        id: build
         run: |
           python3 - <<'PY'
-          import hashlib, json, os, re, zipfile
+          import hashlib, json, os, re, urllib.request, zipfile
           ver = re.search(r'^version = "([^"]+)"', open("pyproject.toml", encoding="utf-8").read(), re.M).group(1)
           base_min = open("ops/ota_base_min.txt").read().strip()
           skip = {"ota_boot.py", "_build_version.py", "_build_role.py"}
@@ -284,8 +285,20 @@ jobs:
           json.dump({"ota": int(os.environ["GITHUB_RUN_NUMBER"]), "sha": os.environ["GITHUB_SHA"], "version": ver,
                      "base_min": base_min, "files": files, "zip_sha256": zsha}, open("manifest.json", "w"))
           print(ver, base_min, len(names), "files")
+          # B331: a server-only / docs-only commit leaves the phone code unchanged -> no new OTA number (the owner would otherwise have to
+          # open the app twice for nothing). Compare with the manifest that is live now; any doubt (no manifest, other version) publishes.
+          changed = "true"
+          try:
+              old = json.load(urllib.request.urlopen("https://github.com/%s/releases/download/ota-latest/manifest.json" % os.environ["GITHUB_REPOSITORY"], timeout=30))
+              if old.get("files") == files and old.get("version") == ver and old.get("base_min") == base_min:
+                  changed = "false"
+          except Exception as exc:
+              print("old manifest not readable, publishing:", type(exc).__name__)
+          print("src changed:", changed)
+          open(os.environ["GITHUB_OUTPUT"], "a").write("changed=%s\n" % changed)
           PY
       - name: Publish release ota-latest
+        if: steps.build.outputs.changed != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
