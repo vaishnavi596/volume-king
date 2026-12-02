@@ -15,8 +15,13 @@ STRIKES = ("ATM-3", "ATM-2", "ATM-1", "ATM", "ATM+1", "ATM+2", "ATM+3")
 SIDES = (("CALL", "ce"), ("PUT", "pe"))
 REQUIRED = ["open", "close", "volume", "oi", "strike", "spot"]
 DAYS_BACK = 36                     # calendar days -> about 25 trading days (B305: asked by the owner; falls back to what Dhan allows)
-RESULT_V = 4   # B317: re-run once: all days listed, put-vs-call reading and base rate added
+RESULT_V = 5   # B328: re-run once more: adds the 10/20/30-minute OI-change window study (same 1-minute data, no extra Dhan calls)
 WINDOWS = (1,)                     # B309: Dhan docs: "You can fetch up to one day of data in a single API call" (the old 30/10/5/2-day windows were always refused)
+WIN_MIN = (10, 20, 30)             # B328: OI change over the last 10 / 20 / 30 minutes ...
+HOR_MIN = (10, 20, 30)             # ... against the index move over the next 10 / 20 / 30 minutes
+SAMPLE_FROM, SAMPLE_TO, SAMPLE_STEP = 9 * 60 + 30, 14 * 60 + 30, 10   # one sample every 10 minutes, 9:30 - 14:30
+INTRA_MIN_PCT = 0.5                # an intraday OI change below 0.5% of the OI is no direction
+INTRA_MIN_STRIKES = 3
 MIN_SHARE = 0.002                  # OI change must be at least 0.2% of the OI to count as a direction (same idea as the live O box)
 
 
@@ -143,6 +148,142 @@ def judge(days):
                     stats["%s_%s" % (name, horizon)][0] += 1 if d == mv else 0
         table.append(dict(r, ce_dir=ce_dir, pe_dir=pe_dir, both=both, day_move=day_move, next_move=next_move))
     return table, stats
+
+
+def _by_minute(rows):
+    return {r[0]: r for r in rows}
+
+
+def _near(bym, minute, tol=2):
+    if not bym:
+        return None
+    for d in (0, -1, 1, -2, 2)[: 2 * tol + 1]:
+        r = bym.get(minute + d)
+        if r:
+            return r
+    return None
+
+
+def intraday(per_strike):
+    """B328 (owner, 2 Dec): does the OI change over the last 10/20/30 minutes lead the index over the next 10/20/30 minutes?
+    Uses the same 1-minute rolling-option series (ATM-3..ATM+3, matched by real strike), sampling every 10 minutes between 9:30 and 14:30.
+    Readings: 'ce' (call OI up = bearish, down = bullish), 'pe' (put OI up = bullish, down = bearish), 'rel' (the side whose OI grew MORE).
+    Returns {"base": {h: [up, n]}, "counts": {"reading|w|h": [up_ok, up_n, down_ok, down_n]}} - what the reading said 'up' / 'down' and how often it was right."""
+    idx = {k: {lab: {d: _by_minute(rows) for d, rows in ser.items()} for lab, ser in sides.items()} for k, sides in per_strike.items()}
+    dates = sorted({d for s in idx.values() for ser in s.values() for d in ser})
+    base = {h: [0, 0] for h in HOR_MIN}
+    counts = {}
+
+    def oi_map(key, day, minute):
+        m = {}
+        for per_day in idx.get(key, {}).values():
+            r = _near(per_day.get(day), minute)
+            if r and _num(r[1]) and _num(r[3]):
+                m[r[3]] = r[1]
+        return m
+
+    def spot_at(spot_idx, minute):
+        r = _near(spot_idx, minute)
+        return r[2] if r else None
+
+    for day in dates:
+        spot_idx = None
+        for key in ("ce", "pe"):
+            for per_day in idx.get(key, {}).values():
+                if per_day.get(day):
+                    spot_idx = per_day[day]
+                    break
+            if spot_idx:
+                break
+        if not spot_idx:
+            continue
+        for t in range(SAMPLE_FROM, SAMPLE_TO + 1, SAMPLE_STEP):
+            s0 = spot_at(spot_idx, t)
+            if not _num(s0):
+                continue
+            moves = {}
+            for h in HOR_MIN:
+                s1 = spot_at(spot_idx, t + h)
+                if _num(s1) and s1 != s0:
+                    moves[h] = 1 if s1 > s0 else -1
+                    base[h][1] += 1
+                    base[h][0] += 1 if s1 > s0 else 0
+            if not moves:
+                continue
+            now_maps = {k: oi_map(k, day, t) for k in ("ce", "pe")}
+            for w in WIN_MIN:
+                pct = {}
+                for key in ("ce", "pe"):
+                    then = oi_map(key, day, t - w)
+                    common = [st for st in now_maps[key] if st in then and then[st] > 0]
+                    if len(common) < INTRA_MIN_STRIKES:
+                        continue
+                    b = sum(then[st] for st in common)
+                    pct[key] = 100.0 * sum(now_maps[key][st] - then[st] for st in common) / b
+                reads = {}
+                if "ce" in pct and abs(pct["ce"]) >= INTRA_MIN_PCT:
+                    reads["ce"] = -1 if pct["ce"] > 0 else 1
+                if "pe" in pct and abs(pct["pe"]) >= INTRA_MIN_PCT:
+                    reads["pe"] = 1 if pct["pe"] > 0 else -1
+                if "ce" in pct and "pe" in pct and pct["ce"] != pct["pe"] and max(abs(pct["ce"]), abs(pct["pe"])) >= INTRA_MIN_PCT:
+                    reads["rel"] = 1 if pct["pe"] > pct["ce"] else -1
+                for name, d in reads.items():
+                    for h, mv in moves.items():
+                        c = counts.setdefault("%s|%d|%d" % (name, w, h), [0, 0, 0, 0])
+                        if d == 1:
+                            c[1] += 1
+                            c[0] += 1 if mv == 1 else 0
+                        else:
+                            c[3] += 1
+                            c[2] += 1 if mv == -1 else 0
+    return {"base": {str(h): v for h, v in base.items()}, "counts": counts}
+
+
+def intraday_edges(st):
+    """-> {(reading, w, h): (hit%, edge points, n)}. Edge = hit rate minus what a reading with NO information would score
+    (same up/down mix applied to the index's own up/down base rate for that horizon)."""
+    out = {}
+    base = st.get("base") or {}
+    for key, c in (st.get("counts") or {}).items():
+        name, w, h = key.split("|")
+        up, n = base.get(h, (0, 0))
+        total = c[1] + c[3]
+        if not n or not total:
+            continue
+        p_up = up / float(n)
+        expected = (c[1] * p_up + c[3] * (1 - p_up)) / total
+        hit = (c[0] + c[2]) / float(total)
+        out[(name, int(w), int(h))] = (round(100 * hit), round(100 * (hit - expected)), total)
+    return out
+
+
+def intraday_lines(result):
+    if not result or not result.get("ok"):
+        return []
+    names = {"rel": "ज़्यादा-बढ़ा-तरफ़", "pe": "पुट-OI", "ce": "कॉल-OI"}
+    lines = ["OI-बदलाव की खिड़की (पिछले 10/20/30 मिनट का OI-बदलाव → अगले 10/20/30 मिनट की चाल) • हर 10 मिनट पर नमूना 9:30–14:30 • बना %s IST" % result.get("at", "")]
+    for u in result.get("underlyings", []):
+        st = u.get("intraday") if u.get("ok") else None
+        if not st:
+            continue
+        lines.append("— %s — (हर खाने में: सही%% (आधार से अंतर, नमूने) • आधार से अंतर>0 = असली जानकारी)" % u["name"])
+        base = st.get("base") or {}
+        lines.append("  आधार: अगले 10/20/30 मिनट में ऊपर गया %s" % " / ".join(
+            "%d%%" % round(100.0 * base[h][0] / base[h][1]) if base.get(h) and base[h][1] else "—" for h in ("10", "20", "30")))
+        edges = intraday_edges(st)
+        for name in ("rel", "pe", "ce"):
+            for w in WIN_MIN:
+                cells = []
+                for h in HOR_MIN:
+                    e = edges.get((name, w, h))
+                    cells.append("आगे%d: %s" % (h, "—" if not e else "%d%%(%+d, n%d)" % (e[0], e[1], e[2])))
+                lines.append("  %s • बदलाव %d मि: %s" % (names[name], w, " • ".join(cells)))
+        ok = sorted(((e[1], k, e) for k, e in edges.items() if e[2] >= 40), reverse=True)
+        if ok:
+            lines.append("  सबसे अच्छे: " + " | ".join("%s %dमि→%dमि %d%%(%+d)" % (names[k[0]], k[1], k[2], e[0], e[1]) for _s, k, e in ok[:3]))
+            strong = sum(1 for _s, _k, e in ok if e[1] >= 5)
+            lines.append("  आधार से 5+ अंक ऊपर: %d में से %d खाने (n≥40) • नमूने आपस में जुड़े हैं, इसलिए ये अंदाज़ा हैं, सबूत नहीं" % (len(ok), strong))
+    return lines if len(lines) > 1 else []
 
 
 def _arrow(x):
@@ -279,10 +420,14 @@ def run(post, now=None, sleep=time.sleep, pause=1.2):
         days = analyse(per)
         table, stats = judge(days)
         info.update(ok=True, expiry_flag=flag_used, table=table[-30:], stats=stats)
+        try:
+            info["intraday"] = intraday(per)
+        except Exception as exc:   # the new window study must never spoil the 9:20 study
+            info["intraday_error"] = "%s: %s" % (type(exc).__name__, str(exc)[:120])
     return out
 
 
-def maybe_run(path_json, path_txt, feed_factory, now=None, min_gap_hours=20):
+def maybe_run(path_json, path_txt, feed_factory, now=None, min_gap_hours=20, path_window=None):
     """Once a day (after the close): fetch, analyse, write json + text. Returns the text lines or None when not due."""
     now = now or time.time()
     try:
@@ -299,7 +444,15 @@ def maybe_run(path_json, path_txt, feed_factory, now=None, min_gap_hours=20):
         res = {"ok": False, "reason": "%s: %s" % (type(exc).__name__, str(exc)[:200]), "at": ""}
     res["v"] = RESULT_V
     lines = render(res)
-    for p, data in ((path_json, json.dumps(res, ensure_ascii=False)), (path_txt, "\n".join(lines))):
+    targets = [(path_json, json.dumps(res, ensure_ascii=False)), (path_txt, "\n".join(lines))]
+    if path_window:
+        wl = []
+        try:
+            wl = intraday_lines(res)
+        except Exception as exc:
+            wl = ["OI-बदलाव की खिड़की: गणना नहीं हो पाई (%s)" % type(exc).__name__]
+        targets.append((path_window, "\n".join(wl or ["OI-बदलाव की खिड़की: अभी डेटा नहीं"])))
+    for p, data in targets:
         tmp = p + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(data)

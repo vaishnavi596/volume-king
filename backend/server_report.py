@@ -265,8 +265,13 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             pass
     if kind in ("health", "market"):   # B293: last OI-at-9:20 test (written once a day by the gateway; absent until the first run)
         try:
-            txt = (base / "oi-backtest.txt").read_text(encoding="utf-8")[:4000]
-            lines.extend(txt.splitlines()[:40])
+            txt = (base / "oi-backtest.txt").read_text(encoding="utf-8")[:7000]   # B328: BANKNIFTY's table was cut at 4000 characters
+            lines.extend(txt.splitlines()[:75])
+        except OSError:
+            pass
+        try:   # B328: 10/20/30-minute OI-change window study (written by the same daily run)
+            wtxt = (base / "oi-window.txt").read_text(encoding="utf-8")[:4000]
+            lines.extend(wtxt.splitlines()[:45])
         except OSError:
             pass
 

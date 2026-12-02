@@ -160,3 +160,66 @@ class Window25(unittest.TestCase):
     def test_merge(self):
         self.assertEqual(ob.merge_legs({"oi": [1]}, {"oi": [2]})["oi"], [1, 2])
         self.assertEqual(ob.merge_legs(None, {"oi": [2]}), {"oi": [2]})
+
+
+class WindowStudyB328(unittest.TestCase):
+    """B328: 10/20/30-minute OI-change window study on the same 1-minute series."""
+
+    def _per(self):
+        # one day, minute rows 9:15..15:00; put OI grows 1%/min on 3 strikes, call OI flat; spot rises 1 point/min
+        per = {"ce": {}, "pe": {}}
+        for k, lab in enumerate(("ATM-1", "ATM", "ATM+1")):
+            rows_ce, rows_pe = [], []
+            for m in range(9 * 60 + 15, 15 * 60 + 1):
+                rows_ce.append((m, 1000.0, 25000.0 + (m - 555), 24950 + 50 * k))
+                rows_pe.append((m, 1000.0 * (1.01 ** (m - 555)), 25000.0 + (m - 555), 24950 + 50 * k))
+            per["ce"][lab] = {"2026-11-24": rows_ce}
+            per["pe"][lab] = {"2026-11-24": rows_pe}
+        return per
+
+    def test_put_build_up_before_rising_spot_is_counted_right(self):
+        st = ob.intraday(self._per())
+        self.assertEqual(st["base"]["10"][0], st["base"]["10"][1])           # spot only rose -> base 100% up
+        c = st["counts"]["pe|10|10"]
+        self.assertEqual((c[1], c[3]), (c[0], 0))                              # always said up, always right, never said down
+        self.assertNotIn("ce|10|10", st["counts"])                             # call OI flat -> no reading
+        e = ob.intraday_edges(st)[("pe", 10, 10)]
+        self.assertEqual(e[0], 100)
+        self.assertEqual(e[1], 0)                                              # right every time, but base rate was 100% too -> no edge
+        for w in (10, 20, 30):
+            for h in (10, 20, 30):
+                self.assertIn("pe|%d|%d" % (w, h), st["counts"])
+
+    def test_needs_three_strikes_and_never_crashes_on_empty(self):
+        self.assertEqual(ob.intraday({"ce": {}, "pe": {}}), {"base": {"10": [0, 0], "20": [0, 0], "30": [0, 0]}, "counts": {}})
+        per = self._per()
+        for side in per:
+            for lab in ("ATM", "ATM+1"):
+                per[side].pop(lab)
+        self.assertEqual(ob.intraday(per)["counts"], {})
+
+    def test_lines_and_runner_file(self):
+        res = ob.run(fake_post, now=ts(27, 18, 0), sleep=lambda s: None)
+        self.assertTrue(res["underlyings"][0].get("intraday") is not None)
+        lines = ob.intraday_lines({"ok": True, "at": "x", "underlyings": [{"name": "NIFTY", "ok": True, "intraday": ob.intraday(self._per())}]})
+        txt = "\n".join(lines)
+        self.assertIn("NIFTY", txt)
+        self.assertIn("आधार", txt)
+        d = tempfile.mkdtemp()
+        pj, pt, pw = (os.path.join(d, n) for n in ("a.json", "a.txt", "w.txt"))
+
+        class Feed:
+            _post = staticmethod(fake_post)
+        orig = ob.run
+        ob.run = lambda post, now=None, **k: orig(post, now, sleep=lambda s: None)
+        try:
+            ob.maybe_run(pj, pt, lambda: Feed(), now=ts(27, 18, 0), path_window=pw)
+            self.assertTrue(os.path.exists(pw))
+        finally:
+            ob.run = orig
+
+    def test_report_and_gateway_wiring(self):
+        gw = open(os.path.join(ROOT, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn('path_window=os.path.join(base, "oi-window.txt")', gw)
+        rep = open(os.path.join(ROOT, "backend", "server_report.py"), encoding="utf-8").read()
+        self.assertIn("oi-window.txt", rep)

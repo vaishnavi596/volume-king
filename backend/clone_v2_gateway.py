@@ -1917,7 +1917,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             try:
                 ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
                 if ist.weekday() >= 5 or ist.hour >= 16:
-                    ob.maybe_run(os.path.join(base, "oi-backtest.json"), os.path.join(base, "oi-backtest.txt"), provider)
+                    ob.maybe_run(os.path.join(base, "oi-backtest.json"), os.path.join(base, "oi-backtest.txt"), provider, path_window=os.path.join(base, "oi-window.txt"))
             except Exception as exc:
                 paper.last_error = type(exc).__name__
 
