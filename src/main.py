@@ -5829,11 +5829,11 @@ def app_main(page:ft.Page):
             if _spot is not None and not (math.isfinite(_spot) and _spot>0):_spot=None
             _ce,_pe=chain_tint.side_change(context["rows"])
             _lean=chain_lean_state.update((_sym,expiry.value),_ce,_pe)
-            _W=(52,46,40,50,40,46,52)   # B309: fixed widths, 7 columns always fit one phone width
+            _W=(58,52,48,56,48,52,58)   # B309: fixed widths, 7 columns always fit one phone width
             def _cell(child,i,bg=None,border=None):
                 return ft.Container(content=child,width=_W[i],bgcolor=bg,border=border,alignment=ft.alignment.center,padding=0)
-            def _t(v,color,bold=False,size=9):
-                return ft.Text(v,size=size,color=color,weight=ft.FontWeight.BOLD if bold else None,no_wrap=True)
+            def _t(v,color,bold=False,size=9):   # B326: ~20% bigger and every figure bold (owner: letters too small to read)
+                return ft.Text(v,size=round(size*1.22,1),color=color,weight=ft.FontWeight.BOLD,no_wrap=True)
             def value(leg, field, decimals=0):
                 v=leg.get(field)
                 if v is None:return "—"
@@ -5852,6 +5852,11 @@ def app_main(page:ft.Page):
                 col=GREEN if ch[0].startswith("+") else RED if ch[0].startswith("-") else MUTED
                 return _cell(ft.Column([_t(ch[0],col,size=8),_t(ch[1],MUTED,size=7)],spacing=0,horizontal_alignment=ft.CrossAxisAlignment.CENTER),i,bg)
             _rows_sorted=list(context["rows"])
+            try:   # B326: only ATM +-7 strikes (3 fewer each side) so the table needs less scrolling
+                _ks=[r["strike"] for r in _rows_sorted]
+                _c=min(range(len(_ks)),key=lambda i:abs(_ks[i]-(context.get("atm") if context.get("atm") is not None else (_spot if _spot is not None else _ks[len(_ks)//2])))) if _ks else 0
+                if len(_rows_sorted)>15:_rows_sorted=_rows_sorted[max(0,_c-7):_c+8]
+            except Exception:pass
             _div_after=None
             if _spot is not None:
                 _below=[r["strike"] for r in _rows_sorted if r["strike"]<_spot]
@@ -5905,10 +5910,10 @@ def app_main(page:ft.Page):
                 header,
                 txt((hist_chain_label or "Dhan • ATM ±3 • UNVERIFIED • signals WAIT")+" • "+str(chain_symbol.value)+" • live orders OFF",10,MUTED),
                 txt(("★ Max Pain "+format(mp_value,",.0f")+(" (इस टेबल की पंक्ति पर)" if mp_strike is not None else " (दिख रही पंक्तियों से बाहर)")+" • Dhan की पूरी चेन से") if mp_ok else "Max Pain: Dhan से अभी नहीं मिला",11,GOLD if mp_ok else MUTED),
-                ft.Row([ft.DataTable(columns=[ft.DataColumn(ft.Container(content=txt(h,9,GOLD,True),width=_W[i],alignment=ft.alignment.center)) for i,h in enumerate(
+                ft.Row([ft.DataTable(columns=[ft.DataColumn(ft.Container(content=txt(h,10,GOLD,True),width=_W[i],alignment=ft.alignment.center)) for i,h in enumerate(
                     ["CE ₹","CE OI","CE ΔOI","Strike","PE ΔOI","PE OI","PE ₹"])],
-                    rows=display_rows,column_spacing=1,horizontal_margin=1,data_row_min_height=30,data_row_max_height=32,
-                    heading_row_height=26,divider_thickness=0.5)],scroll=ft.ScrollMode.AUTO,alignment=ft.MainAxisAlignment.CENTER),   # B303: 7 columns, no sideways scroll (B309: fixed widths)
+                    rows=display_rows,column_spacing=1,horizontal_margin=1,data_row_min_height=34,data_row_max_height=36,
+                    heading_row_height=28,divider_thickness=0.5)],scroll=ft.ScrollMode.AUTO,alignment=ft.MainAxisAlignment.CENTER),   # B303: 7 columns, no sideways scroll (B309: fixed widths)
                 txt("OI/ΔOI unverified context; ΔOI is NOT traded cash • L=लाख Cr=करोड़ K=हज़ार • — = डेटा नहीं • रंग सिर्फ़ दिखाने के लिए, वोट में नहीं",10,MUTED)],spacing=3)
         if prefs.get("source") == "Dhan":
             return ft.Column([
