@@ -1996,6 +1996,30 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 ages.append(time.time() - at)
         return max(ages) if ages else None
 
+    _uni = {"at": 0.0, "names": []}
+
+    def auto_universe():
+        """Names that have option contracts AND a row in both the boxes and scanner tables (refreshed every 10 minutes)."""
+        if time.time() - _uni["at"] < 600 and _uni["names"]:
+            return list(_uni["names"])
+        base = "/home/opc/botking-clone-v2-private/"
+        boxes = advice_file("BOTKING_BOXES_FILE", base + "boxes-latest.json").get("rows") or {}
+        scan = advice_file("BOTKING_SCANNER_FILE", base + "scanner-latest.json").get("rows") or {}
+        try:
+            option_contract("NIFTY", "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
+        except Exception:
+            pass
+        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        has = set()
+        for k in list(contract_cache["data"]):
+            parts = k.split("|")
+            if len(parts) == 4 and parts[3] == "CE" and parts[1] >= today:
+                has.add(parts[0])
+        names = sorted(n for n in boxes if n in scan and n in has)
+        if names:
+            _uni["at"], _uni["names"] = time.time(), names
+        return names
+
     def auto_strikes(name):
         option_contract(name, "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
         today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
@@ -2073,7 +2097,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0],
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age})
+                    "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
 
     class AutoRuleIn(BaseModel):
         name: str

@@ -98,6 +98,11 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.extend(_ab.tape_summary(tape, day0))
             except Exception as exc:
                 lines.append("ऑटो-बोट टेप पढ़ नहीं सके (%s)" % type(exc).__name__)
+            try:   # B320: shadow scout over all optionable names
+                scout = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json.scout.json") or []
+                lines.extend(_ab.scout_summary(scout, day0))
+            except Exception as exc:
+                lines.append("ऑटो-बोट स्काउट पढ़ नहीं सके (%s)" % type(exc).__name__)
             jr = ast.get("journal") or []
             if jr:   # B320: per-trade review for the after-market analysis
                 lines.append("ऑटो-बोट सौदा-जाँच (हर सौदे की चाल, घटनाएँ, निकास और क्यों):")

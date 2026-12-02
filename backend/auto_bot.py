@@ -43,6 +43,9 @@ STALE_S = 90              # B320: boxes / scanner older than this -> no entry (t
 TAPE_EVERY_S = 60         # one tape row per name per minute (and at once when the decision changes)
 TAPE_KEEP = 4500
 MOVE_PCT = 0.25           # a spot move of this size within 3 minutes is a "fast move" event
+SCOUT_EVERY_S = 60        # shadow scout: every minute the best candidates over ALL optionable names are recorded (no trade)
+SCOUT_TOP = 5
+SCOUT_KEEP = 1500
 MORNING_DEFAULT = {"enabled": True, "start": "09:17", "last_entry": "09:25", "exit": "09:30", "min_box": 80.0, "min_filter": 80.0}
 
 
@@ -179,11 +182,97 @@ class AutoBot:
         self.lock = threading.Lock()
         self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT)}
         self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": []}
+        self.scout = []
+        self._scout_last = 0.0
+        self._scout_saved = 0.0
         self.tape = []
         self._tape_saved = 0.0
         self._spots = {}
         self._load()
         self._tape_load()
+        self._scout_load()
+
+    # ---- B320: shadow scout over every optionable name (phase 1 of "one trade, best of all 54") ----
+    def _scout_path(self):
+        return (self.path + ".scout.json") if self.path else None
+
+    def _scout_load(self):
+        sp = self._scout_path()
+        if not sp:
+            return
+        try:
+            with open(sp, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, list):
+                self.scout = data[-SCOUT_KEEP:]
+        except (OSError, ValueError):
+            pass
+
+    def _scout_save(self, now):
+        sp = self._scout_path()
+        if not sp or now - self._scout_saved < 60:
+            return
+        self._scout_saved = now
+        try:
+            tmp = sp + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self.scout[-SCOUT_KEEP:], fh, separators=(",", ":"))
+            os.replace(tmp, sp)
+        except OSError:
+            pass
+
+    def _scout_step(self, now, minute):
+        """Rank every optionable name by the same dual-confidence + 4-category gate the bot uses; record the top candidates and,
+        later, what the market did 5 / 15 minutes after. Never trades. Several names may qualify: the bot would pick only the best one."""
+        uni = self.deps.get("universe")
+        if not uni or not (9 * 60 + 15 <= minute <= 15 * 60 + 30) or now - self._scout_last < SCOUT_EVERY_S:
+            return
+        self._scout_last = now
+        cands, total = [], 0
+        for name in uni():
+            try:
+                box_row, scan_row = self.deps["signals"](name)
+                bd, bp, bn = box_confidence(box_row)
+                fd, fp, fn = filter_confidence(scan_row)
+                total += 1
+                if not bd or bd != fd:
+                    continue
+                cd, ncat, _ = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
+                if cd != bd:
+                    continue
+                spot = self.deps["spot"](name)
+                if not isinstance(spot, (int, float)) or spot <= 0:
+                    continue
+                cands.append([name, bd, round(min(bp, fp), 1), round(bp, 1), round(fp, 1), ncat, spot])
+            except Exception:
+                continue
+        cands.sort(key=lambda c: (-c[2], -c[5]))
+        self.scout.append({"t": int(now), "n": len(cands), "total": total, "top": cands[:SCOUT_TOP]})
+        del self.scout[:-SCOUT_KEEP]
+        self._scout_resolve(now)
+        self._scout_save(now)
+
+    def _scout_resolve(self, now):
+        for row in self.scout[-60:]:
+            age = now - row["t"]
+            for c in row["top"]:
+                if len(c) > 7 and "o15" in c[7]:
+                    continue
+                if age < 300 or age > 2700:
+                    continue
+                try:
+                    px = self.deps["spot"](c[0])
+                except Exception:
+                    px = None
+                if not isinstance(px, (int, float)) or px <= 0:
+                    continue
+                if len(c) <= 7:
+                    c.append({})
+                o = round(100.0 * (px - c[6]) / c[6], 3)
+                if age >= 900:
+                    c[7]["o15"] = o
+                elif age >= 300 and "o5" not in c[7]:
+                    c[7]["o5"] = o
 
     # ---- B320: decision tape (every decision, every minute, and what the market did next) ----
     def _tape_path(self):
@@ -496,6 +585,11 @@ class AutoBot:
         with self.lock:
             if self.state["day"] != today:
                 self.state.update({"day": today, "taken": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}})
+            try:
+                if ist.weekday() < 5:
+                    self._scout_step(now, ist.hour * 60 + ist.minute)   # data collection runs even when the bot itself is switched off
+            except Exception:
+                pass
             if not self.cfg["enabled"] or ist.weekday() >= 5:
                 return
             minute = ist.hour * 60 + ist.minute
@@ -712,4 +806,37 @@ def tape_summary(rows, day_start=None):
         for r in mv[-4:]:
             out.append("    %s %s %+.2f%% (%s) — संकेत %s • %s" % (datetime.fromtimestamp(r["t"], IST).strftime("%H:%M"), r["n"], r["mv"], r["s"],
                        {1: "तेज़ी", -1: "मंदी"}.get(r.get("bd") or r.get("fd"), "नहीं"), r.get("why") or "-"))
+    return out
+
+
+def scout_summary(rows, day_start=None):
+    """Plain Hindi lines: how many names qualified, how often the TOP candidate's lean was right 15 minutes later, and which names
+    were reliable (needs a few days of data before it means anything)."""
+    rows = [r for r in rows or [] if isinstance(r, dict) and (day_start is None or r.get("t", 0) >= day_start)]
+    if not rows:
+        return []
+    last = rows[-1]
+    out = ["ऑटो-बोट छाया-स्काउट (सभी ऑप्शन वाले नाम, सौदा नहीं): %d मिनट • अभी %d/%d नाम शर्त पर" % (len(rows), last.get("n", 0), last.get("total", 0))]
+    if last.get("top"):
+        out.append("  अभी के शीर्ष: " + " | ".join("%s %s %.0f%%(वर्ग %d)" % (c[0], "तेज़ी" if c[1] > 0 else "मंदी", c[2], c[5]) for c in last["top"][:3]))
+    top1 = [(r["top"][0]) for r in rows if r.get("top")]
+    j = k = 0
+    per = {}
+    for r in rows:
+        for rank, c in enumerate(r.get("top") or []):
+            o = (c[7].get("o15") if len(c) > 7 else None)
+            if o is None or abs(o) < 0.03:
+                continue
+            ok = (o > 0) == (c[1] > 0)
+            if rank == 0:
+                j += 1
+                k += 1 if ok else 0
+            st = per.setdefault(c[0], [0, 0])
+            st[0] += 1
+            st[1] += 1 if ok else 0
+    if j:
+        out.append("  सबसे ऊपर वाले दावेदार की दिशा 15 मिनट बाद सही: %d%% (%d में)" % (round(100.0 * k / j), j))
+    good = sorted(((n, a, b) for n, (a, b) in per.items() if a >= 5), key=lambda x: -x[2] / x[1])
+    if good:
+        out.append("  नाम-वार (≥5 मौक़े): " + " • ".join("%s %d%%/%d" % (n, round(100.0 * b / a), a) for n, a, b in good[:8]))
     return out

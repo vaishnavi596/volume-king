@@ -168,6 +168,28 @@ class Tests(unittest.TestCase):
         lines = ab.tape_summary(bot.tape)
         self.assertTrue(any("stale" in l for l in lines)); self.assertTrue(any("तेज़ चालें" in l for l in lines))
 
+    def test_shadow_scout_ranks_all_names_records_outcomes_and_never_trades(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0], agree=80)
+        weak = {k: {"b": 60, "s": 40} for k in ab.BOXES}
+        rows = {"NIFTY": (BULL_BOX, BULL_SCAN), "RELIANCE": ({k: {"b": 90, "s": 10} for k in ab.BOXES}, BULL_SCAN), "TCS": (weak, BULL_SCAN)}
+        bot.deps["universe"] = lambda: list(rows)
+        bot.deps["signals"] = lambda n: rows[n]
+        px = {"v": 1000.0}
+        bot.deps["spot"] = lambda n: px["v"]
+        bot.set_config(False, 4, 2, [])               # bot switched OFF: the scout still collects
+        bot.step()
+        self.assertEqual(opened, [])
+        top = bot.scout[-1]["top"]
+        self.assertEqual(top[0][0], "RELIANCE")        # strongest first
+        self.assertEqual(len(top), 3)
+        px["v"] = 1005.0; t[0] += 310; bot.step()      # +0.5% five minutes later
+        px["v"] = 1010.0; t[0] += 650; bot.step()
+        first = bot.scout[0]["top"][0]
+        self.assertIn("o5", first[7]); self.assertIn("o15", first[7])
+        lines = ab.scout_summary(bot.scout)
+        self.assertTrue(any("छाया-स्काउट" in l for l in lines)); self.assertTrue(any("15 मिनट बाद सही: 100%" in l for l in lines))
+
     def test_category_gate_needs_three_of_four(self):
         t = [ts(10, 0)]
         two_cats = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["RSI 14", 1], ["SMC Structure", -1], ["Liquidity Sweep", -1],
