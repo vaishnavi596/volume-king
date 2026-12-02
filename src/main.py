@@ -4140,6 +4140,7 @@ def app_main(page:ft.Page):
                 if not tick_owner_current():continue
                 tick_signals={sym:watch_three_minute_signal(sym) for sym in visible}
                 signal_ms=round((time.perf_counter()-tick_started)*1000,2)
+                if signal_ms>400:diagnostics.append(time.strftime("%H:%M:%S")+" SLOW watch tick %.0f ms (%d names)"%(signal_ms,len(visible)))   # B320
                 watch_3m_tick_profile["sample_count"]+=1
                 watch_3m_tick_profile["last_ms"]=signal_ms
                 watch_3m_tick_profile["max_ms"]=max(
@@ -4156,6 +4157,8 @@ def app_main(page:ft.Page):
                            (oracle_assessment_cache.get(
                                (provider_generation[0],sym,"3m",None)) or {}).get("fetched"),watch_assessment_expired(sym),
                            watch_cell_age_flags(sym,precomputed_signal=tick_signals[sym])) for sym in visible))
+                _sig_ms=(time.perf_counter()-tick_started)*1000
+                if _sig_ms>400 and signal_ms<=400:diagnostics.append(time.strftime("%H:%M:%S")+" SLOW watch signature %.0f ms (%d names)"%(_sig_ms,len(visible)))   # B320
                 button=watch_refresh_button[0]
                 if button is not None:
                     should_disable=(watch_batch_busy[0] or index_refresh_busy[0]
@@ -12144,9 +12147,16 @@ console.log('BOT KING Lightweight Charts ready');
             refresh_pending[0]=True
             page.run_task(flush_view_refresh)
     def select(i,refresh_only=False):
+        _t0=time.perf_counter()
         with view_lock:
+            _wait=time.perf_counter()-_t0
             if refresh_only and current[0]!=i:return
+            _frm=current[0]
             render_page(i)
+        try:   # B320: name the freeze — a nav tap that waited for the view lock or took long to build is written to the Doctor error list
+            _tot=time.perf_counter()-_t0
+            if _tot>0.7:diagnostics.append(time.strftime("%H:%M:%S")+" SLOW select %s->%s total %.1fs (lock wait %.1fs)"%(_frm,i,_tot,_wait))
+        except Exception:pass
     def render_page(i):
         changed=current[0]!=i
         try:
