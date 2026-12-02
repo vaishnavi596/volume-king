@@ -76,6 +76,30 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     check("scanner_ok", s.get("count", 0) >= 40 and len(s.get("filters") or []) == 17, "count=%s" % s.get("count"))
     check("scanner_fresh", sa is not None and (sa <= 300 if market_open else sa <= 21600), "age=%s" % sa)
 
+    try:   # B318: paper auto-bot: today's trades, why each name is waiting, its log
+        ab = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json") or {}
+        cfg, ast = ab.get("cfg") or {}, ab.get("state") or {}
+        if not cfg:
+            lines.append("ऑटो-बोट: नियम सेट नहीं (ऐप → Options → ऑटो-बोट)")
+        else:
+            lines.append("ऑटो-बोट: %s • नियम %s • आज %s/%s सौदे (एक साथ ≤%s)" % (
+                "चालू" if cfg.get("enabled") else "बंद", ", ".join("%s %s%%/%s%% %s–%s %sलॉट" % (x["name"], int(x["min_box"]), int(x["min_filter"]), x["start"], x["end"], x["lots"]) for x in cfg.get("rules", [])) or "—",
+                len(ast.get("taken") or []), cfg.get("max_day"), cfg.get("max_open")))
+            for nm, v in (ast.get("status") or {}).items():
+                lines.append("  %s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s" % (nm, v.get("box", "—"), v.get("filter", "—"), v.get("cats", "—"), v.get("why", "")))
+            lines.extend("  " + l for l in (ast.get("log") or [])[-8:])
+    except Exception as exc:
+        lines.append("ऑटो-बोट स्थिति पढ़ नहीं सके (%s)" % type(exc).__name__)
+    try:   # B318: server doctor log (visible auto-repair history)
+        try:
+            from . import server_doctor as _sd
+        except ImportError:
+            import server_doctor as _sd
+        doc = _sd.Doctor(str(base), now_fn=lambda: now)
+        lines.extend(doc.lines(now))
+        check("doctor_alive", (not market_open) or (doc.state["last_check"] and now - doc.state["last_check"] <= 180), "last=%s" % doc.state["last_check"])
+    except Exception as exc:
+        lines.append("सर्वर-डॉक्टर लॉग पढ़ नहीं सके (%s)" % type(exc).__name__)
     try:   # B318: shadow filter lab + India VIX (informational)
         try:
             from . import filter_lab as _fl

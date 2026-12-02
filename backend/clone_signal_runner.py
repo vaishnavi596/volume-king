@@ -178,6 +178,23 @@ try:
 except ImportError:   # pragma: no cover
     filter_lab = None
 LAB = filter_lab.Lab(str(Path(os.environ.get("BOTKING_LAB_OUT", str(OUT_FILE.parent / "filter-lab.json"))))) if filter_lab else None
+try:
+    import server_doctor
+except ImportError:   # pragma: no cover
+    server_doctor = None
+
+
+def doctor_loop():
+    """B318: server doctor every minute: checks, repairs through the updater's whitelist, keeps a visible log (doctor-log.json)."""
+    doc = server_doctor.Doctor(str(OUT_FILE.parent)) if server_doctor else None
+    while doc:
+        try:
+            doc.step(in_session(time.time()))
+        except Exception:
+            pass
+        time.sleep(60)
+
+
 VIX_FILE = Path(os.environ.get("BOTKING_VIX_OUT", str(OUT_FILE.parent / "vix-latest.json")))
 VIX_EVERY_S = 60
 
@@ -1630,6 +1647,7 @@ def main():
         threading.Thread(target=box_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=order_lane_loop, args=(key,), daemon=True).start()   # B317
         threading.Thread(target=vix_loop, args=(key,), daemon=True).start()          # B318
+        threading.Thread(target=doctor_loop, daemon=True).start()                    # B318
         threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
         threading.Thread(target=telegram_loop, args=(key,), daemon=True).start()
