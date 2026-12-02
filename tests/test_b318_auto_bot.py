@@ -533,3 +533,21 @@ class PoolStickyTests(unittest.TestCase):
         self.assertEqual(bot.state["pool"]["extras"], ex)
         t[0] += 300; bot.step()
         self.assertEqual(bot.state["pool"]["extras"], ex)
+
+
+class BackupTests(unittest.TestCase):
+    def test_backup_copies_data_skips_secrets_and_rotates(self):
+        import server_doctor as sd
+        with tempfile.TemporaryDirectory() as root:
+            base = os.path.join(root, "priv"); rt = os.path.join(root, "botking-clone-v2-runtime")
+            os.makedirs(base); os.makedirs(rt)
+            for n, c in (("history-bank.json", "{}"), ("dhan-token.json", "SECRET"), ("api-key.json", "SECRET"), ("note.txt", "x")):
+                open(os.path.join(base, n), "w").write(c)
+            open(os.path.join(rt, "paper_state.json"), "w").write("{}")
+            now = datetime(2026, 12, 2, 16, 0, tzinfo=sd.IST).timestamp()
+            self.assertEqual(sd.daily_backup(base, now), 2)
+            got = sorted(os.listdir(os.path.join(base, "backups", "2026-12-02")))
+            self.assertEqual(got, ["history-bank.json", "rt_paper_state.json"])
+            for i in range(10):
+                sd.daily_backup(base, now + (i + 1) * 86400)
+            self.assertLessEqual(len(os.listdir(os.path.join(base, "backups"))), sd.BACKUP_KEEP_DAYS)

@@ -1425,6 +1425,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def quote_one(seg, sid):
         """One read-only LTP for the entry fill (shared spacing/quota gates)."""
+        left = quota_remaining()
+        if 0 < left <= 8.0:     # B326: the tail of a 30 s cooldown is waited out (the phone waits 10 s) instead of refusing the order
+            time.sleep(left + 0.2)
         if quota_remaining() > 0:
             raise HTTPException(503, "Dhan cooldown active; try again shortly")
         with market_lock:

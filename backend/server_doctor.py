@@ -120,6 +120,44 @@ def _p95(vals):
     return v[min(len(v) - 1, int(0.95 * len(v)))] if v else None
 
 
+SECRET_WORDS = ("token", "key", "secret", "pin", "credential", "session", "password", "auth", "cert", "backups")
+BACKUP_KEEP_DAYS = 7
+BACKUP_MAX_BYTES = 20_000_000
+
+
+def daily_backup(base, now, keep=BACKUP_KEEP_DAYS):
+    """B326: once a day after the close, copy the learning data (*.json / *.json.gz of the private + runtime folders; never anything that looks
+    like a secret) into <private>/backups/<date>/ and keep the last `keep` days. Local protection only (a bad write / bad update), not against losing the server."""
+    import shutil
+    day = datetime.fromtimestamp(now, IST).date().isoformat()
+    dest = os.path.join(base, "backups", day)
+    os.makedirs(dest, exist_ok=True)
+    copied = 0
+    for src in (base, os.path.join(os.path.dirname(os.path.abspath(base)), "botking-clone-v2-runtime")):
+        try:
+            names = sorted(os.listdir(src))
+        except OSError:
+            continue
+        for n in names:
+            low = n.lower()
+            if not (low.endswith(".json") or low.endswith(".json.gz")) or any(w in low for w in SECRET_WORDS):
+                continue
+            f = os.path.join(src, n)
+            try:
+                if os.path.isfile(f) and os.path.getsize(f) <= BACKUP_MAX_BYTES:
+                    shutil.copy2(f, os.path.join(dest, ("rt_" if src != base else "") + n))
+                    copied += 1
+            except OSError:
+                continue
+    root = os.path.join(base, "backups")
+    try:
+        for old in sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))[:-keep]:
+            shutil.rmtree(os.path.join(root, old), ignore_errors=True)
+    except OSError:
+        pass
+    return copied
+
+
 def _stamp(now):
     return datetime.fromtimestamp(now, IST).strftime("%H:%M:%S")
 
@@ -139,7 +177,7 @@ class Doctor:
         self.base, self.now_fn = base, now_fn
         self.path = os.path.join(base, "doctor-log.json")
         self.req = os.path.join(base, "server-action-request.json")
-        self.state = {"last_check": 0, "day": "", "fixes": {}, "last_fix": {}, "bad": {}, "log": [], "last_heartbeat": 0, "raw": [], "samples": []}
+        self.state = {"last_check": 0, "day": "", "fixes": {}, "last_fix": {}, "bad": {}, "log": [], "last_heartbeat": 0, "raw": [], "samples": [], "backup_day": ""}
         saved = _read(self.path)
         if isinstance(saved, dict):
             self.state.update({k: saved[k] for k in self.state if k in saved})
@@ -239,6 +277,13 @@ class Doctor:
                 st["fixes"][key] = tried + 1
                 st["last_fix"][key] = now
                 self._log(now, "🔧 %s: %s माँगा (कोशिश %d)" % (key, action, tried + 1))
+        try:   # B326: daily local backup of the learning data after 15:50 IST
+            ist = datetime.fromtimestamp(now, IST)
+            if ist.hour * 60 + ist.minute >= 15 * 60 + 50 and st.get("backup_day") != today:
+                st["backup_day"] = today
+                self._log(now, "💾 बैकअप: %d फ़ाइलें (पिछले %d दिन रखे)" % (daily_backup(self.base, now), BACKUP_KEEP_DAYS))
+        except Exception as exc:
+            self._log(now, "⚠ बैकअप नहीं बना (%s)" % type(exc).__name__)
         if not problems and now - st["last_heartbeat"] >= HEARTBEAT_EVERY_S:
             st["last_heartbeat"] = now
             self._log(now, "✅ सब ठीक (भाव, बॉक्स, स्कैनर ताज़ा)" if market_open else "✅ बाज़ार बंद — जाँच चालू")

@@ -34,6 +34,7 @@ CONFIRM_CYCLES = 2
 COOLDOWN_S = 900    # same name: 15 min after its EXIT (owner 02 Dec: no need to re-enter the same name); other names never wait
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
 TIME_STOP_S = 25 * 60
+TIME_STOP_SHARE_S = 40 * 60   # B326: share options move slower than index options
 TRAIL_PCT = 8.0
 MIN_STOP_PCT = 10.0
 LOG_KEEP = 40
@@ -674,7 +675,7 @@ class AutoBot:
                     why += "आधा बुक हुआ; बाक़ी हिस्सा शिखर से 8%% गिरने पर ट्रेल से निकला"
                 out.append("  क्यों: " + why)
             if mae <= -8 and self._pct(xpx, e) < 0:
-                out.append("  क्यों नुकसान में रहा: बोट नुकसान में जल्दी नहीं निकलता, सिर्फ़ स्टॉप (%.2f) या 25 मिनट में चाल न होने पर समय-स्टॉप से निकलता है" % j["stop"])
+                out.append("  क्यों नुकसान में रहा: बोट नुकसान में जल्दी नहीं निकलता, सिर्फ़ स्टॉप (%.2f) या इंडेक्स में 25 / शेयर में 40 मिनट में चाल न होने पर समय-स्टॉप से निकलता है" % j["stop"])
         return out
 
     def journal_lines(self, limit=4):
@@ -705,10 +706,10 @@ class AutoBot:
                         self.deps["close"](t["id"], px)
                         self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
                         self._jev(t["id"], "बोट ने ट्रेल से निकाला @ %.2f (शिखर %.2f से -%d%%)" % (px, t["peak"], TRAIL_PCT))
-                elif t.get("exit_by") is None and now - t["t"] > TIME_STOP_S and px < first * 1.05:
+                elif t.get("exit_by") is None and now - t["t"] > (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) and px < first * 1.05:
                     self.deps["close"](t["id"], px)
-                    self._log("%s: समय-स्टॉप: 25 मिनट में चाल नहीं (%.2f)" % (t["name"], px))
-                    self._jev(t["id"], "बोट ने समय-स्टॉप से निकाला @ %.2f: 25 मिनट में +5%% चाल नहीं हुई" % px)
+                    self._log("%s: समय-स्टॉप: चाल नहीं (%.2f)" % (t["name"], px))
+                    self._jev(t["id"], "बोट ने समय-स्टॉप से निकाला @ %.2f: %d मिनट में +5%% चाल नहीं हुई" % (px, (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) // 60))
             except Exception:
                 continue
 
