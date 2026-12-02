@@ -11770,9 +11770,24 @@ console.log('BOT KING Lightweight Charts ready');
             it=adv.get(o.get("id"))
             if it:
                 head,why,c2=desk.advice_line(it)
-                col.append(txt("सलाह: "+head.split(" • ",1)[-1],11,DESK_COLORS.get(c2,MUTED)))
-            rows.append(ft.Container(content=ft.Column(col,spacing=1),bgcolor=PANEL2,padding=6,border_radius=8,on_click=lambda e:select(1)))
-        rows.append(note("ऑर्डर पर टैप → Options में एडिट/सलाह • सलाह अनुमान है, गारंटी नहीं"))
+                # B320 (owner 02 Dec): the advice (HOLD / book / exit) is big and boxed in its colour, with the reason under it
+                _ac=DESK_COLORS.get(c2,MUTED)
+                _ab=[txt("सलाह: "+head.split(" • ",1)[-1],16,_ac,True)]
+                if why:_ab.append(txt(why,10,MUTED))
+                col.append(ft.Container(content=ft.Column(_ab,spacing=1),padding=6,border_radius=6,border=ft.border.all(1,_ac)))
+            # B320: close + edit straight from Home (manual and auto-bot trades alike); close asks first so a stray tap cannot exit
+            def _home_close(e,oid=o.get("id"),sym=o.get("symbol","")):
+                def yes(ev):
+                    page.close(dlg_);page.run_task(paper_server_close,oid);request_desk_refresh(True)
+                dlg_=ft.AlertDialog(title=txt("बंद करें? "+str(sym),14,GOLD,True),content=txt("यह पेपर सौदा अभी के भाव पर बंद होगा।",12,MUTED),
+                    actions=[ft.TextButton("हाँ, बंद करें",on_click=yes),ft.TextButton("नहीं",on_click=lambda ev:page.close(dlg_))])
+                page.open(dlg_)
+            def _home_edit(e,oid=o.get("id"),oo=o):
+                full=next((x for x in (paper_hb_cache.get("positions") or []) if x.get("id")==oid),oo)
+                paper_edit_dialog(full)
+            col.append(ft.Row([ft.OutlinedButton("सुधारें",on_click=_home_edit,height=34),ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8))
+            rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8))
+        rows.append(note("सुधारें = SL/टारगेट बदलें • बंद करें = अभी निकलें • सलाह अनुमान है, गारंटी नहीं"))
         return section("मेरी पोज़िशन • पूँजी",ft.Column(rows,spacing=3))
     def desk_positions_card():
         if clone_v2_gateway.connected:request_desk_refresh(False)
