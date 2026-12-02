@@ -543,8 +543,8 @@ class AutoBot:
     def set_config(self, enabled, max_day, max_open, rules):
         if not isinstance(enabled, bool):
             raise ValueError("चालू/बंद सही नहीं")
-        if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 4:
-            raise ValueError("दिन के अधिकतम सौदे 1 से 4")
+        if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 30:
+            raise ValueError("दिन के अधिकतम सौदे 1 से 30")
         if isinstance(max_open, bool) or not isinstance(max_open, int) or not 1 <= max_open <= 2:
             raise ValueError("एक साथ खुले 1 से 2")
         cleaned = [clean_rule(r) for r in (rules or [])]

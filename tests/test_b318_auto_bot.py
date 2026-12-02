@@ -307,7 +307,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bot.set_config(True, 4, 2, [bad])
         with self.assertRaises(ValueError):
-            bot.set_config(True, 5, 2, [])
+            bot.set_config(True, 31, 2, [])
         self.assertTrue(bot.status()["paper_only"])
 
     def test_restart_keeps_config(self):
@@ -431,3 +431,12 @@ class StockRuleTests(unittest.TestCase):
         for _ in range(4):
             bot.step(); t[0] += 20
         self.assertEqual([o[0] for o in opened], ["CIPLA"])   # the share traded at 66%; the indices (need 70) did not
+
+
+class MaxDayLimitTests(unittest.TestCase):
+    def test_max_day_up_to_30(self):
+        bot, _, _ = make(lambda: ts(10, 0))
+        bot.set_config(False, 30, 1, [])
+        self.assertEqual(bot.get_config()["max_day"], 30)
+        with self.assertRaises(ValueError):
+            bot.set_config(False, 31, 1, [])
