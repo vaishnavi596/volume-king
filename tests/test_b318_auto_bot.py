@@ -128,6 +128,25 @@ class Tests(unittest.TestCase):
         t[0] = ts(9, 30); bot.step()
         self.assertEqual(len(closed), 1)                  # closed at the window exit
 
+    def test_journal_records_path_peak_trough_and_explains_the_exit(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0], agree=80)
+        px = {"v": 100.0}
+        bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "booked": False}, px["v"]) if i in live else (None, None)
+        bot.deps["closed_info"] = lambda i: {"reason": "STOP_LOSS", "exit": 80.0, "pnl": -400.0, "closed_at": t[0]}
+        bot.set_config(True, 4, 2, [self.rule(lots=1)])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 1)
+        for v in (110.0, 118.0, 95.0, 88.0):          # up to +18% then down to -12%
+            px["v"] = v; t[0] += 60; bot.step()
+        live.clear(); t[0] += 20; bot.step()
+        j = bot.state["journal"][-1]
+        self.assertEqual(j["exit"]["reason"], "STOP_LOSS")
+        self.assertAlmostEqual(j["peak"], 118.0); self.assertAlmostEqual(j["trough"], 88.0)
+        text = "\n".join(bot.journal_lines())
+        self.assertIn("शिखर", text); self.assertIn("स्टॉप लगा", text); self.assertIn("क्यों", text)
+        self.assertIn("1 लॉट बँटता नहीं", text)   # 1 lot cannot be split -> explains why the top was not booked
+
     def test_category_gate_needs_three_of_four(self):
         t = [ts(10, 0)]
         two_cats = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["RSI 14", 1], ["SMC Structure", -1], ["Liquidity Sweep", -1],

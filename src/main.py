@@ -11475,7 +11475,7 @@ console.log('BOT KING Lightweight Charts ready');
                         if ln.startswith("सर्वर-डॉक्टर") or ln.startswith("ऑटो-बोट"):grab=True
                         elif grab and not ln.startswith("  "):grab=False
                         if grab:keep.append(ln)
-                    doctor_cache["server_lines"]=keep[-14:]
+                    doctor_cache["server_lines"]=keep[-30:]
                 except Exception as exc:log_error("doctor_server_lines",exc)
             st=((master or {}).get("server_overview") or {}).get("server_table") or {}
             ctx={"market_open":doctor_market_open(),"server_connected":bool(clone_v2_gateway.connected),

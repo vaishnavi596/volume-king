@@ -88,6 +88,11 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             for nm, v in (ast.get("status") or {}).items():
                 lines.append("  %s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s" % (nm, v.get("box", "—"), v.get("filter", "—"), v.get("cats", "—"), v.get("why", "")))
             lines.extend("  " + l for l in (ast.get("log") or [])[-8:])
+            jr = ast.get("journal") or []
+            if jr:   # B320: per-trade review for the after-market analysis
+                lines.append("ऑटो-बोट सौदा-जाँच (हर सौदे की चाल, घटनाएँ, निकास और क्यों):")
+                for j in jr[-6:]:
+                    lines.extend("  " + l for l in (j.get("lines") or []))
     except Exception as exc:
         lines.append("ऑटो-बोट स्थिति पढ़ नहीं सके (%s)" % type(exc).__name__)
     try:   # B318: server doctor log (visible auto-repair history)

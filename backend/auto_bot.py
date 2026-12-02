@@ -174,7 +174,7 @@ class AutoBot:
         self.path, self.deps, self.clock = path, deps, clock
         self.lock = threading.Lock()
         self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT)}
-        self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}}
+        self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": []}
         self._load()
 
     # ---- persistence ----
@@ -234,6 +234,116 @@ class AutoBot:
                     "max_day": self.cfg["max_day"], "max_open": self.cfg["max_open"], "names": dict(self.state["status"]),
                     "log": list(self.state["log"]), "paper_only": True}
 
+    # ---- B320: trade journal (for the after-market review: path, peak, trough, every decision and why it did / did not act) ----
+    def _jfind(self, pid):
+        for j in reversed(self.state.setdefault("journal", [])):
+            if j["id"] == pid:
+                return j
+        return None
+
+    def _jev(self, pid, text, now=None):
+        j = self._jfind(pid)
+        if j is not None:
+            j["events"].append([int(now or self.clock()), text])
+            del j["events"][:-25]
+
+    def _jopen(self, pos, name, side, strike, lots, premium, stop, target, partial, label, why, now):
+        self.state.setdefault("journal", []).append({
+            "id": pos["id"], "name": name, "side": side, "strike": strike, "lots": lots, "t": int(now), "entry": premium,
+            "stop": stop, "target": target, "partial": partial, "label": label, "why": why,
+            "path": [[int(now), premium]], "peak": premium, "peak_t": int(now), "trough": premium, "trough_t": int(now),
+            "events": [], "exit": None, "lines": []})
+        del self.state["journal"][:-40]
+
+    def _jtick(self, open_ids, now):
+        """Every cycle: sample the price of each open journal trade (peak / trough / path) and note booked-half / stop moves;
+        a trade that is no longer open is closed in the journal with the reason and a plain explanation."""
+        get_pos = self.deps.get("position")
+        for j in self.state.setdefault("journal", []):
+            if j.get("exit") is not None:
+                continue
+            if j["id"] in open_ids:
+                if not get_pos:
+                    continue
+                try:
+                    p, px = get_pos(j["id"])
+                except Exception:
+                    continue
+                if not p or not isinstance(px, (int, float)):
+                    continue
+                if not j["path"] or now - j["path"][-1][0] >= 55:
+                    j["path"].append([int(now), px])
+                    if len(j["path"]) > 160:
+                        j["path"] = j["path"][::2]
+                if px > j["peak"]:
+                    j["peak"], j["peak_t"] = px, int(now)
+                if px < j["trough"]:
+                    j["trough"], j["trough_t"] = px, int(now)
+                if p.get("booked") and not j.get("booked_seen"):
+                    j["booked_seen"] = True
+                    self._jev(j["id"], "आधा मुनाफ़ा बुक हुआ @ %.2f (%+.1f%%)" % (px, 100.0 * (px - j["entry"]) / j["entry"]), now)
+                stp = p.get("stop")
+                if stp is not None and stp != j.get("last_stop"):
+                    if j.get("last_stop") is not None:
+                        self._jev(j["id"], "स्टॉप बदला %.2f → %.2f" % (j["last_stop"], stp), now)
+                    j["last_stop"] = stp
+                j["lines"] = self._jlines(j, None)
+            else:
+                info = None
+                if self.deps.get("closed_info"):
+                    try:
+                        info = self.deps["closed_info"](j["id"])
+                    except Exception:
+                        info = None
+                info = info or {}
+                j["exit"] = {"t": int(info.get("closed_at") or now), "px": info.get("exit"), "reason": info.get("reason") or "?", "pnl": info.get("pnl")}
+                j["lines"] = self._jlines(j, j["exit"])
+
+    @staticmethod
+    def _pct(a, b):
+        return 100.0 * (a - b) / b if b else 0.0
+
+    def _jlines(self, j, ex):
+        """Plain Hindi lines: what happened and why the bot did / did not book or exit."""
+        hm = lambda t: datetime.fromtimestamp(t, IST).strftime("%H:%M")
+        e = j["entry"]
+        out = ["%s %g %s %dलॉट • एंट्री %s ₹%.2f • स्टॉप %.2f • टारगेट %.2f%s" % (
+            j["name"], j["strike"], j["side"], j["lots"], hm(j["t"]), e, j["stop"], j["target"], " • सुबह-खिड़की" if "सुबह" in str(j.get("label", "")) or j.get("morning") else "")]
+        mfe, mae = self._pct(j["peak"], e), self._pct(j["trough"], e)
+        out.append("चाल: शिखर %+.1f%% (%s) • सबसे नीचे %+.1f%% (%s)" % (mfe, hm(j["peak_t"]), mae, hm(j["trough_t"])))
+        for t, text in j["events"][-6:]:
+            out.append("  %s %s" % (hm(t), text))
+        if ex is None:
+            out.append("चल रहा है")
+            return out
+        reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़"}.get(ex["reason"], str(ex["reason"]))
+        xpx = ex.get("px")
+        out.append("निकास %s • %s%s • नतीजा %s" % (hm(ex["t"]), reason, (" @ %.2f" % xpx) if isinstance(xpx, (int, float)) else "",
+                                                    ("%+.0f" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "—"))
+        # why not booked at the top / why not out earlier (rule-based explanation, no guessing)
+        trig = j.get("partial")
+        half_px = e + (j["target"] - e) * (trig / 100.0) if trig else None
+        if isinstance(xpx, (int, float)):
+            if mfe >= 5 and self._pct(xpx, j["peak"]) <= -5:
+                why = "शिखर %+.1f%% पर था, निकास %+.1f%% पर: " % (mfe, self._pct(xpx, e))
+                if half_px is None:
+                    why += "1 लॉट बँटता नहीं, इसलिए आधा बुक नहीं हुआ; टारगेट +%.0f%% तक कभी नहीं पहुँचा" % self._pct(j["target"], e)
+                elif j["peak"] < half_px:
+                    why += "आधा बुक करने का भाव %.2f (टारगेट का %d%% रास्ता) तक शिखर नहीं पहुँचा (%.2f)" % (half_px, trig, j["peak"])
+                else:
+                    why += "आधा बुक हुआ; बाक़ी हिस्सा शिखर से 8%% गिरने पर ट्रेल से निकला"
+                out.append("  क्यों: " + why)
+            if mae <= -8 and self._pct(xpx, e) < 0:
+                out.append("  क्यों नुकसान में रहा: बोट नुकसान में जल्दी नहीं निकलता, सिर्फ़ स्टॉप (%.2f) या 25 मिनट में चाल न होने पर समय-स्टॉप से निकलता है" % j["stop"])
+        return out
+
+    def journal_lines(self, limit=4):
+        with self.lock:
+            out = []
+            for j in self.state.get("journal", [])[-limit:]:
+                out.extend(j.get("lines") or [])
+            return out
+
     def _manage(self, mine_open, now):
         """After entry: half booked -> stop to cost + trail; no movement in 25 minutes -> close (time decay)."""
         get_pos = self.deps.get("position")
@@ -254,9 +364,11 @@ class AutoBot:
                     if px <= t["peak"] * (1 - TRAIL_PCT / 100.0):
                         self.deps["close"](t["id"], px)
                         self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
+                        self._jev(t["id"], "बोट ने ट्रेल से निकाला @ %.2f (शिखर %.2f से -%d%%)" % (px, t["peak"], TRAIL_PCT))
                 elif t.get("exit_by") is None and now - t["t"] > TIME_STOP_S and px < first * 1.05:
                     self.deps["close"](t["id"], px)
                     self._log("%s: समय-स्टॉप: 25 मिनट में चाल नहीं (%.2f)" % (t["name"], px))
+                    self._jev(t["id"], "बोट ने समय-स्टॉप से निकाला @ %.2f: 25 मिनट में +5%% चाल नहीं हुई" % px)
             except Exception:
                 continue
 
@@ -272,6 +384,7 @@ class AutoBot:
                     self.deps["close"](t["id"], px)
                     t["closed_by_bot"] = True
                     self._log("%s: सुबह की खिड़की का निकास %02d:%02d पर (%.2f)" % (t["name"], t["exit_by"] // 60, t["exit_by"] % 60, px))
+                    self._jev(t["id"], "बोट ने सुबह-खिड़की के समय पर निकाला @ %.2f" % px)
             except Exception:
                 continue
 
@@ -308,6 +421,10 @@ class AutoBot:
             self._morning_exit(mine_open, minute, now)
             mine_open = [t for t in mine_open if not t.get("closed_by_bot")]
             self._manage(mine_open, now)
+            try:
+                self._jtick(open_ids, now)
+            except Exception:
+                pass
             for rule in self.cfg["rules"]:
                 name = rule["name"]
                 st = self.state["status"].setdefault(name, {})
@@ -438,6 +555,13 @@ class AutoBot:
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)
         mine_open.append({"id": pos["id"], "name": name})
+        try:
+            self._jopen(pos, name, side, strike, lots, premium, stop, target, partial, label + (" सुबह" if in_morning else ""),
+                        {"box": bp, "filter": fp, "cats": ncat, "advisor": plan.get("agree_pct"), "notes": [n for n in notes if n]}, now)
+            if in_morning:
+                self._jfind(pos["id"])["morning"] = True
+        except Exception:
+            pass
         st["why"] = "सौदा लिया"
         self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [%s: बॉक्स %.0f%%, फ़िल्टर %.0f%%, सलाहकार %s%%]%s" % (
             name, strike, side, lots, premium, stop, target, label, bp, fp, plan.get("agree_pct"), (" | " + "; ".join(n for n in notes if n)) if any(notes) else ""))
