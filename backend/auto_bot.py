@@ -31,7 +31,7 @@ MAX_GAIN_PCT = 40.0     # target is never more than +40% of the entry premium
 MAX_LOSS_PCT = 25.0     # stop is never more than -25% below the entry premium
 MIN_BOXES = 4
 CONFIRM_CYCLES = 2
-COOLDOWN_S = 900
+COOLDOWN_S = 120    # B326 (owner 02 Dec: more trades = more learning): short per-name pause counted from the EXIT; other names never wait
 TIME_STOP_S = 25 * 60
 TRAIL_PCT = 8.0
 MIN_STOP_PCT = 10.0
