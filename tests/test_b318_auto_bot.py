@@ -647,6 +647,18 @@ class PoolBoardClosedMarketB328(unittest.TestCase):
         self.assertEqual(r["BANKNIFTY"]["d"], 0)           # nothing stored for it: stays empty, never invented
         self.assertIsNone(r["BANKNIFTY"]["pct"])
 
+    def test_row_carries_bullish_share_for_the_strip_b333(self):
+        t = [ts(16, 0)]
+        bot, _o, _l = PoolTests().bot(t)
+        bot.deps["spot"] = lambda n: None
+        bot.deps["signals"] = lambda n: ({}, {})
+        bot.state["status"] = {"NIFTY": {"box": 60.0, "box_dir": -1, "filter": 80.0, "filter_dir": -1, "cats": 3, "at": int(t[0]) - 60},
+                               "SENSEX": {"box": 60.0, "box_dir": 1, "filter": 80.0, "filter_dir": -1, "cats": 2, "at": int(t[0]) - 60}}
+        r = {x["n"]: x for x in bot.board()["rows"]}
+        self.assertEqual(r["NIFTY"]["bull"], 30)            # both sides bearish 60/80 -> bullish share (40+20)/2
+        self.assertEqual(r["SENSEX"]["bull"], 40)           # box bullish 60, filter bearish 80 -> (60+20)/2
+        self.assertIsNone(r["BANKNIFTY"]["bull"])
+
     def test_conflicting_or_tied_last_reading_is_shown_with_both_sides_not_hidden(self):
         t = [ts(16, 0)]
         bot, _o, _l = PoolTests().bot(t)

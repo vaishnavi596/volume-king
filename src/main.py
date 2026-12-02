@@ -11214,7 +11214,14 @@ console.log('BOT KING Lightweight Charts ready');
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
             why=str(r.get("why") or "")
             if why.startswith("समय-सीमा के बाहर"):why=""   # said once in the header instead of on every row
-            col=[line]+([txt(why,9,MUTED)] if why else [])
+            bl=r.get("bull")
+            if not isinstance(bl,(int,float)) or isinstance(bl,bool):bl=None
+            if bl is None and pct is not None:bl=(pct if up else 100-pct if dn else 50)
+            strip=[]
+            if bl is not None:   # B333: green/red bullish-bearish strip back under each row (owner 02 Dec 20:50)
+                g=max(2,min(98,int(round(bl))))
+                strip=[ft.Row([ft.Container(expand=g,height=4,bgcolor=GREEN,border_radius=3),ft.Container(expand=100-g,height=4,bgcolor=RED,border_radius=3)],spacing=1)]
+            col=[line]+strip+([txt(why,9,MUTED)] if why else [])
             rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=2),on_click=lambda e,v=r["n"]:open_stock(v)))
             if r.get("idx") and r is b["rows"][min(2,len(b["rows"])-1)] and len(b["rows"])>3:
                 rows.append(ft.Divider(height=1,color=BORDER))
@@ -11576,7 +11583,7 @@ console.log('BOT KING Lightweight Charts ready');
         doctor_cache["busy"]=True;doctor_cache["msg"]="जाँच चल रही है…"
         desk_hosts_refresh("doctor","doctor_strip")
         try:
-            master,active=await asyncio.to_thread(doctor_collect_reports)
+            master,active=await asyncio.wait_for(asyncio.to_thread(doctor_collect_reports),60)
             checks=None
             if clone_v2_gateway.connected:
                 res=await desk_fetch("server_report","health") or {}
@@ -11601,9 +11608,10 @@ console.log('BOT KING Lightweight Charts ready');
             doctor_cache["prev_errors"]=n
             if announce and n and (prev is None or n>prev) and app_active[0]:
                 page.open(ft.SnackBar(content=ft.Text("डॉक्टर: %d गड़बड़ी मिली • Settings खोलें"%n),bgcolor=PANEL2))
-        except asyncio.CancelledError:raise
+        except asyncio.CancelledError:
+            doctor_cache["msg"]="जाँच बीच में रुक गई";raise
         except Exception as exc:
-            log_error("doctor_scan",exc);doctor_cache["msg"]="जाँच में त्रुटि: "+type(exc).__name__
+            log_error("doctor_scan",exc);doctor_cache["msg"]="जाँच में त्रुटि: "+type(exc).__name__+" "+str(exc)[:60]
         finally:
             doctor_cache["busy"]=False
             desk_hosts_refresh("doctor","doctor_strip")
@@ -11732,7 +11740,7 @@ console.log('BOT KING Lightweight Charts ready');
     def doctor_status_text():
         r=doctor_cache.get("result")
         if doctor_cache["busy"]:return "जाँच चल रही है…",GOLD
-        if not r:return "अभी जाँच नहीं हुई",MUTED
+        if not r:return (doctor_cache.get("msg") or "अभी जाँच नहीं हुई"),(RED if str(doctor_cache.get("msg") or "").startswith("जाँच में") else MUTED)
         e,w,h=r["counts"]
         return ("❌ %d गड़बड़ी"%e if e else "⚠ %d सावधानी"%w if w else "✅ सब ठीक"),(RED if e else GOLD if w else GREEN)
     def doctor_home_strip():

@@ -530,6 +530,8 @@ class AutoBot:
                         cd = bd
                     row["stale"] = True
                 row["cats"] = ncat
+                _sh = [(bp if bd > 0 else 100.0 - bp if bd < 0 else 50.0) for bd, bp in ((bd, bp), (fd, fp)) if bd or bp]
+                row["bull"] = int(round(sum(_sh) / len(_sh))) if _sh else None   # B333: bullish share (0-100) for the green/red strip under the row
                 if bd and bd == fd:
                     row["d"], row["pct"] = bd, round(min(bp, fp))
                 elif bd or fd:
