@@ -747,3 +747,15 @@ class DoctorHistCheckB332(unittest.TestCase):
         self.assertIn("[:10]", seg)
         self.assertIn("doctor_hist_cursor", seg)
         self.assertIn('shared_history(sym,"3m")', seg)      # the check itself is unchanged
+
+
+class BotMarkOnCardsB342(unittest.TestCase):
+    def test_bot_trades_are_marked_hand_trades_are_not(self):
+        import server_cards as sc
+        book = {"orders": [{"id": "a", "symbol": "NIFTY25700CE", "side": "BUY", "qty": 75, "status": "OPEN", "entry": 100, "floating_pnl": 5.0},
+                           {"id": "b", "symbol": "SBIN", "side": "BUY", "qty": 10, "status": "OPEN", "entry": 50, "floating_pnl": 1.0}]}
+        out = sc.build(book, 1.0, None, ["a"])
+        live = [c for c in out["cards"] if c["id"] == "live"][0]["lines"]
+        self.assertTrue(live[1]["t"].startswith("🤖 NIFTY"))
+        self.assertTrue(live[2]["t"].startswith("SBIN"))
+        self.assertEqual(sc.build(book, 1.0, None)["cards"][-1]["lines"][1]["t"][:3], "NIF")

@@ -14,7 +14,9 @@ def _col(v):
     return "green" if v > 0 else "red" if v < 0 else "yellow"
 
 
-def build(book, now, price_age=None):
+def build(book, now, price_age=None, bot_ids=None):
+    bot_ids = set(bot_ids or ())
+    tag = lambda o: "🤖 " if o.get("id") in bot_ids else ""   # B342: bot trades are marked, hand trades are not
     orders = [o for o in (book or {}).get("orders", []) if isinstance(o, dict)]
     closed = [o for o in orders if o.get("status") == "CLOSED"]
     cancelled = [o for o in orders if o.get("status") == "CANCELLED"]
@@ -41,7 +43,7 @@ def build(book, now, price_age=None):
     lines = [{"t": "कटे सौदे (आज) • %d" % (len(closed) + len(cancelled)), "c": "yellow", "s": 13, "b": True}]
     for o in closed:
         p = o.get("pnl") or 0
-        lines.append({"t": "%s %s×%s • %s • निकास %s • %+.2f" % (o.get("symbol"), o.get("side"), o.get("qty"),
+        lines.append({"t": "%s%s %s×%s • %s • निकास %s • %+.2f" % (tag(o), o.get("symbol"), o.get("side"), o.get("qty"),
                      REASON_HI.get(o.get("reason"), "बंद"), o.get("exit"), p), "c": _col(p)})
     for o in cancelled:
         lines.append({"t": "%s • प्रतीक्षा रद्द • %s" % (o.get("symbol"), REASON_HI.get(o.get("reason"), "रद्द")), "c": "yellow"})
@@ -53,7 +55,7 @@ def build(book, now, price_age=None):
         lines.append({"t": "⚠ भाव %d सेकंड पुराना है — SL/टार्गेट की जाँच रुकी हो सकती है" % price_age, "c": "red", "b": True})
     for o in live:
         fp = o.get("floating_pnl")
-        txt = "%s %s×%s • खुला • %s • एंट्री ₹%s" % (o.get("symbol"), o.get("side"), o.get("qty"),
+        txt = "%s%s %s×%s • खुला • %s • एंट्री ₹%s" % (tag(o), o.get("symbol"), o.get("side"), o.get("qty"),
                                                    "भाव का इंतज़ार" if fp is None else "%+.2f" % fp, o.get("entry"))
         if o.get("booked"):
             txt += " • ✂ आधा बुक ₹%s (%s लॉट), बचे %s लॉट%s" % (format(o.get("booked_pnl") or 0, ",.0f"), o.get("booked_lots"), o.get("lots"),

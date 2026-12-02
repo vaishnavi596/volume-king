@@ -183,3 +183,5 @@
 135. B340 (02 Dec 22:17): Options page = ONE page, two modes (ऑर्डर | ऑटो); mode switch only changes the view; auto status strip in both modes; auto mode also shows the pool board. Open-trade 'A' mark for bot trades NOT done (needs server card change).
 
 136. B341 (02 Dec 22:23): Scanner timeframe list 8 -> 3 (1m/5m/15m = what the server builds); old saved 2m/3m/10m -> 5m, 30m/1h -> 15m. Chart page has its own selector (unchanged).
+
+137. B342 (02 Dec 22:40): server cards mark the bot's own trades with 🤖 (open + closed lists of today); hand trades unmarked. Server only.
