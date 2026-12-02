@@ -888,7 +888,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     quota_start(30, "candles")   # B325: only the candle lane waits
                     market_diagnostic("candles", body.symbol, "provider", "rate_limited")
                     raise HTTPException(429, "Clone Dhan request deferred",
-                        headers={"Retry-After": "30", "X-BotKing-429-Stage": "CANDLE_LANE_QUOTA"}) from None
+                        headers={"Retry-After": "30", "X-BotKing-429-Stage": "PROVIDER_QUOTA"}) from None
                 try:
                     from .dhan_feed import DhanRateLimitError, DhanFeedError
                 except ImportError:
