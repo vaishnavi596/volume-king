@@ -11443,6 +11443,7 @@ console.log('BOT KING Lightweight Charts ready');
     def desk_report_tile():
         return desk_tile("report","सर्वर रिपोर्ट • कॉपी करें",desk_report_body,None,False)
     # ---- B279: smart Doctor (one scan, errors first) + server control (whitelisted actions) ----
+    freeze_log=[]   # B320: filled by the freeze watchdog (defined below, near the pollers)
     doctor_cache={"result":None,"at":None,"busy":False,"prev_errors":None,"msg":""}
     def doctor_market_open():
         try:return bool(refresh_hours() and regular_hours())
@@ -11663,6 +11664,7 @@ console.log('BOT KING Lightweight Charts ready');
             if doctor_cache.get("msg"):rows.append(note(doctor_cache["msg"]))
             _gl=doctor_guard.lines(lambda t:datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M"))
             if _gl:rows.append(txt("Doctor के सर्वर-काम (हिसाब):\n"+"\n".join(_gl[-4:]),10,MUTED))
+            if freeze_log:rows.append(txt("⚠ ऐप के अटकने का लॉग (कहाँ अटका):\n"+"\n".join(freeze_log[-4:]),10,RED))
             if doctor_cache.get("server_lines"):rows.append(txt("सर्वर-डॉक्टर और ऑटो-बोट (सर्वर का लॉग):\n"+"\n".join(doctor_cache["server_lines"]),10,MUTED))
             del order_latency[:-20]
             if order_latency:rows.append(txt("ऑर्डर की रफ़्तार (टैप → सर्वर-जवाब):\n"+"\n".join("%s • %.1f सेकंड • %s%s"%(k,d,datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M:%S"),"" if ok else " • नहीं हुआ") for k,d,t,ok in order_latency[-5:]),10,MUTED))
@@ -13972,6 +13974,38 @@ console.log('BOT KING Lightweight Charts ready');
     page.run_task(server_quotes_poll)
     page.run_task(server_desk_poll)
     page.run_task(live_orders_fast_poll)
+    # ---- B320: freeze watchdog (owner 02 Dec: Watchlist -> Home would not go back). The app loop beats every 0.25 s; a separate thread
+    # notices when the beat stops for >1.5 s and records WHERE the loop is stuck (file:line function, last 6 frames) + the page.
+    freeze_beat=[time.monotonic(),0]   # last beat, loop thread id
+    async def freeze_heartbeat():
+        import threading as _th
+        freeze_beat[1]=_th.get_ident()
+        while True:
+            _now=time.monotonic();_gap=_now-freeze_beat[0]
+            freeze_beat[0]=_now
+            if _gap>1.5:
+                freeze_log.append(time.strftime("%H:%M:%S")+" लूप %.1f सेकंड रुका था (पेज %s)"%(_gap,current[0]));del freeze_log[:-12]
+            await asyncio.sleep(0.25)
+    def freeze_watchdog():
+        import threading as _th,sys as _sys,os as _os
+        reported=[0.0]
+        while True:
+            time.sleep(0.5)
+            try:
+                last=freeze_beat[0];tid=freeze_beat[1]
+                if not tid or not app_active[0] or lifecycle_background[0]:continue
+                stalled=time.monotonic()-last
+                if stalled>1.5 and reported[0]!=last:
+                    reported[0]=last
+                    fr=_sys._current_frames().get(tid)
+                    stack=traceback.extract_stack(fr)[-6:] if fr is not None else []
+                    where=" ← ".join("%s:%s %s"%(_os.path.basename(f.filename),f.lineno,f.name) for f in reversed(stack)) or "?"
+                    freeze_log.append(time.strftime("%H:%M:%S")+" अटका (पेज %s, %.1f सेकंड से): %s"%(current[0],stalled,where));del freeze_log[:-12]
+                    diagnostics.append(freeze_log[-1])
+            except Exception:pass
+    import threading as _thr_wd
+    _thr_wd.Thread(target=freeze_watchdog,daemon=True,name="freeze-watchdog").start()
+    page.run_task(freeze_heartbeat)
     page.run_task(doctor_auto_scan_poll)
     page.run_task(server_candles_preload_poll)
     page.run_task(server_scanner_poll)
