@@ -11474,6 +11474,14 @@ console.log('BOT KING Lightweight Charts ready');
         return desk_tile("report","सर्वर रिपोर्ट • कॉपी करें",desk_report_body,None,False)
     # ---- B279: smart Doctor (one scan, errors first) + server control (whitelisted actions) ----
     freeze_log=[]   # B320: filled by the freeze watchdog (defined below, near the pollers)
+    freeze_file=Path(str(STATE)).parent/"freeze.log"   # B326: kept on disk, so a stall is still there after the app is closed and reopened
+    def freeze_save(line):
+        try:
+            old=freeze_file.read_text(encoding="utf-8").splitlines() if freeze_file.exists() else []
+            freeze_file.write_text("\n".join((old+[time.strftime("%d %b ")+line])[-30:])+"\n",encoding="utf-8")
+        except Exception:pass
+    try:freeze_prev=freeze_file.read_text(encoding="utf-8").splitlines()[-8:] if freeze_file.exists() else []
+    except Exception:freeze_prev=[]
     doctor_cache={"result":None,"at":None,"busy":False,"prev_errors":None,"msg":""}
     def doctor_market_open():
         try:return bool(refresh_hours() and regular_hours())
@@ -11510,7 +11518,7 @@ console.log('BOT KING Lightweight Charts ready');
             st=((master or {}).get("server_overview") or {}).get("server_table") or {}
             ctx={"market_open":doctor_market_open(),"server_connected":bool(clone_v2_gateway.connected),
                  "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now")),
-                 "recent_errors":[str(x) for x in list(diagnostics[-10:])]}
+                 "recent_errors":[str(x) for x in list(diagnostics[-10:])]+["पिछला अटका: "+x for x in freeze_prev[-6:]]}
             stamp=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
             result=doctor_sum.build(master,active,checks,ctx,stamp)
             prev=doctor_cache["prev_errors"]
@@ -11694,7 +11702,7 @@ console.log('BOT KING Lightweight Charts ready');
             if doctor_cache.get("msg"):rows.append(note(doctor_cache["msg"]))
             _gl=doctor_guard.lines(lambda t:datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M"))
             if _gl:rows.append(txt("Doctor के सर्वर-काम (हिसाब):\n"+"\n".join(_gl[-4:]),10,MUTED))
-            if freeze_log:rows.append(txt("⚠ ऐप के अटकने का लॉग (कहाँ अटका):\n"+"\n".join(freeze_log[-4:]),10,RED))
+            if freeze_log or freeze_prev:rows.append(txt("⚠ ऐप के अटकने का लॉग (कहाँ अटका):\n"+"\n".join((["पिछली बार: "+x for x in freeze_prev[-3:]]+freeze_log)[-5:]),10,RED))
             if doctor_cache.get("server_lines"):rows.append(txt("सर्वर-डॉक्टर और ऑटो-बोट (सर्वर का लॉग):\n"+"\n".join(doctor_cache["server_lines"]),10,MUTED))
             del order_latency[:-20]
             if order_latency:rows.append(txt("ऑर्डर की रफ़्तार (टैप → सर्वर-जवाब):\n"+"\n".join("%s • %.1f सेकंड • %s%s"%(k,d,datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M:%S"),"" if ok else " • नहीं हुआ") for k,d,t,ok in order_latency[-5:]),10,MUTED))
@@ -14068,7 +14076,7 @@ console.log('BOT KING Lightweight Charts ready');
             _now=time.monotonic();_gap=_now-freeze_beat[0]
             freeze_beat[0]=_now
             if 1.5<_gap<=8.0:   # B322: a longer gap is the phone being asleep / app suspended, not a freeze
-                freeze_log.append(time.strftime("%H:%M:%S")+" लूप %.1f सेकंड रुका था (पेज %s)"%(_gap,current[0]));del freeze_log[:-12]
+                freeze_log.append(time.strftime("%H:%M:%S")+" लूप %.1f सेकंड रुका था (पेज %s)"%(_gap,current[0]));del freeze_log[:-12];freeze_save(freeze_log[-1])
             await asyncio.sleep(0.25)
     def freeze_watchdog():
         import threading as _th,sys as _sys,os as _os
@@ -14091,7 +14099,7 @@ console.log('BOT KING Lightweight Charts ready');
                     where=" ← ".join("%s:%s %s"%(_os.path.basename(f.filename),f.lineno,f.name) for f in reversed(stack)) or "?"
                     if where.startswith("selectors.py"):continue   # B322: the loop is idle in select() = the phone was asleep, not stuck
                     freeze_log.append(time.strftime("%H:%M:%S")+" अटका (पेज %s, %.1f सेकंड से): %s"%(current[0],stalled,where));del freeze_log[:-12]
-                    diagnostics.append(freeze_log[-1])
+                    diagnostics.append(freeze_log[-1]);freeze_save(freeze_log[-1])
             except Exception:pass
     import threading as _thr_wd
     _thr_wd.Thread(target=freeze_watchdog,daemon=True,name="freeze-watchdog").start()

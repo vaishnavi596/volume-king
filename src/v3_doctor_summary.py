@@ -185,7 +185,7 @@ def server_findings(checks, market_open=False):
 
 def build(master=None, active=None, server_checks=None, ctx=None, now_text=""):
     ctx = dict(ctx or {})
-    errs = [str(x)[:160] for x in (ctx.get("recent_errors") or [])]
+    errs = [str(x)[:420] for x in (ctx.get("recent_errors") or [])]
     pf, pok = phone_findings(master or {}, active or {}, ctx)
     sf, sok = server_findings(server_checks, ctx.get("market_open"))
     seen, items = set(), []
