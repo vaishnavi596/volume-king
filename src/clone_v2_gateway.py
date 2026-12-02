@@ -113,7 +113,7 @@ class CloneV2Gateway:
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
         origin,key=self._origin,self._key
-        if path in ("server-report","server-action","server-action/result"):
+        if path in ("server-report","server-action","server-action/result","app/heartbeat"):   # B332: the heartbeat route lives at /clone-v2/app/heartbeat (not under /paper/): every slip was a 404
             url=origin+"/clone-v2/"+path
         else:
             url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/","auto/")) else "paper/"+path)

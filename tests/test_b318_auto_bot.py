@@ -673,3 +673,55 @@ class PoolBoardClosedMarketB328(unittest.TestCase):
     def test_gateway_gives_the_bot_a_last_price_lane(self):
         gw = open(os.path.join(os.path.dirname(__file__), "..", "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
         self.assertIn('"last_px": auto_last_price', gw)
+
+
+class SeriesB332(unittest.TestCase):
+    def test_bot_exits_carry_their_own_reason_and_old_two_arg_hooks_still_work(self):
+        t = [ts(10, 0)]
+        bot, _o, _l = PoolTests().bot(t)
+        got = []
+        bot.deps["close"] = lambda pid, px, reason=None: got.append((pid, reason))
+        bot._close_with("p1", 10.0, "BOT_TIME_STOP")
+        self.assertEqual(got, [("p1", "BOT_TIME_STOP")])
+        old = []
+        bot.deps["close"] = lambda pid, px: old.append(pid)
+        bot._close_with("p2", 10.0, "BOT_TRAIL")
+        self.assertEqual(old, ["p2"])
+
+    def test_names_that_left_the_pool_lose_their_old_status_label(self):
+        t = [ts(10, 0)]
+        bot, _o, _l = PoolTests().bot(t)
+        bot.set_config(True, 30, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
+        bot.state["status"]["OLDNAME"] = {"why": "एक साथ 1 सौदे खुले"}
+        bot.step()
+        self.assertNotIn("OLDNAME", bot.state["status"])
+
+    def test_review_verdict_needs_both_the_hit_rate_and_the_average(self):
+        t = [ts(10, 0)]
+        bot, _o, _l = PoolTests().bot(t)
+        bot.state["pool"] = {"extras": ["TCS"], "reviews": [{"sel": {"hit": 40, "n": 88, "avg": 0.06}, "non": {"hit": 70, "n": 144, "avg": -0.02}}]}
+        txt = "\n".join(ab.report_lines(bot.state, bot.cfg) if hasattr(ab, "report_lines") else bot.pool_lines())
+        self.assertIn("45%", txt)
+        self.assertIn("49%", txt)
+        self.assertNotIn("चुनाव सही दिख रहा", txt)
+
+    def test_paper_close_reason_and_doctor_token_note(self):
+        gw = open(os.path.join(os.path.dirname(__file__), "..", "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn('def auto_close(pos_id, price, reason="MANUAL")', gw)
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+        import v3_doctor_summary as ds
+        master = {"renewal_health": {"state": "UNVERIFIED"}}
+        ok = ds.build(master, {}, [{"name": "token", "ok": True, "detail": "hours_left=22"}], {})
+        bad = ds.build(master, {}, [], {})
+        lvl = lambda r: [i for i in (r["errors"] + r["warnings"]) if i.get("key") == "renew"]
+        self.assertEqual(lvl(ok)[0]["level"], "warn")
+        self.assertEqual(lvl(bad)[0]["level"], "error")
+
+
+class AppSlipRouteB332(unittest.TestCase):
+    def test_phone_posts_the_slip_to_the_route_the_server_has(self):
+        base = os.path.join(os.path.dirname(__file__), "..")
+        client = open(os.path.join(base, "src", "clone_v2_gateway.py"), encoding="utf-8").read()
+        gw = open(os.path.join(base, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn('@app.post("/clone-v2/app/heartbeat")', gw)
+        self.assertIn('"server-action/result","app/heartbeat"):', client)

@@ -733,7 +733,8 @@ class AutoBot:
         if ex is None:
             out.append("चल रहा है")
             return out
-        reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़"}.get(ex["reason"], str(ex["reason"]))
+        reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़",
+                  "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास"}.get(ex["reason"], str(ex["reason"]))
         xpx = ex.get("px")
         out.append("निकास %s • %s%s • नतीजा %s" % (hm(ex["t"]), reason, (" @ %.2f" % xpx) if isinstance(xpx, (int, float)) else "",
                                                     ("%+.0f" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "—"))
@@ -779,15 +780,22 @@ class AutoBot:
                         self._log("%s: आधा मुनाफ़ा बुक → स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], first * 0.99))
                     t["peak"] = max(t.get("peak", px), px)
                     if px <= t["peak"] * (1 - TRAIL_PCT / 100.0):
-                        self.deps["close"](t["id"], px)
+                        self._close_with(t["id"], px, "BOT_TRAIL")
                         self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
                         self._jev(t["id"], "बोट ने ट्रेल से निकाला @ %.2f (शिखर %.2f से -%d%%)" % (px, t["peak"], TRAIL_PCT))
                 elif t.get("exit_by") is None and now - t["t"] > (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) and px < first * 1.05:
-                    self.deps["close"](t["id"], px)
+                    self._close_with(t["id"], px, "BOT_TIME_STOP")
                     self._log("%s: समय-स्टॉप: चाल नहीं (%.2f)" % (t["name"], px))
                     self._jev(t["id"], "बोट ने समय-स्टॉप से निकाला @ %.2f: %d मिनट में +5%% चाल नहीं हुई" % (px, (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) // 60))
             except Exception:
                 continue
+
+    def _close_with(self, pos_id, px, reason):
+        """B332: the bot's own exits carry their reason (the order book used to show them all as 'MANUAL'); older 2-argument close hooks still work."""
+        try:
+            return self.deps["close"](pos_id, px, reason)
+        except TypeError:
+            return self.deps["close"](pos_id, px)
 
     def _morning_exit(self, mine_open, minute, now):
         """B320: morning-window trades are closed at the window's exit time, win or lose (they were taken for the first 10-15 minutes only)."""
@@ -798,7 +806,7 @@ class AutoBot:
             try:
                 p, px = get_pos(t["id"])
                 if p and isinstance(px, (int, float)):
-                    self.deps["close"](t["id"], px)
+                    self._close_with(t["id"], px, "BOT_MORNING_EXIT")
                     t["closed_by_bot"] = True
                     self._log("%s: सुबह की खिड़की का निकास %02d:%02d पर (%.2f)" % (t["name"], t["exit_by"] // 60, t["exit_by"] % 60, px))
                     self._jev(t["id"], "बोट ने सुबह-खिड़की के समय पर निकाला @ %.2f" % px)
@@ -855,7 +863,11 @@ class AutoBot:
                 self._jtick(open_ids, now)
             except Exception:
                 pass
-            for rule in self._active_rules():
+            rules_now = self._active_rules()
+            keep = {r["name"] for r in rules_now} | {t["name"] for t in mine_open}
+            for stale in [k for k in self.state["status"] if k not in keep]:   # B332: a name that left the pool must not keep an old 'एक साथ N सौदे खुले'
+                self.state["status"].pop(stale, None)
+            for rule in rules_now:
                 name = rule["name"]
                 st = self.state["status"].setdefault(name, {})
                 try:
@@ -1115,7 +1127,10 @@ def pool_summary(cfg, state):
         out.append("  रैंक (टॉप): " + ", ".join("%s %s" % kv for kv in list(pool["ranks"].items())[:8]))
     for r in (pool.get("reviews") or [])[-1:]:
         s_, n_ = r["sel"], r["non"]
-        out.append("  समीक्षा: चुने %d/%d सही (औसत %+.2f%%) • न चुने %d/%d सही (औसत %+.2f%%) — चुनाव %s" % (
-            s_["hit"], s_["n"], s_["avg"], n_["hit"], n_["n"], n_["avg"],
-            "सही दिख रहा" if s_["n"] and n_["n"] and s_["avg"] > n_["avg"] else "अभी साफ़ नहीं"))
+        rs = 100.0 * s_["hit"] / s_["n"] if s_["n"] else 0.0
+        rn = 100.0 * n_["hit"] / n_["n"] if n_["n"] else 0.0
+        both_better = bool(s_["n"] and n_["n"] and s_["avg"] > n_["avg"] and rs > rn)
+        verdict = "सही दिख रहा" if both_better else ("औसत चाल बेहतर पर सही-दर कम — अभी साफ़ नहीं" if s_["n"] and n_["n"] and s_["avg"] > n_["avg"] else "अभी साफ़ नहीं")
+        out.append("  समीक्षा: चुने %d/%d सही %.0f%% (औसत %+.2f%%) • न चुने %d/%d सही %.0f%% (औसत %+.2f%%) — चुनाव %s" % (
+            s_["hit"], s_["n"], rs, s_["avg"], n_["hit"], n_["n"], rn, n_["avg"], verdict))
     return out

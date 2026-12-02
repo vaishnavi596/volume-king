@@ -2,7 +2,8 @@
 
 At 9:20 IST the first option-chain reading of NIFTY, BANKNIFTY and SENSEX is combined with the previous session's candles
 into up to 18 yes/no votes (bull +1 / bear -1 / neutral 0 / None = no data on the server). Indicators that need data the server does
-not collect (volume, VWAP, premium candles, depth, VIX, IV, theta, SMC) stay None - nothing is invented.
+not collect (VWAP, premium candles, depth, theta, SMC) stay None - nothing is invented. B332: Volume (put vs call volume near the ATM), IV
+(ATM put vs call implied volatility) and VIX (India VIX day change) are filled from data the server already reads.
 Near the close the last price is kept, so the lock can be scored. Pure Python + one JSON file; no network, no orders."""
 import json
 import os
@@ -53,7 +54,7 @@ def levels(prev):
     return {"hi": hi, "lo": lo, "cl": cl, "p": p, "r1": 2 * p - lo, "s1": 2 * p - hi}
 
 
-def compute(snap, metrics, bars, price, now):
+def compute(snap, metrics, bars, price, now, vix=None):
     """-> dict of indicator votes + totals. Every vote is +1 / -1 / 0 or None (no data)."""
     ind = {k: None for k, _ in INDICATORS}
     bullish = (snap or {}).get("bullish") if isinstance(snap, dict) else None
@@ -70,6 +71,21 @@ def compute(snap, metrics, bars, price, now):
     pcr = m.get("pcr")
     if _num(pcr):
         ind["pcr"] = 1 if pcr >= 1.1 else -1 if pcr <= 0.9 else 0
+    rows = ((m.get("atm_window") or {}).get("rows") or []) if isinstance(m.get("atm_window"), dict) else []
+    if rows:
+        atm = (m.get("atm_window") or {}).get("atm")
+        near = sorted(rows, key=lambda r: abs((r.get("strike") or 0) - (atm or 0)))[:7]
+        cv = [r["ce"]["volume"] for r in near if _num((r.get("ce") or {}).get("volume"))]
+        pv = [r["pe"]["volume"] for r in near if _num((r.get("pe") or {}).get("volume"))]
+        if len(cv) == len(pv) == len(near) and sum(cv) > 0 and sum(pv) > 0:
+            ratio = sum(pv) / float(sum(cv))                       # more put volume than call volume = support (like PCR, but of today's traded volume)
+            ind["volume"] = 1 if ratio >= 1.2 else -1 if ratio <= 0.8 else 0
+        atm_row = next((r for r in rows if r.get("strike") == atm), None)
+        if atm_row and _num((atm_row.get("ce") or {}).get("iv")) and _num((atm_row.get("pe") or {}).get("iv")):
+            skew = atm_row["pe"]["iv"] - atm_row["ce"]["iv"]       # puts priced richer than calls = fear; calls richer = greed (IV is in % points)
+            ind["iv"] = -1 if skew >= 1.0 else 1 if skew <= -1.0 else 0
+    if isinstance(vix, dict) and _num(vix.get("chg")):
+        ind["vix"] = -1 if vix["chg"] >= 2.0 else 1 if vix["chg"] <= -2.0 else 0   # VIX up 2%+ on the day = fear; down 2%+ = calm
     cur, prev = sessions(bars, now)
     lv = levels(prev)
     px = price if _num(price) and price > 0 else (cur[-1][4] if cur else None)
@@ -129,7 +145,7 @@ class Filter18Lock:
         except OSError:
             pass
 
-    def update(self, name, snap, metrics, bars, price, now=None):
+    def update(self, name, snap, metrics, bars, price, now=None, vix=None):
         """Call after each chain reading. Returns True when `name` was locked now."""
         if name not in NAMES:
             return False
@@ -146,7 +162,7 @@ class Filter18Lock:
                 self.day = self._blank(iso)
             changed = locked = False
             if SLOT_START <= mod < SLOT_END and name not in self.day["lock"]:
-                res = compute(snap, metrics, bars, price, now)
+                res = compute(snap, metrics, bars, price, now, vix)
                 if res["computed"] >= 4 and res["ind"]["oi"] is not None:     # wait for a usable reading inside the window
                     res["t"] = int(now)
                     self.day["lock"][name] = res

@@ -113,6 +113,14 @@ def listed_atm_window(response, *, spot, wings=3):
                 if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
                     raise OptionMetricsUnavailable("Invalid optional option leg field")
                 row[side][field] = float(value)
+            # B332: Dhan's own implied volatility and theta, when the leg carries them (kept only if a finite number; never invented)
+            iv = leg.get("implied_volatility")
+            if type(iv) in (int, float) and math.isfinite(iv) and iv > 0:
+                row[side]["iv"] = float(iv)
+            greeks = leg.get("greeks")
+            theta = greeks.get("theta") if isinstance(greeks, dict) else None
+            if type(theta) in (int, float) and math.isfinite(theta):
+                row[side]["theta"] = float(theta)
         result.append(row)
     return {"atm": indexed[atm][0], "rows": tuple(result),
             "freshness": "unverified", "signal_eligible": False, "source": "dhan"}

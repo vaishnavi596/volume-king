@@ -217,6 +217,15 @@ def vix_loop(key):
         time.sleep(VIX_EVERY_S)
 
 
+def _read_vix():
+    """B332: the latest India VIX reading ({"ltp","chg","at"}) for the 18-filter lock, or None."""
+    try:
+        d = json.loads(VIX_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) and time.time() - float(d.get("at") or 0) < 900 else None
+    except Exception:
+        return None
+
+
 SCANNER_FILE = Path(os.environ.get("BOTKING_SCANNER_OUT", str(OUT_FILE.parent / "scanner-latest.json")))
 SCANNER_BARS = 300
 DAILY_FILE = Path(os.environ.get("BOTKING_DAILY_OUT", str(OUT_FILE.parent / "daily-latest.json")))
@@ -1180,7 +1189,7 @@ def oi_loop(key):
                 BOX_STATE["chains"][name] = {"t": int(now), "expiry": snap.get("expiry"), "metrics": sink["metrics"]}
                 if F18 is not None and name in ("NIFTY", "BANKNIFTY", "SENSEX"):
                     try:
-                        F18.update(name, snap, sink["metrics"], BOX_STATE["bars"].get(name), (QUOTE_PREV.get(name) or (None,))[0], now)
+                        F18.update(name, snap, sink["metrics"], BOX_STATE["bars"].get(name), (QUOTE_PREV.get(name) or (None,))[0], now, _read_vix())
                     except Exception as exc:
                         stats["last"] = ("f18 %s: %s" % (name, type(exc).__name__))[:80]
                 if OI_TIMELINE is not None:

@@ -448,7 +448,7 @@ class PaperEngine:
             self._save()
             return dict(pos)
 
-    def close(self, pos_id, price=None):
+    def close(self, pos_id, price=None, reason="MANUAL"):
         with self.lock:
             for p in self.pending_positions():   # B303: closing a waiting entry cancels it
                 if p["id"] == pos_id:
@@ -460,7 +460,7 @@ class PaperEngine:
                     px = price if self._num(price) else self.last_price.get(p["symbol"])
                     if not self._num(px):
                         raise ValueError("no price available to close")
-                    self._close(p, px, "MANUAL")
+                    self._close(p, px, reason if isinstance(reason, str) and reason else "MANUAL")
                     self._save()
                     return dict(p)
             raise KeyError("open position not found")

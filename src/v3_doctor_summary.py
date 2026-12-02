@@ -125,7 +125,10 @@ def phone_findings(master, active, ctx):
         out.append(_f("warn", "गणना", "%s गणनाएँ फेल" % ((w.get("failed") or 0) + (w.get("submission_failed") or 0)), "फ़ोन की विश्लेषण-कतार में गड़बड़ी", "ऐप दोबारा खोलें", None, "workers"))
     rh = (master or {}).get("renewal_health") or {}
     if rh and rh.get("state") not in (None, "VALID"):
-        out.append(_f("error", "टोकन", "टोकन-रिन्यूअल की स्थिति: %s" % rh.get("state"), "सर्वर का टोकन मेटाडेटा सही नहीं", "सर्वर जाँच देखें", None, "renew"))
+        # B332: the renewal metadata can be absent while the server's own token check passes (token on automatic renewal) - then it is a note, not an error
+        srv_token_ok = any(isinstance(c, dict) and c.get("name") == "token" and c.get("ok") for c in (ctx.get("server_checks") or []))
+        out.append(_f("warn" if srv_token_ok else "error", "टोकन", "टोकन-रिन्यूअल की स्थिति: %s" % rh.get("state"),
+                      "सर्वर का टोकन ठीक है, सिर्फ़ रिन्यूअल-मेटाडेटा नहीं मिला" if srv_token_ok else "सर्वर का टोकन मेटाडेटा सही नहीं", "सर्वर जाँच देखें", None, "renew"))
     so = (master or {}).get("server_overview") or {}
     au = so.get("autoupdate") or {}
     res = str(au.get("result") or "")
@@ -186,6 +189,7 @@ def server_findings(checks, market_open=False):
 def build(master=None, active=None, server_checks=None, ctx=None, now_text=""):
     ctx = dict(ctx or {})
     errs = [str(x)[:420] for x in (ctx.get("recent_errors") or [])]
+    ctx.setdefault("server_checks", list(server_checks or []))
     pf, pok = phone_findings(master or {}, active or {}, ctx)
     sf, sok = server_findings(server_checks, ctx.get("market_open"))
     seen, items = set(), []

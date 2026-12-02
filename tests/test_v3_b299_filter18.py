@@ -75,3 +75,45 @@ class F18(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class F18VolumeIvVixB332(unittest.TestCase):
+    """B332: Volume / IV / VIX filled from data the server already reads; theta stays None (no honest direction)."""
+
+    def metrics(self, ce_vol=100, pe_vol=150, ce_iv=14.0, pe_iv=15.5):
+        rows = [{"strike": s, "ce": {"oi": 100, "volume": ce_vol, "iv": ce_iv, "theta": -5.0}, "pe": {"oi": 130, "volume": pe_vol, "iv": pe_iv, "theta": -4.0}} for s in range(1, 8)]
+        return {"pcr": 1.0, "atm_window": {"atm": 4, "rows": rows}}
+
+    def test_volume_iv_vix_votes(self):
+        r = f.compute({"bullish": 70}, self.metrics(), bars(), 107.0, ts(30, 9, 20), {"ltp": 16, "chg": -3.0})
+        self.assertEqual(r["ind"]["volume"], 1)             # put volume 1.5x call volume
+        self.assertEqual(r["ind"]["iv"], -1)                # put IV 1.5 points above call IV = fear
+        self.assertEqual(r["ind"]["vix"], 1)                # VIX -3% on the day
+        self.assertIsNone(r["ind"]["theta"])
+        r2 = f.compute({"bullish": 70}, self.metrics(150, 100, 15.5, 14.0), bars(), 107.0, ts(30, 9, 20), {"ltp": 16, "chg": 2.5})
+        self.assertEqual((r2["ind"]["volume"], r2["ind"]["iv"], r2["ind"]["vix"]), (-1, 1, -1))
+        r3 = f.compute({"bullish": 70}, self.metrics(100, 105, 14.0, 14.4), bars(), 107.0, ts(30, 9, 20), {"ltp": 16, "chg": 0.5})
+        self.assertEqual((r3["ind"]["volume"], r3["ind"]["iv"], r3["ind"]["vix"]), (0, 0, 0))
+
+    def test_missing_fields_stay_none(self):
+        m = self.metrics()
+        for r_ in m["atm_window"]["rows"]:
+            r_["ce"].pop("volume"); r_["pe"].pop("iv")
+        r = f.compute({"bullish": 70}, m, bars(), 107.0, ts(30, 9, 20), {"ltp": 16})
+        self.assertIsNone(r["ind"]["volume"])
+        self.assertIsNone(r["ind"]["iv"])
+        self.assertIsNone(r["ind"]["vix"])
+
+    def test_atm_window_carries_iv_and_theta_when_present(self):
+        import dhan_option_metrics as dm
+        chain = {"status": "success", "data": {"last_price": 100.0, "oc": {
+            "%d.0" % k: {"ce": {"oi": 10, "last_price": 1, "volume": 5, "implied_volatility": 14.5, "greeks": {"theta": -3.2}},
+                         "pe": {"oi": 12, "last_price": 1, "volume": 6}} for k in range(95, 106)}}}
+        w = dm.listed_atm_window(chain, spot=100.0, wings=3)
+        row = w["rows"][3]
+        self.assertEqual((row["ce"]["iv"], row["ce"]["theta"]), (14.5, -3.2))
+        self.assertNotIn("iv", row["pe"])
+
+    def test_runner_passes_the_vix_reading(self):
+        src = open(os.path.join(ROOT, "backend", "clone_signal_runner.py"), encoding="utf-8").read()
+        self.assertIn("now, _read_vix())", src)

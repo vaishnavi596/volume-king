@@ -2085,8 +2085,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def auto_edit_stop(pos_id, stop):
         paper.edit_levels(pos_id, {"stop": stop})
 
-    def auto_close(pos_id, price):
-        paper.close(pos_id, price)
+    def auto_close(pos_id, price, reason="MANUAL"):
+        paper.close(pos_id, price, reason)
 
     def auto_vix():
         try:
