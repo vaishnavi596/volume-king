@@ -491,3 +491,26 @@ class LoadSampleTests(unittest.TestCase):
             self.assertTrue(all(abs(x[1] - 10.0) < 0.2 for x in doc.state["samples"]))
             text = "\n".join(doc.load_lines())
             self.assertIn("95वाँ", text)
+
+
+class PeakCapitalTests(unittest.TestCase):
+    def test_peak_grows_never_shrinks_and_shows_on_top_card(self):
+        import server_paper_positions as sp, server_cards as sc
+        t = [ts(9, 30)]
+        pp = sp.PaperPositions(path=None, clock=lambda: t[0]) if hasattr(sp, "PaperPositions") else None
+        if pp is None:
+            cls = [v for k, v in vars(sp).items() if isinstance(v, type) and hasattr(v, "open_option")][0]
+            pp = cls(path=None, clock=lambda: t[0])
+        inst = {"seg": "NSE_FNO", "sid": 1}
+        a = pp.open_option("A 100 CE", inst, 100, 1, 100.0, 80.0, 130.0)   # 10,000 in
+        self.assertAlmostEqual(pp.capital_view()["day_peak"], 10000.0)
+        t[0] += 600
+        b = pp.open_option("B 50 CE", inst, 200, 1, 50.0, 40.0, 70.0)      # +10,000
+        self.assertAlmostEqual(pp.capital_view()["day_peak"], 20000.0)
+        pp.close(a["id"], 100.0)
+        v = pp.capital_view()
+        self.assertAlmostEqual(v["now"], 10000.0)
+        self.assertAlmostEqual(v["day_peak"], 20000.0)                      # the peak stays after a trade closes
+        cards = sc.build(pp.orders(), t[0])
+        text = " ".join(l["t"] for c in cards["cards"] if c["id"] == "pnl" for l in c["lines"])
+        self.assertIn("पीक पूँजी आज ₹20,000", text)

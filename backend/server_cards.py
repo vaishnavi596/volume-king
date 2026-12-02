@@ -28,6 +28,16 @@ def build(book, now, price_age=None):
     cards = [{"id": "pnl", "lines": [
         {"t": "कुल लाभ-हानि " + _money(total), "c": _col(total), "s": 22, "b": True},
         {"t": "कटे सौदे (खर्च काटकर) %+.0f • चल रहे %+.0f • जीते %d • हारे %d" % (realized, floating, wins, losses), "c": "muted", "s": 11}]}]
+    cap = (book or {}).get("capital")
+    if isinstance(cap, dict) and isinstance(cap.get("day_peak"), (int, float)):   # B326: peak capital in trades at one time (owner: top caption of the dashboard)
+        def _hm(ts):
+            from datetime import datetime, timezone, timedelta
+            return datetime.fromtimestamp(ts, timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M") if ts else "—"
+        def _lk(v):
+            return "₹%s" % format(round(v), ",.0f")
+        cards[0]["lines"].insert(1, {"t": "पीक पूँजी आज %s (%s) • अभी लगी %s" % (_lk(cap["day_peak"]), _hm(cap.get("day_at")), _lk(cap.get("now") or 0)), "c": "yellow", "s": 13, "b": True})
+        if cap.get("all_peak"):
+            cards[0]["lines"].insert(2, {"t": "अब तक का सबसे बड़ा पीक %s (%s %s)" % (_lk(cap["all_peak"]), cap.get("all_day") or "—", _hm(cap.get("all_at"))), "c": "muted", "s": 11})
     lines = [{"t": "कटे सौदे (आज) • %d" % (len(closed) + len(cancelled)), "c": "yellow", "s": 13, "b": True}]
     for o in closed:
         p = o.get("pnl") or 0

@@ -78,6 +78,7 @@ class PaperEngine:
         self.started_at = clock()
         self.last_eval_at = None
         self.last_error = None
+        self.peak = {"day": "", "day_peak": 0.0, "day_at": 0, "all_peak": 0.0, "all_day": "", "all_at": 0}   # B326: most capital in trades at one time
         self._load()
 
     # ---- persistence ----
@@ -89,6 +90,8 @@ class PaperEngine:
                 data = json.load(fh)
             if isinstance(data.get("positions"), list):
                 self.positions = [p for p in data["positions"] if isinstance(p, dict)]
+            if isinstance(data.get("peak"), dict):
+                self.peak.update({k: data["peak"][k] for k in self.peak if k in data["peak"]})
         except (OSError, ValueError):
             self.last_error = "state file unreadable; started empty"
 
@@ -98,7 +101,7 @@ class PaperEngine:
         tmp = self.path + ".tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump({"positions": self.positions}, fh)
+                json.dump({"positions": self.positions, "peak": self.peak}, fh)
             os.replace(tmp, self.path)
         except OSError:
             self.last_error = "state file not writable"
@@ -110,6 +113,42 @@ class PaperEngine:
 
     def open_positions(self):
         return [p for p in self.positions if p.get("status") == "OPEN"]
+
+    @staticmethod
+    def _invested(p):
+        """Rupees held in one open position: bought fills minus what was sold back (partial profit)."""
+        try:
+            if p.get("fills"):
+                return max(0.0, sum(f["price"] * f["qty"] for f in p["fills"]) - sum(sd["price"] * sd["qty"] for sd in p.get("sold", [])))
+            return float(p.get("entry") or 0) * float(p.get("qty") or 0)
+        except (KeyError, TypeError, ValueError):
+            return 0.0
+
+    def invested_now(self):
+        return round(sum(self._invested(p) for p in self.open_positions()), 2)
+
+    def _track_peak(self):
+        """B326 (owner 02 Dec): remember the highest capital in open trades at one moment, today and overall. Called on every price tick and open."""
+        now = self.clock()
+        day = self._bucket(now, "day")
+        cur = self.invested_now()
+        pk = self.peak
+        if pk.get("day") != day:
+            pk.update({"day": day, "day_peak": 0.0, "day_at": 0})
+        changed = False
+        if cur > pk["day_peak"] + 0.5:
+            pk["day_peak"], pk["day_at"] = cur, int(now)
+            changed = True
+        if cur > pk["all_peak"] + 0.5:
+            pk["all_peak"], pk["all_day"], pk["all_at"] = cur, day, int(now)
+            changed = True
+        return changed
+
+    def capital_view(self):
+        with self.lock:
+            self._track_peak()
+            pk = self.peak
+            return {"now": self.invested_now(), "day_peak": pk["day_peak"], "day_at": pk["day_at"], "all_peak": pk["all_peak"], "all_day": pk["all_day"], "all_at": pk["all_at"]}
 
     # ---- commands ----
     def _today_net(self):
@@ -291,6 +330,7 @@ class PaperEngine:
                    "fills": [{"price": float(entry), "qty": qty, "lots": lots, "t": self.clock()}],
                    "opened_at": self.clock(), "window": entry_window(self.clock()), "status": "OPEN", "mode": "PAPER"}
             self.positions.append(pos)
+            self._track_peak()
             self._save()
             return dict(pos)
 
@@ -463,6 +503,8 @@ class PaperEngine:
                     continue
                 closed.append(dict(p))
             self.last_eval_at = self.clock()
+            if self._track_peak():
+                self._level_dirty = True
             if closed or self._level_dirty:
                 self._save()
                 self._level_dirty = False
@@ -652,7 +694,7 @@ class PaperEngine:
                         row["to_target_pct"] = round(abs(p["target"] - px) / px * 100, 2) if p.get("target") else None
                 rows.append(row)
         rows.sort(key=lambda r: -(r.get("opened_at") or 0))
-        return {"day": day, "count": len(rows), "open": sum(1 for r in rows if r["status"] == "OPEN"), "pending": sum(1 for r in rows if r["status"] == "PENDING"), "orders": rows[:limit]}
+        return {"day": day, "capital": self.capital_view(), "count": len(rows), "open": sum(1 for r in rows if r["status"] == "OPEN"), "pending": sum(1 for r in rows if r["status"] == "PENDING"), "orders": rows[:limit]}
 
     def events(self, since=0.0):
         """Positions closed after `since` (stop-loss / target / manual), oldest first, so the phone can show them at once."""
