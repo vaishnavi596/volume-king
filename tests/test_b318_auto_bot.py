@@ -645,6 +645,20 @@ class PoolBoardClosedMarketB328(unittest.TestCase):
         self.assertEqual(r["NIFTY"]["px"], 25670.0)
         self.assertTrue(r["NIFTY"]["stale"])
         self.assertEqual(r["BANKNIFTY"]["d"], 0)           # nothing stored for it: stays empty, never invented
+        self.assertIsNone(r["BANKNIFTY"]["pct"])
+
+    def test_conflicting_or_tied_last_reading_is_shown_with_both_sides_not_hidden(self):
+        t = [ts(16, 0)]
+        bot, _o, _l = PoolTests().bot(t)
+        bot.deps["spot"] = lambda n: None
+        bot.deps["signals"] = lambda n: ({}, {})
+        bot.state["status"] = {"BANKNIFTY": {"box": 56.2, "box_dir": -1, "filter": 50.0, "filter_dir": 0, "cats": 2, "at": int(t[0]) - 600},
+                               "SENSEX": {"box": 53.8, "box_dir": -1, "filter": 83.3, "filter_dir": 1, "cats": 2, "at": int(t[0]) - 600}}
+        r = {x["n"]: x for x in bot.board()["rows"]}
+        self.assertEqual((r["BANKNIFTY"]["d"], r["BANKNIFTY"]["pct"], r["BANKNIFTY"]["cats"]), (0, 56, 2))
+        self.assertIn("▼56%", r["BANKNIFTY"]["why"]); self.assertIn("बराबर", r["BANKNIFTY"]["why"])
+        self.assertIn("▼54%", r["SENSEX"]["why"]); self.assertIn("▲83%", r["SENSEX"]["why"])
+        self.assertTrue(r["SENSEX"]["stale"])
 
     def test_old_reading_is_not_reused_after_a_day_and_missing_side_is_named(self):
         t = [ts(16, 0)]

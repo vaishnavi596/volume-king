@@ -516,20 +516,26 @@ class AutoBot:
                 fd, fp, _fn = filter_confidence(scan_row)
                 cd, ncat, _s = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
                 last = status.get(n) or {}
-                if (not bd or not fd) and last.get("box_dir") and last.get("filter_dir") and isinstance(last.get("at"), (int, float)) \
-                        and now - last["at"] < 36 * 3600:
-                    # B328: the live table has no usable 5m votes / box right now (market closed): show the bot's own last full reading
-                    # instead of an empty 'उलझा' row - same numbers the bot decided on, marked stale
-                    bd, bp, fd, fp = last["box_dir"], float(last.get("box") or 0), last["filter_dir"], float(last.get("filter") or 0)
-                    ncat = last.get("cats") if isinstance(last.get("cats"), int) else ncat
-                    cd = bd if ncat and ncat >= 3 else cd
+                if (not bd or not fd) and isinstance(last.get("at"), (int, float)) and now - last["at"] < 36 * 3600 \
+                        and (last.get("box_dir") or last.get("filter_dir") or last.get("box") or last.get("filter")):
+                    # B328/B329: the live table has no usable box / 5m votes right now (market closed): show the bot's own last reading side by side
+                    # (same numbers it decided on, marked stale) instead of an empty 'उलझा' row; each side falls back on its own
+                    if not bd:
+                        bd, bp = last.get("box_dir") or 0, float(last.get("box") or 0)
+                    if not fd:
+                        fd, fp = last.get("filter_dir") or 0, float(last.get("filter") or 0)
+                    if not ncat and isinstance(last.get("cats"), int):
+                        ncat = last["cats"]
+                    if bd and bd == fd and ncat >= 3:
+                        cd = bd
                     row["stale"] = True
                 row["cats"] = ncat
                 if bd and bd == fd:
                     row["d"], row["pct"] = bd, round(min(bp, fp))
                 elif bd or fd:
                     row["d"], row["pct"] = 0, round(max(bp, fp))
-                    row["why"] = "बॉक्स/फ़िल्टर अलग" if (bd and fd) else ("फ़िल्टर का डेटा नहीं" if bd else "बॉक्स का डेटा नहीं")
+                    arrow = lambda d: "▲" if d > 0 else "▼" if d < 0 else "="
+                    row["why"] = "बॉक्स %s%d%% • फ़िल्टर %s%d%%%s" % (arrow(bd), round(bp), arrow(fd), round(fp), " (बराबर)" if not fd and fp else "")
             except Exception:
                 pass
             try:
