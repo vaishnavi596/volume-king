@@ -420,8 +420,10 @@ class AutoBot:
                 ranks[name] = r
         order = sorted(ranks, key=lambda n: -ranks[n][0])
         want = int(pc.get("extras", POOL_EXTRAS))
-        cur = [n for n in (pool.get("extras") or []) if n in ranks or n in {t["name"] for t in mine_open}]
         keep_open = {t["name"] for t in mine_open}
+        cur = list(pool.get("extras") or [])      # B326: sticky - a name missing from ONE re-rank (slow quote lane) is not dropped; unranked names go only at the 30-minute change
+        if cur and now - pool.get("changed", 0) >= POOL_CHANGE_S:
+            cur = [n for n in cur if n in ranks or n in keep_open]
         if not pool.get("extras"):
             cur = order[:want]
             if cur:                                # B324: nothing to pick (no optionable stocks yet) -> try again, no empty "first pick" log
@@ -443,6 +445,12 @@ class AutoBot:
             pool["changed"] = int(now)
             if swaps:
                 self._log("पूल बदला: %s" % ", ".join(swaps[:6]))
+        if cur and len(cur) < want:               # gaps are filled from the best-ranked names right away (no "first pick" again)
+            for n in order:
+                if len(cur) >= want:
+                    break
+                if n not in cur:
+                    cur.append(n)
         pool["extras"] = cur[:want]
         pool["ranks"] = {n: ranks[n][0] for n in order[:20]}
         # selection-quality snapshots: every ranked name with a lean, flagged chosen / not chosen

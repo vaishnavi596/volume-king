@@ -514,3 +514,22 @@ class PeakCapitalTests(unittest.TestCase):
         cards = sc.build(pp.orders(), t[0])
         text = " ".join(l["t"] for c in cards["cards"] if c["id"] == "pnl" for l in c["lines"])
         self.assertIn("पीक पूँजी आज ₹20,000", text)
+
+
+class PoolStickyTests(unittest.TestCase):
+    def test_list_survives_one_empty_rerank(self):
+        t = [ts(9, 21)]
+        bot, _o, _l = PoolTests().bot(t) if False else (None, None, None)
+        pt = PoolTests()
+        bot, _o, _l = pt.bot(t)
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
+        bot.step()
+        ex = list(bot.state["pool"]["extras"])
+        self.assertEqual(len(ex), 8)
+        real = bot.deps["universe"]
+        bot.deps["universe"] = lambda: []          # one re-rank with nothing ranked (stale quotes)
+        t[0] += 300; bot.step()
+        bot.deps["universe"] = real
+        self.assertEqual(bot.state["pool"]["extras"], ex)
+        t[0] += 300; bot.step()
+        self.assertEqual(bot.state["pool"]["extras"], ex)
