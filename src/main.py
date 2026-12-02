@@ -14509,8 +14509,8 @@ def ota_background():
             except Exception:pass
             time.sleep(1200)
     if ota_boot:
-        t=threading.Timer(25,mark);t.daemon=True;t.start()
-        t2=threading.Timer(40,loop);t2.daemon=True;t2.start()
+        t=threading.Timer(8,mark);t.daemon=True;t.start()      # B343: was 25 s - quick close/reopen counted as bad starts and switched the OTA code off
+        t2=threading.Timer(10,loop);t2.daemon=True;t2.start()  # B343: was 40 s - the new bundle never got downloaded when the app was closed early
 
 
 def main(page: ft.Page):

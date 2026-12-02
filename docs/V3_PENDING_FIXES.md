@@ -185,3 +185,5 @@
 136. B341 (02 Dec 22:23): Scanner timeframe list 8 -> 3 (1m/5m/15m = what the server builds); old saved 2m/3m/10m -> 5m, 30m/1h -> 15m. Chart page has its own selector (unchanged).
 
 137. B342 (02 Dec 22:40): server cards mark the bot's own trades with 🤖 (open + closed lists of today); hand trades unmarked. Server only.
+
+138. B343 (03 Dec 01:15): OTA 'stuck at 300' root cause - ota_boot counts a start as bad unless it stays up 25 s; 2 quick restarts quarantine the bundle and staging only began at 40 s. Timers now 8 s / 10 s. ota_boot.py itself is APK-only (MAX_BAD_STARTS=2 unchanged) - consider raising it in the next full APK.
