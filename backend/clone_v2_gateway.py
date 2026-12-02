@@ -2118,9 +2118,29 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         with paper.lock:
             return {p["id"] for p in paper.positions if p.get("status") in ("OPEN", "PENDING")}
 
+    def auto_last_price(name):
+        """B328: last known price for the pool board when the quote lane is quiet (market closed): the quote table row (any age), else the last 1-minute close."""
+        path = os.environ.get("BOTKING_QUOTES_FILE", "/home/opc/botking-clone-v2-private/quotes-latest.json")
+        try:
+            mt = os.stat(path).st_mtime
+            if quote_cache["mt"] != mt:
+                quote_cache["data"] = json.loads(read_private_text("BOTKING_QUOTES_FILE", path, 65536))
+                quote_cache["mt"] = mt
+            v = float(quote_cache["data"]["rows"][name]["ltp"])
+            if v > 0:
+                return v
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        try:
+            bars = (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(name)
+            v = float(bars[-1][4])
+            return v if v > 0 else None
+        except (IndexError, KeyError, ValueError, TypeError):
+            return None
+
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
-                   {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0],
+                   {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
 

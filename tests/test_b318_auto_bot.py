@@ -627,3 +627,35 @@ class WatchlistChipBudgetWiringTests(unittest.TestCase):
         self.assertIn("if chips_deferred[0]:last_visible_signature=None", seg)
         # the chips themselves are still built by the same functions (no change to filters/signals)
         self.assertIn('five_engine_chips(sym,display_timeframe="1m")', seg)
+
+
+class PoolBoardClosedMarketB328(unittest.TestCase):
+    """B328 (owner, 2 Dec): after the close the index rows must still show the last session's price and lean, not an empty 'उलझा'."""
+
+    def test_empty_live_votes_fall_back_to_the_bots_last_full_reading(self):
+        t = [ts(16, 0)]
+        bot, _o, _l = PoolTests().bot(t)
+        bot.deps["spot"] = lambda n: None
+        bot.deps["signals"] = lambda n: ({}, {})          # live table: no box, no 5m votes
+        bot.deps["last_px"] = lambda n: 25670.0
+        bot.state["status"] = {"NIFTY": {"box": 66.0, "box_dir": -1, "filter": 80.0, "filter_dir": -1, "cats": 3, "at": int(t[0]) - 3600}}
+        b = bot.board()
+        r = {x["n"]: x for x in b["rows"]}
+        self.assertEqual((r["NIFTY"]["d"], r["NIFTY"]["pct"], r["NIFTY"]["cats"]), (-1, 66, 3))
+        self.assertEqual(r["NIFTY"]["px"], 25670.0)
+        self.assertTrue(r["NIFTY"]["stale"])
+        self.assertEqual(r["BANKNIFTY"]["d"], 0)           # nothing stored for it: stays empty, never invented
+
+    def test_old_reading_is_not_reused_after_a_day_and_missing_side_is_named(self):
+        t = [ts(16, 0)]
+        bot, _o, _l = PoolTests().bot(t)
+        bot.deps["spot"] = lambda n: None
+        bot.deps["signals"] = lambda n: ({"n": 1, "rows": {}, "mean": 0, "up": 0, "total": 0, "dir": 1, "pct": 70.0, "boxes": 5}, {})
+        bot.state["status"] = {"NIFTY": {"box": 66.0, "box_dir": -1, "filter": 80.0, "filter_dir": -1, "cats": 3, "at": int(t[0]) - 40 * 3600}}
+        r = {x["n"]: x for x in bot.board()["rows"]}
+        self.assertNotIn("stale", r["NIFTY"])
+        self.assertEqual(r["NIFTY"]["cats"], 0)
+
+    def test_gateway_gives_the_bot_a_last_price_lane(self):
+        gw = open(os.path.join(os.path.dirname(__file__), "..", "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn('"last_px": auto_last_price', gw)

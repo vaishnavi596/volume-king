@@ -515,12 +515,21 @@ class AutoBot:
                 bd, bp, _bn = box_confidence(box_row)
                 fd, fp, _fn = filter_confidence(scan_row)
                 cd, ncat, _s = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
+                last = status.get(n) or {}
+                if (not bd or not fd) and last.get("box_dir") and last.get("filter_dir") and isinstance(last.get("at"), (int, float)) \
+                        and now - last["at"] < 36 * 3600:
+                    # B328: the live table has no usable 5m votes / box right now (market closed): show the bot's own last full reading
+                    # instead of an empty 'उलझा' row - same numbers the bot decided on, marked stale
+                    bd, bp, fd, fp = last["box_dir"], float(last.get("box") or 0), last["filter_dir"], float(last.get("filter") or 0)
+                    ncat = last.get("cats") if isinstance(last.get("cats"), int) else ncat
+                    cd = bd if ncat and ncat >= 3 else cd
+                    row["stale"] = True
                 row["cats"] = ncat
                 if bd and bd == fd:
                     row["d"], row["pct"] = bd, round(min(bp, fp))
                 elif bd or fd:
                     row["d"], row["pct"] = 0, round(max(bp, fp))
-                    row["why"] = "बॉक्स/फ़िल्टर अलग"
+                    row["why"] = "बॉक्स/फ़िल्टर अलग" if (bd and fd) else ("फ़िल्टर का डेटा नहीं" if bd else "बॉक्स का डेटा नहीं")
             except Exception:
                 pass
             try:
@@ -533,6 +542,11 @@ class AutoBot:
                             spot = v
                             row["stale"] = True
                             break
+                    if spot is None and self.deps.get("last_px"):   # B328: still nothing (the index rows of the scanner table carry no price): last quote / last 1-minute close
+                        v = self.deps["last_px"](n)
+                        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+                            spot = v
+                            row["stale"] = True
                 if spot:
                     row["px"] = round(float(spot), 2)
             except Exception:
