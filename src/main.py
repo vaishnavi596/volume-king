@@ -6349,7 +6349,7 @@ def app_main(page:ft.Page):
         if time.time()-ab_last[0]>20:   # the card repaints with the page; ask the server at most every 20 s
             ab_last[0]=time.time();page.run_task(ab_load)
         return section("ऑटो-बोट • पेपर • सर्वर",ft.Column([
-            note("शर्त: 6 बॉक्स और 17 फ़िल्टर दोनों सीमा से ऊपर, एक दिशा, 4 में से 3 वर्ग सहमत • ATM CE/PE • एवरेज नहीं • आधा मुनाफ़ा बुक → बाकी ट्रेल • लगातार 2 हार पर आधे लॉट • दिन की हानि-सीमा पार होते ही नए सौदे बंद • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
+            note("शर्त: 6 बॉक्स और 17 फ़िल्टर दोनों सीमा से ऊपर, एक दिशा, 4 में से 3 वर्ग सहमत • ATM CE/PE • एवरेज नहीं • आधा मुनाफ़ा बुक → बाकी ट्रेल • दिशा 3 मिनट टिके, 15 मिनट में 1 से ज़्यादा पलटी नहीं • सुबह 09:17–09:25 में सख़्त शर्त (80%+), आधे लॉट, 09:30 पर निकास • लगातार 2 हार पर आधे लॉट • दिन की हानि-सीमा पार होते ही नए सौदे बंद • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
             ab_on,ft.Row([ab_name,ab_box,ab_flt],spacing=6,wrap=True),ft.Row([ab_lots,ab_start,ab_end],spacing=6,wrap=True),ft.Row([ab_day,ab_open],spacing=6,wrap=True),
             ft.Row([ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(ab_save,ev),bgcolor=GOLD,color=BG),
                     ft.OutlinedButton("स्थिति ताज़ा करें",on_click=lambda ev:page.run_task(ab_load,ev))],spacing=8,wrap=True),ab_msg,ab_status],spacing=4))
@@ -11764,6 +11764,18 @@ console.log('BOT KING Lightweight Charts ready');
             """B320 (owner 02 Dec): today's result stays on Home after the trades close - total, wins/losses, each closed trade, auto-bot line."""
             big_,col_,det_=desk.pnl_head(sp_)
             out=[txt("आज का हिसाब • "+big_,15,DESK_COLORS.get(col_,WHITE),True),note(det_)]
+            try:   # B320: bullish (CE) vs bearish (PE) trades, counted apart, so the weaker side shows within a few days
+                import re as _re
+                _tally={"CE":[0,0,0.0],"PE":[0,0,0.0]}
+                for c_ in sp_["closed"]:
+                    m_=_re.search(r"\b(CE|PE)\b",str(c_.get("symbol","")).upper())
+                    if m_:
+                        v_=c_.get("net_pnl") if isinstance(c_.get("net_pnl"),(int,float)) else (c_.get("pnl") or 0)
+                        _tally[m_.group(1)][0 if v_>=0 else 1]+=1;_tally[m_.group(1)][2]+=v_
+                if any(a_[0] or a_[1] for a_ in _tally.values()):
+                    out.append(txt("तेज़ी (CE): जीते %d • हारे %d • %+.0f   |   मंदी (PE): जीते %d • हारे %d • %+.0f"%(
+                        _tally["CE"][0],_tally["CE"][1],_tally["CE"][2],_tally["PE"][0],_tally["PE"][1],_tally["PE"][2]),11,GOLD,True))
+            except Exception as exc:log_error("home_ce_pe_tally",exc)
             for c_ in sorted(sp_["closed"],key=lambda x:x.get("closed_at") or 0):
                 t_,k_=desk.order_line(c_)
                 nv_=c_.get("net_pnl")

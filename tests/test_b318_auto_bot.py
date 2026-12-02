@@ -19,7 +19,8 @@ BULL_BOX = {k: {"b": 80, "s": 20} for k in ab.BOXES}
 BULL_SCAN = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["RSI 14", 1], ["SMC Structure", 1], ["Liquidity Sweep", 1], ["VWAP", 1], ["Volume", -1]]}}
 
 
-def make(clock, box=BULL_BOX, scan=BULL_SCAN, plan="NOW", opened=None, agree=80):
+def make(clock, box=BULL_BOX, scan=BULL_SCAN, plan="NOW", opened=None, agree=80, stable=0):
+    ab.STABLE_S = ab.MORNING_STABLE_S = stable   # most tests are about other rules; the stability tests pass stable=real value
     opened = opened if opened is not None else []
     live = set()
 
@@ -91,6 +92,41 @@ class Tests(unittest.TestCase):
         self.assertEqual(bot2.loss_streak(), 1)      # newest loss then a win -> only 1
         bot2.deps["result"] = lambda i: {"x1": -400.0, "x2": 300.0}.get(i)
         self.assertEqual(bot2.loss_streak(), 0)      # newest is a win
+
+    def test_direction_must_hold_before_entry_and_choppy_market_waits(self):
+        t = [ts(10, 0)]
+        bot, opened, _ = make(lambda: t[0], stable=180)
+        bot.set_config(True, 4, 2, [self.rule()])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened, [])                      # direction only 20 s old
+        t[0] += 200; bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 1)                  # held > 180 s (plus the 2-cycle confirmation)
+        bot2, opened2, _ = make(lambda: t[0], stable=0)
+        bot2.set_config(True, 4, 2, [self.rule()])
+        rec = {"dir": 1, "since": t[0] - 500, "flips": [t[0] - 600, t[0] - 300]}
+        bot2.state["flips"] = {"NIFTY": rec}
+        bot2.state["day"] = ab.datetime.fromtimestamp(t[0], ab.IST).date().isoformat()   # same day, so the flips are kept
+        bot2.step(); t[0] += 20; bot2.step()
+        self.assertEqual(opened2, [])                     # two flips in 15 min = choppy
+        self.assertIn("झूल", bot2.state["status"]["NIFTY"]["why"])
+
+    def test_morning_window_half_lots_stricter_and_forced_exit(self):
+        t = [ts(9, 18)]
+        weak = {k: {"b": 75, "s": 25} for k in ab.BOXES}
+        bot, opened, live = make(lambda: t[0], box=weak, stable=0)
+        bot.set_config(True, 4, 2, [self.rule(lots=4, start="09:30")])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened, [])                      # 75% < the 80% morning bar
+        bot, opened, live = make(lambda: t[0], stable=0)
+        closed = []
+        bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}]}, 101.0)
+        bot.deps["close"] = lambda i, px: (closed.append((i, px)), live.discard(i))
+        bot.set_config(True, 4, 2, [self.rule(lots=4, start="09:30")])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened[0][3], 2)                 # 4 lots -> 2 in the morning window
+        t[0] = ts(9, 30); bot.step()
+        self.assertEqual(len(closed), 1)                  # closed at the window exit
 
     def test_category_gate_needs_three_of_four(self):
         t = [ts(10, 0)]

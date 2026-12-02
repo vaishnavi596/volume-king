@@ -36,6 +36,10 @@ TIME_STOP_S = 25 * 60
 TRAIL_PCT = 8.0
 MIN_STOP_PCT = 10.0
 LOG_KEEP = 40
+STABLE_S = 180            # B320: the direction must have held this long (no flip) before an entry
+MORNING_STABLE_S = 120
+MAX_FLIPS_15M = 1         # more flips than this in 15 minutes = a choppy market: wait
+MORNING_DEFAULT = {"enabled": True, "start": "09:17", "last_entry": "09:25", "exit": "09:30", "min_box": 80.0, "min_filter": 80.0}
 
 
 def _hhmm(text, default):
@@ -169,8 +173,8 @@ class AutoBot:
         open_ids()->set of open/pending paper position ids, today_net()->float."""
         self.path, self.deps, self.clock = path, deps, clock
         self.lock = threading.Lock()
-        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": []}
-        self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}}
+        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT)}
+        self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}}
         self._load()
 
     # ---- persistence ----
@@ -218,7 +222,8 @@ class AutoBot:
         if len({r["name"] for r in cleaned}) != len(cleaned):
             raise ValueError("हर नाम का एक ही नियम")
         with self.lock:
-            self.cfg = {"enabled": enabled, "max_day": max_day, "max_open": max_open, "rules": cleaned}
+            self.cfg = {"enabled": enabled, "max_day": max_day, "max_open": max_open, "rules": cleaned,
+                        "morning": dict(self.cfg.get("morning") or MORNING_DEFAULT)}
             self._log("नियम सहेजे: %s, %d नियम" % ("चालू" if enabled else "बंद", len(cleaned)))
             self._save()
             return json.loads(json.dumps(self.cfg))
@@ -249,11 +254,40 @@ class AutoBot:
                     if px <= t["peak"] * (1 - TRAIL_PCT / 100.0):
                         self.deps["close"](t["id"], px)
                         self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
-                elif now - t["t"] > TIME_STOP_S and px < first * 1.05:
+                elif t.get("exit_by") is None and now - t["t"] > TIME_STOP_S and px < first * 1.05:
                     self.deps["close"](t["id"], px)
                     self._log("%s: समय-स्टॉप: 25 मिनट में चाल नहीं (%.2f)" % (t["name"], px))
             except Exception:
                 continue
+
+    def _morning_exit(self, mine_open, minute, now):
+        """B320: morning-window trades are closed at the window's exit time, win or lose (they were taken for the first 10-15 minutes only)."""
+        get_pos = self.deps.get("position")
+        for t in mine_open:
+            if t.get("exit_by") is None or minute < t["exit_by"] or not get_pos:
+                continue
+            try:
+                p, px = get_pos(t["id"])
+                if p and isinstance(px, (int, float)):
+                    self.deps["close"](t["id"], px)
+                    t["closed_by_bot"] = True
+                    self._log("%s: सुबह की खिड़की का निकास %02d:%02d पर (%.2f)" % (t["name"], t["exit_by"] // 60, t["exit_by"] % 60, px))
+            except Exception:
+                continue
+
+    def _direction_stable(self, name, d, now, need_s):
+        """B320: record each direction flip; entry only when the direction has held >= need_s and flipped <= MAX_FLIPS_15M times in 15 min."""
+        rec = self.state["flips"].setdefault(name, {"dir": d, "since": now, "flips": []})
+        if rec["dir"] != d:
+            rec["flips"] = [x for x in rec["flips"] if now - x <= 900] + [now]
+            rec["dir"], rec["since"] = d, now
+        rec["flips"] = [x for x in rec["flips"] if now - x <= 900]
+        held = now - rec["since"]
+        if held < need_s:
+            return False, "दिशा अभी बनी है (%d सेकंड से टिकी, चाहिए %d)" % (held, need_s)
+        if len(rec["flips"]) > MAX_FLIPS_15M:
+            return False, "बाज़ार झूल रहा है: 15 मिनट में %d बार दिशा पलटी" % len(rec["flips"])
+        return True, ""
 
     # ---- one cycle ----
     def step(self):
@@ -262,7 +296,7 @@ class AutoBot:
         today = ist.date().isoformat()
         with self.lock:
             if self.state["day"] != today:
-                self.state.update({"day": today, "taken": [], "seen": {}, "last_trade": {}, "status": {}})
+                self.state.update({"day": today, "taken": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}})
             if not self.cfg["enabled"] or ist.weekday() >= 5:
                 return
             minute = ist.hour * 60 + ist.minute
@@ -271,6 +305,8 @@ class AutoBot:
             except Exception:
                 return
             mine_open = [t for t in self.state["taken"] if t["id"] in open_ids]
+            self._morning_exit(mine_open, minute, now)
+            mine_open = [t for t in mine_open if not t.get("closed_by_bot")]
             self._manage(mine_open, now)
             for rule in self.cfg["rules"]:
                 name = rule["name"]
@@ -304,7 +340,9 @@ class AutoBot:
         return n
 
     def _one(self, rule, name, st, now, minute, mine_open):
-        if not (_hhmm(rule["start"], 0) <= minute < _hhmm(rule["end"], 0)):
+        morn = self.cfg.get("morning") or {}
+        in_morning = bool(morn.get("enabled")) and _hhmm(morn.get("start"), 0) <= minute < _hhmm(morn.get("last_entry"), 0)
+        if not in_morning and not (_hhmm(rule["start"], 0) <= minute < _hhmm(rule["end"], 0)):
             st["why"] = "समय-सीमा के बाहर (%s–%s)" % (rule["start"], rule["end"])
             self.state["seen"].pop(name, None)
             return
@@ -339,8 +377,15 @@ class AutoBot:
             st["why"] = "4 में से केवल %d वर्ग एक दिशा में (चाहिए 3)" % ncat
             self.state["seen"].pop(name, None)
             return
-        if bp < rule["min_box"] or fp < rule["min_filter"]:
-            st["why"] = "भरोसा कम: बॉक्स %.0f%% (चाहिए %.0f), फ़िल्टर %.0f%% (चाहिए %.0f)" % (bp, rule["min_box"], fp, rule["min_filter"])
+        need_box = max(rule["min_box"], float(morn.get("min_box", 80))) if in_morning else rule["min_box"]
+        need_flt = max(rule["min_filter"], float(morn.get("min_filter", 80))) if in_morning else rule["min_filter"]
+        stable, why_unstable = self._direction_stable(name, bd, now, MORNING_STABLE_S if in_morning else STABLE_S)
+        if bp < need_box or fp < need_flt:
+            st["why"] = "भरोसा कम: बॉक्स %.0f%% (चाहिए %.0f), फ़िल्टर %.0f%% (चाहिए %.0f)%s" % (bp, need_box, fp, need_flt, " • सुबह की खिड़की" if in_morning else "")
+            self.state["seen"].pop(name, None)
+            return
+        if not stable:
+            st["why"] = why_unstable
             self.state["seen"].pop(name, None)
             return
         seen = self.state["seen"].get(name) or {"dir": bd, "n": 0}
@@ -379,13 +424,17 @@ class AutoBot:
         sfactor = 0.5 if streak >= 2 else 1.0   # B320: two losses in a row -> half size (never bigger after a loss)
         if streak >= 2:
             notes.append("लगातार %d हार → आधे लॉट" % streak)
-        lots = max(1, int(round(rule["lots"] * factor * vfactor * sfactor)))
+        mfactor = 0.5 if in_morning else 1.0   # B320: the opening minutes are the riskiest: half size
+        if in_morning:
+            notes.append("सुबह की खिड़की: आधे लॉट, %s पर निकास" % morn.get("exit", "09:30"))
+        lots = max(1, int(round(rule["lots"] * factor * vfactor * sfactor * mfactor)))
         partial = 50.0 if lots >= 2 else None
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
             notes.append("1 लॉट: टारगेट +15%")
         pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial)
-        self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike})
+        self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike,
+                                    "exit_by": _hhmm(morn.get("exit"), None) if in_morning else None, "morning": in_morning})
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)
         mine_open.append({"id": pos["id"], "name": name})
