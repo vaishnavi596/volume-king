@@ -1346,11 +1346,11 @@ def app_main(page:ft.Page):
     page_save_status=[ft.Text("",size=12,color=MUTED) for _ in range(4)]
     def risk_overview():
         ledger=paper_risk_ledger()
-        return section("TODAY'S PAPER RISK",ft.Column([
-            note("Entries: "+str(ledger["entries"])+" / "+str(prefs.get("max_trades",2))),
-            note("Remaining planned-risk budget: INR "+format(max(0,float(prefs.get("max_daily_loss",1000))-float(ledger["planned_risk_used"])),",.2f")),
-            note("Emergency stop: "+("ON" if prefs.get("emergency_stop") else "OFF")),
-            note("Protection: "+prefs.get("protection_mode","Manual")+" • paper demonstration only; live monitoring disconnected")
+        return section("आज का पेपर जोखिम",ft.Column([   # B332: written in Hindi directly (the Home repaint path showed the English text)
+            note("एंट्री: "+str(ledger["entries"])+" / "+str(prefs.get("max_trades",2))),
+            note("बाकी नियोजित जोखिम बजट: ₹"+format(max(0,float(prefs.get("max_daily_loss",1000))-float(ledger["planned_risk_used"])),",.2f")),
+            note("आपात रोक: "+("चालू" if prefs.get("emergency_stop") else "बंद")),
+            note("सुरक्षा: "+{"Manual":"मैन्युअल"}.get(prefs.get("protection_mode","Manual"),str(prefs.get("protection_mode","Manual")))+" • केवल पेपर प्रदर्शन; live निगरानी जुड़ी नहीं")
         ],spacing=4))
     def component_status(kind,sym=None,interval=None):
         sym=sym or (scan_symbol.value or "NIFTY");interval=interval or (scan_tf.value or "5m")
@@ -2708,11 +2708,20 @@ def app_main(page:ft.Page):
                 "dhan_history_scan_active":dhan_history_scan_active,
                 "watch_three_minute_warm_busy":watch_three_minute_warm_busy,
                 "index_one_minute_busy":index_one_minute_busy}
+    doctor_hist_cursor=[0]
     def doctor_missing_hist_symbols():
+        # B332: the owner's Doctor report showed Home stalling 1.6-3.7 s here (3m bars rebuilt for the whole list on the UI loop). The phone's own
+        # history is not what the screens use while the server table is fresh, so skip then; otherwise look at 10 names per call (rotating).
         try:
-            return [sym for sym in watch_groups[active_watch[0]]
-                    if sym in DHAN_VERIFIED_SYMBOLS and sym not in ("NIFTY","BANKNIFTY","SENSEX")
-                    and not valid_candle_history(shared_history(sym,"3m").get("bars"))]
+            if server_table_fresh():return []
+        except Exception:pass
+        try:
+            syms=[sym for sym in watch_groups[active_watch[0]] if sym in DHAN_VERIFIED_SYMBOLS and sym not in ("NIFTY","BANKNIFTY","SENSEX")]
+            if not syms:return []
+            start=doctor_hist_cursor[0]%len(syms)
+            part=(syms[start:]+syms[:start])[:10]
+            doctor_hist_cursor[0]=start+len(part)
+            return [sym for sym in part if not valid_candle_history(shared_history(sym,"3m").get("bars"))]
         except Exception:
             return []
     def doctor_collect_findings():

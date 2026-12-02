@@ -725,3 +725,13 @@ class AppSlipRouteB332(unittest.TestCase):
         gw = open(os.path.join(base, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
         self.assertIn('@app.post("/clone-v2/app/heartbeat")', gw)
         self.assertIn('"server-action/result","app/heartbeat"):', client)
+
+
+class DoctorHistCheckB332(unittest.TestCase):
+    def test_doctor_hist_check_skips_when_the_server_table_is_fresh_and_samples_ten_names(self):
+        main = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
+        seg = main[main.index("    def doctor_missing_hist_symbols():"):main.index("    def doctor_collect_findings():")]
+        self.assertIn("if server_table_fresh():return []", seg)
+        self.assertIn("[:10]", seg)
+        self.assertIn("doctor_hist_cursor", seg)
+        self.assertIn('shared_history(sym,"3m")', seg)      # the check itself is unchanged

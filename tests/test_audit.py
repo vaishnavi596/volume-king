@@ -395,7 +395,7 @@ class AuditTests(unittest.TestCase):
         options=' | '.join(texts(v['options']()))
         for name in ['Option Chain']:self.assertIn(name,options)   # B315: OI/PCR moved to Scanner; Options = chain + ticket
         home=texts(v['dashboard']());self.assertNotIn('Tools',home)
-        self.assertIn("TODAY'S PAPER RISK",home)
+        self.assertIn("आज का पेपर जोखिम",home)
         self.assertEqual(v['body'].horizontal_alignment,ft.CrossAxisAlignment.STRETCH)
         v['sl'].value='invalid';v['save_page'](1)
         self.assertEqual(v['page_save_status'][1].value,'Saved on this device')
