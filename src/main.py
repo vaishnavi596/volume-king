@@ -11772,6 +11772,8 @@ console.log('BOT KING Lightweight Charts ready');
             col=[txt(desk.order_tag(o,_i,min(len(opens),12)),11,GOLD,True),txt(text,12,DESK_COLORS.get(color,WHITE),True),
                  txt("लाभ-हानि "+big_,22,DESK_COLORS.get(bcol_,WHITE),True),   # B301: big profit/loss
                  txt(status_,11,GOLD)]
+            if o.get("ltp"):col.append(txt("अभी का भाव ₹"+format(o["ltp"],",.2f")+" • एंट्री ₹"+format(o.get("entry") or 0,",.2f")+(" • %+.1f%%"%(100*(o["ltp"]-o["entry"])/o["entry"]) if o.get("entry") else ""),11,MUTED))   # B320
+            if o.get("booked") and o.get("booked_pnl") is not None:col.append(txt("बुक हुआ मुनाफ़ा ₹"+format(o["booked_pnl"],",.0f")+" ऊपर के आँकड़े में जुड़ा है",11,GREEN))
             it=adv.get(o.get("id"))
             if it:
                 head,why,c2=desk.advice_line(it)
@@ -13864,7 +13866,14 @@ console.log('BOT KING Lightweight Charts ready');
         closed=[x for x in paper_hb_cache.get("positions",[]) if x.get("status")=="CLOSED"][-5:]
         for _k in [k for k in desk_hosts if k.startswith("open_live_")]:desk_hosts.pop(_k,None)   # B282: rebuilt with the rows below
         for x in opens:
-            ctr.append(ft.Column([ft.Column([txt(x["symbol"]+" • "+x["side"]+" ×"+str(x["qty"]),14,GOLD,True),
+            _live=next((o for o in ((desk_cache.get("book") or {}).get("orders") or []) if o.get("id")==x.get("id")),None)   # B320: the same live P&L as Home
+            _pl=[]
+            if _live is not None:
+                _big,_bc,_st=desk.order_status(_live)
+                _pl.append(txt("लाभ-हानि अभी "+_big+((" • भाव ₹"+format(_live["ltp"],",.2f")) if _live.get("ltp") else ""),20,DESK_COLORS.get(_bc,WHITE),True))
+                if _live.get("booked") and _live.get("booked_pnl") is not None:
+                    _pl.append(txt("इसमें बुक हुआ मुनाफ़ा ₹"+format(_live["booked_pnl"],",.0f")+" (%s लॉट बेचे) भी जुड़ा है"%_live.get("booked_lots","-"),11,GREEN))
+            ctr.append(ft.Column([ft.Column([txt(x["symbol"]+" • "+x["side"]+" ×"+str(x["qty"]),14,GOLD,True),*_pl,
                 note(("औसत ₹" if x.get("averaged") else "Entry ₹")+format(x["entry"],",.2f")   # B283: SL/target values + live captions are in the host below
                      +((" • औसत पर टारगेट ₹"+format(x["target_if_averaged"],",.2f")) if x.get("target_if_averaged") else "")
                      +((" • औसत पर नया SL ₹"+format(x["stop_if_averaged"],",.2f")) if x.get("stop_if_averaged") else "")),
