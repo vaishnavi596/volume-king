@@ -241,16 +241,31 @@ PREFIX={
 "UNAVAILABLE":"उपलब्ध नहीं","AVAILABLE":"उपलब्ध","FALLBACK":"वैकल्पिक स्रोत","CACHED":"सेव डेटा","STALE":"पुराना","PARTIAL":"अधूरा","LOADING":"लोड हो रहा है",
 }
 HI.update({'Segment': 'सेगमेंट', 'Cash': 'कैश शेयर', 'Plan side': 'प्लान की दिशा', 'Cash shares': 'कैश शेयरों की संख्या', 'Maximum total cash shares': 'कुल अधिकतम कैश शेयर', 'I verified manual contract, lot size and premium • Paper only': 'मैंने कॉन्ट्रैक्ट, लॉट साइज और भाव जाँचा है • केवल पेपर', 'Paper capital (INR)': 'पेपर पूँजी (₹)', 'Max paper notional per position (not margin)': 'प्रति पोजीशन अधिकतम पेपर मूल्य (मार्जिन नहीं)', 'Max planned risk per trade (INR)': 'प्रति ट्रेड अधिकतम नियोजित जोखिम (₹)', 'Max planned risk per trade (%)': 'प्रति ट्रेड अधिकतम नियोजित जोखिम (%)', 'Manual exit price • optional; blank means unknown': 'मैनुअल निकास भाव • खाली होने पर अज्ञात', 'Paper charges (INR) • 0 excludes charges': 'पेपर शुल्क (₹) • 0 पर शुल्क शामिल नहीं', 'Maximum paper additions': 'अधिकतम पेपर अतिरिक्त एंट्री', 'Lots / shares per addition': 'हर अतिरिक्त एंट्री में लॉट / शेयर', 'Paper trailing price distance (%)': 'पेपर ट्रेलिंग भाव दूरी (%)', 'Paper partial profit trigger (%)': 'पेपर आंशिक मुनाफे की सीमा (%)', 'Paper partial quantity (%)': 'पेपर आंशिक निकास मात्रा (%)', 'Allow paper re-entry after stop-loss': 'स्टॉप लॉस के बाद पेपर री-एंट्री की अनुमति', 'PAPER BOT • MANUAL TICK ENGINE': 'पेपर बॉट • मैनुअल भाव इंजन', 'Start Paper': 'पेपर शुरू करें', 'Pause': 'रोकें', 'Stop new actions': 'नई कार्रवाइयाँ बंद करें', 'Process manual mark': 'मैनुअल भाव पर कार्रवाई करें', 'Current PAPER price • manually supplied': 'वर्तमान पेपर भाव • खुद दर्ज करें', 'Entry when Paper Start is pressed': 'पेपर शुरू करने पर एंट्री', 'Paper re-entry on a new manual tick': 'नए मैनुअल भाव पर पेपर री-एंट्री', 'Paper averaging on manual ticks • BUY only': 'मैनुअल भाव पर पेपर एवरेजिंग • केवल BUY', 'Paper partial profit on manual ticks': 'मैनुअल भाव पर आंशिक पेपर मुनाफा', 'Trailing stop • paper manual ticks': 'ट्रेलिंग स्टॉप • मैनुअल पेपर भाव', '04  PAPER STRATEGY • MANUAL TICKS': '04  पेपर रणनीति • मैनुअल भाव', 'Start never enables real orders. Each Process mark press supplies one new manual price; phone lock pauses this engine. Stop blocks strategy actions but does not close a position.': 'Start से असली ऑर्डर चालू नहीं होते। हर बटन दबाने पर नया मैनुअल भाव लिया जाएगा। फोन लॉक होने पर इंजन रुकता है। Stop नई रणनीति कार्रवाइयाँ रोकता है, पोजीशन बंद नहीं करता।', 'Paper bot stopped • no live orders • manual marks required': 'पेपर बॉट बंद • असली ऑर्डर नहीं • मैनुअल भाव चाहिए'})
+# B320: translate() ran on every Text of the page on every page.update (sorting the two tables each time) - Watchlist page.update took
+# 3.7 s and the nav tap waited behind it. The tables never change after import, so sort once and remember results.
+_EN_SORTED=sorted(EN_STATUS.items(),key=lambda x:-len(x[0]))
+_PREFIX_SORTED=sorted(PREFIX.items(),key=lambda x:-len(x[0]))
+_TR_CACHE={}
+
 def translate(text,language):
     text=str(text)
+    key=(text,language)
+    hit=_TR_CACHE.get(key)
+    if hit is not None:return hit
+    out=_translate_uncached(text,language)
+    if len(_TR_CACHE)>40000:_TR_CACHE.clear()
+    _TR_CACHE[key]=out
+    return out
+
+def _translate_uncached(text,language):
     if language!="हिंदी":
         result=text
-        for old,new in sorted(EN_STATUS.items(),key=lambda x:-len(x[0])):result=result.replace(old,new)
+        for old,new in _EN_SORTED:result=result.replace(old,new)
         return result
     if text in HI:return HI[text]
     if text.startswith("ⓘ "):return "ⓘ "+translate(text[2:],language)
     result=text
-    for old,new in sorted(PREFIX.items(),key=lambda x:-len(x[0])):result=result.replace(old,new)
+    for old,new in _PREFIX_SORTED:result=result.replace(old,new)
     for old,new in [("sec old","सेकंड पुराना"),("min old","मिनट पुराना"),("hours old","घंटे पुराना"),("days old","दिन पुराना")]:result=result.replace(old,new)
     if re.fullmatch(r"\d+ Lots?",result):return result.split()[0]+" लॉट"
     return result
