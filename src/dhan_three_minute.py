@@ -22,8 +22,7 @@ def completed_three_minute_bars(minute_bars, *, now_epoch):
     if type(now_epoch) not in (int, float) or not isfinite(now_epoch):
         return []
     try:
-        key = (id(minute_bars), len(minute_bars), repr(minute_bars[0]) if minute_bars else "", repr(minute_bars[-1]) if minute_bars else "",
-               int(now_epoch // 180))
+        key = (hash(tuple(tuple(r) if isinstance(r, (tuple, list)) else r for r in minute_bars)), len(minute_bars), int(now_epoch // 180))
     except Exception:
         key = None
     if key is not None and key in _MEMO:
