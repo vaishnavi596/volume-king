@@ -35,6 +35,7 @@ def make(clock, box=BULL_BOX, scan=BULL_SCAN, plan="NOW", opened=None, agree=80,
             "plan": lambda *a: {"ok": True, "plan": plan, "text": "t", "premium": 100.0, "stop_premium": 60.0, "target_premium": 153.0, "agree_pct": agree},
             "open": do_open, "open_ids": lambda: set(live), "today_net": lambda: 0.0}
     bot = ab.AutoBot(os.path.join(tempfile.mkdtemp(), "a.json"), deps, clock=clock)
+    bot.cfg["pool"] = {"enabled": False}   # the older tests are about single-name rules; pool tests enable it themselves
     return bot, opened, live
 
 
@@ -319,3 +320,81 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class PoolTests(unittest.TestCase):
+    NAMES11 = ["S%d" % i for i in range(12)]
+
+    def bot(self, t, trade_extras=False, moves=None):
+        moves = moves if moves is not None else {}
+        bot, opened, live = make(lambda: t[0])
+        bot.cfg["pool"] = {"enabled": True, "extras": 8, "trade_extras": trade_extras}
+        bot.deps["universe"] = lambda: list(self.NAMES11) + ["NIFTY", "BANKNIFTY", "SENSEX"]
+        bot.deps["spot"] = lambda n: 100.0 * (1 + moves.get(n, 0.0))
+        return bot, opened, live
+
+    def test_first_pick_is_eight_extras_and_list_is_sticky_for_30_minutes(self):
+        t = [ts(9, 21)]
+        bot, _o, _l = self.bot(t)
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
+        bot.step()
+        ex = list(bot.state["pool"]["extras"])
+        self.assertEqual(len(ex), 8)
+        self.assertTrue(all(n not in ab.NAMES for n in ex))
+        for _ in range(4):               # 5-minute re-ranks inside the 30-minute lock never change the list
+            t[0] += 300; bot.step()
+        self.assertEqual(bot.state["pool"]["extras"], ex)
+
+    def test_shadow_mode_never_trades_extras_and_one_rule_serves_all_indices(self):
+        t = [ts(9, 30)]
+        bot, opened, _l = self.bot(t)
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
+        for _ in range(4):
+            bot.step(); t[0] += 20
+        self.assertEqual(len(opened), 1)   # only ONE trade at a time even though three indices qualify
+        self.assertEqual(opened[0][0], "NIFTY")
+        names = {r["name"] for r in bot._active_rules()}
+        self.assertEqual(names, {"NIFTY", "BANKNIFTY", "SENSEX"})
+
+    def test_trade_extras_switch_adds_stocks_with_one_lot(self):
+        t = [ts(9, 30)]
+        bot, _o, _l = self.bot(t, trade_extras=True)
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 3, "start": "09:20", "end": "14:30"}])
+        bot.step()
+        rules = bot._active_rules()
+        self.assertEqual(len(rules), 11)
+        self.assertTrue(all(r["lots"] == 1 for r in rules if r["name"] not in ab.NAMES))
+
+    def test_review_compares_chosen_and_not_chosen_and_report_lines(self):
+        t = [ts(9, 21)]
+        moves = {}
+        bot, _o, _l = self.bot(t, moves=moves)
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
+        bot.step()
+        for n in self.NAMES11:
+            moves[n] = 0.01              # everything rises 1% after the first snapshot
+        for _ in range(8):
+            t[0] += 300; bot.step()
+        pool = bot.state["pool"]
+        self.assertTrue(pool.get("reviews"))
+        self.assertGreater(pool["reviews"][-1]["sel"]["n"], 0)
+        lines = ab.pool_summary(bot.cfg, bot.state)
+        self.assertIn("शैडो", lines[0])
+        self.assertTrue(any("समीक्षा" in l for l in lines))
+
+
+
+class RamTests(unittest.TestCase):
+    def test_ram_info_reads_fake_proc(self):
+        import server_doctor as sd
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "meminfo"), "w") as fh:
+            fh.write("MemTotal: 1000000 kB\nMemAvailable: 50000 kB\nSwapTotal: 100 kB\nSwapFree: 0 kB\n")
+        os.makedirs(os.path.join(d, "42"))
+        with open(os.path.join(d, "42", "status"), "w") as fh:
+            fh.write("Name: x\nVmRSS: 204800 kB\n")
+        with open(os.path.join(d, "42", "cmdline"), "wb") as fh:
+            fh.write(b"python\0gateway.py")
+        info = sd.ram_info(d)
+        self.assertEqual(info["avail_pct"], 5.0)
+        self.assertEqual(info["top"][0][0], 200)
+        self.assertIn("खाली", sd.ram_lines(info)[0])

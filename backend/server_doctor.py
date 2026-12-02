@@ -32,6 +32,66 @@ def _read(path):
         return None
 
 
+def ram_info(proc="/proc"):
+    """B322: server memory / disk / biggest processes from /proc (read-only; empty dict when /proc is not available)."""
+    out = {}
+    try:
+        mem = {}
+        with open(os.path.join(proc, "meminfo"), "r", encoding="utf-8") as fh:
+            for line in fh:
+                k, _, v = line.partition(":")
+                mem[k.strip()] = int(v.split()[0])        # kB
+        total, avail = mem.get("MemTotal", 0), mem.get("MemAvailable", mem.get("MemFree", 0))
+        if total:
+            out.update({"total_mb": total // 1024, "avail_mb": avail // 1024, "avail_pct": round(100.0 * avail / total, 1),
+                        "swap_used_mb": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)) // 1024})
+    except (OSError, ValueError, IndexError):
+        return out
+    procs = []
+    try:
+        for d in os.listdir(proc):
+            if not d.isdigit():
+                continue
+            try:
+                rss = 0
+                with open(os.path.join(proc, d, "status"), "r", encoding="utf-8") as fh:
+                    for line in fh:
+                        if line.startswith("VmRSS:"):
+                            rss = int(line.split()[1]) // 1024
+                            break
+                if rss < 20:
+                    continue
+                with open(os.path.join(proc, d, "cmdline"), "rb") as fh:
+                    cmd = fh.read(200).replace(b"\0", b" ").decode("utf-8", "replace").strip()
+                procs.append((rss, d, cmd[:70]))
+            except (OSError, ValueError):
+                continue
+    except OSError:
+        pass
+    procs.sort(reverse=True)
+    out["top"] = procs[:5]
+    try:
+        import shutil
+        du = shutil.disk_usage("/")
+        out["disk_free_gb"] = round(du.free / 1e9, 1)
+        out["disk_pct"] = round(100.0 * du.used / du.total, 1)
+    except OSError:
+        pass
+    return out
+
+
+def ram_lines(info=None):
+    info = ram_info() if info is None else info
+    if not info.get("total_mb"):
+        return ["सर्वर RAM: पढ़ नहीं सके"]
+    out = ["सर्वर RAM: कुल %s MB • खाली %s MB (%s%%) • स्वैप %s MB%s" % (
+        info["total_mb"], info["avail_mb"], info["avail_pct"], info.get("swap_used_mb", 0),
+        (" • डिस्क %s%% भरी, %s GB खाली" % (info["disk_pct"], info["disk_free_gb"])) if "disk_pct" in info else "")]
+    for rss, pid, cmd in info.get("top", []):
+        out.append("  %s MB • pid %s • %s" % (rss, pid, cmd))
+    return out
+
+
 def _stamp(now):
     return datetime.fromtimestamp(now, IST).strftime("%H:%M:%S")
 
@@ -104,7 +164,21 @@ class Doctor:
                         self._log(now, "ℹ %s डेटा नहीं/पुराना — सिर्फ़ जानकारी (बोट बिना VIX नियम के चलेगा)" % key)
                 elif st["bad"].pop(key, None):
                     self._log(now, "✅ %s ठीक हो गया" % key)
-        names = {p[0] for p in problems}
+        try:   # B322: memory guard - below 6% free the runner is restarted (once per 10 min, 3 a day like every other problem)
+            ri = ram_info()
+            if ri.get("total_mb") and ri["avail_pct"] < 6.0:
+                problems.append(("ram", "RAM लगभग भरी: खाली %s%% (%s MB)" % (ri["avail_pct"], ri["avail_mb"]), "restart_runner", "restart_all"))
+            elif ri.get("total_mb") and ri["avail_pct"] < 12.0 and not st["bad"].get("ram_warn"):
+                st["bad"]["ram_warn"] = int(now)
+                self._log(now, "ℹ RAM कम: खाली %s%% (%s MB) — सिर्फ़ चेतावनी" % (ri["avail_pct"], ri["avail_mb"]))
+            elif ri.get("total_mb") and ri["avail_pct"] >= 15.0:
+                st["bad"].pop("ram_warn", None)
+            if ri.get("disk_pct", 0) >= 92.0 and not st["bad"].get("disk_warn"):
+                st["bad"]["disk_warn"] = int(now)
+                self._log(now, "ℹ डिस्क %s%% भरी — पुराने लॉग/कैश देखें" % ri["disk_pct"])
+        except Exception:
+            pass
+        names = {p[0] for p in problems} | {"ram_warn", "disk_warn"}
         for key in [k for k in st["bad"] if k not in names and k not in {i[0] for i in INFO_ONLY}]:
             self._log(now, "✅ %s ठीक हो गया" % key)
             st["bad"].pop(key, None)

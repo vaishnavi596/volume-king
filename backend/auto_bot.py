@@ -46,6 +46,14 @@ MOVE_PCT = 0.25           # a spot move of this size within 3 minutes is a "fast
 SCOUT_EVERY_S = 60        # shadow scout: every minute the best candidates over ALL optionable names are recorded (no trade)
 SCOUT_TOP = 5
 SCOUT_KEEP = 1500
+POOL_FIRST_MIN = 9 * 60 + 20   # B322: first shortlist pick
+POOL_RERANK_S = 300            # re-rank every 5 minutes (in memory, no API cost)
+POOL_CHANGE_S = 1800           # but the shortlist itself may change at most once per 30 minutes
+POOL_REVIEW_S = 1800           # selection review (chosen vs not chosen) every 30 minutes and at the close
+POOL_EXTRAS = 8
+POOL_MARGIN = 10.0             # a newcomer must out-rank the weakest member by this much to replace it
+POOL_SNAP_KEEP = 400
+POOL_DEFAULT = {"enabled": True, "extras": POOL_EXTRAS, "trade_extras": False}   # shadow: extras are watched and reviewed, trades only after the owner switches on
 MORNING_DEFAULT = {"enabled": True, "start": "09:17", "last_entry": "09:25", "exit": "09:30", "min_box": 80.0, "min_filter": 80.0}
 
 
@@ -180,8 +188,11 @@ class AutoBot:
         open_ids()->set of open/pending paper position ids, today_net()->float."""
         self.path, self.deps, self.clock = path, deps, clock
         self.lock = threading.Lock()
-        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT)}
-        self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": []}
+        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT)}
+        self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": [], "pool": {}}
+        self.pool_hist = {}
+        self._pool_last = 0.0
+        self._pool_open = {}
         self.scout = []
         self._scout_last = 0.0
         self._scout_saved = 0.0
@@ -352,6 +363,146 @@ class AutoBot:
             self.tape.append({"k": "m", "t": int(now), "n": name, "s": spot, "mv": round(mv, 3), "bd": st.get("box_dir"), "fd": st.get("filter_dir"),
                               "why": str(st.get("why") or "")[:60], "in_trade": any(t["name"] == name for t in mine_open)})
 
+
+    # ---- B322: 11-name pool = 3 fixed indices + 8 auto-picked optionable stocks (sticky list, periodic review) ----
+    def _open_mine(self):
+        try:
+            ids = set(self.deps["open_ids"]())
+        except Exception:
+            return []
+        return [t for t in self.state["taken"] if t["id"] in ids]
+
+    def _pool_cfg(self):
+        pc = dict(POOL_DEFAULT)
+        pc.update(self.cfg.get("pool") or {})
+        return pc
+
+    def _pool_rank(self, name, now):
+        """(score, direction, spot) for one name or None. score = qualified confidence + consistency over the last ~30 min + day move."""
+        box_row, scan_row = self.deps["signals"](name)
+        bd, bp, _ = box_confidence(box_row)
+        fd, fp, _ = filter_confidence(scan_row)
+        spot = self.deps["spot"](name)
+        if not isinstance(spot, (int, float)) or spot <= 0:
+            return None
+        self._pool_open.setdefault(name, spot)
+        cd, _n, _ = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
+        qual = bool(bd) and bd == fd and cd == bd
+        conf = min(bp, fp) if qual else 0.0
+        h = self.pool_hist.setdefault(name, [])
+        h.append((int(now), bd if qual else 0, conf))
+        del h[:-6]
+        same = sum(1 for _t, d, _c in h if d and d == (bd if qual else 0))
+        consist = (same / float(len(h))) if qual else 0.0
+        move = abs(100.0 * (spot - self._pool_open[name]) / self._pool_open[name])
+        score = 0.5 * conf + 30.0 * consist + min(move, 2.0) * 10.0
+        return round(score, 1), (bd if qual else 0), spot
+
+    def _pool_step(self, now, minute, mine_open):
+        pc = self._pool_cfg()
+        uni = self.deps.get("universe")
+        if not pc.get("enabled") or not uni or minute < POOL_FIRST_MIN or minute > 15 * 60 + 30 or now - self._pool_last < POOL_RERANK_S:
+            return
+        self._pool_last = now
+        pool = self.state.setdefault("pool", {})
+        ranks = {}
+        for name in uni():
+            if name in NAMES:
+                continue
+            try:
+                r = self._pool_rank(name, now)
+            except Exception:
+                r = None
+            if r:
+                ranks[name] = r
+        order = sorted(ranks, key=lambda n: -ranks[n][0])
+        want = int(pc.get("extras", POOL_EXTRAS))
+        cur = [n for n in (pool.get("extras") or []) if n in ranks or n in {t["name"] for t in mine_open}]
+        keep_open = {t["name"] for t in mine_open}
+        if not pool.get("extras"):
+            cur = order[:want]
+            pool["picked"] = int(now)
+            pool["changed"] = int(now)
+            self._log("पूल पहली बार चुना: %s" % ", ".join(cur))
+        elif now - pool.get("changed", 0) >= POOL_CHANGE_S:
+            swaps = []
+            for n in order:
+                if len(cur) >= want:
+                    weakest = min((c for c in cur if c not in keep_open), key=lambda c: ranks.get(c, (0,))[0], default=None)
+                    if weakest is None or n in cur or ranks[n][0] < ranks.get(weakest, (0,))[0] + POOL_MARGIN:
+                        continue
+                    cur[cur.index(weakest)] = n
+                    swaps.append("%s→%s" % (weakest, n))
+                elif n not in cur:
+                    cur.append(n)
+                    swaps.append("+" + n)
+            pool["changed"] = int(now)
+            if swaps:
+                self._log("पूल बदला: %s" % ", ".join(swaps[:6]))
+        pool["extras"] = cur[:want]
+        pool["ranks"] = {n: ranks[n][0] for n in order[:20]}
+        # selection-quality snapshots: every ranked name with a lean, flagged chosen / not chosen
+        snaps = pool.setdefault("snaps", [])
+        for n in order:
+            sc, d, spot = ranks[n]
+            if d:
+                snaps.append([int(now), n, d, spot, 1 if n in pool["extras"] else 0])
+        del snaps[:-POOL_SNAP_KEEP]
+        self._pool_resolve(now, snaps)
+        if now - pool.get("review_at", 0) >= POOL_REVIEW_S or (minute >= 15 * 60 + 25 and not pool.get("closing")):
+            if minute >= 15 * 60 + 25:
+                pool["closing"] = True
+            pool["review_at"] = int(now)
+            self._pool_review(pool, now)
+
+    def _pool_resolve(self, now, snaps):
+        for row in snaps[-200:]:
+            if len(row) > 5 or now - row[0] < 900 or now - row[0] > 3600:
+                continue
+            try:
+                px = self.deps["spot"](row[1])
+            except Exception:
+                px = None
+            if isinstance(px, (int, float)) and px > 0:
+                row.append(round(row[2] * 100.0 * (px - row[3]) / row[3], 3))   # +ve = the lean was right after 15 min
+
+    def _pool_review(self, pool, now):
+        done = [r for r in pool.get("snaps", []) if len(r) > 5]
+        out = {}
+        for tag, flag in (("sel", 1), ("non", 0)):
+            rows = [r for r in done if r[4] == flag]
+            hit = sum(1 for r in rows if r[5] > 0)
+            out[tag] = {"n": len(rows), "hit": hit, "avg": round(sum(r[5] for r in rows) / len(rows), 3) if rows else 0.0}
+        pool.setdefault("reviews", []).append(dict(out, t=int(now)))
+        del pool["reviews"][:-12]
+        s_, n_ = out["sel"], out["non"]
+        if s_["n"] and n_["n"]:
+            self._log("पूल-समीक्षा: चुने %d/%d सही (औसत %+.2f%%) • न चुने %d/%d सही (औसत %+.2f%%)" % (s_["hit"], s_["n"], s_["avg"], n_["hit"], n_["n"], n_["avg"]))
+
+    def pool_lines(self):
+        with self.lock:
+            return pool_summary(self.cfg, self.state)
+
+    def _active_rules(self):
+        """Owner rules + (B322) inheritance: one saved rule drives every pool name; best-ranked first."""
+        rules = list(self.cfg["rules"])
+        pc = self._pool_cfg()
+        if not pc.get("enabled") or not rules:
+            return rules
+        base = rules[0]
+        have = {r["name"] for r in rules}
+        out = list(rules) + [dict(base, name=n) for n in NAMES if n not in have]
+        if pc.get("trade_extras"):
+            pool = self.state.get("pool") or {}
+            ranks = pool.get("ranks") or {}
+            for n in pool.get("extras") or []:
+                out.append(dict(base, name=n, lots=1))
+            out.sort(key=lambda r: -ranks.get(r["name"], 100.0 if r["name"] in NAMES else 0.0))
+        return out
+
+    def _max_open(self):
+        return 1 if self._pool_cfg().get("enabled") else self.cfg["max_open"]
+
     # ---- persistence ----
     def _load(self):
         if not self.path:
@@ -398,7 +549,7 @@ class AutoBot:
             raise ValueError("हर नाम का एक ही नियम")
         with self.lock:
             self.cfg = {"enabled": enabled, "max_day": max_day, "max_open": max_open, "rules": cleaned,
-                        "morning": dict(self.cfg.get("morning") or MORNING_DEFAULT)}
+                        "morning": dict(self.cfg.get("morning") or MORNING_DEFAULT), "pool": dict(self.cfg.get("pool") or POOL_DEFAULT)}
             self._log("नियम सहेजे: %s, %d नियम" % ("चालू" if enabled else "बंद", len(cleaned)))
             self._save()
             return json.loads(json.dumps(self.cfg))
@@ -584,10 +735,12 @@ class AutoBot:
         today = ist.date().isoformat()
         with self.lock:
             if self.state["day"] != today:
-                self.state.update({"day": today, "taken": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}})
+                self.state.update({"day": today, "taken": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "pool": {}})
+                self.pool_hist, self._pool_open, self._pool_last = {}, {}, 0.0
             try:
                 if ist.weekday() < 5:
                     self._scout_step(now, ist.hour * 60 + ist.minute)   # data collection runs even when the bot itself is switched off
+                    self._pool_step(now, ist.hour * 60 + ist.minute, self._open_mine())
             except Exception:
                 pass
             if not self.cfg["enabled"] or ist.weekday() >= 5:
@@ -605,7 +758,7 @@ class AutoBot:
                 self._jtick(open_ids, now)
             except Exception:
                 pass
-            for rule in self.cfg["rules"]:
+            for rule in self._active_rules():
                 name = rule["name"]
                 st = self.state["status"].setdefault(name, {})
                 try:
@@ -628,7 +781,7 @@ class AutoBot:
                     st["why"] = "त्रुटि: %s" % type(exc).__name__
             try:
                 prices = {}
-                for rule in self.cfg["rules"]:
+                for rule in self._active_rules():
                     v = self.deps["spot"](rule["name"])
                     if isinstance(v, (int, float)):
                         prices[rule["name"]] = v
@@ -667,8 +820,8 @@ class AutoBot:
         if len(self.state["taken"]) >= self.cfg["max_day"]:
             st["why"] = "आज के %d सौदे पूरे" % self.cfg["max_day"]
             return
-        if len(mine_open) >= self.cfg["max_open"]:
-            st["why"] = "एक साथ %d सौदे खुले" % self.cfg["max_open"]
+        if len(mine_open) >= self._max_open():
+            st["why"] = "एक साथ %d सौदे खुले" % self._max_open()
             return
         if any(t["name"] == name for t in mine_open):
             st["why"] = "इस नाम का सौदा पहले से खुला"
@@ -839,4 +992,24 @@ def scout_summary(rows, day_start=None):
     good = sorted(((n, a, b) for n, (a, b) in per.items() if a >= 5), key=lambda x: -x[2] / x[1])
     if good:
         out.append("  नाम-वार (≥5 मौक़े): " + " • ".join("%s %d%%/%d" % (n, round(100.0 * b / a), a) for n, a, b in good[:8]))
+    return out
+
+
+def pool_summary(cfg, state):
+    """B322: plain Hindi lines about the 11-name pool from the saved cfg/state (used by the server report)."""
+    pc = dict(POOL_DEFAULT)
+    pc.update((cfg or {}).get("pool") or {})
+    pool = (state or {}).get("pool") or {}
+    if not pc.get("enabled"):
+        return ["पूल: बंद"]
+    ex = pool.get("extras") or []
+    out = ["पूल (3 पक्के + %d चुने) • %s • चुने: %s" % (
+        int(pc.get("extras", POOL_EXTRAS)), "चुने नामों पर सौदा चालू" if pc.get("trade_extras") else "शैडो (चुने नामों पर सिर्फ़ निगरानी, सौदा सिर्फ़ NIFTY/BANKNIFTY/SENSEX)", ", ".join(ex) or "अभी नहीं")]
+    if pool.get("ranks"):
+        out.append("  रैंक (टॉप): " + ", ".join("%s %s" % kv for kv in list(pool["ranks"].items())[:8]))
+    for r in (pool.get("reviews") or [])[-1:]:
+        s_, n_ = r["sel"], r["non"]
+        out.append("  समीक्षा: चुने %d/%d सही (औसत %+.2f%%) • न चुने %d/%d सही (औसत %+.2f%%) — चुनाव %s" % (
+            s_["hit"], s_["n"], s_["avg"], n_["hit"], n_["n"], n_["avg"],
+            "सही दिख रहा" if s_["n"] and n_["n"] and s_["avg"] > n_["avg"] else "अभी साफ़ नहीं"))
     return out

@@ -42,6 +42,17 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     lines.append("अपडेट: %s • sha %s • लगा %s • जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
     check("updater", st.get("result") in ("UP_TO_DATE", "UPDATED_OK", "NEW_CODE_WAITING_FOR_MARKET_CLOSE", "NEW_CODE_WAITING_OPEN_TRADE"), st.get("result", "no status"))
 
+    try:   # B322: server memory / disk / biggest processes
+        try:
+            from . import server_doctor as _sdr
+        except ImportError:
+            import server_doctor as _sdr
+        _ri = _sdr.ram_info()
+        lines.extend(_sdr.ram_lines(_ri))
+        check("ram_ok", not _ri.get("total_mb") or _ri["avail_pct"] >= 6.0, "avail=%s%%" % _ri.get("avail_pct"))
+    except Exception as exc:
+        lines.append("सर्वर RAM पढ़ नहीं सके (%s)" % type(exc).__name__)
+
     q = _json(base / "quotes-latest.json") or {}
     qa = int(now - q["at"]) if isinstance(q.get("at"), (int, float)) else None
     lines.append("भाव: %s नाम • %s सेकंड पुराना" % (q.get("count", "?"), qa if qa is not None else "?"))
@@ -88,6 +99,14 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             for nm, v in (ast.get("status") or {}).items():
                 lines.append("  %s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s" % (nm, v.get("box", "—"), v.get("filter", "—"), v.get("cats", "—"), v.get("why", "")))
             lines.extend("  " + l for l in (ast.get("log") or [])[-8:])
+            try:   # B322: 11-name pool (3 fixed + 8 picked), ranks, selection review
+                try:
+                    from . import auto_bot as _abp
+                except ImportError:
+                    import auto_bot as _abp
+                lines.extend(_abp.pool_summary(cfg, ast))
+            except Exception as exc:
+                lines.append("पूल की स्थिति पढ़ नहीं सके (%s)" % type(exc).__name__)
             try:   # B320: decision tape summary (reasons for waiting + how the market moved after)
                 tape = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json.tape.json") or []
                 try:
