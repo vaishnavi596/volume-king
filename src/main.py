@@ -11758,7 +11758,11 @@ console.log('BOT KING Lightweight Charts ready');
         book=desk_cache.get("book") or {}
         orders=book.get("orders") or []
         opens=[o for o in orders if o.get("status")=="OPEN"]
-        if not clone_v2_gateway.connected:return ft.Container()
+        # B320 (owner 02 Dec): after the phone was locked for 1-2 minutes the server link drops for a moment; the heading must NOT vanish
+        # (that shifted the page so Home looked scrolled to Super Five). Keep the last known book and say it is reconnecting.
+        _reconnecting=not clone_v2_gateway.connected
+        if _reconnecting and not orders:
+            return section("आज का हिसाब",ft.Column([note("सर्वर से दोबारा जुड़ रहा है… (आख़िरी हिसाब आते ही यहीं दिखेगा)")],spacing=3))
         sp_=desk.dashboard_split(orders)
         def day_rows():
             """B320 (owner 02 Dec): today's result stays on Home after the trades close - total, wins/losses, each closed trade, auto-bot line."""
@@ -11824,6 +11828,7 @@ console.log('BOT KING Lightweight Charts ready');
             col.append(ft.Row([ft.OutlinedButton("सुधारें",on_click=_home_edit,height=34),ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8))
             rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8))
         if sp_["closed"]:rows.extend(day_rows()[2:])   # B320: closed trades of today stay under the open ones
+        if _reconnecting:rows.append(note("⚠ सर्वर से दोबारा जुड़ रहा है — ये आँकड़े आख़िरी बार के हैं"))
         rows.append(note("सुधारें = SL/टारगेट बदलें • बंद करें = अभी निकलें • सलाह अनुमान है, गारंटी नहीं"))
         return section("मेरी पोज़िशन • पूँजी",ft.Column(rows,spacing=3))
     def desk_positions_card():
