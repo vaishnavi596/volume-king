@@ -4248,6 +4248,8 @@ def app_main(page:ft.Page):
                     last_filtered_membership[0]=None
                 expected={"Broker API":"Angel One","Dhan":"Dhan",
                           "Yahoo Finance":"Yahoo Finance"}.get(prefs.get("source"),"Dhan")
+                chips_budget=[3]
+                chips_deferred=[False]
                 for sym in visible:
                     cells=watch_row_cells.get(sym)
                     if not cells:continue
@@ -4306,6 +4308,13 @@ def app_main(page:ft.Page):
                         provider_generation[0],tuple(filter_selected),
                         tuple(sorted(filter_modes.items())))
                     if last_evidence_signatures.get(sym)!=evidence_signature:
+                        if chips_budget[0]<=0:
+                            # B327: at most 3 rows rebuild their five-engine chips per tick (51 at once froze the page 1.6-2 s); the rest follow on the
+                            # next ticks with the SAME content - forget this row's cell signature so it is retried
+                            last_cell_signatures.pop(sym,None)
+                            chips_deferred[0]=True
+                            continue
+                        chips_budget[0]-=1
                         last_evidence_signatures[sym]=evidence_signature
                         # Replace child content inside persistent mounted containers,
                         # not the symbol label/row or the whole Watchlist page.
@@ -4326,6 +4335,7 @@ def app_main(page:ft.Page):
                     if freshness.value!=label:
                         freshness.value=label
                         if freshness.page is not None:freshness.update()
+                if chips_deferred[0]:last_visible_signature=None   # B327: deferred rows must not be skipped by the 'nothing changed' shortcut next tick
             except Exception as exc:log_error("watch_visible_tick",exc)
 
     def watchlist():

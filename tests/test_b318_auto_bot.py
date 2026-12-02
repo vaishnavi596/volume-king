@@ -616,3 +616,14 @@ class PoolBoardPriceFallbackTests(unittest.TestCase):
         b = bot.board()
         self.assertEqual(b["rows"][0]["px"], 1234.5)
         self.assertTrue(b["rows"][0]["stale"])
+
+
+class WatchlistChipBudgetWiringTests(unittest.TestCase):
+    def test_watchlist_tick_rebuilds_at_most_three_chip_rows_and_retries_the_rest(self):
+        main = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
+        seg = main[main.index("    async def watch_visible_tick"):main.index("    def watchlist():")]
+        self.assertIn("chips_budget=[3]", seg)
+        self.assertIn("last_cell_signatures.pop(sym,None)", seg)
+        self.assertIn("if chips_deferred[0]:last_visible_signature=None", seg)
+        # the chips themselves are still built by the same functions (no change to filters/signals)
+        self.assertIn('five_engine_chips(sym,display_timeframe="1m")', seg)
