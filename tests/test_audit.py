@@ -81,7 +81,7 @@ class AuditTests(unittest.TestCase):
         self.assertFalse(restored['scan_live'].value)
 
     def test_paper_position_restarts_and_rejects_duplicate_entry(self):
-        page,v=start({'bot_expiry_mode':'Manual','bot_expiry':'2026-12-01','bot_lots':2,'bot_lot_size':25,'max_total_lots':4})
+        page,v=start({'bot_expiry_mode':'Manual','bot_expiry':(datetime.now(timezone(timedelta(hours=5,minutes=30)))+timedelta(days=5)).date().isoformat(),'bot_lots':2,'bot_lot_size':25,'max_total_lots':4})
         v['bot_paper_action']('BUY');v['bot_paper_action']('SELL')
         self.assertEqual(v['bot_position']['side'],'BUY')
         self.assertEqual(v['bot_position']['quantity'],50)
