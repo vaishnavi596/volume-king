@@ -50,7 +50,8 @@ class Card(unittest.TestCase):
             with open(os.path.join(ROOT, *a), encoding="utf-8") as fh:
                 return fh.read()
         m = rd("src", "main.py")
-        self.assertLess(m.index("oi_lock_card(),"), m.index("doctor_home_strip(),\n            desk_positions_card"))
+        # B320 (owner): orders/profit/loss heading first; the 9:20 card moved to the bottom, collapsed
+        self.assertLess(m.index("desk_positions_card(),   # B320"), m.index("controls=[oi_lock_card(),f18_card()]"))
         self.assertIn("snapshot/oi-lock", rd("src", "clone_v2_gateway.py"))
         self.assertIn("पूरा ऑडिट कॉपी करें", m)
         self.assertNotIn("v3_oi_lock_ui", rd("src", "v3_inline_advice.py"))
