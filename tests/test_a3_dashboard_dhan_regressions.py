@@ -13,7 +13,7 @@ def test_dashboard_only_removes_old_three_input_fusion_card():
     dashboard=source.split("    def dashboard():",1)[1].split("    search=ft.TextField(",1)[0]
     assert "fusion_card(" not in dashboard
     assert "market_board_card()" in dashboard   # B315
-    assert "super_five_card()" in dashboard
+    assert "super_five_card()" not in dashboard   # B327: Super Five card replaced by the pool board in market_board_card()
     assert "CANDLE ANALYSIS" not in dashboard   # B310: removed from the Dashboard (owner)
     assert "OPTIONS DATA" not in dashboard   # B315: moved to Scanner/Options
 
