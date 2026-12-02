@@ -324,10 +324,10 @@ if __name__ == "__main__":
 class PoolTests(unittest.TestCase):
     NAMES11 = ["S%d" % i for i in range(12)]
 
-    def bot(self, t, trade_extras=False, moves=None):
+    def bot(self, t, trade_stocks=False, moves=None):
         moves = moves if moves is not None else {}
         bot, opened, live = make(lambda: t[0])
-        bot.cfg["pool"] = {"enabled": True, "extras": 8, "trade_extras": trade_extras}
+        bot.cfg["pool"] = {"enabled": True, "extras": 8, "trade_stocks": trade_stocks}
         bot.deps["universe"] = lambda: list(self.NAMES11) + ["NIFTY", "BANKNIFTY", "SENSEX"]
         bot.deps["spot"] = lambda n: 100.0 * (1 + moves.get(n, 0.0))
         return bot, opened, live
@@ -355,9 +355,9 @@ class PoolTests(unittest.TestCase):
         names = {r["name"] for r in bot._active_rules()}
         self.assertEqual(names, {"NIFTY", "BANKNIFTY", "SENSEX"})
 
-    def test_trade_extras_switch_adds_stocks_with_one_lot(self):
+    def test_trade_stocks_switch_adds_stocks_with_one_lot(self):
         t = [ts(9, 30)]
-        bot, _o, _l = self.bot(t, trade_extras=True)
+        bot, _o, _l = self.bot(t, trade_stocks=True)
         bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 3, "start": "09:20", "end": "14:30"}])
         bot.step()
         rules = bot._active_rules()

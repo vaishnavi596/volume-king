@@ -53,7 +53,7 @@ POOL_REVIEW_S = 1800           # selection review (chosen vs not chosen) every 3
 POOL_EXTRAS = 8
 POOL_MARGIN = 10.0             # a newcomer must out-rank the weakest member by this much to replace it
 POOL_SNAP_KEEP = 400
-POOL_DEFAULT = {"enabled": True, "extras": POOL_EXTRAS, "trade_extras": False}   # shadow: extras are watched and reviewed, trades only after the owner switches on
+POOL_DEFAULT = {"enabled": True, "extras": POOL_EXTRAS, "trade_stocks": True}   # owner 02 Dec 12:02: paper only, so the chosen stocks trade too (1 lot); set False to go back to shadow
 MORNING_DEFAULT = {"enabled": True, "start": "09:17", "last_entry": "09:25", "exit": "09:30", "min_box": 80.0, "min_filter": 80.0}
 
 
@@ -492,7 +492,7 @@ class AutoBot:
         base = rules[0]
         have = {r["name"] for r in rules}
         out = list(rules) + [dict(base, name=n) for n in NAMES if n not in have]
-        if pc.get("trade_extras"):
+        if pc.get("trade_stocks"):
             pool = self.state.get("pool") or {}
             ranks = pool.get("ranks") or {}
             for n in pool.get("extras") or []:
@@ -1004,7 +1004,7 @@ def pool_summary(cfg, state):
         return ["पूल: बंद"]
     ex = pool.get("extras") or []
     out = ["पूल (3 पक्के + %d चुने) • %s • चुने: %s" % (
-        int(pc.get("extras", POOL_EXTRAS)), "चुने नामों पर सौदा चालू" if pc.get("trade_extras") else "शैडो (चुने नामों पर सिर्फ़ निगरानी, सौदा सिर्फ़ NIFTY/BANKNIFTY/SENSEX)", ", ".join(ex) or "अभी नहीं")]
+        int(pc.get("extras", POOL_EXTRAS)), "11 नामों पर सौदा चालू (चुने स्टॉक 1 लॉट)" if pc.get("trade_stocks") else "शैडो (चुने नामों पर सिर्फ़ निगरानी, सौदा सिर्फ़ NIFTY/BANKNIFTY/SENSEX)", ", ".join(ex) or "अभी नहीं")]
     if pool.get("ranks"):
         out.append("  रैंक (टॉप): " + ", ".join("%s %s" % kv for kv in list(pool["ranks"].items())[:8]))
     for r in (pool.get("reviews") or [])[-1:]:
