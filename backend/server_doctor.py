@@ -92,6 +92,34 @@ def ram_lines(info=None):
     return out
 
 
+def cpu_net_raw(proc="/proc"):
+    """B326: (cpu_idle_ticks, cpu_total_ticks, net_bytes_rx_tx) from /proc; None parts when unreadable."""
+    idle = total = net = None
+    try:
+        with open(os.path.join(proc, "stat"), "r", encoding="utf-8") as fh:
+            vals = [int(x) for x in fh.readline().split()[1:9]]
+        idle, total = vals[3] + (vals[4] if len(vals) > 4 else 0), sum(vals)
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        net = 0
+        with open(os.path.join(proc, "net", "dev"), "r", encoding="utf-8") as fh:
+            for line in list(fh)[2:]:
+                name, _, rest = line.partition(":")
+                if name.strip() == "lo":
+                    continue
+                f = rest.split()
+                net += int(f[0]) + int(f[8])
+    except (OSError, ValueError, IndexError):
+        net = None
+    return idle, total, net
+
+
+def _p95(vals):
+    v = sorted(vals)
+    return v[min(len(v) - 1, int(0.95 * len(v)))] if v else None
+
+
 def _stamp(now):
     return datetime.fromtimestamp(now, IST).strftime("%H:%M:%S")
 
@@ -111,7 +139,7 @@ class Doctor:
         self.base, self.now_fn = base, now_fn
         self.path = os.path.join(base, "doctor-log.json")
         self.req = os.path.join(base, "server-action-request.json")
-        self.state = {"last_check": 0, "day": "", "fixes": {}, "last_fix": {}, "bad": {}, "log": [], "last_heartbeat": 0}
+        self.state = {"last_check": 0, "day": "", "fixes": {}, "last_fix": {}, "bad": {}, "log": [], "last_heartbeat": 0, "raw": [], "samples": []}
         saved = _read(self.path)
         if isinstance(saved, dict):
             self.state.update({k: saved[k] for k in self.state if k in saved})
@@ -164,6 +192,17 @@ class Doctor:
                         self._log(now, "ℹ %s डेटा नहीं/पुराना — सिर्फ़ जानकारी (बोट बिना VIX नियम के चलेगा)" % key)
                 elif st["bad"].pop(key, None):
                     self._log(now, "✅ %s ठीक हो गया" % key)
+        try:   # B326: CPU % and network Mbit/s sampled once a minute (Oracle reclaims an Always Free VM when CPU p95 < 20% AND network < 20% for 7 days)
+            idle, total, net = cpu_net_raw()
+            last = st.get("raw") or []
+            if idle is not None and len(last) == 4 and total > last[1] and now > last[0]:
+                pct = round(100.0 * (1 - (idle - last[2]) / float(total - last[1])), 1)
+                mbit = round((net - last[3]) * 8 / 1e6 / (now - last[0]), 3) if (net is not None and last[3] is not None and net >= last[3]) else None
+                st["samples"] = (st.get("samples", []) + [[int(now), pct, mbit]])[-10080:]
+            if idle is not None:
+                st["raw"] = [now, total, idle, net]
+        except Exception:
+            pass
         try:   # B322: memory guard - below 6% free the runner is restarted (once per 10 min, 3 a day like every other problem)
             ri = ram_info()
             if ri.get("total_mb") and ri["avail_pct"] < 6.0:
@@ -214,4 +253,18 @@ class Doctor:
         out = ["सर्वर-डॉक्टर: आख़िरी जाँच %s सेकंड पहले • आज के सुधार %s • खुली समस्याएँ: %s" % (
             age if age is not None else "?", sum(v for v in st["fixes"].values()) if st["fixes"] else 0, ", ".join(st["bad"]) or "कोई नहीं")]
         out.extend("  " + line for line in st["log"][-8:])
+        out.extend(self.load_lines(now))
+        return out
+
+    def load_lines(self, now=None):
+        sm = self.state.get("samples") or []
+        if len(sm) < 5:
+            return ["सर्वर लोड: नमूने जमा हो रहे हैं (हर मिनट एक)"]
+        cpu = [x[1] for x in sm]
+        net = [x[2] for x in sm if x[2] is not None]
+        hrs = (sm[-1][0] - sm[0][0]) / 3600.0
+        out = ["सर्वर लोड (%.1f घंटे के नमूने): CPU औसत %.1f%% • CPU 95वाँ प्रतिशतक %.1f%% (Oracle 'ख़ाली' तब मानता है जब 7 दिन यह <20%% रहे)" % (
+            hrs, sum(cpu) / len(cpu), _p95(cpu))]
+        if net:
+            out.append("  नेटवर्क औसत %.2f Mbit/s • 95वाँ प्रतिशतक %.2f Mbit/s (NIC का 20%% ≈ 10 Mbit/s जब सीमा 50 Mbit/s हो)" % (sum(net) / len(net), _p95(net)))
         return out

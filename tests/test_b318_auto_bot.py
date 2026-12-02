@@ -464,3 +464,28 @@ class MaxDayLimitTests(unittest.TestCase):
         self.assertEqual(bot.get_config()["max_day"], 30)
         with self.assertRaises(ValueError):
             bot.set_config(False, 31, 1, [])
+
+
+class LoadSampleTests(unittest.TestCase):
+    def test_cpu_net_sampling_and_p95_lines(self):
+        import tempfile, server_doctor as sd
+        with tempfile.TemporaryDirectory() as d:
+            proc = os.path.join(d, "proc"); os.makedirs(os.path.join(proc, "net"))
+            clock = [1000.0]
+            doc = sd.Doctor(d, now_fn=lambda: clock[0])
+            def write(idle, busy, rx):
+                open(os.path.join(proc, "stat"), "w").write("cpu %d 0 %d %d 0 0 0 0\n" % (busy // 2, busy // 2, idle))
+                open(os.path.join(proc, "net", "dev"), "w").write("h\nh\n lo: 5 0 0 0 0 0 0 0 5\n eth0: %d 0 0 0 0 0 0 0 %d\n" % (rx, rx))
+            orig = sd.cpu_net_raw
+            sd.cpu_net_raw = lambda proc_=None: orig(proc)
+            try:
+                for i in range(8):
+                    write(900 * i, 100 * i, 1_000_000 * i)
+                    clock[0] += 60
+                    doc.step(False)
+            finally:
+                sd.cpu_net_raw = orig
+            self.assertGreaterEqual(len(doc.state["samples"]), 5)
+            self.assertTrue(all(abs(x[1] - 10.0) < 0.2 for x in doc.state["samples"]))
+            text = "\n".join(doc.load_lines())
+            self.assertIn("95वाँ", text)
