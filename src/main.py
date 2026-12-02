@@ -11209,6 +11209,9 @@ console.log('BOT KING Lightweight Charts ready');
             if _pb:
                 try:return pool_board_view(_pb)
                 except Exception as exc:log_error("pool_board",exc)
+            if not isinstance(desk_cache.get("cards"),dict) and time.time()-desk_cache.setdefault("board_wait_since",time.time())<40:
+                # app just started: the server cards have not arrived yet -> a short placeholder instead of flashing the OLD board first (owner 02 Dec 17:28)
+                return card(ft.Column([txt("पूल बोर्ड • आ रहा है…",13,GOLD,True),txt("सर्वर से पहली बार आते ही यहाँ दिखेगा",10,MUTED)],spacing=2))
             sc=desk_cache.get("scanner") or {}
             names=["NIFTY","BANKNIFTY","SENSEX","FINNIFTY"]
             idx={n:server_lean(n) for n in names}
@@ -12109,10 +12112,11 @@ console.log('BOT KING Lightweight Charts ready');
         desk_refresh_busy[0]=True
         async def run():
             try:
+                desk_cache["cards"]=await desk_fetch("paper_cards") or desk_cache.get("cards")   # B304: server-built dashboard blocks + B327 pool board: fetched FIRST so Home fills before the slower tables
+                if not desk_cache.get("typing"):desk_hosts_refresh("board")   # B327: the board paints as soon as its own data is in
                 desk_cache["scanner"]=await desk_fetch("server_scanner") or desk_cache.get("scanner")
                 desk_cache["advice"]=await desk_fetch("paper_advice") or desk_cache.get("advice")
                 desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
-                desk_cache["cards"]=await desk_fetch("paper_cards") or desk_cache.get("cards")   # B304: server-built dashboard blocks
                 if time.time()-desk_cache.get("study_at",0)>300:   # B305: nightly move study for the ticket hints (changes once a day)
                     desk_cache["study"]=await desk_fetch("paper_study") or desk_cache.get("study");desk_cache["study_at"]=time.time()
                 if time.time()-desk_cache.get("review_at",0)>60:   # B312: सौदा-जाँच
