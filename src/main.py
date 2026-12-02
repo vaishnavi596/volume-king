@@ -11404,14 +11404,21 @@ console.log('BOT KING Lightweight Charts ready');
             try:
                 host.content=factory();host.update()
             except (AssertionError,RuntimeError) as exc:log_error("desk_host_"+name,exc)
-    def desk_tile(name,title,body_fn,sub_fn=None,dynamic=True):
+    def desk_tile(name,title,body_fn,sub_fn=None,dynamic=True,lazy=False):
         def build():
             try:sub=sub_fn() if sub_fn else ""
             except Exception:sub=""
-            def changed(e):desk_cache.setdefault("open",{})[name]=str(getattr(e,"data",""))=="true"
+            def changed(e):
+                opened=str(getattr(e,"data",""))=="true"
+                desk_cache.setdefault("open",{})[name]=opened
+                if lazy and opened:   # B325: a closed tile is not built (the Options page was paying ~1.9 s for 20 collapsed reviews)
+                    try:desk_hosts_refresh(name)
+                    except Exception as exc:log_error("desk_lazy_"+name,exc)
+            is_open=bool(desk_cache.setdefault("open",{}).get(name,False))
+            body=body_fn() if (is_open or not lazy) else note("खोलने पर लोड होगा")
             return ft.ExpansionTile(title=txt(title+((" • "+sub) if sub else ""),13,GOLD,True),
-                initially_expanded=bool(desk_cache.setdefault("open",{}).get(name,False)),on_change=changed,
-                controls=[ft.Container(content=body_fn(),padding=ft.padding.only(left=6,right=6,bottom=6))])
+                initially_expanded=is_open,on_change=changed,
+                controls=[ft.Container(content=body,padding=ft.padding.only(left=6,right=6,bottom=6))])
         if dynamic:return desk_host(name,build)
         return ft.Container(content=build())
     def desk_orders_sub():
@@ -11446,7 +11453,7 @@ console.log('BOT KING Lightweight Charts ready');
             return [note("सर्वर से जुड़ा नहीं • Settings में SSK/Oracle जोड़ें")]
         request_desk_refresh(False)
         desk_cache.setdefault("open",{}).setdefault("orders",True)   # B303: the dashboard is open by default
-        return [desk_tile("orders","ऑर्डर डैशबोर्ड",desk_orders_body,desk_orders_sub),desk_tile("review","सौदा-जाँच • कैसे/क्यों",desk_review_body,desk_review_sub)]   # B283: pre-order advice lives under each ticket field now
+        return [desk_tile("orders","ऑर्डर डैशबोर्ड",desk_orders_body,desk_orders_sub),desk_tile("review","सौदा-जाँच • कैसे/क्यों",desk_review_body,desk_review_sub,lazy=True)]   # B283: pre-order advice lives under each ticket field now
     def desk_report_tile():
         return desk_tile("report","सर्वर रिपोर्ट • कॉपी करें",desk_report_body,None,False)
     # ---- B279: smart Doctor (one scan, errors first) + server control (whitelisted actions) ----
@@ -14051,8 +14058,12 @@ console.log('BOT KING Lightweight Charts ready');
         import threading as _th,sys as _sys,os as _os
         reported=[0.0]
         _tick=_th.Event()   # Event.wait, not time.sleep: tests that patch time.sleep must not see this thread
+        _prev=[time.monotonic()]
         while True:
             _tick.wait(0.5)
+            _t=time.monotonic();_overshoot=_t-_prev[0];_prev[0]=_t
+            if _overshoot>3.0:   # B325: the watchdog thread itself was frozen = the phone/app was suspended; the loop stall is not a bug
+                reported[0]=freeze_beat[0];continue
             try:
                 last=freeze_beat[0];tid=freeze_beat[1]
                 if not tid or not app_active[0] or lifecycle_background[0]:continue
