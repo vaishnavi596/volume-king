@@ -525,7 +525,15 @@ class AutoBot:
                 pass
             try:
                 spot = self.deps["spot"](n)
-                if isinstance(spot, (int, float)) and not isinstance(spot, bool) and spot > 0:
+                if not (isinstance(spot, (int, float)) and not isinstance(spot, bool) and spot > 0):
+                    spot = None
+                    for tf in ("5m", "1m", "15m"):     # market closed / quote lane quiet: the last price in the server scanner table
+                        v = (((self.deps["signals"](n) or (None, None))[1] or {}).get(tf) or {}).get("price")
+                        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+                            spot = v
+                            row["stale"] = True
+                            break
+                if spot:
                     row["px"] = round(float(spot), 2)
             except Exception:
                 pass

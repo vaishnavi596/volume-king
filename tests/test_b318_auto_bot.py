@@ -605,3 +605,14 @@ class PoolBoardTests(unittest.TestCase):
         seg = main[main.index("async def super_five_minute_refresh"):main.index("def historical_five_minute_technical")]
         self.assertIn("if server_table_fresh():", seg)
         self.assertIn("current[0]==0 and not server_table_fresh()", main)
+
+
+class PoolBoardPriceFallbackTests(unittest.TestCase):
+    def test_price_falls_back_to_last_scanner_price_when_the_quote_lane_is_quiet(self):
+        t = [ts(16, 0)]
+        bot, _o, _l = PoolTests().bot(t)
+        bot.deps["spot"] = lambda n: None
+        bot.deps["signals"] = lambda n: ({}, {"5m": {"price": 1234.5, "votes": []}})
+        b = bot.board()
+        self.assertEqual(b["rows"][0]["px"], 1234.5)
+        self.assertTrue(b["rows"][0]["stale"])

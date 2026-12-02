@@ -11177,12 +11177,13 @@ console.log('BOT KING Lightweight Charts ready');
         opened=int(b.get("open_n") or 0)
         if opened:head.append(ft.Container(content=ft.Text("● खुले सौदे %d"%opened,size=10,color=BG,weight=ft.FontWeight.BOLD,no_wrap=True),bgcolor=GREEN,border_radius=8,padding=ft.padding.symmetric(horizontal=6,vertical=1)))
         if b.get("next_change"):head.append(txt("अगला बदलाव ~%s"%b["next_change"],10,MUTED))
+        if any(str((x or {}).get("why") or "").startswith("समय-सीमा के बाहर") for x in b["rows"][:3]):head.append(txt("बोट की समय-सीमा बाहर",10,MUTED))
         rows.append(ft.Row(head,spacing=8,wrap=True,run_spacing=2))
         for r in b["rows"][:16]:
             if not isinstance(r,dict) or not r.get("n"):continue
             d=r.get("d") or 0;pct=r.get("pct")
             up=d==1;dn=d==-1
-            tag=("▲ %s%%"%pct) if up else ("▼ %s%%"%pct) if dn else ("• बराबर" if pct is None else "• %s%%"%pct)
+            tag=("▲ %s%%"%pct) if up else ("▼ %s%%"%pct) if dn else ("• उलझा" if pct is not None else "• —")
             px=r.get("px");price=("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else "—"
             cats=r.get("cats")
             mark=ft.Container(content=ft.Text("●",size=11,color=GREEN),width=12) if r.get("open") else ft.Container(width=12)
@@ -11193,12 +11194,13 @@ console.log('BOT KING Lightweight Charts ready');
                                       bgcolor=GREEN if up else RED if dn else "#3a4452",border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2),width=78,alignment=ft.alignment.center)],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
             why=str(r.get("why") or "")
+            if why.startswith("समय-सीमा के बाहर"):why=""   # said once in the header instead of on every row
             col=[line]+([txt(why,9,MUTED)] if why else [])
             rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=2),on_click=lambda e,v=r["n"]:open_stock(v)))
             if r.get("idx") and r is b["rows"][min(2,len(b["rows"])-1)] and len(b["rows"])>3:
                 rows.append(ft.Divider(height=1,color=BORDER))
-        rows.append(note("● = पेपर सौदा खुला • % = बॉक्स व फ़िल्टर में से कम वाला भरोसा • x/4 = कितने वर्ग एक दिशा में • नाम दबाएँ → Options"))
-        return section("",ft.Column(rows,spacing=0))
+        rows.append(txt("● पेपर सौदा खुला • % = बॉक्स/फ़िल्टर में कम वाला • x/4 = एक दिशा के वर्ग • नाम दबाएँ → Options",10,MUTED))
+        return card(ft.Column(rows,spacing=0))
     def market_board_card():
         # B327 (owner 02 Dec): ONE live pool board (3 fixed indices + the chosen shares) replaces the old market board AND Super Five.
         # Built on the server from the bot's own signals; the old server-table board below is only the fallback while the server has no pool data.
