@@ -11465,6 +11465,14 @@ console.log('BOT KING Lightweight Charts ready');
             if clone_v2_gateway.connected:
                 res=await desk_fetch("server_report","health") or {}
                 checks=res.get("checks") if res.get("ok") else [{"name":"server_report","ok":False,"detail":str(res.get("reason","UNAVAILABLE"))}]
+                try:   # B319: the server doctor's own log + auto-bot status lines, shown in the phone Doctor card
+                    keep,grab=[],False
+                    for ln in str(res.get("text","")).splitlines():
+                        if ln.startswith("सर्वर-डॉक्टर") or ln.startswith("ऑटो-बोट"):grab=True
+                        elif grab and not ln.startswith("  "):grab=False
+                        if grab:keep.append(ln)
+                    doctor_cache["server_lines"]=keep[-14:]
+                except Exception as exc:log_error("doctor_server_lines",exc)
             st=((master or {}).get("server_overview") or {}).get("server_table") or {}
             ctx={"market_open":doctor_market_open(),"server_connected":bool(clone_v2_gateway.connected),
                  "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now")),
@@ -11652,6 +11660,7 @@ console.log('BOT KING Lightweight Charts ready');
             if doctor_cache.get("msg"):rows.append(note(doctor_cache["msg"]))
             _gl=doctor_guard.lines(lambda t:datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M"))
             if _gl:rows.append(txt("Doctor के सर्वर-काम (हिसाब):\n"+"\n".join(_gl[-4:]),10,MUTED))
+            if doctor_cache.get("server_lines"):rows.append(txt("सर्वर-डॉक्टर और ऑटो-बोट (सर्वर का लॉग):\n"+"\n".join(doctor_cache["server_lines"]),10,MUTED))
             del order_latency[:-20]
             if order_latency:rows.append(txt("ऑर्डर की रफ़्तार (टैप → सर्वर-जवाब):\n"+"\n".join("%s • %.1f सेकंड • %s%s"%(k,d,datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M:%S"),"" if ok else " • नहीं हुआ") for k,d,t,ok in order_latency[-5:]),10,MUTED))
             rows.append(ft.Row([ft.ElevatedButton("पूरी जाँच",on_click=lambda e:page.run_task(doctor_scan),bgcolor=GOLD,color=BG,disabled=doctor_cache["busy"]),
