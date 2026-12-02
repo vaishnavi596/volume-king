@@ -13758,6 +13758,16 @@ console.log('BOT KING Lightweight Charts ready');
             try:record_analysis(sym,"5m",result=row,stage="server scanner table",candle_count=0)
             except Exception as exc:log_error("server_scan_audit",exc)
         scan_progress.update(checked=used,total=used,valid=used,failed=0,cached=0,state=v3_server_scan.status_text(table,now_,used))
+        try:   # B322 (owner 02 Dec): the server table IS the ranking source on the phone -> Super Five list + "ranking updated" stamp follow it every 20 s
+            if used>0:
+                _s5=[x.get("symbol") for x in (table.get("super5") or []) if isinstance(x,dict) and x.get("symbol")]
+                _rows=v3_server_scan.rows_for(table,_s5)
+                _new=[dict(_rows[x],source="Dhan",historical=True,live_verified=False,freshness="historical_unverified",reason="सर्वर Super Five") for x in _s5 if x in _rows][:5]
+                if _new:
+                    top5_candidates[:]=_new
+                    top5_last_update[0]=datetime.now().strftime("%d %b %H:%M")
+                area_stamps["scan_done"]=area_stamps["top5"]=time.monotonic()
+        except Exception as exc:log_error("server_top5_apply",exc)
         try:   # B312: Scanner page analysis for the chosen name/timeframe also comes from the server table (the phone has no candle lane)
             _sym=scan_symbol.value or "NIFTY";_tf=scan_tf.value or "5m"
             _row=v3_server_scan.rows_for(table,[_sym],_tf if _tf in ("1m","5m","15m") else "5m").get(_sym)
@@ -14027,7 +14037,7 @@ console.log('BOT KING Lightweight Charts ready');
         while True:
             _now=time.monotonic();_gap=_now-freeze_beat[0]
             freeze_beat[0]=_now
-            if _gap>1.5:
+            if 1.5<_gap<=8.0:   # B322: a longer gap is the phone being asleep / app suspended, not a freeze
                 freeze_log.append(time.strftime("%H:%M:%S")+" लूप %.1f सेकंड रुका था (पेज %s)"%(_gap,current[0]));del freeze_log[:-12]
             await asyncio.sleep(0.25)
     def freeze_watchdog():
@@ -14045,6 +14055,7 @@ console.log('BOT KING Lightweight Charts ready');
                     fr=_sys._current_frames().get(tid)
                     stack=traceback.extract_stack(fr)[-6:] if fr is not None else []
                     where=" ← ".join("%s:%s %s"%(_os.path.basename(f.filename),f.lineno,f.name) for f in reversed(stack)) or "?"
+                    if where.startswith("selectors.py"):continue   # B322: the loop is idle in select() = the phone was asleep, not stuck
                     freeze_log.append(time.strftime("%H:%M:%S")+" अटका (पेज %s, %.1f सेकंड से): %s"%(current[0],stalled,where));del freeze_log[:-12]
                     diagnostics.append(freeze_log[-1])
             except Exception:pass

@@ -398,3 +398,22 @@ class RamTests(unittest.TestCase):
         self.assertEqual(info["avail_pct"], 5.0)
         self.assertEqual(info["top"][0][0], 200)
         self.assertIn("खाली", sd.ram_lines(info)[0])
+
+
+class SnapshotValidMemoTests(unittest.TestCase):
+    def test_validity_checked_once_per_payload(self):
+        import snapshot_store as ss
+        d = tempfile.mkdtemp()
+        st = ss.SnapshotStore(os.path.join(d, "s.json")) if hasattr(ss, "SnapshotStore") else None
+        if st is None:
+            self.skipTest("store class name differs")
+        calls = [0]
+        orig = st.valid
+        def counting(kind, p):
+            calls[0] += 1
+            return orig(kind, p)
+        st.valid = counting
+        st.put("market", ["NIFTY", "1m"], {"bars": [[1, 1, 2, 1, 1, 1]] * 3, "price": 1.5, "source": "Dhan"})
+        before = calls[0]
+        st.get("market", "NIFTY", "1m"); st.get("market", "NIFTY", "1m"); st.get("market", "NIFTY", "1m")
+        self.assertLessEqual(calls[0] - before, 1)

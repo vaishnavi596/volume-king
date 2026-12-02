@@ -281,8 +281,19 @@ class SnapshotStore:
     def get(self,kind,*parts):
         started=time.perf_counter()
         with self.lock:
-            item=self.records.get(self.key(kind,*parts))
-            result=copy.deepcopy(item["payload"]) if item and self.valid(kind,item["payload"]) and self.identity_valid(kind,parts,item["payload"]) else None
+            rkey=self.key(kind,*parts)
+            item=self.records.get(rkey)
+            ok=False
+            if item:   # B322: validity is a pure function of the stored payload -> checked once per stored payload object, not on every read (Watchlist tick cost)
+                vc=self.__dict__.setdefault("_valid_cache",{})
+                hit=vc.get(rkey)
+                if hit is not None and hit[0] is item["payload"]:ok=hit[1]
+                else:
+                    ok=bool(self.valid(kind,item["payload"]) and self.identity_valid(kind,parts,item["payload"]))
+                    vc[rkey]=(item["payload"],ok)
+                    if len(vc)>2*self.max_entries+64:
+                        for old_key in [k for k in vc if k not in self.records]:vc.pop(old_key,None)
+            result=copy.deepcopy(item["payload"]) if ok else None
             self.read_count+=1
             self.read_last_ms=round((time.perf_counter()-started)*1000,3)
             self.read_max_ms=max(self.read_max_ms,self.read_last_ms)
