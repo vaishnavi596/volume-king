@@ -6349,7 +6349,7 @@ def app_main(page:ft.Page):
         if time.time()-ab_last[0]>20:   # the card repaints with the page; ask the server at most every 20 s
             ab_last[0]=time.time();page.run_task(ab_load)
         return section("ऑटो-बोट • पेपर • सर्वर",ft.Column([
-            note("शर्त: 6 बॉक्स और 17 फ़िल्टर दोनों सीमा से ऊपर, एक दिशा, 4 में से 3 वर्ग सहमत • ATM CE/PE • एवरेज नहीं • आधा मुनाफ़ा बुक → बाकी ट्रेल • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
+            note("शर्त: 6 बॉक्स और 17 फ़िल्टर दोनों सीमा से ऊपर, एक दिशा, 4 में से 3 वर्ग सहमत • ATM CE/PE • एवरेज नहीं • आधा मुनाफ़ा बुक → बाकी ट्रेल • लगातार 2 हार पर आधे लॉट • दिन की हानि-सीमा पार होते ही नए सौदे बंद • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
             ab_on,ft.Row([ab_name,ab_box,ab_flt],spacing=6,wrap=True),ft.Row([ab_lots,ab_start,ab_end],spacing=6,wrap=True),ft.Row([ab_day,ab_open],spacing=6,wrap=True),
             ft.Row([ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(ab_save,ev),bgcolor=GOLD,color=BG),
                     ft.OutlinedButton("स्थिति ताज़ा करें",on_click=lambda ev:page.run_task(ab_load,ev))],spacing=8,wrap=True),ab_msg,ab_status],spacing=4))

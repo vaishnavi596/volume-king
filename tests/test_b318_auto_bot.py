@@ -73,6 +73,25 @@ class Tests(unittest.TestCase):
         bot.step(); t[0] += 20; bot.step()
         self.assertEqual(opened[0][3:], (1, 85.0, 115.0, None))
 
+    def test_two_losses_in_a_row_halve_the_next_lots_and_a_win_resets(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0], agree=80)
+        results = {}
+        bot.deps["result"] = lambda i: results.get(i)
+        bot.set_config(True, 4, 2, [self.rule(lots=4)])
+        bot.state["taken"] = [{"id": "x1", "name": "NIFTY", "t": 1, "side": "CE", "strike": 1}, {"id": "x2", "name": "NIFTY", "t": 2, "side": "CE", "strike": 1}]
+        bot.state["day"] = ab.datetime.fromtimestamp(t[0], ab.IST).date().isoformat()   # same day: the earlier trades count
+        results.update({"x1": -500.0, "x2": -300.0})
+        self.assertEqual(bot.loss_streak(), 2)
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened[0][3], 2)   # 4 lots normally -> 2 after two losses in a row
+        bot2, opened2, _ = make(lambda: t[0], agree=80)
+        bot2.deps["result"] = lambda i: {"x1": 400.0, "x2": -300.0}.get(i)
+        bot2.state["taken"] = [{"id": "x1", "name": "NIFTY", "t": 1}, {"id": "x2", "name": "NIFTY", "t": 2}]
+        self.assertEqual(bot2.loss_streak(), 1)      # newest loss then a win -> only 1
+        bot2.deps["result"] = lambda i: {"x1": -400.0, "x2": 300.0}.get(i)
+        self.assertEqual(bot2.loss_streak(), 0)      # newest is a win
+
     def test_category_gate_needs_three_of_four(self):
         t = [ts(10, 0)]
         two_cats = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["RSI 14", 1], ["SMC Structure", -1], ["Liquidity Sweep", -1],

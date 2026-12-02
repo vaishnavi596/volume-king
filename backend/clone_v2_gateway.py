@@ -2038,6 +2038,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             pass
         return None
 
+    def auto_result(pos_id):
+        """Net P&L of a CLOSED paper position; None while it is still open/pending or unknown."""
+        with paper.lock:
+            p = next((x for x in paper.positions if x["id"] == pos_id), None)
+            if not p or p.get("status") != "CLOSED":
+                return None
+            v = p.get("net_pnl") if isinstance(p.get("net_pnl"), (int, float)) else p.get("pnl")
+            return float(v) if isinstance(v, (int, float)) else None
+
     def auto_open_ids():
         with paper.lock:
             return {p["id"] for p in paper.positions if p.get("status") in ("OPEN", "PENDING")}
@@ -2046,7 +2055,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0],
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net})
+                    "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net, "result": auto_result})
 
     class AutoRuleIn(BaseModel):
         name: str

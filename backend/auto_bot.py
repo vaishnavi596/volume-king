@@ -284,6 +284,25 @@ class AutoBot:
                     st["why"] = "त्रुटि: %s" % type(exc).__name__
             self._save()
 
+    def loss_streak(self):
+        """B320 (owner 02 Dec): consecutive CLOSED losing trades today, newest first (a win or a still-open trade ends the count)."""
+        res = self.deps.get("result")
+        if not res:
+            return 0
+        n = 0
+        for t in reversed(self.state["taken"]):
+            try:
+                pnl = res(t["id"])
+            except Exception:
+                return n
+            if pnl is None:
+                continue          # still open: not a result yet
+            if pnl < 0:
+                n += 1
+            else:
+                break
+        return n
+
     def _one(self, rule, name, st, now, minute, mine_open):
         if not (_hhmm(rule["start"], 0) <= minute < _hhmm(rule["end"], 0)):
             st["why"] = "समय-सीमा के बाहर (%s–%s)" % (rule["start"], rule["end"])
@@ -356,7 +375,11 @@ class AutoBot:
         strength = (bp + fp) / 2.0
         stop, target, factor, label, notes = context_levels(premium, plan, strength, plan.get("agree_pct") or 0)
         notes.append(vnote)
-        lots = max(1, int(round(rule["lots"] * factor * vfactor)))
+        streak = self.loss_streak()
+        sfactor = 0.5 if streak >= 2 else 1.0   # B320: two losses in a row -> half size (never bigger after a loss)
+        if streak >= 2:
+            notes.append("लगातार %d हार → आधे लॉट" % streak)
+        lots = max(1, int(round(rule["lots"] * factor * vfactor * sfactor)))
         partial = 50.0 if lots >= 2 else None
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
