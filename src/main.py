@@ -955,14 +955,20 @@ def app_main(page:ft.Page):
     def unavailable(s):return txt("DATA UNAVAILABLE — "+s,13,RED)
     def dhan_offline():
         return prefs.get("source")=="Dhan" and not dhan_feed.connected
+    hist_close_memo={}
     def hist_close_for_display(sym):
         """B242: last completed HIST close (1m, then 3m/5m) as (price label, status) or None."""
         from v3_hist_close_display import historical_close_display
+        # B338: the watchlist tick asked this 3x per row every 2 s and rescanned 800 bars each time (1.8 s freezes, 21:06 report) -> 20 s memo per name
+        _c=hist_close_memo.get(sym)
+        if _c and time.monotonic()-_c[0]<20:return _c[1]
+        out=None
         for frame in ("1m","3m","5m"):
             shown=historical_close_display(shared_history(sym,frame),now=time.time(),frame=frame)
             if shown is not None:
-                return shown
-        return None
+                out=shown;break
+        hist_close_memo[sym]=(time.monotonic(),out)
+        return out
     def quote_price(sym):
         if not dhan_offline():
             q=quotes.get(sym)
