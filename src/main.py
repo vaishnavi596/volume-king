@@ -4953,6 +4953,17 @@ def app_main(page:ft.Page):
         select(1)
     option_strike=ft.TextField(label="Strike price",value=prefs.get("option_strike",""),hint_text="e.g. 25000",keyboard_type=ft.KeyboardType.NUMBER)
     option_side=ft.Dropdown(label="Contract",value=prefs.get("option_side","CE"),options=[ft.dropdown.Option("CE"),ft.dropdown.Option("PE")])
+    # B354 (owner 03 Dec): Strike / Contract (CE-PE) had NO on_change, so the phone never told Python what was chosen - the next page rebuild put
+    # the old value back (PE slid back to CE). Now every choice is written down at once, and while the owner types in the ticket the page is not rebuilt.
+    tk_edit_until=[0.0]
+    def tk_editing(e=None):
+        tk_edit_until[0]=time.monotonic()+20
+    def option_pair_changed(e=None):
+        tk_editing()
+        try:prefs.update(option_strike=option_strike.value,option_side=option_side.value);save()
+        except Exception as exc:log_error("option_pair_changed",exc)
+    option_strike.on_change=option_pair_changed;option_side.on_change=option_pair_changed
+    option_strike.on_focus=tk_editing;option_side.on_focus=tk_editing
     option_qty=ft.TextField(label="Lots (paper)",value=str(prefs.get("option_qty","1")),keyboard_type=ft.KeyboardType.NUMBER)
     option_paper_note=txt("Option paper entry requires verified premium and lot size.",12,MUTED)
     def option_paper_action(side):
@@ -5168,6 +5179,7 @@ def app_main(page:ft.Page):
         except Exception:return False
     def tk_changed(src):
         def handler(e):
+            tk_editing()   # B354: no page rebuild for 20 s after a keystroke (it threw the keyboard away and put old values back)
             if src in ("sl_price","sl_pct") and _f_is_sl_user(e):tk["sl_touched"]=True
             tk_recalc(src)
             if tk_autofill(src):
@@ -5178,7 +5190,7 @@ def app_main(page:ft.Page):
         return handler
     for _f,_k in ((tk_sl_pct,"sl_pct"),(tk_sl_price,"sl_price"),(tk_tg_pct,"tg_pct"),(tk_tg_price,"tg_price"),(tk_lots,None),(tk_unit,None),(tk_limit,"sl_pct"),
                   (tk_lv1_price,None),(tk_lv1_lots,None),(tk_lv2_price,None),(tk_lv2_lots,None),(tk_tga_price,None),(tk_sla_price,None)):
-        _f.on_change=tk_changed(_k)
+        _f.on_change=tk_changed(_k);_f.on_focus=tk_editing
     def ticket_pick(strike,side,prem):
         """Row tap: fill strike/contract/premium; SL default 4%, target left for the owner."""
         option_strike.value=f"{strike:g}";option_side.value=side
@@ -5214,6 +5226,7 @@ def app_main(page:ft.Page):
         if tk["busy"]:return
         if key==tk["last_key"] and time.time()-tk["last_at"]<20:
             tk_note.value="⚠ यही BUY अभी-अभी लगा है ("+str(int(time.time()-tk["last_at"]))+" सेकंड पहले) • नीचे 'खुले पेपर' में देखें • दोबारा लगाना हो तो 20 सेकंड रुकें";request_view_refresh(current[0]);return
+        tk_edit_until[0]=0.0   # B354: the BUY tap ends "typing" so the result shows at once
         tk["busy"]=True;tk_note.value="⏳ BUY भेजा जा रहा है… 1-2 सेकंड रुकें, दोबारा न दबाएँ";request_view_refresh(current[0])
         try:
             if tk["side"]!="BUY":raise ValueError("अभी सिर्फ़ BUY (खरीदा हुआ CE/PE) चलता है")
@@ -12528,6 +12541,7 @@ console.log('BOT KING Lightweight Charts ready');
         if target==4 and current[0]==4 and watch_list.page is not None:
             # Quotes and filters are repainted by watch_visible_tick in-place.
             return
+        if target==1 and time.monotonic()<tk_edit_until[0]:return   # B354: the owner is typing in the ticket - do not rebuild under his fingers
         if target in (0,3) and refresh_mounted_data_sections(target):
             # Preserve persistent Controls, scroll offset and scanner/chart state.
             return

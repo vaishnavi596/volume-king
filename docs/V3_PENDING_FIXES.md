@@ -216,3 +216,4 @@
 151. B352: Dhan "urgent" quote lane - open-trade option prices and hand orders pass the shared 30 s cooldown (one paced call, a 429 on it never lengthens the cooldown); phone says "सर्वर अपडेट बाक़ी" instead of calling everything manual on an old server.
    ⏳ बाक़ी: फ़ोन से Dhan तक की सीधी कॉल घटाना (watchlist_dhan_batch, dhan_options, 3-minute early, candle bootstrap); स्कैनर/कैंडल फ़ाइल का पुराना होना।
 152. B353: a Dhan 429 on the CANDLE lane no longer freezes the PRICE lane (separate cooldown); a price 429 still holds candles
+153. B354: ticket - Strike/Contract (CE-PE) now remembered (no on_change before: PE slid back to CE on every rebuild); Options page is not rebuilt for 20 s after typing in the ticket (keyboard/values no longer thrown away); BUY tap re-enables the refresh.
