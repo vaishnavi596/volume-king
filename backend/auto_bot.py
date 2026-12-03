@@ -54,11 +54,11 @@ MORNING_STABLE_S = 120
 MAX_FLIPS_15M = 1         # more flips than this in 15 minutes = a choppy market: wait
 STALE_S = 150             # B375 (was 90, B320): "stale" was the top blocker (342 of ~1800 decisions today) - a full 54-name scan with Dhan 429 back-offs can take >90 s, and 150 s is still live for 5-minute-frame signals
 TAPE_EVERY_S = 60         # one tape row per name per minute (and at once when the decision changes)
-TAPE_KEEP = 4500
+TAPE_KEEP = 40000        # B379: was 4500 - the whole day (and several days) of decisions must stay for the after-market analysis
 MOVE_PCT = 0.25           # a spot move of this size within 3 minutes is a "fast move" event
 SCOUT_EVERY_S = 60        # shadow scout: every minute the best candidates over ALL optionable names are recorded (no trade)
 SCOUT_TOP = 5
-SCOUT_KEEP = 1500
+SCOUT_KEEP = 12000       # B379: was 1500 (~5 h) - the early-day scout rows were being dropped before the close
 POOL_FIRST_MIN = 9 * 60 + 20   # B322: first shortlist pick
 POOL_RERANK_S = 300            # re-rank every 5 minutes (in memory, no API cost)
 POOL_CHANGE_S = 1800           # but the shortlist itself may change at most once per 30 minutes
@@ -233,6 +233,32 @@ class AutoBot:
     def _scout_path(self):
         return (self.path + ".scout.json") if self.path else None
 
+    def _archive_day(self, path, rows, now, force=False):
+        """B379: a dated copy (one file per IST day) of everything recorded today - tape / scout - rewritten every 10 minutes and after the close,
+        so the after-market analysis never depends on the rolling files."""
+        if not path:
+            return
+        key = path + ".arch"
+        last = getattr(self, "_arch_at", None)
+        if last is None:
+            last = self._arch_at = {}
+        if not force and now - last.get(key, 0) < 600:
+            return
+        last[key] = now
+        try:
+            day = datetime.fromtimestamp(now, IST).strftime("%Y%m%d")
+            lo = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            todays = [r for r in rows if isinstance(r, dict) and isinstance(r.get("t"), (int, float)) and r["t"] >= lo]
+            if not todays:
+                return
+            out = path[:-5] + "-" + day + ".json" if path.endswith(".json") else path + "-" + day
+            tmp = out + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(todays, fh, separators=(",", ":"))
+            os.replace(tmp, out)
+        except Exception:
+            pass
+
     def _scout_load(self):
         sp = self._scout_path()
         if not sp:
@@ -255,6 +281,7 @@ class AutoBot:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(self.scout[-SCOUT_KEEP:], fh, separators=(",", ":"))
             os.replace(tmp, sp)
+            self._archive_day(sp, self.scout, now, force=(datetime.fromtimestamp(now, IST).hour * 60 + datetime.fromtimestamp(now, IST).minute) in (931, 935, 940))
         except OSError:
             pass
 
@@ -337,6 +364,7 @@ class AutoBot:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(self.tape[-TAPE_KEEP:], fh, separators=(",", ":"))
             os.replace(tmp, tp)
+            self._archive_day(tp, self.tape, now, force=(datetime.fromtimestamp(now, IST).hour * 60 + datetime.fromtimestamp(now, IST).minute) in (931, 935, 940))
         except OSError:
             pass
 
@@ -694,7 +722,7 @@ class AutoBot:
             "stop": stop, "target": target, "partial": partial, "label": label, "why": why,
             "path": [[int(now), premium]], "peak": premium, "peak_t": int(now), "trough": premium, "trough_t": int(now),
             "events": [], "exit": None, "lines": []})
-        del self.state["journal"][:-40]
+        del self.state["journal"][:-600]   # B379: was 40 - every bot trade of many days keeps its path/events
 
     def _jtick(self, open_ids, now):
         """Every cycle: sample the price of each open journal trade (peak / trough / path) and note booked-half / stop moves;

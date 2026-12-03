@@ -13,7 +13,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 SAMPLE_EVERY_S = 300
 HORIZON_S = 900
 DEAD_BAND_PCT = 0.03        # a move smaller than this is "flat" (no direction)
-KEEP = 3000
+KEEP = 20000   # B379: was 3000
 
 # category of each voting filter (owner's 4 groups). Info-only filters never count in the bot's gate.
 CATEGORY = {"Supertrend": "trend", "EMA 9/21": "trend", "MACD": "momentum", "RSI 14": "momentum",

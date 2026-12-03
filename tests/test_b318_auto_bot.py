@@ -1102,3 +1102,19 @@ class B377BotAveraging(unittest.TestCase):
         bot.deps["advice"] = lambda i: {"action": "EXIT", "level": "act", "title": "x"}
         bot._advice_step(tr, {"levels": [{"price": 90, "lots": 1}], "averaged": False, "stop": 80}, 95.0, t[0])
         self.assertEqual(dropped, ["p1"])
+
+
+class B379Archive(unittest.TestCase):
+    def test_dated_archive_keeps_the_whole_day(self):
+        import tempfile, json as _j, os as _o
+        bot, _, _ = make(lambda: ts(10, 0))
+        d = tempfile.mkdtemp()
+        p = _o.path.join(d, "auto.json.tape.json")
+        now = ts(15, 31)
+        rows = [{"t": ts(9, 20) + i, "n": "NIFTY", "k": "d"} for i in range(6000)]
+        bot._archive_day(p, rows, now, force=True)
+        files = [f for f in _o.listdir(d) if "tape-" in f]
+        self.assertEqual(len(files), 1)
+        self.assertEqual(len(_j.load(open(_o.path.join(d, files[0])))), 6000)
+        self.assertGreaterEqual(ab.TAPE_KEEP, 30000)
+        self.assertGreaterEqual(ab.SCOUT_KEEP, 10000)
