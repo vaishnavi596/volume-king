@@ -218,3 +218,5 @@
 152. B353: a Dhan 429 on the CANDLE lane no longer freezes the PRICE lane (separate cooldown); a price 429 still holds candles
 153. B354: ticket - Strike/Contract (CE-PE) now remembered (no on_change before: PE slid back to CE on every rebuild); Options page is not rebuilt for 20 s after typing in the ticket (keyboard/values no longer thrown away); BUY tap re-enables the refresh.
 154. B355: a finger slide over the option-chain table no longer counts as a tap on a CE/PE cell (it reset Contract to CE and wiped waiting price/SL/averaging); re-tapping what is already chosen does nothing.
+
+155. B356 (03 Dec): ticket में प्रतीक्षा-भाव खुद बदलने पर औसत 1/2, SL, टार्गेट और लॉट उसी भाव से फिर बनते हैं (`tk_rewait`).

@@ -905,3 +905,11 @@ class B355ChainTapGuard(unittest.TestCase):
         ui = (pathlib.Path(__file__).resolve().parents[1] / "src" / "main.py").read_text(encoding="utf-8")
         self.assertIn("if time.monotonic()-last_scroll_monotonic[0]<0.9:return", ui)
         self.assertIn("on_scroll=lambda e:last_scroll_monotonic.__setitem__(0,time.monotonic()),on_scroll_interval=300", ui)
+
+
+class B356WaitEditRecomputes(unittest.TestCase):
+    def test_wiring(self):
+        s=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
+        self.assertIn("def tk_rewait():",s)
+        self.assertIn("e.control is tk_limit and tk_rewait()",s)
+        self.assertIn("wait>=entry or wait<0.5*entry",s)

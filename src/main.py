@@ -5174,6 +5174,42 @@ def app_main(page:ft.Page):
             return True
         except Exception as exc:
             log_error("ticket_autofill",exc);return False
+    def tk_rewait():
+        """B356 (owner 03 Dec): when the owner types his OWN waiting price, the averaging levels, SL, target and lots are re-worked around THAT price
+        (same model as the auto-fill, with the waiting price as the entry). Boxes he has not touched are replaced; it never runs for a price at/above the premium."""
+        def _fv(v):
+            try:
+                x=float(str(v.value if hasattr(v,"value") else v).strip());return x if x>0 else None
+            except (TypeError,ValueError):return None
+        wait=_fv(tk_limit);entry=_fv(tk["prem"])
+        if not wait or not entry or wait>=entry or wait<0.5*entry:return False
+        try:
+            res=tk_adv.get("res")
+            lv=None
+            if isinstance(res,dict) and res.get("ok",True) and res.get("iv") and res.get("days_to_expiry") is not None:
+                try:free=capital_summary()[0]["free"]
+                except Exception:free=None
+                lv=ticket_study.levels(format(wait,".2f"),option_strike.value,option_side.value=="CE",res.get("iv"),res.get("days_to_expiry"),desk_cache.get("study"),
+                                       chain_symbol.value,res.get("agree_pct"),res.get("plan"),free,_fv(tk_unit) or 1)
+            if lv:
+                a1,a2,sl,tg,n0,n1,n2=lv["avg1"],lv["avg2"],lv["sl"],lv["tg"],lv["lots0"],lv["lots1"],lv["lots2"]
+            else:
+                fb=ticket_study.auto_levels(wait,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta") or 0.5,with_wait=False)
+                if not fb:return False
+                a1,a2,sl,tg=fb["avg1"],fb["avg2"],fb["sl"],fb["tg"];n0=None;n1,n2=fb["lots1"],fb["lots2"]
+            a1=min(a1,wait);a2=min(a2,a1);sl=min(sl,a2)
+            tg=min(tg,round(wait*1.40,2))
+            tk_lv1_price.value=format(a1,".2f");tk_lv1_lots.value=str(n1)
+            tk_lv2_price.value=format(a2,".2f");tk_lv2_lots.value=str(n2)
+            if n0 is not None:tk_lots.value=str(n0)
+            tk_sl_price.value=format(sl,".2f");tk_sl_pct.value=str(option_ticket.pct_from_price(wait,tk_sl_price.value,tk["side"],"sl") or "")
+            tk_tg_price.value=format(tg,".2f");tk_tg_pct.value=str(option_ticket.pct_from_price(wait,tk_tg_price.value,tk["side"],"tg") or "")
+            tk["sl_touched"]=False
+            tk["auto_vals"]=[str(b.value).strip() for b in (tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots)]+[str(tk_limit.value).strip(),str(tk_sl_price.value).strip(),str(tk_tg_price.value).strip(),str(tk_lots.value).strip()]
+            tk["auto_entry"]=wait
+            return True
+        except Exception as exc:
+            log_error("ticket_rewait",exc);return False
     def _f_is_sl_user(e):
         try:return e.control in (tk_sl_price,tk_sl_pct)   # tk_limit also passes "sl_pct": that is NOT an SL edit
         except Exception:return False
@@ -5182,6 +5218,12 @@ def app_main(page:ft.Page):
             tk_editing()   # B354: no page rebuild for 20 s after a keystroke (it threw the keyboard away and put old values back)
             if src in ("sl_price","sl_pct") and _f_is_sl_user(e):tk["sl_touched"]=True
             tk_recalc(src)
+            try:
+                if e.control is tk_limit and tk_rewait():
+                    tk_recalc(None)
+                    tk_note.value="प्रतीक्षा-भाव के हिसाब से औसत 1/2, SL, टार्गेट और लॉट फिर से भरे • सब बदल सकते हैं"
+                    page.update();return
+            except Exception as exc:log_error("ticket_rewait_hook",exc)
             if tk_autofill(src):
                 tk_recalc(None)
                 try:tk_note.value="अपने-आप भरा: औसत 1/2, SL, टार्गेट ("+str(tk.get("auto_basis",""))+") • सब बदल सकते हैं"
