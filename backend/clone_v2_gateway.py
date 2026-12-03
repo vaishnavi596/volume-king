@@ -2087,6 +2087,18 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             p = next((dict(x) for x in paper.open_positions() if x["id"] == pos_id), None)
             return p, (paper.last_price.get(p["symbol"]) if p else None)
 
+    def auto_advice(pos_id):
+        """B346: the SAME live opinion the order book shows (advisor.assess) - the bot acts on it too."""
+        with paper.lock:
+            p = next((dict(x) for x in paper.open_positions() if x["id"] == pos_id), None)
+        if not p:
+            return None
+        name = str(p["symbol"]).split()[0] if p.get("kind") == "OPTION" else p["symbol"]
+        ctx = advice_context(name)
+        if not ctx:
+            return None
+        return advisor.assess(p, ctx, time.time(), paper.last_price.get(p["symbol"]))
+
     def auto_edit_stop(pos_id, stop):
         paper.edit_levels(pos_id, {"stop": stop})
 
@@ -2147,7 +2159,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
+                    "edit_stop": auto_edit_stop, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
 
     class AutoRuleIn(BaseModel):
         name: str

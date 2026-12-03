@@ -772,3 +772,26 @@ class B346Tiers(unittest.TestCase):
         five = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["VWAP", 1], ["RSI 14", 1]]}}
         self.assertEqual(ab.filter_confidence(five)[0], 1)
         self.assertEqual(ab.MORNING_DEFAULT["start"], "09:16")
+
+
+class B346AdviceExit(unittest.TestCase):
+    def test_bot_follows_order_book_advice(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0], agree=80)
+        closed, edits = [], []
+        adv = {"a": None}
+        bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "booked": False}, 101.0)
+        bot.deps["close"] = lambda i, px, reason="MANUAL": (closed.append((i, reason)), live.discard(i))
+        bot.deps["edit_stop"] = lambda i, s: edits.append(s)
+        bot.deps["advice"] = lambda i: adv["a"]
+        bot.set_config(True, 4, 2, [self.rule(lots=1)] if hasattr(self, "rule") else [])
+        bot.state["taken"] = [{"id": "x1", "name": "NIFTY", "t": t[0] - 600, "side": "CE", "strike": 1}]
+        live.add("x1")
+        mine = [bot.state["taken"][0]]
+        adv["a"] = {"action": "RAISE_STOP", "new_stop": 95.0}
+        bot._manage(mine, t[0]); self.assertEqual(edits, [95.0])
+        adv["a"] = {"action": "RAISE_STOP", "new_stop": 70.0}      # never lowers
+        bot._manage(mine, t[0]); self.assertEqual(edits, [95.0])
+        adv["a"] = {"action": "EXIT", "level": "act", "title": "x"}
+        bot._manage(mine, t[0]); self.assertEqual(closed, [])       # must persist 60 s
+        bot._manage(mine, t[0] + 61); self.assertEqual(closed, [("x1", "BOT_ADVICE_EXIT")])

@@ -32,6 +32,7 @@ MAX_LOSS_PCT = 25.0     # stop is never more than -25% below the entry premium
 MIN_BOXES = 4
 MIN_VOTES = 5            # B346: a filter % needs at least this many directional votes (4 votes made "100%" too cheap)
 MORNING_FROM = 9 * 60 + 16   # B346 (owner 03 Dec): the bot is active from 09:16
+ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the bot closes on it
 BE_AT_PCT = 10.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
 COOLDOWN_S = 900    # same name: 15 min after its EXIT (owner 02 Dec: no need to re-enter the same name); other names never wait
@@ -789,6 +790,8 @@ class AutoBot:
                 if not p or not isinstance(px, (int, float)):
                     continue
                 first = (p.get("fills") or [{"price": p["entry"]}])[0]["price"]
+                if self._advice_step(t, p, px, now):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
+                    continue
                 if p.get("booked"):
                     if not t.get("be"):
                         self.deps["edit_stop"](t["id"], round(first * 0.99, 2))
@@ -810,6 +813,34 @@ class AutoBot:
                     self._jev(t["id"], "बोट ने समय-स्टॉप से निकाला @ %.2f: %d मिनट में +5%% चाल नहीं हुई" % (px, (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) // 60))
             except Exception:
                 continue
+
+    def _advice_step(self, t, p, px, now):
+        """True when the bot closed the trade. EXIT advice must persist ADVICE_EXIT_S (and the trade be >= 2 minutes old); RAISE_STOP only ever raises the stop."""
+        get_adv = self.deps.get("advice")
+        if not get_adv:
+            return False
+        try:
+            a = get_adv(t["id"])
+        except Exception:
+            return False
+        if not isinstance(a, dict):
+            return False
+        if a.get("action") == "EXIT" and a.get("level") == "act" and now - t["t"] >= 120:
+            since = t.setdefault("adv_exit_since", now)
+            if now - since >= ADVICE_EXIT_S:
+                self._close_with(t["id"], px, "BOT_ADVICE_EXIT")
+                t["closed_by_bot"] = True
+                self._log("%s: सलाह-निकास (%s) @ %.2f" % (t["name"], a.get("title", ""), px))
+                self._jev(t["id"], "बोट ने ऑर्डर-बुक वाली सलाह पर निकाला @ %.2f: %s" % (px, a.get("title", "")))
+                return True
+        else:
+            t.pop("adv_exit_since", None)
+        ns, cur = a.get("new_stop"), p.get("stop")
+        if a.get("action") == "RAISE_STOP" and isinstance(ns, (int, float)) and isinstance(cur, (int, float)) and cur < ns < px:
+            self.deps["edit_stop"](t["id"], round(ns, 2))
+            self._log("%s: सलाह पर स्टॉप ऊपर → %.2f" % (t["name"], ns))
+            self._jev(t["id"], "बोट ने सलाह पर स्टॉप ऊपर किया → %.2f" % ns)
+        return False
 
     def _close_with(self, pos_id, px, reason):
         """B332: the bot's own exits carry their reason (the order book used to show them all as 'MANUAL'); older 2-argument close hooks still work."""

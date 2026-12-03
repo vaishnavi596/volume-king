@@ -5128,9 +5128,14 @@ def app_main(page:ft.Page):
             if not entry:return False
             plan=(res or {}).get("plan")
             if lv:
-                wait=lv["wait"] if (plan!="NOW" and lv["wait"]<entry) else None
+                aw=None   # B346: the waiting price is the advisor's own pull-back price (today's nearest support/resistance) - the same number its text shows; the 25-day swing price is only the fallback
+                try:
+                    aw=float(((res or {}).get("wait") or [{}])[0].get("premium"))
+                except (TypeError,ValueError,IndexError,AttributeError):aw=None
+                if aw is not None and not (0<aw<entry):aw=None
+                wait=(aw if aw is not None else lv["wait"]) if (plan!="NOW" and (aw is not None or lv["wait"]<entry)) else None
                 a1,a2,sl,tg,n0,n1,n2=lv["avg1"],lv["avg2"],lv["sl"],lv["tg"],lv["lots0"],lv["lots1"],lv["lots2"]
-                kind="model";basis=lv["basis"]+(" • सलाह 'अभी लें' है, इसलिए प्रतीक्षा-भाव खाली" if plan=="NOW" else "")
+                kind="model";basis=lv["basis"]+(" • सलाह 'अभी लें' है, इसलिए प्रतीक्षा-भाव खाली" if plan=="NOW" else (" • प्रतीक्षा-भाव = सलाह का पुलबैक-भाव" if aw is not None else ""))
                 if wait is not None:
                     a1=min(a1,wait);a2=min(a2,a1);sl=min(sl,a2)
             else:
