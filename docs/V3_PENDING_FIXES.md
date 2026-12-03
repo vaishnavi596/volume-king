@@ -220,3 +220,5 @@
 154. B355: a finger slide over the option-chain table no longer counts as a tap on a CE/PE cell (it reset Contract to CE and wiped waiting price/SL/averaging); re-tapping what is already chosen does nothing.
 
 155. B356 (03 Dec): ticket में प्रतीक्षा-भाव खुद बदलने पर औसत 1/2, SL, टार्गेट और लॉट उसी भाव से फिर बनते हैं (`tk_rewait`).
+
+156. B357 (03 Dec): Home की ऊपरी पंक्ति (खुले/लगी/बची) में प्रतीक्षा (PENDING) और रद्द ऑर्डर गिने जा रहे थे - अब सिर्फ़ OPEN।

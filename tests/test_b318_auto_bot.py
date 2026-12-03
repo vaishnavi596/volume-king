@@ -913,3 +913,12 @@ class B356WaitEditRecomputes(unittest.TestCase):
         self.assertIn("def tk_rewait():",s)
         self.assertIn("e.control is tk_limit and tk_rewait()",s)
         self.assertIn("wait>=entry or wait<0.5*entry",s)
+
+
+class B357PendingNotOpen(unittest.TestCase):
+    def test_pending_not_counted(self):
+        import sys;sys.path.insert(0,os.path.join(os.path.dirname(__file__),"..","src"))
+        import v3_capital
+        o=[{"status":"OPEN","entry":10,"qty":100,"stop":8,"side":"BUY"},{"status":"PENDING","entry":50,"qty":100,"side":"BUY"},{"status":"CANCELLED","entry":50,"qty":100}]
+        r=v3_capital.day_summary(100000,o,1.0)
+        self.assertEqual(r["open"],1);self.assertEqual(r["invested"],1000)

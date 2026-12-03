@@ -18,6 +18,8 @@ def day_summary(capital, orders, risk_pct=1.0):
             closed_n += 1
             realised += _n(o.get("pnl")) or 0.0
             continue
+        if o.get("status") != "OPEN":   # B357: waiting (PENDING) and cancelled orders hold no money and are not open trades
+            continue
         open_n += 1
         entry = _n(o.get("entry")) or 0.0
         invested += entry * qty
