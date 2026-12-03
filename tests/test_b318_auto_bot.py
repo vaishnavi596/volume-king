@@ -302,7 +302,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(opened), 1)       # max_day 1 reached
         self.assertIn("सौदे पूरे", bot.status()["names"]["NIFTY"]["why"])
 
-    def test_pause_counts_from_exit_not_only_entry(self):
+    def test_no_pause_after_exit(self):
         t = [ts(10, 0)]
         bot, opened, live = make(lambda: t[0])
         bot.set_config(True, 30, 2, [self.rule()])
@@ -311,8 +311,7 @@ class Tests(unittest.TestCase):
         t[0] += 1800; bot.step()            # still open 30 min later: seen open
         live.clear()                         # closed (e.g. time-stop)
         t[0] += 60; bot.step(); t[0] += 20; bot.step()
-        self.assertEqual(len(opened), 1)     # NOT re-bought right after the exit
-        self.assertIn("ठहराव", bot.status()["names"]["NIFTY"]["why"])
+        self.assertEqual(len(opened), 2)     # B376: no cool-down - the signal still holds, so the rules buy it again after the exit
 
     def test_config_validation_and_paper_only(self):
         bot, _, _ = make(lambda: ts(10, 0))
