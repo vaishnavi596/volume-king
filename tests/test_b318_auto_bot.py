@@ -884,7 +884,7 @@ class B352Wiring(unittest.TestCase):
         root = pathlib.Path(__file__).resolve().parents[1]
         gw = (root / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
         ui = (root / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn('getattr(feed, "urgent_quote", None) if (_has_opt', gw)
+        self.assertIn('getattr(feed, "urgent_quote", None) if _has_opt', gw)   # B367: always for open option trades
         self.assertIn("reader = feed.urgent_quote", gw)
         self.assertIn("सर्वर अपडेट बाक़ी", ui)
 
