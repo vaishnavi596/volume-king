@@ -212,3 +212,6 @@
 7. ⏳ स्कैनर 18→12 फ़िल्टर कटौती: बहु-दिन प्रति-फ़िल्टर हिट-रेट चाहिए (आज RSI 27%, SMC 20%, ADX≥25 पर 25%) — replay में जोड़ना।
 8. ⏳ डॉक्टर के पीले निशान: "4 फ़िल्टर की गणना नहीं", "ऑप्शन संदर्भ खाली" (चेन लोड), ऐप का पेज-अटकना (लूप 2–3 s रुका)।
 9. ⏳ मालिक के काम: 15:30 "मार्केट जाँच" रिपोर्ट, daily-loss limit 0, Dhan टोकन (समाप्ति आज 16:44)।
+
+151. B352: Dhan "urgent" quote lane - open-trade option prices and hand orders pass the shared 30 s cooldown (one paced call, a 429 on it never lengthens the cooldown); phone says "सर्वर अपडेट बाक़ी" instead of calling everything manual on an old server.
+   ⏳ बाक़ी: फ़ोन से Dhan तक की सीधी कॉल घटाना (watchlist_dhan_batch, dhan_options, 3-minute early, candle bootstrap); स्कैनर/कैंडल फ़ाइल का पुराना होना।

@@ -113,13 +113,24 @@ class DhanFeed:
         if not self.client_id or not self._token:
             raise DhanFeedError("Dhan credentials are not configured")
 
+    _urgent = threading.local()   # B352: open-trade option prices and hand orders may pass a running quote cooldown (one paced call)
+
+    def urgent_quote(self, instruments):
+        """B352: same read-only quote call, but it is not refused by the shared 30 s cooldown and a 429 on it does not extend that cooldown."""
+        DhanFeed._urgent.on = True
+        try:
+            return self.batch_quote(instruments)
+        finally:
+            DhanFeed._urgent.on = False
+
     def _post(self, endpoint, payload):
+        _urg = bool(getattr(DhanFeed._urgent, "on", False)) and endpoint in ("/marketfeed/ltp", "/marketfeed/quote")
         if endpoint not in ("/marketfeed/ltp", "/marketfeed/quote", "/charts/intraday", "/charts/historical", "/optionchain", "/optionchain/expirylist", "/charts/rollingoption"):
             raise DhanFeedError("Unsupported read-only endpoint")
         is_chain = endpoint in ("/optionchain", "/optionchain/expirylist")
         with self._rate_lock:
             _until = max(self._retry_after, DhanFeed._chain_retry_after) if is_chain else self._retry_after
-            if time.monotonic() < _until:
+            if time.monotonic() < _until and not _urg:
                 raise DhanCooldownError(_until - time.monotonic())
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         request = urllib.request.Request(
@@ -148,7 +159,7 @@ class DhanFeed:
                     if remaining > 0:
                         time.sleep(remaining)
                     with self._rate_lock:
-                        if time.monotonic() < self._retry_after:
+                        if time.monotonic() < self._retry_after and not _urg:
                             raise DhanCooldownError(self._retry_after - time.monotonic())
                     if is_quote:
                         type(self)._quote_next_allowed = (
@@ -164,6 +175,8 @@ class DhanFeed:
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
                 raise DhanFeedError("Dhan token expired or data access not entitled") from None
+            if exc.code == 429 and _urg:
+                raise DhanRateLimitError("Dhan rate limit reached") from None   # B352: an urgent call never lengthens the shared cooldown
             if exc.code == 429:
                 with self._rate_lock:
                     if is_chain:

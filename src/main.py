@@ -12131,16 +12131,19 @@ console.log('BOT KING Lightweight Charts ready');
             inv=sum((x.get("entry") or 0)*(x.get("qty") or 0) for x in lst)
             fl=sum((x.get("floating_pnl") or 0) for x in lst)
             return inv,fl
-        _man=[x for x in opens if not x.get("bot")];_bot=[x for x in opens if x.get("bot")]
-        _mi,_mf=_grp(_man);_bi,_bf=_grp(_bot)
+        _flagged=any("bot" in x for x in orders)   # B352: an old server sends no bot flag at all - then nothing is called "manual"
+        _man=[x for x in opens if _flagged and not x.get("bot")];_bot=[x for x in opens if x.get("bot")]
+        _unk=[x for x in opens if not _flagged]
+        _mi,_mf=_grp(_man);_bi,_bf=_grp(_bot);_ui,_uf=_grp(_unk)
         _pk=((book.get("capital") or {}).get("day_peak"))
-        rows.append(txt("कुल लगी पूँजी ₹%s%s"%(format(_mi+_bi,",.0f"),(" • आज की पीक ₹"+format(_pk,",.0f")) if isinstance(_pk,(int,float)) else ""),13,GOLD,True))
+        rows.append(txt("कुल लगी पूँजी ₹%s%s"%(format(_mi+_bi+_ui,",.0f"),(" • आज की पीक ₹"+format(_pk,",.0f")) if isinstance(_pk,(int,float)) else ""),13,GOLD,True))
         rows.append(txt("✋ मैनुअल: %d सौदे • लगी ₹%s • %s₹%s   |   🤖 ऑटो: %d सौदे • लगी ₹%s • %s₹%s"%(
             len(_man),format(_mi,",.0f"),"+" if _mf>=0 else "-",format(abs(_mf),",.0f"),len(_bot),format(_bi,",.0f"),"+" if _bf>=0 else "-",format(abs(_bf),",.0f")),11,WHITE,True))
-        _sorted_opens=sorted(_man[:12],key=lambda x:x.get("opened_at") or 0)+sorted(_bot[:12],key=lambda x:x.get("opened_at") or 0)
+        if _unk:rows.append(txt("⚠ सर्वर अपडेट बाक़ी: मैनुअल/ऑटो का निशान अभी नहीं आ रहा (%d सौदे)"%len(_unk),11,GOLD,True))
+        _sorted_opens=sorted(_unk[:12],key=lambda x:x.get("opened_at") or 0)+sorted(_man[:12],key=lambda x:x.get("opened_at") or 0)+sorted(_bot[:12],key=lambda x:x.get("opened_at") or 0)
         _last_grp=[None]
         for _i,o in enumerate(_sorted_opens,1):
-            if _last_grp[0]!=bool(o.get("bot")):
+            if _flagged and _last_grp[0]!=bool(o.get("bot")):
                 _last_grp[0]=bool(o.get("bot"))
                 rows.append(txt("🤖 ऑटो-बॉट के सौदे" if _last_grp[0] else "✋ मेरे मैनुअल सौदे",13,GREEN if not _last_grp[0] else GOLD,True))
             text,color=desk.order_line(o)

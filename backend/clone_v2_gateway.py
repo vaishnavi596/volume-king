@@ -1470,6 +1470,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             last_request[0] = time.monotonic()
             feed = provider()
             reader = getattr(feed, "batch_ltp", None)
+            if quota_remaining() > 0 and callable(getattr(feed, "urgent_quote", None)):
+                reader = feed.urgent_quote   # B352: a hand order is not refused by the shared cooldown
             try:
                 result = reader([(seg, sid)])
             except Exception as exc:
@@ -1994,7 +1996,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         spacing/quota gates. Returns closed positions. Read-only Dhan LTP."""
         opt_inst = paper.open_instruments()
         symbols = [x for x in paper.heartbeat()["open_symbols"] if (x in known and not server_quote_price(x)) or x in opt_inst]
-        if not symbols or not regular_session_now() or quota_remaining() > 0:
+        # B352: open OPTION trades are first priority - their price may be fetched even while the shared cooldown runs (shares only when no cooldown)
+        _has_opt = any(x in opt_inst for x in symbols)
+        if not symbols or not regular_session_now() or (quota_remaining() > 0 and not _has_opt):
             return []
         with market_lock:
             wait = 1.05 - (time.monotonic() - last_request[0])
@@ -2002,7 +2006,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 time.sleep(wait)
             last_request[0] = time.monotonic()
             feed = provider()
-            reader = getattr(feed, "batch_quote", None)
+            reader = getattr(feed, "urgent_quote", None) if (_has_opt and quota_remaining() > 0) else None
+            reader = reader or getattr(feed, "batch_quote", None)
             result = (reader if callable(reader) else feed.batch_ltp)(
                 [(known[x] if x in known else opt_inst[x]) for x in symbols])
         prices = {}
