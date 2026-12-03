@@ -11402,7 +11402,8 @@ console.log('BOT KING Lightweight Charts ready');
                 tail="%s%%"%r.get("pct")
             else:
                 mid=str(r.get("why") or "—")[:34];tail=""
-            line=ft.Row([ft.Container(content=txt(str(r["n"])[:11],12,WHITE,True),width=92),
+            line=ft.Row([ft.Container(content=txt(str(r["n"])[:11],12 if len(str(r["n"]))<=8 else 10,WHITE,True),width=92),   # B373: long names (HEROMOTOCO) no longer wrap onto two lines
+                         
                          ft.Container(content=txt(mid,11,col if (good or wt) else MUTED),expand=True),
                          txt(tail,11,col,True),txt(icon,12)],spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
             extra=[]
