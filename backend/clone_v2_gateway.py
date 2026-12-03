@@ -2026,6 +2026,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             time.sleep(5)   # B310: option contracts of OPEN trades are not in the server quote file; one paced batch call every 5 s (was 20 s)
             try:
                 paper_poll_once()
+                paper.last_error = None if paper.last_error in ("DhanRateLimitError", "DhanCooldownError") else paper.last_error   # B369: a good poll clears an old transient 429 (only these transient names; real file errors stay) so the doctor reflects NOW
             except Exception as exc:  # keep the engine alive; never raise
                 paper.last_error = type(exc).__name__
                 try:
