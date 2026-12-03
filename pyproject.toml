@@ -22,5 +22,7 @@ wakelock_plus = "1.2.11"
 [tool.flet.android.permission]
 "android.permission.REQUEST_INSTALL_PACKAGES" = true
 
-[tool.flet.flutter.dependencies]
-botking_installer = { git = { url = "https://github.com/vaishnavi596/volume-king.git", ref = "pilot/v1-pure-original-clone-phone-20261120", path = "flutter_ext/botking_installer" } }
+[tool.flet.flutter.dependencies.botking_installer.git]
+url = "https://github.com/vaishnavi596/volume-king.git"
+ref = "pilot/v1-pure-original-clone-phone-20261120"
+path = "flutter_ext/botking_installer"

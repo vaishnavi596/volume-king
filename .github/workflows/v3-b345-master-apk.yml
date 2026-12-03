@@ -3,6 +3,7 @@ run-name: BOT KING V3 B345 MASTER • v2.3.345
 # B345 master app: stable package ID; updates install over the previous B345+ master app when the persistent owner signing key is configured.
 # B345 rebuild: navigation test now expects the 7th page (Desk)
 # Never replace the protected same-package release workflow with a temporary key.
+# B345b: flutter dependency written as a plain TOML table (inline table broke pubspec yaml).
 # B345 is an isolated current-source phone-test candidate, not final acceptance.
 # The full independent exact-head B3 gate must PASS before signing this preview.
 # B345: in-app APK download+install, OTA apply-now restart, ota_boot MAX_BAD_STARTS=5.
