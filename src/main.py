@@ -12168,7 +12168,7 @@ console.log('BOT KING Lightweight Charts ready');
             def _home_edit(e,oid=o.get("id"),oo=o):
                 full=next((x for x in (paper_hb_cache.get("positions") or []) if x.get("id")==oid),oo)
                 paper_edit_dialog(full)
-            col.append(ft.Row([ft.OutlinedButton("सुधारें",on_click=_home_edit,height=34),ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8))
+            col.append(ft.Row(([] if o.get("bot") else [ft.OutlinedButton("सुधारें",on_click=_home_edit,height=34)])+[ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8))   # B348: auto trades fix themselves - no edit button
             rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8))
         if sp_["closed"]:rows.extend(day_rows()[2:])   # B320: closed trades of today stay under the open ones
         if _reconnecting:rows.append(note("⚠ सर्वर से दोबारा जुड़ रहा है — ये आँकड़े आख़िरी बार के हैं"))
@@ -12188,6 +12188,12 @@ console.log('BOT KING Lightweight Charts ready');
         if o is None:o=next((x for x in (paper_hb_cache.get("positions") or []) if x.get("id")==pid),None)
         it=next((x for x in ((desk_cache.get("advice") or {}).get("items") or []) if x.get("id")==pid),None)
         if o is None:return ft.Column([],spacing=1)
+        if o.get("bot"):   # B348: auto trades fix themselves - no tap-to-apply suggestions, only the reading
+            _l=[txt("🤖 SL ₹%s • टारगेट ₹%s — ऑटो-बॉट सलाह के हिसाब से खुद बदलता है"%(o.get("stop","—"),o.get("target","—")),11,GREEN,True)]
+            if it:
+                _w=desk.advice_line(it)[1]
+                if _w:_l.append(txt(_w,10,MUTED))
+            return ft.Column(_l,spacing=1)
         def on_chip(sett):
             return lambda e,sv=dict(sett):page.run_task(apply_edit,pid,**sv)
         L=inadv.order_lines(o,it)
@@ -14218,13 +14224,17 @@ console.log('BOT KING Lightweight Charts ready');
             else "Server paper not closed: "+str(res.get("detail") or res.get("reason")))+" • ⏱ %.1f सेकंड"%_dt)
         await paper_server_refresh();request_view_refresh(current[0])
     def paper_edit_dialog(x):
-        """B255: the trade (side, qty, entry) is fixed; only protection levels are editable, and only for OPEN positions."""
+        """B255: the trade (side, qty, entry) is fixed; only protection levels are editable, and only for OPEN positions.
+        B348: the advisor's new stop / target are already filled in; Save applies them, or the owner edits first."""
         def val(k):return "" if x.get(k) is None else str(x[k])
-        f_sl=ft.TextField(label="SL ₹ (बदल सकते हैं)",value=val("stop"),dense=True,width=130,data="compact_group")
-        f_tg=ft.TextField(label="Target ₹ (खाली=हटाएँ)",value=val("target"),dense=True,width=150,data="compact_group")
+        _adv=next((it for it in ((desk_cache.get("advice") or {}).get("items") or []) if it.get("id")==x.get("id")),None) or {}
+        _ns,_nt=_adv.get("new_stop"),_adv.get("new_target")
+        f_sl=ft.TextField(label="SL ₹ (बदल सकते हैं)",value=(str(_ns) if _ns is not None else val("stop")),dense=True,width=130,data="compact_group")
+        f_tg=ft.TextField(label="Target ₹ (खाली=हटाएँ)",value=(str(_nt) if _nt is not None else val("target")),dense=True,width=150,data="compact_group")
         f_asl=ft.TextField(label="औसत पर SL ₹",value=val("stop_if_averaged"),dense=True,width=130,data="compact_group")
         f_atg=ft.TextField(label="औसत पर Target ₹",value=val("target_if_averaged"),dense=True,width=150,data="compact_group")
-        msg=note("सौदा (साइड, मात्रा, एंट्री) नहीं बदलता — सिर्फ़ SL/Target/औसत बदलते हैं। चाहें तो Close से निकलें।")
+        msg=note(("सलाह का नया "+("SL ₹%s "%_ns if _ns is not None else "")+("टारगेट ₹%s "%_nt if _nt is not None else "")+"भरा है — सेव दबाएँ या बदलकर सेव करें। ") if (_ns is not None or _nt is not None)
+                 else "सौदा (साइड, मात्रा, एंट्री) नहीं बदलता — सिर्फ़ SL/Target/औसत बदलते हैं। चाहें तो Close से निकलें।")
         async def save_edit():
             def num(c):
                 t=(c.value or "").strip().replace(",","")
@@ -14275,8 +14285,8 @@ console.log('BOT KING Lightweight Charts ready');
                      +((" • औसत पर नया SL ₹"+format(x["stop_if_averaged"],",.2f")) if x.get("stop_if_averaged") else "")),
                 *([note("औसत बाक़ी: "+", ".join("₹"+format(l["price"],",.2f")+"×"+str(l["lots"])+" लॉट" for l in x["levels"])+" • शाम 15:30 पर रद्द")] if x.get("levels") else []),position_live_host(x["id"])],spacing=2),
                 # B310 (owner 11:33): text uses the FULL width; the two buttons sit in one row under it (was: buttons beside a squeezed text column)
-                ft.Row([ft.OutlinedButton("सुधारें",on_click=lambda e,p_=x:paper_edit_dialog(p_),height=34),
-                        ft.OutlinedButton("Close",on_click=lambda e,i=x["id"]:page.run_task(paper_server_close,i),height=34)],spacing=8)],spacing=4))
+                ft.Row(([] if (_live or {}).get("bot") else [ft.OutlinedButton("सुधारें",on_click=lambda e,p_=x:paper_edit_dialog(p_),height=34)])
+                       +[ft.OutlinedButton("Close",on_click=lambda e,i=x["id"]:page.run_task(paper_server_close,i),height=34)],spacing=8)],spacing=4))
         if not opens:ctr.append(note("No open server paper positions"))
         for x in reversed(closed):
             ctr.append(note("Closed "+x["symbol"]+" "+x["side"]+" • "+inadv.closed_lines(x)[0]["text"]))

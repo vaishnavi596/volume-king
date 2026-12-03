@@ -197,3 +197,4 @@
 145. B346g: सलाह (assess) ऑप्शन का लाइव भाव न हो तो अंडरलाइंग का भाव नहीं लेती (R=+158 और ग़लत 'स्टॉप ऊपर' आ रहा था); 🎯 बोर्ड भाव के लिए 2-मिनट पुराना कोट भी लेता है (शेयर 'कॉन्ट्रैक्ट/भाव नहीं' दिख रहे थे)।
 
 146. B347: hand BUY no longer refused in a Dhan cooldown (uses real price <45 s old); open trades split manual / auto with money in use + total
+147. B348: auto trades have no edit button/chips (bot adjusts itself); manual edit dialog opens pre-filled with advisor's new SL/target

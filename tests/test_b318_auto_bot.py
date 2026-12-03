@@ -866,3 +866,12 @@ class B347ManualAutoSplit(unittest.TestCase):
         self.assertIn("कुल लगी पूँजी", ui)
         self.assertIn("मेरे मैनुअल सौदे", ui)
         self.assertIn("ऑटो-बॉट के सौदे", ui)
+
+
+class B348EditSplit(unittest.TestCase):
+    def test_wiring(self):
+        import pathlib
+        ui = (pathlib.Path(__file__).resolve().parents[1] / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('([] if o.get("bot") else [ft.OutlinedButton("सुधारें"', ui)
+        self.assertIn("सलाह का नया", ui)
+        self.assertIn("खुद बदलता है", ui)
