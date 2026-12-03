@@ -1278,3 +1278,36 @@ class B383EngineSetLimit(unittest.TestCase):
         self.assertFalse(e.set_limit("a", 125.0))     # above target
         self.assertFalse(e.set_limit("a", 75.0))      # below an averaging level
         self.assertFalse(e.set_limit("zzz", 95.0))
+
+
+class B384Strength(unittest.TestCase):
+    @staticmethod
+    def rows(mine_vol=500, mine_oi=1100, mine_iv=0.2, theta=-1.0):
+        base = [{"strike": s, "ce": {"volume": 400, "oi": 1000, "previous_oi": 1000, "iv": 0.2, "theta": -1.0}} for s in (100, 110, 120, 130)]
+        base[1]["ce"] = {"volume": mine_vol, "oi": mine_oi, "previous_oi": 1000, "iv": mine_iv, "theta": theta}
+        return base
+
+    def test_strong_contract(self):
+        r = ab.premium_strength(self.rows(), 110, "CE", 100.0)
+        self.assertEqual(r["label"], "मज़बूत")
+        self.assertEqual(len(r["parts"]), 4)
+
+    def test_weak_contract(self):
+        r = ab.premium_strength(self.rows(mine_vol=50, mine_oi=900, mine_iv=0.4, theta=-9.0), 110, "CE", 100.0)
+        self.assertEqual(r["label"], "कमज़ोर")
+        self.assertLess(r["score"], 40)
+
+    def test_missing_data_is_not_invented(self):
+        self.assertIsNone(ab.premium_strength([], 110, "CE", 100.0))
+        self.assertIsNone(ab.premium_strength(self.rows(), 999, "CE", 100.0))
+        self.assertIsNone(ab.premium_strength([{"strike": 110, "ce": {"volume": 5}}], 110, "CE", 100.0))
+
+    def test_verdict_names_the_reason(self):
+        bot = ab.AutoBot(os.path.join(tempfile.mkdtemp(), "a.json"), {}, clock=lambda: 0)
+        j = {"entry": 100.0, "target": 115.0, "stop": 85.0, "peak": 109.0, "trough": 95.0}
+        self.assertEqual(bot._verdict(j, {"pnl": -300.0, "reason": "STOP_LOSS"})[0], "GAVE_BACK")      # +9% of a +15% target, then reversed
+        self.assertEqual(bot._verdict(dict(j, peak=101.0), {"pnl": -300.0, "reason": "STOP_LOSS"})[0], "WRONG_DIR")
+        self.assertEqual(bot._verdict(j, {"pnl": -100.0, "reason": "BOT_TIME_STOP"})[0], "NO_MOVE")
+        self.assertEqual(bot._verdict(j, {"pnl": -100.0, "reason": "BOT_ADVICE_EXIT"})[0], "WRONG_DIR")
+        self.assertEqual(bot._verdict(j, {"pnl": None, "reason": "BOT_WAIT_EXPIRED"})[0], "NOFILL")
+        self.assertEqual(bot._verdict(j, {"pnl": 500.0, "reason": "TARGET"})[0], "WIN_TARGET")

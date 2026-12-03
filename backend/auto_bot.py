@@ -216,6 +216,41 @@ def context_levels(premium, plan, strength, agree):
     return stop, target, factor, label, notes
 
 
+def premium_strength(rows, strike, side, premium):
+    """B384 (owner 03 Dec 16:16): how strong is THIS contract itself - read from the option-chain window (volume, open-interest change, IV, time decay).
+    Each part scores 0 / 50 / 100; the score is their mean. Returns {"score","label","parts":[text,...]} or None when fewer than 2 parts can be read.
+    (No bid / ask or premium history in the stored window yet - those parts are not invented.)"""
+    try:
+        key = "ce" if side == "CE" else "pe"
+        legs = [(float(r["strike"]), r.get(key) or {}) for r in (rows or []) if isinstance(r, dict) and "strike" in r]
+        mine = next((l for st, l in legs if abs(st - float(strike)) < 1e-6), None)
+        if not mine:
+            return None
+        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+        med = lambda xs: sorted(xs)[len(xs) // 2]
+        parts = []
+        vols = [l["volume"] for _, l in legs if num(l.get("volume")) and l["volume"] > 0]
+        if num(mine.get("volume")) and len(vols) >= 3:
+            ratio = mine["volume"] / float(med(vols))
+            parts.append((100 if ratio >= 1.0 else 50 if ratio >= 0.4 else 0, "वॉल्यूम पड़ोसी स्ट्राइकों का %.1f गुना" % ratio))
+        if num(mine.get("oi")) and num(mine.get("previous_oi")) and mine["previous_oi"] > 0:
+            ch = 100.0 * (mine["oi"] - mine["previous_oi"]) / mine["previous_oi"]
+            parts.append((100 if ch >= 2 else 50 if ch > -2 else 0, "OI %+.1f%% (%s)" % (ch, "बढ़त" if ch >= 2 else "टिका" if ch > -2 else "घट रहा")))
+        ivs = [l["iv"] for _, l in legs if num(l.get("iv")) and l["iv"] > 0]
+        if num(mine.get("iv")) and len(ivs) >= 3:
+            ratio = mine["iv"] / float(med(ivs))
+            parts.append((100 if ratio <= 1.05 else 50 if ratio <= 1.25 else 0, "IV पड़ोस का %.2f गुना (%s)" % (ratio, "सस्ता/सामान्य" if ratio <= 1.05 else "थोड़ा महँगा" if ratio <= 1.25 else "महँगा")))
+        if num(mine.get("theta")) and premium and premium > 0:
+            td = abs(mine["theta"]) / premium * 100.0
+            parts.append((100 if td <= 2 else 50 if td <= 4 else 0, "रोज़ का समय-क्षय ≈ %.1f%%" % td))
+        if len(parts) < 2:
+            return None
+        sc = sum(x for x, _ in parts) / float(len(parts))
+        return {"score": round(sc), "label": "मज़बूत" if sc >= 67 else "सामान्य" if sc >= 40 else "कमज़ोर", "parts": [t for _, t in parts]}
+    except Exception:
+        return None
+
+
 def trade_cost_pct(premium, lots, lot_size):
     """B383: estimated round-trip cost of one option trade as % of the premium (same rates as the paper engine's estimate)."""
     try:
@@ -854,6 +889,29 @@ class AutoBot:
     def _pct(a, b):
         return 100.0 * (a - b) / b if b else 0.0
 
+    def _verdict(self, j, ex):
+        """B384: one plain reason WHY the trade ended as it did, from its own path (direction / giving back / no move / never filled)."""
+        try:
+            e, tg, st = j["entry"], j["target"], j["stop"]
+            mfe, mae = self._pct(j["peak"], e), self._pct(j["trough"], e)
+            tgt_pct = self._pct(tg, e)
+            pnl, rs = ex.get("pnl"), str(ex.get("reason") or "")
+            if not isinstance(pnl, (int, float)):
+                return ("NOFILL", "भरा ही नहीं: भाव प्रतीक्षा-दाम तक नहीं आया, कोई नुकसान नहीं (देखें: बाद में चाल सही दिशा में गई या नहीं)")
+            if pnl > 0:
+                return ("WIN_TARGET" if rs == "TARGET" else "WIN", "जीत: शिखर %+.1f%% तक गया, %s" % (mfe, "टारगेट लगा" if rs == "TARGET" else "समय पर निकास/बुकिंग से मुनाफ़ा बचा"))
+            if rs == "BOT_ADVICE_EXIT":
+                return ("WRONG_DIR", "दिशा ग़लत निकली: एंट्री के बाद बाज़ार उलटा, सलाहकार ने निकाला (शिखर सिर्फ़ %+.1f%%)" % mfe)
+            if rs == "BOT_TIME_STOP":
+                return ("NO_MOVE", "समय में चाल नहीं आई: शिखर सिर्फ़ %+.1f%%, नीचे %+.1f%% — समय-क्षय ने खाया" % (mfe, mae))
+            if tgt_pct > 0 and mfe >= 0.5 * tgt_pct:
+                return ("GAVE_BACK", "दिशा सही थी पर मुनाफ़ा बचा नहीं: शिखर %+.1f%% (टारगेट %+.0f%% का आधा पार) फिर पलटा — बुकिंग/ट्रेल जल्दी चाहिए?" % (mfe, tgt_pct))
+            if rs == "STOP_LOSS":
+                return ("WRONG_DIR", "शुरू से उलटा गया: शिखर सिर्फ़ %+.1f%%, स्टॉप (-%.0f%%) लगा — दिशा ग़लत" % (mfe, self._pct(e, st) if st else 0))
+            return ("LOSS", "नुकसान: शिखर %+.1f%%, नीचे %+.1f%%, निकास %s" % (mfe, mae, rs))
+        except Exception:
+            return None
+
     def _jlines(self, j, ex):
         """Plain Hindi lines: what happened and why the bot did / did not book or exit."""
         hm = lambda t: datetime.fromtimestamp(t, IST).strftime("%H:%M")
@@ -867,6 +925,13 @@ class AutoBot:
         if ex is None:
             out.append("चल रहा है")
             return out
+        _v = self._verdict(j, ex)
+        if _v:
+            j["verdict"] = _v[0]
+            out.append("फ़ैसला: " + _v[1])
+        _wn = [n for n in ((j.get("why") or {}).get("notes") or []) if "प्रीमियम-ताक़त" in str(n) or "चाल-अध्ययन" in str(n) or "अपेक्षित कमाई" in str(n)]
+        if _wn:
+            out.append("  एंट्री के समय: " + " | ".join(_wn))
         reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़",
                   "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास"}.get(ex["reason"], str(ex["reason"]))
         xpx = ex.get("px")
@@ -1456,6 +1521,18 @@ class AutoBot:
                             notes.append("अपेक्षित कमाई कमज़ोर → आधे लॉट (%d)" % lots)
                 except Exception:
                     pass
+        if self.deps.get("chain_rows"):          # B384: the strength of this contract itself (weak -> half lots, at most once; the trade is still taken)
+            try:
+                _ch = self.deps["chain_rows"](name)
+                _ps = premium_strength(_ch["rows"], strike, side, premium) if _ch and str(_ch.get("expiry"))[:10] == str(expiry)[:10] else None
+                if _ps:
+                    notes.append("प्रीमियम-ताक़त %d/100 (%s): %s" % (_ps["score"], _ps["label"], "; ".join(_ps["parts"])))
+                    if _ps["label"] == "कमज़ोर" and lots > 1 and not any("आधे लॉट (" in str(n) for n in notes):
+                        lots = max(1, lots // 2)
+                        notes.append("प्रीमियम कमज़ोर → आधे लॉट (%d)" % lots)
+                    self._ps_last = _ps
+            except Exception:
+                pass
         partial = 50.0 if lots >= 2 else None
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))

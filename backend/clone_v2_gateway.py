@@ -2186,6 +2186,24 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _study_cache["t"] = time.time()
         return (((_study_cache["doc"].get("symbols") or {}).get(name) or {}).get("slots")) or None
 
+    _chain_cache = {"mt": None, "rows": {}}
+
+    def auto_chain_rows(name):   # B384: the stored ATM window of one name (volume / OI / IV / theta per strike), None when older than 10 minutes
+        path = os.environ.get("BOTKING_CHAINS_FILE", "/home/opc/botking-clone-v2-private/chains-latest.json")
+        try:
+            mt = os.stat(path).st_mtime
+            if _chain_cache["mt"] != mt:
+                _chain_cache["rows"] = (json.loads(read_private_text("BOTKING_CHAINS_FILE", path, 6_000_000)) or {}).get("rows") or {}
+                _chain_cache["mt"] = mt
+        except (OSError, ValueError):
+            return None
+        r = _chain_cache["rows"].get(name)
+        if not isinstance(r, dict) or time.time() - (r.get("t") or 0) > 600:
+            return None
+        win = ((r.get("metrics") or {}).get("atm_window") or {})
+        rows = win.get("rows") if isinstance(win, dict) else None
+        return {"expiry": r.get("expiry"), "rows": rows} if rows else None
+
     def auto_pending(pos_id):   # B383: a waiting order's own price and the live premium
         with paper.lock:
             p = next((x for x in paper.pending_positions() if x["id"] == pos_id), None)
@@ -2251,7 +2269,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "cancel_pending": paper.cancel_pending, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
+                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
 
     class AutoRuleIn(BaseModel):
         name: str
