@@ -11697,6 +11697,13 @@ console.log('BOT KING Lightweight Charts ready');
         except asyncio.CancelledError:raise
         except Exception as exc:
             log_error("desk_"+kind,exc);return None
+    def closed_tile(title,controls):
+        """B366 (owner 03 Dec): settled (closed/cancelled) trades are folded away by default - only live / waiting trades fill the page. One tap opens the list; the choice is kept across repaints."""
+        def keep(e):
+            desk_cache["closed_open"]=str(getattr(e,"data","")).lower()=="true"
+        return ft.ExpansionTile(title=txt(title+" • दबाकर खोलें",12,GOLD,True),initially_expanded=bool(desk_cache.get("closed_open")),
+                                tile_padding=ft.padding.all(0),controls_padding=ft.padding.all(0),controls=controls,on_change=keep,
+                                collapsed_text_color=GOLD,text_color=GOLD)
     def server_cards_view():
         """B304: paint the blocks the SERVER built (title/lines/whitelisted buttons). None when absent or old -> the local layout below is used."""
         c=desk_cache.get("cards")
@@ -11704,6 +11711,10 @@ console.log('BOT KING Lightweight Charts ready');
         if time.time()-float(c.get("at") or 0)>180:return None
         out=[]
         for card in c["cards"][:8]:
+            _fold=card.get("id")=="closed" and len(card.get("lines") or [])>2
+            _hold=out if not _fold else []   # B366: a closed-trades card is folded; its header line becomes the tile title
+            _out_main=out
+            out=_hold
             for ln in (card.get("lines") or [])[:60]:
                 if not isinstance(ln,dict):continue
                 t=txt(str(ln.get("t",""))[:220],int(ln.get("s") or 12) if str(ln.get("s") or 12).isdigit() else 12,DESK_COLORS.get(ln.get("c"),WHITE),bool(ln.get("b")))
@@ -11712,6 +11723,10 @@ console.log('BOT KING Lightweight Charts ready');
                     out.append(ft.Row([ft.Container(t,expand=True),ft.TextButton(str(b.get("label") or "बंद")[:12],
                         on_click=lambda e,i=b.get("arg"):page.run_task(paper_server_close,i),style=ft.ButtonStyle(color=RED))],spacing=4))
                 else:out.append(t)
+            out=_out_main
+            if _fold:
+                _lines=_hold
+                out.append(closed_tile(str(((card.get("lines") or [{}])[0]).get("t","कटे सौदे"))[:60],_lines[1:]))
         return out
     def desk_orders_body():
         book=desk_cache.get("book") or {}
@@ -11797,6 +11812,19 @@ console.log('BOT KING Lightweight Charts ready');
     desk_hosts={}
     def desk_host(name,factory):
         host=ft.Container(content=factory());desk_hosts[name]=(host,factory);return host
+    desk_paint_sig={"sig":None,"at":0.0}
+    def desk_data_unchanged():
+        """B366: the periodic repaint (every 15 s) rebuilt every Home/Options tile even when nothing had changed - the page then stalled 1-3 s for no reason.
+        Unchanged data is repainted at most once every 45 s (the 'running for N min' captions still move)."""
+        try:
+            import json as _js
+            _cd=desk_cache.get("cards") if isinstance(desk_cache.get("cards"),dict) else {}
+            sig=hash(_js.dumps({"book":desk_cache.get("book"),"advice":desk_cache.get("advice"),"cl":_cd.get("cards"),"pk":_cd.get("picks"),"bd":_cd.get("board"),
+                                "oilock":desk_cache.get("oilock"),"f18":desk_cache.get("f18")},default=str,sort_keys=True))
+        except Exception:return False
+        same=(sig==desk_paint_sig["sig"] and time.monotonic()-desk_paint_sig["at"]<45)
+        if not same:desk_paint_sig["sig"]=sig;desk_paint_sig["at"]=time.monotonic()
+        return same
     def desk_hosts_refresh(*only):
         for name,(host,factory) in list(desk_hosts.items()):
             if only and name not in only and not any(o.endswith("*") and name.startswith(o[:-1]) for o in only):continue
@@ -12235,10 +12263,12 @@ console.log('BOT KING Lightweight Charts ready');
                     out.append(txt("तेज़ी (CE): जीते %d • हारे %d • %+.0f   |   मंदी (PE): जीते %d • हारे %d • %+.0f"%(
                         _tally["CE"][0],_tally["CE"][1],_tally["CE"][2],_tally["PE"][0],_tally["PE"][1],_tally["PE"][2]),11,GOLD,True))
             except Exception as exc:log_error("home_ce_pe_tally",exc)
+            _cl=[]
             for c_ in sorted(sp_["closed"],key=lambda x:x.get("closed_at") or 0):
                 t_,k_=desk.order_line(c_)
                 nv_=c_.get("net_pnl")
-                out.append(txt(t_+((" • खर्च काटकर %+.0f"%nv_) if isinstance(nv_,(int,float)) else ""),11,DESK_COLORS.get(k_,WHITE)))
+                _cl.append(txt(t_+((" • खर्च काटकर %+.0f"%nv_) if isinstance(nv_,(int,float)) else ""),11,DESK_COLORS.get(k_,WHITE)))
+            if _cl:out.append(closed_tile("कटे सौदे (आज) %d"%len(_cl),_cl))   # B366: folded by default
             if time.time()-ab_last[0]>20:
                 ab_last[0]=time.time();page.run_task(ab_load)   # the auto-bot status is read from the server here too (not only on the Options page)
             out.extend(txt(str(c_.value),11,MUTED) for c_ in ab_status.controls[:3] if hasattr(c_,"value"))   # copies, never the Options card's own controls
@@ -12529,7 +12559,7 @@ console.log('BOT KING Lightweight Charts ready');
             finally:
                 desk_refresh_busy[0]=False
                 desk_cache["at"]=time.monotonic()
-            if not desk_cache.get("typing"):desk_hosts_refresh("advice","orders","positions","open_live_*","oilock","f18","board")   # B279: repaint tiles in place, never the page under the keyboard
+            if not desk_cache.get("typing") and not desk_data_unchanged():desk_hosts_refresh("advice","orders","positions","open_live_*","oilock","f18","board")   # B279 (B366: skipped when nothing changed): repaint tiles in place, never the page under the keyboard
         page.run_task(run)
     pages=[dashboard,options,settings,scanner,watchlist,charts]
     icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]

@@ -1035,3 +1035,10 @@ class B365WaitOrder(unittest.TestCase):
         t[0] += ab.WAIT_PENDING_S + 60
         bot.step()
         self.assertEqual(cancelled, ["w1"])
+
+
+class B366FoldClosedAndSkipIdleRepaint(unittest.TestCase):
+    def test_wiring(self):
+        m=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
+        for t in ("def closed_tile(title,controls):","closed_tile(\"कटे सौदे (आज) %d\"%len(_cl),_cl)","_fold=card.get(\"id\")==\"closed\"","def desk_data_unchanged():","not desk_data_unchanged()"):
+            self.assertIn(t,m)
