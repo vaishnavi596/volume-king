@@ -50,7 +50,7 @@ LOG_KEEP = 40
 STABLE_S = 180            # B320: the direction must have held this long (no flip) before an entry
 MORNING_STABLE_S = 120
 MAX_FLIPS_15M = 1         # more flips than this in 15 minutes = a choppy market: wait
-STALE_S = 90              # B320: boxes / scanner older than this -> no entry (the data is not live)
+STALE_S = 150             # B375 (was 90, B320): "stale" was the top blocker (342 of ~1800 decisions today) - a full 54-name scan with Dhan 429 back-offs can take >90 s, and 150 s is still live for 5-minute-frame signals
 TAPE_EVERY_S = 60         # one tape row per name per minute (and at once when the decision changes)
 TAPE_KEEP = 4500
 MOVE_PCT = 0.25           # a spot move of this size within 3 minutes is a "fast move" event
