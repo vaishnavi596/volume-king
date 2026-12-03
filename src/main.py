@@ -11432,7 +11432,7 @@ console.log('BOT KING Lightweight Charts ready');
             if not isinstance(r,dict) or not r.get("n"):continue
             d=r.get("d") or 0;pct=r.get("pct")
             up=d==1;dn=d==-1
-            tag=("▲ %s%%"%pct) if up else ("▼ %s%%"%pct) if dn else ("• उलझा" if pct is not None else "• —")
+            tag=("▲ %s%%"%pct) if up else ("▼ %s%%"%pct) if dn else ("• वोट कम" if (pct is not None and "सिर्फ़" in str(r.get("why") or "")) else "• उलझा" if pct is not None else "• —")
             px=r.get("px");price=("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else "—"
             cats=r.get("cats")
             mark=ft.Container(content=ft.Text("●",size=11,color=GREEN),width=12) if r.get("open") else ft.Container(width=12)

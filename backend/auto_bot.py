@@ -557,7 +557,7 @@ class AutoBot:
                 elif bd or fd:
                     row["d"], row["pct"] = 0, round(max(bp, fp))
                     arrow = lambda d: "▲" if d > 0 else "▼" if d < 0 else "="
-                    row["why"] = "बॉक्स %s%d%% • फ़िल्टर %s%d%%%s" % (arrow(bd), round(bp), arrow(fd), round(fp), " (बराबर)" if not fd and fp else "")
+                    row["why"] = "बॉक्स %s%d%% • फ़िल्टर %s%d%%%s" % (arrow(bd), round(bp), arrow(fd), round(fp), (" (बराबर)" if fp else " (सिर्फ़ %d वोट, चाहिए %d)" % (_fn, MIN_VOTES)) if not fd else "")   # B370: say WHY the filter side is empty
             except Exception:
                 pass
             try:
