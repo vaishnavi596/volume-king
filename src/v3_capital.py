@@ -16,7 +16,8 @@ def day_summary(capital, orders, risk_pct=1.0):
         qty = _n(o.get("qty")) or 0
         if o.get("status") == "CLOSED":
             closed_n += 1
-            realised += _n(o.get("pnl")) or 0.0
+            _net = _n(o.get("net_pnl"))   # B360: after-costs result, the same number the order dashboard uses (Home showed the gross one: 8,376 vs 5,966)
+            realised += _net if _net is not None else (_n(o.get("pnl")) or 0.0)
             continue
         if o.get("status") != "OPEN":   # B357: waiting (PENDING) and cancelled orders hold no money and are not open trades
             continue

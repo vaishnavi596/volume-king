@@ -940,3 +940,11 @@ class B359HomeCardAndPickDialog(unittest.TestCase):
         m=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
         for t in ("def home_trade_detail(o):","col.extend(home_trade_detail(o))","def home_age_text(","⏱ चल रहा: ","रुककर लें","def picks_card_build(b):","picks_card_cache"):
             self.assertIn(t,m)
+
+
+class B360NetPnlEverywhere(unittest.TestCase):
+    def test_realised_uses_net(self):
+        import sys;sys.path.insert(0,os.path.join(os.path.dirname(__file__),"..","src"))
+        import v3_capital
+        o=[{"status":"CLOSED","pnl":1000,"net_pnl":800},{"status":"CLOSED","pnl":500}]
+        self.assertEqual(v3_capital.day_summary(100000,o,1.0)["realised"],1300)
