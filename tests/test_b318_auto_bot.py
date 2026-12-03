@@ -978,3 +978,60 @@ class B364WhyWait(unittest.TestCase):
     def test_wiring(self):
         m=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
         self.assertIn('"क्यों रुकें: "+str(r["why"])[:90]',m)
+
+
+class B365WaitOrder(unittest.TestCase):
+    def _bot(self, clock, wait_ok=True, agree=80):
+        ab.STABLE_S = ab.MORNING_STABLE_S = 0
+        placed, cancelled, live, filled = [], [], set(), set()
+
+        def do_open(name, expiry, strike, side, lots, stop, target, partial, limit=None):
+            pos = {"id": "w%d" % (len(placed) + 1)}
+            placed.append({"name": name, "limit": limit, "stop": stop, "target": target})
+            live.add(pos["id"])
+            return pos
+
+        def cancel(pid, reason):
+            cancelled.append(pid)
+            live.discard(pid)
+            return True
+
+        plan = {"ok": True, "plan": "WAIT", "text": "t", "premium": 100.0, "stop_premium": 60.0, "target_premium": 153.0, "agree_pct": agree,
+                "wait": [{"underlying": 24400, "premium": 90.0}] if wait_ok else []}
+        deps = {"signals": lambda n: (BULL_BOX, BULL_SCAN), "spot": lambda n: 24510.0,
+                "strikes": lambda n: ("2026-12-03", [24400.0, 24450.0, 24500.0, 24550.0]), "plan": lambda *a: plan,
+                "open": do_open, "open_ids": lambda: set(live), "today_net": lambda: 0.0, "cancel_pending": cancel,
+                "position": lambda pid: (({"entry": 90.0, "fills": [{"price": 90.0}]}, 95.0) if pid in filled else (None, None))}
+        bot = ab.AutoBot(os.path.join(tempfile.mkdtemp(), "a.json"), deps, clock=clock)
+        bot.cfg["pool"] = {"enabled": False}
+        return bot, placed, cancelled, filled
+
+    def rule(self):
+        return {"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}
+
+    def test_wait_plan_places_a_pullback_order(self):
+        t = [ts(10, 0)]
+        bot, placed, _c, _f = self._bot(lambda: t[0])
+        bot.set_config(True, 4, 2, [self.rule()])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(placed), 1)
+        self.assertEqual(placed[0]["limit"], 90.0)
+        self.assertLess(placed[0]["stop"], 90.0)
+        self.assertGreater(placed[0]["target"], 90.0)
+
+    def test_weak_agreement_or_no_wait_level_places_nothing(self):
+        t = [ts(10, 0)]
+        for kw in ({"agree": 60}, {"wait_ok": False}):
+            bot, placed, _c, _f = self._bot(lambda: t[0], **kw)
+            bot.set_config(True, 4, 2, [self.rule()])
+            bot.step(); t[0] += 20; bot.step()
+            self.assertEqual(placed, [])
+
+    def test_unfilled_order_is_cancelled_after_the_wait_limit(self):
+        t = [ts(10, 0)]
+        bot, placed, cancelled, _f = self._bot(lambda: t[0])
+        bot.set_config(True, 4, 2, [self.rule()])
+        bot.step(); t[0] += 20; bot.step()
+        t[0] += ab.WAIT_PENDING_S + 60
+        bot.step()
+        self.assertEqual(cancelled, ["w1"])

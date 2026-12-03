@@ -349,6 +349,16 @@ class PaperEngine:
             return {p["symbol"]: (p["instrument"]["seg"], p["instrument"]["sid"])
                     for p in self.open_positions() + self.pending_positions() if isinstance(p.get("instrument"), dict)}
 
+    def cancel_pending(self, pos_id, reason="CANCELLED"):
+        """B365: lapse ONE waiting entry (the auto-bot drops a pullback order that did not fill in time). False when it is not pending any more."""
+        with self.lock:
+            p = next((x for x in self.positions if x.get("id") == pos_id and x.get("status") == "PENDING"), None)
+            if p is None:
+                return False
+            self._cancel(p, reason)
+            self._level_dirty = True
+            return True
+
     def _cancel(self, pos, reason):
         pos["status"] = "CANCELLED"
         pos["reason"] = reason

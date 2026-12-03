@@ -38,6 +38,9 @@ ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the 
 BE_AT_PCT = 10.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
 COOLDOWN_S = 900    # same name: 15 min after its EXIT (owner 02 Dec: no need to re-enter the same name); other names never wait
+WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same advisor agreement as an immediate one
+WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
+WAIT_PENDING_S = 20 * 60   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
 TIME_STOP_S = 25 * 60
 TIME_STOP_SHARE_S = 40 * 60   # B326: share options move slower than index options
@@ -781,6 +784,27 @@ class AutoBot:
                 out.extend(j.get("lines") or [])
             return out
 
+    def _wait_orders(self, mine_open, now):
+        """B365: pullback orders - when one fills, the hold clock restarts from the FILL; one that has not filled in WAIT_PENDING_S is cancelled."""
+        get_pos = self.deps.get("position")
+        cancel = self.deps.get("cancel_pending")
+        for t in list(mine_open):
+            if not t.get("wait") or t.get("filled"):
+                continue
+            try:
+                p, _px = get_pos(t["id"]) if get_pos else (None, None)
+                if p:
+                    t["filled"] = True
+                    t["t"] = int(now)
+                    self._log("%s: प्रतीक्षा-ऑर्डर भरा @%.2f" % (t["name"], p.get("entry") or 0))
+                elif cancel and now - t["t"] > WAIT_PENDING_S:
+                    if cancel(t["id"], "BOT_WAIT_EXPIRED"):
+                        t["closed_by_bot"] = True
+                        self.state["last_trade"][t["name"]] = now
+                        self._log("%s: प्रतीक्षा-ऑर्डर %d मिनट में नहीं भरा → रद्द" % (t["name"], WAIT_PENDING_S // 60))
+            except Exception:
+                pass
+
     def _manage(self, mine_open, now):
         """After entry: half booked -> stop to cost + trail; no movement in 25 minutes -> close (time decay)."""
         get_pos = self.deps.get("position")
@@ -1073,6 +1097,7 @@ class AutoBot:
             mine_open = [t for t in self.state["taken"] if t["id"] in open_ids]
             self._morning_exit(mine_open, minute, now)
             mine_open = [t for t in mine_open if not t.get("closed_by_bot")]
+            self._wait_orders(mine_open, now)
             self._manage(mine_open, now)
             try:
                 self._jtick(open_ids, now)
@@ -1224,12 +1249,28 @@ class AutoBot:
         if not plan or not plan.get("ok"):
             st["why"] = "प्लान नहीं मिला: %s" % ((plan or {}).get("reason") or "अज्ञात")
             return
-        if plan.get("plan") != "NOW":
+        wait_px = None
+        if plan.get("plan") == "WAIT":   # B365: a pullback order at the advisor's own waiting premium instead of skipping the name
+            try:
+                w0 = float(((plan.get("wait") or [{}])[0]).get("premium"))
+            except (TypeError, ValueError, IndexError, AttributeError):
+                w0 = None
+            npend = sum(1 for t in mine_open if t.get("wait") and not t.get("filled"))
+            if (w0 and 0 < w0 < plan["premium"] and (plan.get("agree_pct") or 0) >= WAIT_MIN_PCT and npend < WAIT_MAX_PENDING
+                    and self.deps.get("cancel_pending")):
+                wait_px = round(w0, 2)
+        if plan.get("plan") != "NOW" and wait_px is None:
             st["why"] = "प्लान %s: %s" % (plan.get("plan"), plan.get("text", ""))
             return
         premium = plan["premium"]
         strength = (bp + fp) / 2.0
         stop, target, factor, label, notes = context_levels(premium, plan, strength, plan.get("agree_pct") or 0)
+        if wait_px is not None:
+            _k = wait_px / premium
+            stop, target = round(stop * _k, 2), round(target * _k, 2)
+            notes.append("प्रतीक्षा-ऑर्डर: भाव %.2f तक गिरे तभी (अभी %.2f)" % (wait_px, premium))
+            label = label + " प्रतीक्षा"
+            premium = wait_px
         notes.append(vnote)
         if is_stock:
             notes.append("शेयर-प्रयोग: बॉक्स≥%d / फ़िल्टर≥%d" % (STOCK_MIN_BOX, STOCK_MIN_FILTER))
@@ -1248,12 +1289,16 @@ class AutoBot:
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
             notes.append("1 लॉट: टारगेट +15%")
-        pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial)
+        if wait_px is not None:
+            pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial, limit=wait_px)
+        else:
+            pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial)
         self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike,
-                                    "exit_by": _hhmm(morn.get("exit"), None) if in_morning else None, "morning": in_morning})
+                                    "exit_by": _hhmm(morn.get("exit"), None) if in_morning else None, "morning": in_morning,
+                                    **({"wait": True, "filled": False} if wait_px is not None else {})})
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)
-        mine_open.append({"id": pos["id"], "name": name})
+        mine_open.append({"id": pos["id"], "name": name, **({"wait": True, "filled": False} if wait_px is not None else {})})
         try:
             self._jopen(pos, name, side, strike, lots, premium, stop, target, partial, label + (" सुबह" if in_morning else ""),
                         {"box": bp, "filter": fp, "cats": ncat, "advisor": plan.get("agree_pct"), "notes": [n for n in notes if n]}, now)
@@ -1261,7 +1306,7 @@ class AutoBot:
                 self._jfind(pos["id"])["morning"] = True
         except Exception:
             pass
-        st["why"] = "सौदा लिया"
+        st["why"] = ("प्रतीक्षा-ऑर्डर लगा @%.2f" % wait_px) if wait_px is not None else "सौदा लिया"
         self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [%s: बॉक्स %.0f%%, फ़िल्टर %.0f%%, सलाहकार %s%%]%s" % (
             name, strike, side, lots, premium, stop, target, label, bp, fp, plan.get("agree_pct"), (" | " + "; ".join(n for n in notes if n)) if any(notes) else ""))
 
