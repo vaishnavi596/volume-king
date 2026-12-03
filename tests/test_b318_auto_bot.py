@@ -1071,3 +1071,34 @@ class B374WaitingOnHome(unittest.TestCase):
         self.assertIn("rows.extend(waiting_block())", ui)
         self.assertIn("_rows[2:2]=waiting_block()", ui)
         self.assertIn("प्रतीक्षा रद्द •", ui)
+
+
+class B377BotAveraging(unittest.TestCase):
+    def test_bot_trade_carries_one_averaging_level(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0])
+        got = []
+
+        def do_open(name, expiry, strike, side, lots, stop, target, partial, limit=None, levels=None, target_avg=None):
+            got.append((lots, stop, target, levels, target_avg))
+            live.add("p1")
+            return {"id": "p1"}
+        bot.deps["open"] = do_open
+        bot.set_config(True, 30, 2, [B318Rules().rule()] if False else [dict(name="NIFTY", min_box=70, min_filter=70, start="09:20", end="14:30", lots=2)])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertTrue(got, "the bot did not open")
+        lots, stop, target, levels, ta = got[0]
+        self.assertEqual(len(levels), 1)
+        self.assertEqual(levels[0]["lots"], lots)
+        self.assertTrue(stop < levels[0]["price"])
+        self.assertTrue(ta and target)
+
+    def test_levels_dropped_when_advice_turns(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0])
+        dropped = []
+        bot.deps["drop_levels"] = lambda i: dropped.append(i)
+        tr = {"id": "p1", "name": "NIFTY", "t": t[0] - 600}
+        bot.deps["advice"] = lambda i: {"action": "EXIT", "level": "act", "title": "x"}
+        bot._advice_step(tr, {"levels": [{"price": 90, "lots": 1}], "averaged": False, "stop": 80}, 95.0, t[0])
+        self.assertEqual(dropped, ["p1"])

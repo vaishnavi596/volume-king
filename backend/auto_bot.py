@@ -38,6 +38,8 @@ ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the 
 BE_AT_PCT = 10.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
 COOLDOWN_S = 0      # B376 (owner 03 Dec 13:56): no waiting after an exit - the rules (direction, categories, advisor, stable + confirmed signal) alone decide; a name still cannot be bought twice at the same time
+AVG_ON = True              # B377 (owner 03 Dec 14:01): an open bot trade gets ONE automatic averaging level instead of a second trade on the same name
+AVG_LOTS_X = 1.0           # lots added at the level = this x the first lots (owner: 4 lots running -> 4 more)
 WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same advisor agreement as an immediate one
 WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
 WAIT_PENDING_S = 20 * 60   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
@@ -861,6 +863,14 @@ class AutoBot:
                 return True
         else:
             t.pop("adv_exit_since", None)
+        if p.get("levels") and not p.get("averaged") and self.deps.get("drop_levels") and (
+                a.get("level") == "act" or a.get("action") in ("EXIT", "REVIEW")):   # B377: do not add lots to a trade the advisor now doubts
+            try:
+                self.deps["drop_levels"](t["id"])
+                self._log("%s: सलाह बदली → औसत-स्तर हटाया" % t["name"])
+                self._jev(t["id"], "बोट ने औसत-स्तर हटाया: सलाह अब साथ नहीं")
+            except Exception:
+                pass
         ns, cur = a.get("new_stop"), p.get("stop")
         if a.get("action") == "RAISE_STOP" and isinstance(ns, (int, float)) and isinstance(cur, (int, float)) and cur < ns < px:
             self.deps["edit_stop"](t["id"], round(ns, 2))
@@ -1289,10 +1299,27 @@ class AutoBot:
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
             notes.append("1 लॉट: टारगेट +15%")
-        if wait_px is not None:
-            pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial, limit=wait_px)
-        else:
-            pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial)
+        _ent = wait_px if wait_px is not None else premium
+        avg_kw = {}
+        if AVG_ON and stop is not None and 0 < stop < _ent:
+            _lvl = round(_ent - 0.5 * (_ent - stop), 2)          # halfway between entry and stop
+            _al = max(1, int(round(lots * AVG_LOTS_X)))
+            if stop < _lvl < _ent:
+                _avg_px = (_ent * lots + _lvl * _al) / float(lots + _al)
+                _tg = round(_avg_px * (target / _ent), 2)
+                if _tg > _avg_px:
+                    avg_kw = {"levels": [{"price": _lvl, "lots": _al}], "target_avg": _tg}
+                    notes.append("औसत-स्तर ₹%.2f पर +%d लॉट (अपने-आप)" % (_lvl, _al))
+        try:
+            if wait_px is not None:
+                pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial, limit=wait_px, **avg_kw)
+            else:
+                pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial, **avg_kw)
+        except TypeError:                      # an older open hook without averaging
+            if wait_px is not None:
+                pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial, limit=wait_px)
+            else:
+                pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial)
         self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike,
                                     "exit_by": _hhmm(morn.get("exit"), None) if in_morning else None, "morning": in_morning,
                                     **({"wait": True, "filled": False} if wait_px is not None else {})})

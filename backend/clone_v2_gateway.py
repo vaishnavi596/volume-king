@@ -2104,9 +2104,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except HTTPException as exc:
             return {"ok": False, "reason": str(exc.detail)}
 
-    def auto_open(name, expiry_iso, strike, side, lots, stop, target, partial, limit=None):
+    def auto_open(name, expiry_iso, strike, side, lots, stop, target, partial, limit=None, levels=None, target_avg=None):
         body = PaperOpenOption(underlying=name, expiry=date.fromisoformat(expiry_iso), strike=strike, side=side, lots=lots,
-                               stop=stop, target=target, partial_pct=partial, limit=limit)
+                               stop=stop, target=target, partial_pct=partial, limit=limit,
+                               levels=[PaperLevel(price=x["price"], lots=x["lots"]) for x in (levels or [])], target_avg=(target_avg if levels else None))   # B377: bot averaging level
         try:
             res = paper_open_option(body, x_botking_key=own_key)
         except HTTPException as exc:
@@ -2132,6 +2133,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def auto_edit_stop(pos_id, stop):
         paper.edit_levels(pos_id, {"stop": stop})
+
+    def auto_drop_levels(pos_id):
+        paper.edit_levels(pos_id, {"levels": []})   # B377: the bot cancels its not-yet-filled averaging level when the picture turns
 
     def auto_close(pos_id, price, reason="MANUAL"):
         paper.close(pos_id, price, reason)
@@ -2190,7 +2194,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "cancel_pending": paper.cancel_pending, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
+                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "cancel_pending": paper.cancel_pending, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
 
     class AutoRuleIn(BaseModel):
         name: str
