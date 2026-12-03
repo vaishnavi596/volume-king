@@ -1132,3 +1132,52 @@ class B380DayLimit200(unittest.TestCase):
         again.set_config(True, 50, 1, [])
         third = ab.AutoBot(bot.path, bot.deps, clock=lambda: ts(10, 0))
         self.assertEqual(third.get_config()["max_day"], 50)
+
+
+class B382StudyLevels(unittest.TestCase):
+    SL = {"बाद में 12:30-14:30": {"pull50": 0.078, "pull75": 0.138, "pull90": 0.22, "swing25": 0.3, "swing50": 0.493}}
+
+    def test_levels_come_from_the_move_study(self):
+        r = ab.study_levels(self.SL, 14 * 60, 200.0, 8000.0, 0.45)
+        self.assertIsNotNone(r)
+        a1, a2 = r["levels"]
+        self.assertTrue(r["stop"] < a2 < a1 < 200.0 < r["target"])
+        self.assertGreaterEqual(200.0 - r["stop"], 20.0 - 0.01)       # stop never tighter than -10%
+        self.assertLessEqual(200.0 - r["stop"], 50.0 + 0.01)          # nor wider than -25%
+        self.assertIn("चाल-अध्ययन", r["note"])
+
+    def test_no_study_or_bad_data_keeps_the_old_levels(self):
+        self.assertIsNone(ab.study_levels({}, 840, 100.0, 1000.0, 0.5))
+        self.assertIsNone(ab.study_levels(None, 840, 100.0, 1000.0, 0.5))
+        self.assertIsNone(ab.study_levels({"बाद में": {"pull50": "x"}}, 840, 100.0, 1000.0, 0.5))
+        self.assertIsNone(ab.study_levels(self.SL, 840, 0, 8000.0, 0.5))
+
+    def test_slot_follows_the_time_of_day(self):
+        sl = {"सुबह 9:20-10:30": {"pull50": 0.3, "pull75": 0.5, "pull90": 0.8, "swing25": 0.6, "swing50": 1.0}}
+        self.assertIsNotNone(ab.study_levels(sl, 9 * 60 + 40, 100.0, 1000.0, 0.5))
+        self.assertIsNone(ab.study_levels(sl, 14 * 60, 100.0, 1000.0, 0.5))   # no afternoon slot recorded
+
+    def test_bot_trade_opens_with_two_averaging_levels(self):
+        t = [ts(10, 0)]
+        placed = []
+        def do_open(name, expiry, strike, side, lots, stop, target, partial, **kw):
+            placed.append({"stop": stop, "target": target, "kw": kw})
+            return {"id": "p%d" % len(placed), "status": "OPEN"}
+        plan = {"ok": True, "plan": "NOW", "text": "t", "premium": 100.0, "stop_premium": 60.0, "target_premium": 153.0, "agree_pct": 90, "delta": 0.5, "wait": []}
+        sl = {"दोपहर 10:30-12:30": {"pull50": 0.2, "pull75": 0.4, "pull90": 0.6, "swing25": 0.6, "swing50": 1.0},
+              "सुबह 9:20-10:30": {"pull50": 0.2, "pull75": 0.4, "pull90": 0.6, "swing25": 0.6, "swing50": 1.0}}
+        deps = {"signals": lambda n: (BULL_BOX, BULL_SCAN), "spot": lambda n: 24510.0,
+                "strikes": lambda n: ("2026-12-03", [24400.0, 24450.0, 24500.0, 24550.0]), "plan": lambda *a: plan,
+                "open": do_open, "open_ids": lambda: set(), "today_net": lambda: 0.0, "study": lambda n: sl}
+        bot = ab.AutoBot(os.path.join(tempfile.mkdtemp(), "a.json"), deps, clock=lambda: t[0])
+        bot.cfg["pool"] = {"enabled": False}
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}])
+        for _ in range(8):
+            bot.step(); t[0] += 20
+            if placed:
+                break
+        self.assertTrue(placed)
+        lv = placed[0]["kw"].get("levels")
+        self.assertEqual(len(lv), 2)
+        self.assertTrue(placed[0]["stop"] < lv[1]["price"] < lv[0]["price"] < 100.0)
+        self.assertGreater(placed[0]["kw"]["target_avg"], 0)

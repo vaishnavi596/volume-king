@@ -39,6 +39,9 @@ BE_AT_PCT = 10.0         # B346: once the premium is +10% the stop moves to cost
 CONFIRM_CYCLES = 2
 COOLDOWN_S = 0      # B376 (owner 03 Dec 13:56): no waiting after an exit - the rules (direction, categories, advisor, stable + confirmed signal) alone decide; a name still cannot be bought twice at the same time
 AVG_ON = True              # B377 (owner 03 Dec 14:01): an open bot trade gets ONE automatic averaging level instead of a second trade on the same name
+STUDY_ON = True            # B382 (owner 03 Dec 15:59): stop / target / two averaging levels come from the name's own 26-day move study when it exists
+STUDY_TARGET_REACH = 0.60  # target = the swing size that 6 of 10 swings reach (haircut below, entry is mid-swing)
+STUDY_TARGET_HAIRCUT = 0.8
 AVG_LOTS_X = 1.0           # lots added at the level = this x the first lots (owner: 4 lots running -> 4 more)
 WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same advisor agreement as an immediate one
 WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
@@ -206,6 +209,34 @@ def context_levels(premium, plan, strength, agree):
         target = advisor_target          # the advisor's level is nearer: take profit there
     stop, target, notes = realistic_levels(premium, round(stop, 2), round(target, 2))
     return stop, target, factor, label, notes
+
+
+def study_levels(slots, minute, premium, spot, delta):
+    """B382: stop, target and two averaging levels from the move study (slot stats are in % of the underlying, 60-minute horizon).
+    target = swing reached by STUDY_TARGET_REACH of the swings (x haircut); avg1 / avg2 = the usual (50%) / deeper (75%) pullback; stop = beyond the 90% pullback.
+    Underlying % -> premium through the delta. Returns {"stop","target","levels":[p1,p2],"note"} or None (caller keeps the old fixed %)."""
+    try:
+        key = "सुबह" if minute < 630 else "दोपहर" if minute < 750 else "बाद"
+        sl = next((v for k, v in (slots or {}).items() if k.startswith(key)), None)
+        if not sl or not premium or not spot:
+            return None
+        d = min(max(abs(float(delta or 0.5)), 0.25), 0.75)
+        f = lambda pc: spot * float(pc) / 100.0 * d
+        s25, s50 = float(sl["swing25"]), float(sl["swing50"])
+        tgt = f((s25 + (s50 - s25) * 0.6) * STUDY_TARGET_HAIRCUT)   # swing25 = reached by 75% of swings, swing50 = by 50%: 60% sits 0.6 of the way from s25 to s50
+        a1, a2, sd = f(sl["pull50"]), f(sl["pull75"]), f(sl["pull90"])
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+    sd = min(max(sd, 0.10 * premium), 0.25 * premium)             # floors: a pullback smaller than the premium's own noise / spread is not a level
+    a2 = min(max(a2, 0.05 * premium), sd - 0.03 * premium)
+    a1 = min(max(a1, 0.03 * premium), a2 - 0.02 * premium)
+    if not (0 < a1 < a2 < sd):
+        return None
+    tgt = min(max(tgt, 0.05 * premium), 0.30 * premium)
+    return {"stop": round(premium - sd, 2), "target": round(premium + tgt, 2),
+            "levels": [round(premium - a1, 2), round(premium - a2, 2)],
+            "note": "चाल-अध्ययन: टारगेट +%.0f%% (10 में 6 स्विंग यहाँ तक), एवरेज %.0f%% / %.0f%% नीचे, स्टॉप -%.0f%% (बड़े पुलबैक के पार)" % (
+                100 * tgt / premium, 100 * a1 / premium, 100 * a2 / premium, 100 * sd / premium)}
 
 
 class AutoBot:
@@ -1328,13 +1359,32 @@ class AutoBot:
         tier = lot_tier(strength, plan.get("agree_pct") or 0, ncat, is_stock)
         notes.append("बाज़ार की ताक़त %.0f%% → %d लॉट-स्तर" % (strength, tier))
         lots = max(1, int(round(min(rule["lots"] * tier, max(3, rule["lots"])) * factor * vfactor * sfactor * mfactor)))
+        _study = None
+        if STUDY_ON and self.deps.get("study"):          # B382: levels from the name's own move study
+            try:
+                _dt = datetime.fromtimestamp(now, IST)
+                _e0 = wait_px if wait_px is not None else premium
+                _study = study_levels(self.deps["study"](name), _dt.hour * 60 + _dt.minute, _e0, spot, plan.get("delta"))
+            except Exception:
+                _study = None
+            if _study:
+                stop, target = _study["stop"], _study["target"]
+                notes.append(_study["note"])
         partial = 50.0 if lots >= 2 else None
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
             notes.append("1 लॉट: टारगेट +15%")
         _ent = wait_px if wait_px is not None else premium
         avg_kw = {}
-        if AVG_ON and stop is not None and 0 < stop < _ent:
+        if AVG_ON and _study and stop is not None and 0 < stop < _study["levels"][1] < _study["levels"][0] < _ent:
+            _al = max(1, int(round(lots * AVG_LOTS_X)))
+            _l1, _l2 = _study["levels"]
+            _avg1 = (_ent * lots + _l1 * _al) / float(lots + _al)
+            _tg = round(_avg1 * (target / _ent), 2)           # after the first average the target is measured from the blended price (safe if only level 1 fills)
+            if _tg > _avg1:
+                avg_kw = {"levels": [{"price": _l1, "lots": _al}, {"price": _l2, "lots": _al}], "target_avg": _tg}
+                notes.append("एवरेज-1 ₹%.2f और एवरेज-2 ₹%.2f पर +%d-%d लॉट (अपने-आप); पूरे भरने पर कुल %d लॉट" % (_l1, _l2, _al, _al, lots + 2 * _al))
+        elif AVG_ON and stop is not None and 0 < stop < _ent:
             _lvl = round(_ent - 0.5 * (_ent - stop), 2)          # halfway between entry and stop
             _al = max(1, int(round(lots * AVG_LOTS_X)))
             if stop < _lvl < _ent:

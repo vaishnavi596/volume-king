@@ -2168,6 +2168,19 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def auto_drop_levels(pos_id):
         paper.edit_levels(pos_id, {"levels": []})   # B377: the bot cancels its not-yet-filled averaging level when the picture turns
 
+    _study_cache = {"t": 0.0, "doc": {}}
+
+    def auto_study(name):   # B382: the nightly 26-day move study of one name (slot pullback / swing sizes in % of the underlying)
+        if time.time() - _study_cache["t"] > 300:
+            base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+            try:
+                with open(os.path.join(base, "move-study.json"), encoding="utf-8") as fh:
+                    _study_cache["doc"] = json.load(fh) or {}
+            except (OSError, ValueError):
+                pass
+            _study_cache["t"] = time.time()
+        return (((_study_cache["doc"].get("symbols") or {}).get(name) or {}).get("slots")) or None
+
     def auto_close(pos_id, price, reason="MANUAL"):
         paper.close(pos_id, price, reason)
 
@@ -2225,7 +2238,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "cancel_pending": paper.cancel_pending, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
+                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "cancel_pending": paper.cancel_pending, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
 
     class AutoRuleIn(BaseModel):
         name: str
