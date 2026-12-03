@@ -42,11 +42,16 @@ AVG_ON = True              # B377 (owner 03 Dec 14:01): an open bot trade gets O
 STUDY_ON = True            # B382 (owner 03 Dec 15:59): stop / target / two averaging levels come from the name's own 26-day move study when it exists
 STUDY_TARGET_REACH = 0.60  # target = the swing size that 6 of 10 swings reach (haircut below, entry is mid-swing)
 STUDY_TARGET_HAIRCUT = 0.8
+WAIT_FOLLOW_S = 5 * 60     # B383: a waiting order that has not filled in 5 min moves up to the lowest premium actually seen
+WAIT_CHASE_S = 10 * 60     # B383: at 10 min it is taken at the market if the premium is still near where it was placed, else dropped
+WAIT_CHASE_MAX_PCT = 2.0
+COST_FIXED = 47.0          # B383: two orders + GST (rupees), and the per-rupee share of a bought-and-sold option (STT, exchange, stamp, 0.25%/side slippage guess)
+COST_PER_RS = 0.0068
 AVG_LOTS_X = 1.0           # lots added at the level = this x the first lots (owner: 4 lots running -> 4 more)
 WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same advisor agreement as an immediate one
 WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
 WAIT_MAX_DIP_PCT = 1.0     # B381: today 6 of 6 pullback orders never filled (they waited for a 2%+ dip while the signal was already in the trade's favour): the limit sits at most this % under the live premium
-WAIT_PENDING_S = 20 * 60   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
+WAIT_PENDING_S = 12 * 60   # B383: was 20 min; the ladder below (5 min: follow the dip, 10 min: take it or drop it) runs inside this   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
 TIME_STOP_S = 25 * 60
 TIME_STOP_SHARE_S = 40 * 60   # B326: share options move slower than index options
@@ -211,21 +216,62 @@ def context_levels(premium, plan, strength, agree):
     return stop, target, factor, label, notes
 
 
-def study_levels(slots, minute, premium, spot, delta):
-    """B382: stop, target and two averaging levels from the move study (slot stats are in % of the underlying, 60-minute horizon).
+def trade_cost_pct(premium, lots, lot_size):
+    """B383: estimated round-trip cost of one option trade as % of the premium (same rates as the paper engine's estimate)."""
+    try:
+        n = float(premium) * int(lots) * int(lot_size)
+        return (COST_FIXED / n + COST_PER_RS) * 100.0 if n > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def make_pricer(side, spot, strike, expiry_iso, iv, now):
+    """B383: premium of this contract after the underlying moves by a signed % and `minutes` pass (Black-Scholes at the plan's own IV).
+    Returns a function f(move_pct, minutes=0) or None when anything is missing."""
+    try:
+        try:
+            from . import trade_advisor as _ta
+        except ImportError:
+            import trade_advisor as _ta
+        d = datetime.fromisoformat(str(expiry_iso)[:10])
+        exp_ts = datetime(d.year, d.month, d.day, 15, 30, tzinfo=IST).timestamp()
+        years = max(exp_ts - now, 300) / (365 * 86400.0)
+        call = side == "CE"
+        iv = float(iv)
+        if not (iv > 0 and spot > 0 and strike > 0):
+            return None
+        def f(move_pct, minutes=0):
+            y = max(years - minutes * 60.0 / (365 * 86400.0), 60.0 / (365 * 86400.0))
+            return _ta.bs_price(spot * (1.0 + move_pct / 100.0), strike, y, iv, call)
+        return f
+    except Exception:
+        return None
+
+
+def study_levels(slots, minute, premium, spot, delta, pricer=None, fav=1):
+    """B382/B383: stop, target and two averaging levels from the move study (slot stats are in % of the underlying, 60-minute horizon).
     target = swing reached by STUDY_TARGET_REACH of the swings (x haircut); avg1 / avg2 = the usual (50%) / deeper (75%) pullback; stop = beyond the 90% pullback.
-    Underlying % -> premium through the delta. Returns {"stop","target","levels":[p1,p2],"note"} or None (caller keeps the old fixed %)."""
+    Underlying % -> premium by re-pricing the option (IV, gamma, 30 minutes of time decay on the target) when a pricer is given, else by delta.
+    fav = +1 when the underlying must rise (CE), -1 when it must fall (PE). Returns {"stop","target","levels":[p1,p2],"note"} or None (old fixed %)."""
     try:
         key = "सुबह" if minute < 630 else "दोपहर" if minute < 750 else "बाद"
         sl = next((v for k, v in (slots or {}).items() if k.startswith(key)), None)
         if not sl or not premium or not spot:
             return None
-        d = min(max(abs(float(delta or 0.5)), 0.25), 0.75)
-        f = lambda pc: spot * float(pc) / 100.0 * d
         s25, s50 = float(sl["swing25"]), float(sl["swing50"])
-        tgt = f((s25 + (s50 - s25) * 0.6) * STUDY_TARGET_HAIRCUT)   # swing25 = reached by 75% of swings, swing50 = by 50%: 60% sits 0.6 of the way from s25 to s50
-        a1, a2, sd = f(sl["pull50"]), f(sl["pull75"]), f(sl["pull90"])
-    except (TypeError, ValueError, KeyError, AttributeError):
+        sw = (s25 + (s50 - s25) * 0.6) * STUDY_TARGET_HAIRCUT   # swing25 = reached by 75% of swings, swing50 = by 50%: 60% sits 0.6 of the way from s25 to s50
+        p50, p75, p90 = float(sl["pull50"]), float(sl["pull75"]), float(sl["pull90"])
+        how = "डेल्टा"
+        p0 = pricer(0.0, 0) if pricer else None
+        if pricer and p0 and p0 > 0:
+            how = "असली कीमत (IV+समय-क्षय)"
+            tgt = premium * (pricer(fav * sw, 30) / p0 - 1.0)
+            a1, a2, sd = (premium * (1.0 - pricer(-fav * x, 0) / p0) for x in (p50, p75, p90))
+        else:
+            d = min(max(abs(float(delta or 0.5)), 0.25), 0.75)
+            f = lambda pc: spot * float(pc) / 100.0 * d
+            tgt, a1, a2, sd = f(sw), f(p50), f(p75), f(p90)
+    except (TypeError, ValueError, KeyError, AttributeError, ZeroDivisionError):
         return None
     sd = min(max(sd, 0.10 * premium), 0.25 * premium)             # floors: a pullback smaller than the premium's own noise / spread is not a level
     a2 = min(max(a2, 0.05 * premium), sd - 0.03 * premium)
@@ -235,8 +281,8 @@ def study_levels(slots, minute, premium, spot, delta):
     tgt = min(max(tgt, 0.05 * premium), 0.30 * premium)
     return {"stop": round(premium - sd, 2), "target": round(premium + tgt, 2),
             "levels": [round(premium - a1, 2), round(premium - a2, 2)],
-            "note": "चाल-अध्ययन: टारगेट +%.0f%% (10 में 6 स्विंग यहाँ तक), एवरेज %.0f%% / %.0f%% नीचे, स्टॉप -%.0f%% (बड़े पुलबैक के पार)" % (
-                100 * tgt / premium, 100 * a1 / premium, 100 * a2 / premium, 100 * sd / premium)}
+            "note": "चाल-अध्ययन (%s): टारगेट +%.0f%% (10 में 6 स्विंग यहाँ तक), एवरेज %.0f%% / %.0f%% नीचे, स्टॉप -%.0f%% (बड़े पुलबैक के पार)" % (
+                how, 100 * tgt / premium, 100 * a1 / premium, 100 * a2 / premium, 100 * sd / premium)}
 
 
 class AutoBot:
@@ -863,13 +909,40 @@ class AutoBot:
                     t["filled"] = True
                     t["t"] = int(now)
                     self._log("%s: प्रतीक्षा-ऑर्डर भरा @%.2f" % (t["name"], p.get("entry") or 0))
-                elif cancel and now - t["t"] > WAIT_PENDING_S:
+                    continue
+                self._wait_ladder(t, now)
+                if cancel and now - t["t"] > WAIT_PENDING_S and not t.get("closed_by_bot"):
                     if cancel(t["id"], "BOT_WAIT_EXPIRED"):
                         t["closed_by_bot"] = True
                         self.state["last_trade"][t["name"]] = now
                         self._log("%s: प्रतीक्षा-ऑर्डर %d मिनट में नहीं भरा → रद्द" % (t["name"], WAIT_PENDING_S // 60))
             except Exception:
                 pass
+
+    def _wait_ladder(self, t, now):
+        """B383 (owner 03 Dec 16:09): a waiting order does not sit at one price. It records the lowest premium seen; after 5 minutes it moves up to that level
+        (the market showed it will not go lower); after 10 minutes it is taken at the market if the premium is still within 2% of where it was placed, otherwise it is dropped."""
+        q_fn, rp = self.deps.get("pending"), self.deps.get("reprice")
+        if not (q_fn and rp):
+            return
+        q = q_fn(t["id"])
+        if not q or not isinstance(q.get("ltp"), (int, float)) or not isinstance(q.get("limit"), (int, float)):
+            return
+        ltp, lim, ref = float(q["ltp"]), float(q["limit"]), t.get("ref")
+        t["low"] = min(t.get("low", ltp), ltp)
+        age = now - t["t"]
+        if age >= WAIT_CHASE_S and not t.get("ch2"):
+            t["ch2"] = True
+            if ref and ltp <= ref * (1 + WAIT_CHASE_MAX_PCT / 100.0) and ltp > lim:
+                if rp(t["id"], round(ltp * 1.003, 2)):
+                    self._log("%s: 10 मिनट में नहीं भरा, भाव %.2f अब भी पास है → बाज़ार-भाव पर ले लिया" % (t["name"], ltp))
+                    return
+            self._log("%s: 10 मिनट में नहीं भरा और भाव दूर है (%.2f) → रद्द होगा" % (t["name"], ltp))
+        elif age >= WAIT_FOLLOW_S and not t.get("ch1"):
+            t["ch1"] = True
+            new = round(t["low"] * 1.004, 2)
+            if ref and t["low"] < ref and new > lim and rp(t["id"], new):
+                self._log("%s: 5 मिनट में भाव %.2f तक ही गिरा, ऑर्डर %.2f से बढ़ाकर %.2f किया" % (t["name"], t["low"], lim, new))
 
     def _manage(self, mine_open, now):
         """After entry: half booked -> stop to cost + trail; no movement in 25 minutes -> close (time decay)."""
@@ -1337,6 +1410,7 @@ class AutoBot:
             st["why"] = "प्लान %s: %s" % (plan.get("plan"), plan.get("text", ""))
             return
         premium = plan["premium"]
+        premium_ref = premium                 # B383: the live premium when a waiting order is placed (the ladder measures the dip from it)
         strength = (bp + fp) / 2.0
         stop, target, factor, label, notes = context_levels(premium, plan, strength, plan.get("agree_pct") or 0)
         if wait_px is not None:
@@ -1364,12 +1438,24 @@ class AutoBot:
             try:
                 _dt = datetime.fromtimestamp(now, IST)
                 _e0 = wait_px if wait_px is not None else premium
-                _study = study_levels(self.deps["study"](name), _dt.hour * 60 + _dt.minute, _e0, spot, plan.get("delta"))
+                _pr = make_pricer(side, spot, strike, expiry, plan.get("iv"), now)
+                _study = study_levels(self.deps["study"](name), _dt.hour * 60 + _dt.minute, _e0, spot, plan.get("delta"), _pr, 1 if side == "CE" else -1)
             except Exception:
                 _study = None
             if _study:
                 stop, target = _study["stop"], _study["target"]
                 notes.append(_study["note"])
+                try:   # B383: expected value after costs: P(target)=60% x net gain - 40% x (loss + cost); weak -> half lots (still taken: the day's data is the point)
+                    _c = trade_cost_pct(_e0, lots, plan.get("lot_size"))
+                    if _c is not None:
+                        _g, _l = 100.0 * (target / _e0 - 1.0), 100.0 * (1.0 - stop / _e0)
+                        _ev = STUDY_TARGET_REACH * (_g - _c) - (1.0 - STUDY_TARGET_REACH) * (_l + _c)
+                        notes.append("ख़र्च ≈ %.1f%% • अपेक्षित कमाई %+.1f%% प्रति सौदा (टारगेट +%.0f%%, स्टॉप -%.0f%%, 60%% संभावना मानकर)" % (_c, _ev, _g, _l))
+                        if _ev < 0 and lots > 1:
+                            lots = max(1, lots // 2)
+                            notes.append("अपेक्षित कमाई कमज़ोर → आधे लॉट (%d)" % lots)
+                except Exception:
+                    pass
         partial = 50.0 if lots >= 2 else None
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
@@ -1405,7 +1491,7 @@ class AutoBot:
                 pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial)
         self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike,
                                     "exit_by": _hhmm(morn.get("exit"), None) if in_morning else None, "morning": in_morning,
-                                    **({"wait": True, "filled": False} if wait_px is not None else {})})
+                                    **({"wait": True, "filled": False, "ref": round(premium_ref, 2)} if wait_px is not None else {})})
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)
         mine_open.append({"id": pos["id"], "name": name, **({"wait": True, "filled": False} if wait_px is not None else {})})

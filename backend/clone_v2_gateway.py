@@ -1918,6 +1918,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 brain.record_plan(underlying, expiry.isoformat(), strike, side, premium, plan)
             except Exception as exc:
                 brain.last_error = type(exc).__name__
+        if isinstance(plan, dict) and contract:   # B383: the bot needs the lot size (costs) and the expiry (option re-pricing)
+            try:
+                plan["lot_size"] = contract["lot"]
+            except (KeyError, TypeError):
+                pass
         return paper_json(plan)
 
     @app.get("/clone-v2/server-report")
@@ -2181,6 +2186,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _study_cache["t"] = time.time()
         return (((_study_cache["doc"].get("symbols") or {}).get(name) or {}).get("slots")) or None
 
+    def auto_pending(pos_id):   # B383: a waiting order's own price and the live premium
+        with paper.lock:
+            p = next((x for x in paper.pending_positions() if x["id"] == pos_id), None)
+            return ({"limit": p.get("limit"), "ltp": paper.last_price.get(p["symbol"])} if p else None)
+
+    def auto_reprice(pos_id, limit):
+        return paper.set_limit(pos_id, limit)
+
     def auto_close(pos_id, price, reason="MANUAL"):
         paper.close(pos_id, price, reason)
 
@@ -2238,7 +2251,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "cancel_pending": paper.cancel_pending, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
+                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "cancel_pending": paper.cancel_pending, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe})
 
     class AutoRuleIn(BaseModel):
         name: str

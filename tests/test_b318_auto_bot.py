@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -1181,3 +1182,99 @@ class B382StudyLevels(unittest.TestCase):
         self.assertEqual(len(lv), 2)
         self.assertTrue(placed[0]["stop"] < lv[1]["price"] < lv[0]["price"] < 100.0)
         self.assertGreater(placed[0]["kw"]["target_avg"], 0)
+
+
+class B383Ladder(unittest.TestCase):
+    SL = {"बाद में 12:30-14:30": {"pull50": 0.2, "pull75": 0.35, "pull90": 0.5, "swing25": 0.3, "swing50": 0.6}}
+
+    def test_cost_pct_falls_with_size(self):
+        small = ab.trade_cost_pct(40.0, 1, 100)
+        big = ab.trade_cost_pct(200.0, 2, 100)
+        self.assertGreater(small, big)
+        self.assertGreater(big, 0.68)
+        self.assertIsNone(ab.trade_cost_pct(40.0, 1, None))
+
+    def test_pricer_levels_are_ordered_and_bounded(self):
+        import time as _t
+        now = _t.time()
+        pr = ab.make_pricer("CE", 8070.0, 8200.0, "2026-12-29", 0.30, now)
+        self.assertIsNotNone(pr)
+        r = ab.study_levels(self.SL, 14 * 60, 200.0, 8070.0, 0.45, pr, 1)
+        self.assertIsNotNone(r)
+        self.assertIn("असली कीमत", r["note"])
+        a1, a2 = r["levels"]
+        self.assertTrue(r["stop"] < a2 < a1 < 200.0 < r["target"])
+        pe = ab.make_pricer("PE", 8070.0, 7900.0, "2026-12-29", 0.30, now)
+        r2 = ab.study_levels(self.SL, 14 * 60, 150.0, 8070.0, -0.4, pe, -1)
+        self.assertTrue(r2["stop"] < r2["levels"][1] < r2["levels"][0] < 150.0 < r2["target"])
+
+    def test_bad_pricer_inputs_fall_back(self):
+        self.assertIsNone(ab.make_pricer("CE", 8070.0, 8200.0, "2026-12-29", None, 0))
+        r = ab.study_levels(self.SL, 14 * 60, 200.0, 8070.0, 0.45, None, 1)
+        self.assertIn("डेल्टा", r["note"])
+
+    def _bot(self, t, ltp_box, reprice_log):
+        plan = {"ok": True, "plan": "WAIT", "text": "t", "premium": 100.0, "stop_premium": 60.0, "target_premium": 153.0, "agree_pct": 90,
+                "wait": [{"underlying": 24400, "premium": 90.0}]}
+        placed, cancelled = [], []
+        def do_open(name, expiry, strike, side, lots, stop, target, partial, **kw):
+            placed.append(kw); return {"id": "w1", "status": "PENDING"}
+        deps = {"signals": lambda n: (BULL_BOX, BULL_SCAN), "spot": lambda n: 24510.0,
+                "strikes": lambda n: ("2026-12-03", [24400.0, 24450.0, 24500.0, 24550.0]), "plan": lambda *a: plan,
+                "open": do_open, "open_ids": lambda: {"w1"}, "today_net": lambda: 0.0,
+                "cancel_pending": lambda i, r="X": cancelled.append((i, r)) or True,
+                "position": lambda pid: (None, None),
+                "pending": lambda pid: {"limit": placed[0]["limit"] if reprice_log == [] else reprice_log[-1], "ltp": ltp_box[0]},
+                "reprice": lambda pid, lim: reprice_log.append(lim) or True}
+        bot = ab.AutoBot(os.path.join(tempfile.mkdtemp(), "a.json"), deps, clock=lambda: t[0])
+        bot.cfg["pool"] = {"enabled": False}
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}])
+        return bot, placed, cancelled
+
+    def test_order_follows_the_dip_after_five_minutes_then_takes_market(self):
+        t = [ts(10, 0)]
+        ltp, log = [100.0], []
+        bot, placed, cancelled = self._bot(t, ltp, log)
+        for _ in range(6):
+            bot.step(); t[0] += 20
+            if placed:
+                break
+        self.assertTrue(placed)
+        self.assertEqual(placed[0]["limit"], 99.0)
+        ltp[0] = 99.6; bot.step()                       # dipped only to 99.6: the 99.00 order is still waiting
+        t[0] += 6 * 60; ltp[0] = 99.8; bot.step()       # 6 min later: follows the lowest seen (99.6 -> 99.99)
+        self.assertEqual(log[-1], round(99.6 * 1.004, 2))
+        t[0] += 5 * 60; ltp[0] = 100.4; bot.step()      # 11 min: still within 2% of 100 -> taken at the market
+        self.assertEqual(log[-1], round(100.4 * 1.003, 2))
+        self.assertEqual(cancelled, [])
+
+    def test_order_is_dropped_when_the_premium_ran_away(self):
+        t = [ts(10, 0)]
+        ltp, log = [100.0], []
+        bot, placed, cancelled = self._bot(t, ltp, log)
+        for _ in range(6):
+            bot.step(); t[0] += 20
+            if placed:
+                break
+        t[0] += 11 * 60; ltp[0] = 108.0; bot.step()
+        self.assertEqual(log, [])
+        t[0] += 2 * 60; bot.step()
+        self.assertEqual(cancelled[0][1], "BOT_WAIT_EXPIRED")
+
+
+class B383EngineSetLimit(unittest.TestCase):
+    def test_set_limit_rules(self):
+        import sys as _s
+        _s.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+        try:
+            import server_paper_positions as sp
+        except Exception:
+            self.skipTest("engine import unavailable")
+        e = sp.PaperEngine.__new__(sp.PaperEngine)
+        e.lock = threading.RLock(); e._level_dirty = False; e._save = lambda: None
+        e.positions = [{"id": "a", "status": "PENDING", "limit": 90.0, "entry": 90.0, "stop": 70.0, "target": 120.0, "levels": [{"price": 80.0, "lots": 1}]}]
+        self.assertTrue(e.set_limit("a", 95.0))
+        self.assertEqual(e.positions[0]["limit"], 95.0)
+        self.assertFalse(e.set_limit("a", 125.0))     # above target
+        self.assertFalse(e.set_limit("a", 75.0))      # below an averaging level
+        self.assertFalse(e.set_limit("zzz", 95.0))

@@ -359,6 +359,25 @@ class PaperEngine:
             self._level_dirty = True
             return True
 
+    def set_limit(self, pos_id, limit):
+        """B383: move the waiting price of ONE pending entry (the auto-bot follows a dip that stopped short of its first price). Stop / levels / target must stay on their sides."""
+        with self.lock:
+            p = next((x for x in self.positions if x.get("id") == pos_id and x.get("status") == "PENDING"), None)
+            if p is None or not self._num(limit) or limit <= 0:
+                return False
+            limit = round(float(limit), 2)
+            if p.get("stop") is not None and limit <= p["stop"]:
+                return False
+            if p.get("target") is not None and limit >= p["target"]:
+                return False
+            if any(lv["price"] >= limit for lv in (p.get("levels") or [])):
+                return False
+            p["limit"] = limit
+            p["entry"] = limit
+            self._level_dirty = True
+            self._save()
+            return True
+
     def _cancel(self, pos, reason):
         pos["status"] = "CANCELLED"
         pos["reason"] = reason
