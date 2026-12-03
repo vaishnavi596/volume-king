@@ -862,6 +862,7 @@ class B347ManualAutoSplit(unittest.TestCase):
         gw = (root / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
         ui = (root / "src" / "main.py").read_text(encoding="utf-8")
         self.assertIn("opt_px_recent(seg, sid, 45.0)", gw)       # hand order survives a Dhan cooldown
+        self.assertNotIn('raise HTTPException(503, "Dhan cooldown active; try again shortly")\n        with market_lock', gw)
         self.assertIn('_o["bot"] = _o.get("id") in _ids', gw)    # book says who placed each order
         self.assertIn("कुल लगी पूँजी", ui)
         self.assertIn("मेरे मैनुअल सौदे", ui)

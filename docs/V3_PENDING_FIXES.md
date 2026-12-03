@@ -198,3 +198,4 @@
 
 146. B347: hand BUY no longer refused in a Dhan cooldown (uses real price <45 s old); open trades split manual / auto with money in use + total
 147. B348: auto trades have no edit button/chips (bot adjusts itself); manual edit dialog opens pre-filled with advisor's new SL/target
+148. B349: hand BUY of a new contract tries one paced Dhan call even in cooldown (was refused after 2-3 s)

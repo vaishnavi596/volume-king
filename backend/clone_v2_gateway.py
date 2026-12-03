@@ -1461,7 +1461,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _seen = opt_px_recent(seg, sid, 45.0)   # B347: during a Dhan cooldown a hand order uses the last real price seen <45 s ago, not a refusal
             if _seen:
                 return _seen
-            raise HTTPException(503, "Dhan cooldown active; try again shortly")
+            # B349: a hand order for a NEW contract has no recent price; one single paced call is tried anyway (the cooldown protects the pollers,
+            # one owner tap is not a burst). Only if Dhan itself answers 429 again is the order refused.
         with market_lock:
             wait = 1.05 - (time.monotonic() - last_request[0])
             if 0 < wait <= 1.05:
