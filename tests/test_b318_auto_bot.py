@@ -972,3 +972,9 @@ class B363NoDuplicateDistance(unittest.TestCase):
     def test_wiring(self):
         m=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
         self.assertIn("B363: the new SL/target line below already says how far each is",m)
+
+
+class B364WhyWait(unittest.TestCase):
+    def test_wiring(self):
+        m=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
+        self.assertIn('"क्यों रुकें: "+str(r["why"])[:90]',m)

@@ -11384,6 +11384,8 @@ console.log('BOT KING Lightweight Charts ready');
             extra=[]
             if r.get("strike") and (good or wt):
                 extra=[txt("%s लॉट • SL ₹%s • टारगेट ₹%s%s"%(r.get("lots"),r.get("stop"),r.get("target"),(" • प्रतीक्षा ₹%s"%r["wait"]) if (wt and r.get("wait")) else ""),9,MUTED)]
+            if wt and r.get("why"):   # B364: a waiting name says WHY it waits (advisor text: stretched price / weak risk:reward / better premium nearby)
+                extra.append(txt("क्यों रुकें: "+str(r["why"])[:90],9,GOLD))
             if r.get("strike") and not (good or wt) and r.get("why"):   # B358: a refused name says WHY right under its row
                 extra=[txt("क्यों नहीं: "+str(r["why"])[:80],9,MUTED)]
             cell=ft.Container(content=ft.Column([line]+extra,spacing=0),padding=ft.padding.symmetric(vertical=2),
