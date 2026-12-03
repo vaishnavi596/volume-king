@@ -12126,7 +12126,23 @@ console.log('BOT KING Lightweight Charts ready');
         rows=[txt("खुले %d • आज %s₹%s • %s"%(summ["open"],"+" if pnl>=0 else "-",format(abs(pnl),",.0f"),("%d पर कार्रवाई चाहिए"%act) if act else "सब ठीक चल रहा"),13,GREEN if pnl>0 else RED if pnl<0 else GOLD,True),
               note("पूँजी ₹%s • बची ₹%s • लगी ₹%s • स्टॉप लगे तो अधिकतम नुकसान ₹%s (%s%%)"%(format(summ["capital"],",.0f"),format(summ["free"],",.0f"),format(summ["invested"],",.0f"),format(summ["max_loss"],",.0f"),format(summ["max_loss_pct"] or 0,".1f")))]
         for w in summ["warnings"]:rows.append(txt("⚠ "+w,11,RED))
-        for _i,o in enumerate(sorted(opens[:12],key=lambda x:x.get("opened_at") or 0),1):
+        # B347 (owner 03 Dec): hand orders and auto-bot orders are listed apart, each with its own money in use; the total sits on top
+        def _grp(lst):
+            inv=sum((x.get("entry") or 0)*(x.get("qty") or 0) for x in lst)
+            fl=sum((x.get("floating_pnl") or 0) for x in lst)
+            return inv,fl
+        _man=[x for x in opens if not x.get("bot")];_bot=[x for x in opens if x.get("bot")]
+        _mi,_mf=_grp(_man);_bi,_bf=_grp(_bot)
+        _pk=((book.get("capital") or {}).get("day_peak"))
+        rows.append(txt("कुल लगी पूँजी ₹%s%s"%(format(_mi+_bi,",.0f"),(" • आज की पीक ₹"+format(_pk,",.0f")) if isinstance(_pk,(int,float)) else ""),13,GOLD,True))
+        rows.append(txt("✋ मैनुअल: %d सौदे • लगी ₹%s • %s₹%s   |   🤖 ऑटो: %d सौदे • लगी ₹%s • %s₹%s"%(
+            len(_man),format(_mi,",.0f"),"+" if _mf>=0 else "-",format(abs(_mf),",.0f"),len(_bot),format(_bi,",.0f"),"+" if _bf>=0 else "-",format(abs(_bf),",.0f")),11,WHITE,True))
+        _sorted_opens=sorted(_man[:12],key=lambda x:x.get("opened_at") or 0)+sorted(_bot[:12],key=lambda x:x.get("opened_at") or 0)
+        _last_grp=[None]
+        for _i,o in enumerate(_sorted_opens,1):
+            if _last_grp[0]!=bool(o.get("bot")):
+                _last_grp[0]=bool(o.get("bot"))
+                rows.append(txt("🤖 ऑटो-बॉट के सौदे" if _last_grp[0] else "✋ मेरे मैनुअल सौदे",13,GREEN if not _last_grp[0] else GOLD,True))
             text,color=desk.order_line(o)
             big_,bcol_,status_=desk.order_status(o)
             col=[txt(desk.order_tag(o,_i,min(len(opens),12)),11,GOLD,True),txt(text,12,DESK_COLORS.get(color,WHITE),True),

@@ -1232,7 +1232,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def paper_book(day: Optional[str] = None, x_botking_key: Optional[str] = Header(default=None)):
         """B272: the order book for one IST day (default today) plus every open order, each with its status."""
         authorized(x_botking_key)
-        return paper_json(paper.orders(day))
+        book = paper.orders(day)
+        try:   # B347: every order says whether the auto-bot or the owner's hand placed it (phone shows them apart)
+            with app.state.auto_bot.lock:
+                _ids = {t.get("id") for t in app.state.auto_bot.state.get("taken", [])}
+            for _o in (book.get("orders") or []):
+                if isinstance(_o, dict):
+                    _o["bot"] = _o.get("id") in _ids
+        except Exception:
+            pass
+        return paper_json(book)
 
     @app.get("/clone-v2/paper/review")
     def paper_review(id: Optional[str] = None, limit: int = 30, x_botking_key: Optional[str] = Header(default=None)):
@@ -1437,12 +1446,21 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return {"seg": row[0], "sid": row[1], "lot": row[2]}
         return None
 
+    opt_px_seen = {}   # B347: (seg, sid) -> (price, monotonic time) of the last option price any Dhan call returned
+
+    def opt_px_recent(seg, sid, max_age):
+        hit = opt_px_seen.get((seg, str(sid)))
+        return hit[0] if hit and time.monotonic() - hit[1] <= max_age else None
+
     def quote_one(seg, sid):
         """One read-only LTP for the entry fill (shared spacing/quota gates)."""
         left = quota_remaining()
         if 0 < left <= 8.0:     # B326: the tail of a 30 s cooldown is waited out (the phone waits 10 s) instead of refusing the order
             time.sleep(left + 0.2)
         if quota_remaining() > 0:
+            _seen = opt_px_recent(seg, sid, 45.0)   # B347: during a Dhan cooldown a hand order uses the last real price seen <45 s ago, not a refusal
+            if _seen:
+                return _seen
             raise HTTPException(503, "Dhan cooldown active; try again shortly")
         with market_lock:
             wait = 1.05 - (time.monotonic() - last_request[0])
@@ -1463,6 +1481,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             raise HTTPException(503, "Option quote missing") from None
         if not (math.isfinite(px) and px > 0):
             raise HTTPException(503, "Option quote invalid")
+        opt_px_seen[(seg, str(sid))] = (px, time.monotonic())
         return px
 
     class PaperPreviewOption(BaseModel):
@@ -1991,6 +2010,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 seg, sid = known[sym] if sym in known else opt_inst[sym]
                 try:
                     prices[sym] = float(result["data"][seg][str(sid)]["last_price"])
+                    opt_px_seen[(seg, str(sid))] = (prices[sym], time.monotonic())   # B347
                 except (KeyError, TypeError, ValueError):
                     pass
         return paper.observe(prices)
