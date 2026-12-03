@@ -5915,7 +5915,13 @@ def app_main(page:ft.Page):
             def _tap(side,leg,strike):
                 price=leg.get("last_price")
                 ok=type(price) in (int,float) and math.isfinite(price) and price>0
-                return lambda e:ticket_pick(strike,side,price if ok else None)
+                def _go(e):
+                    # B355 (owner 03 Dec): sliding the table with a finger registered as a tap on a CE/PE cell -> ticket_pick() reset the
+                    # contract to CE and wiped the waiting price / SL / averaging. A tap right after a slide, or on what is already chosen, is ignored.
+                    if time.monotonic()-last_scroll_monotonic[0]<0.9:return
+                    if _fl(option_strike.value)==strike and str(option_side.value)==side and tk.get("prem"):return
+                    ticket_pick(strike,side,price if ok else None)
+                return _go
             for item in _rows_sorted:
                 k=item["strike"]
                 is_atm=context.get("atm")==k
@@ -5964,7 +5970,7 @@ def app_main(page:ft.Page):
                 ft.Row([ft.DataTable(columns=[ft.DataColumn(ft.Container(content=txt(h,10,GOLD,True),width=_W[i],alignment=ft.alignment.center)) for i,h in enumerate(
                     ["CE ₹","CE OI","CE ΔOI","Strike","PE ΔOI","PE OI","PE ₹"])],
                     rows=display_rows,column_spacing=1,horizontal_margin=1,data_row_min_height=34,data_row_max_height=36,
-                    heading_row_height=28,divider_thickness=0.5)],scroll=ft.ScrollMode.AUTO,alignment=ft.MainAxisAlignment.CENTER),   # B303: 7 columns, no sideways scroll (B309: fixed widths)
+                    heading_row_height=28,divider_thickness=0.5)],scroll=ft.ScrollMode.AUTO,alignment=ft.MainAxisAlignment.CENTER,on_scroll=lambda e:last_scroll_monotonic.__setitem__(0,time.monotonic()),on_scroll_interval=300),   # B303: 7 columns, no sideways scroll (B309: fixed widths)
                 txt("OI/ΔOI unverified context; ΔOI is NOT traded cash • L=लाख Cr=करोड़ K=हज़ार • — = डेटा नहीं • रंग सिर्फ़ दिखाने के लिए, वोट में नहीं",10,MUTED)],spacing=3)
         if prefs.get("source") == "Dhan":
             return ft.Column([

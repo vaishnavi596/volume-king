@@ -897,3 +897,11 @@ class B354TicketKeepsChoice(unittest.TestCase):
         self.assertIn("if target==1 and time.monotonic()<tk_edit_until[0]:return", ui)
         self.assertIn("tk_edit_until[0]=0.0   # B354", ui)
         self.assertIn("_f.on_change=tk_changed(_k);_f.on_focus=tk_editing", ui)
+
+
+class B355ChainTapGuard(unittest.TestCase):
+    def test_wiring(self):
+        import pathlib
+        ui = (pathlib.Path(__file__).resolve().parents[1] / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("if time.monotonic()-last_scroll_monotonic[0]<0.9:return", ui)
+        self.assertIn("on_scroll=lambda e:last_scroll_monotonic.__setitem__(0,time.monotonic()),on_scroll_interval=300", ui)

@@ -217,3 +217,4 @@
    ⏳ बाक़ी: फ़ोन से Dhan तक की सीधी कॉल घटाना (watchlist_dhan_batch, dhan_options, 3-minute early, candle bootstrap); स्कैनर/कैंडल फ़ाइल का पुराना होना।
 152. B353: a Dhan 429 on the CANDLE lane no longer freezes the PRICE lane (separate cooldown); a price 429 still holds candles
 153. B354: ticket - Strike/Contract (CE-PE) now remembered (no on_change before: PE slid back to CE on every rebuild); Options page is not rebuilt for 20 s after typing in the ticket (keyboard/values no longer thrown away); BUY tap re-enables the refresh.
+154. B355: a finger slide over the option-chain table no longer counts as a tap on a CE/PE cell (it reset Contract to CE and wiped waiting price/SL/averaging); re-tapping what is already chosen does nothing.
