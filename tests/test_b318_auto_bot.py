@@ -933,3 +933,10 @@ class B358ChainFocusAndWhy(unittest.TestCase):
         self.assertNotIn("if symbol in (rows or {}) and len(symbol) <= 20",g)
         self.assertIn("_turn % 2 == 1",r)
         self.assertIn("क्यों नहीं: ",m)
+
+
+class B359HomeCardAndPickDialog(unittest.TestCase):
+    def test_wiring(self):
+        m=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
+        for t in ("def home_trade_detail(o):","col.extend(home_trade_detail(o))","def home_age_text(","⏱ चल रहा: ","रुककर लें","def picks_card_build(b):","picks_card_cache"):
+            self.assertIn(t,m)

@@ -11322,15 +11322,46 @@ console.log('BOT KING Lightweight Charts ready');
         def to_bot(e):
             close();page.run_task(pick_take_run,r["n"])
         side_txt="CALL (CE)" if r.get("side")=="CE" else "PUT (PE)"
-        lines=[txt("%s • %s %g (ATM से %s कदम अंदर) • ₹%s"%(r["n"],side_txt,float(r["strike"]),r.get("step"),r["prem"]),13,WHITE,True),
-               txt("लेने लायक %s%% • %s लॉट • स्टॉप ₹%s • टारगेट ₹%s"%(r.get("pct"),r.get("lots"),r.get("stop"),r.get("target")),12,GOLD)]
-        if r.get("st")=="WAIT":lines.append(txt("सलाह: रुकिए"+((" • प्रतीक्षा-भाव ₹%s"%r["wait"]) if r.get("wait") else "")+(" • "+str(r.get("why")) if r.get("why") else ""),11,MUTED))
-        lines.append(txt("टिकट: आप खुद देखकर लेते हैं • ऑटो-बॉट: बॉट लेता है, स्टॉप संभालता है और खुद निकलता है (पेपर)",10,MUTED))
+        lines=[txt("%s • %s %g (ATM से %s कदम अंदर)"%(r["n"],side_txt,float(r["strike"]),r.get("step")),13,WHITE,True),
+               txt("सहमति %s%% • %s वर्ग एक दिशा में • %s लॉट"%(r.get("pct"),r.get("cats","—"),r.get("lots")),11,GOLD)]
+        try:   # B359: 'buy now' and 'wait' side by side, each with its own SL / target / risk:reward
+            prem=float(r["prem"]);stop=float(r["stop"]);tgt=float(r["target"])
+            wait=float(r["wait"]) if r.get("wait") else None
+            def _col(title,px,sl,tg,star):
+                risk=px-sl;gain=tg-px
+                rr=("1 : %.1f"%(gain/risk)) if risk>0 else "—"
+                return ft.Container(expand=True,padding=6,border_radius=6,border=ft.border.all(1,GOLD if star else MUTED),content=ft.Column([
+                    txt(title+(" ⭐ सलाह" if star else ""),11,GOLD if star else WHITE,True),
+                    txt("₹%s"%format(px,",.2f"),15,WHITE,True),
+                    txt("SL ₹%s (%+.0f%%)"%(format(sl,",.2f"),100*(sl-px)/px),10,RED),
+                    txt("टार्गेट ₹%s (%+.0f%%)"%(format(tg,",.2f"),100*(tg-px)/px),10,GREEN),
+                    txt("जोखिम:लाभ "+rr,10,MUTED)],spacing=1,tight=True))
+            wait_star=r.get("st")=="WAIT" and wait is not None
+            cols=[_col("अभी लें",prem,stop,tgt,not wait_star)]
+            if wait is not None and wait<prem:
+                k=wait/prem   # same % distances as the board's levels, re-based on the waiting price
+                cols.append(_col("रुककर लें (-%.1f%%)"%(100*(1-k)),wait,round(stop*k,2),round(tgt*k,2),wait_star))
+            lines.append(ft.Row(cols,spacing=6,vertical_alignment=ft.CrossAxisAlignment.START))
+            lines.append(txt("रुककर लेने वाले SL/टार्गेट अनुमान हैं (उसी % दूरी पर)",9,MUTED))
+        except (TypeError,ValueError,KeyError):
+            lines.append(txt("लेने लायक %s%% • %s लॉट • स्टॉप ₹%s • टारगेट ₹%s"%(r.get("pct"),r.get("lots"),r.get("stop"),r.get("target")),12,GOLD))
+        if r.get("st")=="WAIT" and r.get("why"):lines.append(txt("क्यों रुकें: "+str(r.get("why")),10,MUTED))
+        lines.append(txt("टिकट: आप खुद देखकर लेते हैं (प्रतीक्षा-भाव भी लगा सकते हैं) • ऑटो-बॉट: 'अभी लें' वाले भाव पर तुरंत लेता है, प्रतीक्षा नहीं करता; फिर स्टॉप संभालता है और खुद निकलता है (पेपर)",10,MUTED))
         dlg=ft.AlertDialog(title=txt("🎯 "+str(r["n"]),15,GOLD,True),content=ft.Column(lines,spacing=4,tight=True),
                            actions=[ft.TextButton("टिकट में खोलें",on_click=to_ticket),ft.TextButton("ऑटो-बॉट से लें",on_click=to_bot),ft.TextButton("बंद",on_click=close)])
         page.open(dlg)
+    picks_card_cache={"key":None,"ctl":None}
     def picks_card():
+        """B359: the 11-row board is rebuilt only when the server's board changed (it is ~100 controls; rebuilding it on every Home paint caused 1-3 s stalls)."""
         b=picks_data()
+        try:
+            _k=(b.get("at"),len(b.get("rows") or [])) if b else None
+        except Exception:_k=None
+        if _k is not None and picks_card_cache["key"]==_k and picks_card_cache["ctl"] is not None:return picks_card_cache["ctl"]
+        ctl=picks_card_build(b)
+        picks_card_cache["key"]=_k;picks_card_cache["ctl"]=ctl if _k is not None else None
+        return ctl
+    def picks_card_build(b):
         if not b:
             return card(ft.Column([txt("🎯 11 में से अभी लेने लायक",13,GOLD,True),txt("बोर्ड बाज़ार खुलने (9:15) के बाद, हर मिनट सर्वर से बनेगा",10,MUTED)],spacing=2))
         head=[txt("🎯 11 में से अभी लेने लायक: %s"%b.get("now_n",0),13,GOLD,True),
@@ -12144,6 +12175,37 @@ console.log('BOT KING Lightweight Charts ready');
         cap,rp=capital_values()
         orders=(desk_cache.get("book") or {}).get("orders") or []
         return v3_capital.day_summary(cap,orders,rp),cap,rp
+    def home_age_text(opened_at):
+        """B359: '9 मि' / '1 घं 12 मि' since the trade opened (server clock seconds)."""
+        try:
+            sec=max(0,int(time.time()-float(opened_at)))
+        except (TypeError,ValueError):return ""
+        m=sec//60
+        return ("%d सेकंड"%sec) if m<1 else ("%d मि"%m) if m<60 else ("%d घं %d मि"%(m//60,m%60))
+    def home_trade_detail(o):
+        """B359 (owner 03 Dec): entry and current price side by side, how long the trade has run, and where the price sits between SL and target."""
+        out=[]
+        try:
+            entry=float(o.get("entry") or 0);ltp=o.get("ltp");qty=float(o.get("qty") or 0)
+            age=home_age_text(o.get("opened_at"))
+            stale=False
+            try:stale=(time.time()-float(o.get("opened_at")))>1800 and ltp and entry and abs(ltp-entry)/entry<0.02
+            except (TypeError,ValueError):stale=False
+            if age:out.append(txt("⏱ चल रहा: "+age+(" • 30 मि+ से लगभग जगह पर — सलाह देखें" if stale else ""),11,GOLD if stale else MUTED,stale))
+            if ltp and entry:
+                diff=ltp-entry
+                out.append(txt("एंट्री ₹%s  →  अभी ₹%s   %+.2f (%+.1f%%)"%(format(entry,",.2f"),format(ltp,",.2f"),diff,100*diff/entry),13,GREEN if diff>0 else RED if diff<0 else WHITE,True))
+            sl,tg=o.get("stop"),o.get("target")
+            if ltp and entry and sl is not None and tg is not None and tg>sl:
+                pos=min(1.0,max(0.0,(ltp-sl)/(tg-sl)))
+                out.append(ft.Row([txt("SL %s"%format(sl,",.2f"),10,RED),ft.Container(content=ft.ProgressBar(value=pos,height=8,color=GREEN if ltp>=entry else GOLD,bgcolor=PANEL),expand=True),txt("टार्गेट %s"%format(tg,",.2f"),10,GREEN)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))
+                if qty:
+                    out.append(txt("SL लगा तो %s₹%s • टार्गेट लगा तो +₹%s • SL से %.0f%% दूर • टार्गेट से %.0f%% दूर"%("-" if sl<entry else "+",format(abs((sl-entry)*qty),",.0f"),format((tg-entry)*qty,",.0f"),100*(ltp-sl)/ltp,100*(tg-ltp)/ltp),10,MUTED))
+            inv=entry*qty
+            capv=capital_values()[0]
+            if inv:out.append(txt("लगी पूँजी ₹%s%s"%(format(inv,",.0f"),(" (कुल का %.0f%%)"%(100*inv/capv)) if capv else ""),10,MUTED))
+        except Exception as exc:log_error("home_trade_detail",exc)
+        return out
     def desk_positions_build():
         book=desk_cache.get("book") or {}
         orders=book.get("orders") or []
@@ -12214,7 +12276,7 @@ console.log('BOT KING Lightweight Charts ready');
             col=[txt(desk.order_tag(o,_i,min(len(opens),12)),11,GOLD,True),txt(text,12,DESK_COLORS.get(color,WHITE),True),
                  txt("लाभ-हानि "+big_,22,DESK_COLORS.get(bcol_,WHITE),True),   # B301: big profit/loss
                  txt(status_,11,GOLD)]
-            if o.get("ltp"):col.append(txt("अभी का भाव ₹"+format(o["ltp"],",.2f")+" • एंट्री ₹"+format(o.get("entry") or 0,",.2f")+(" • %+.1f%%"%(100*(o["ltp"]-o["entry"])/o["entry"]) if o.get("entry") else ""),11,MUTED))   # B320
+            col.extend(home_trade_detail(o))   # B359: entry -> now side by side, time held, SL/target bar with rupee outcomes
             if o.get("booked") and o.get("booked_pnl") is not None:col.append(txt("बुक हुआ मुनाफ़ा ₹"+format(o["booked_pnl"],",.0f")+" ऊपर के आँकड़े में जुड़ा है",11,GREEN))
             it=adv.get(o.get("id"))
             if it:
