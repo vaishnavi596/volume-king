@@ -75,7 +75,7 @@ class Wiring(unittest.TestCase):
 
     def test_a_redraw_can_never_start_a_fetch_loop(self):
         seg = MAIN[MAIN.index("def request_desk_refresh"):MAIN.index("async def server_desk_poll")]
-        self.assertIn('time.monotonic()-desk_cache.get("at",-1e9)<8', seg)
+        self.assertIn('time.monotonic()-desk_cache.get("at",-1e9)<15', seg)
         self.assertIn('desk_cache["at"]=time.monotonic()', seg)
 
     def test_report_button_and_copy(self):
