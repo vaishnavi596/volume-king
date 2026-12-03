@@ -768,7 +768,9 @@ class B346Tiers(unittest.TestCase):
         self.assertEqual(ab.lot_tier(80, 72, 3, False), 2)
         self.assertEqual(ab.lot_tier(80, 60, 4, False), 1)
         four = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["VWAP", 1]]}}
-        self.assertEqual(ab.filter_confidence(four)[0], 0)      # 4 votes are no longer enough
+        self.assertEqual(ab.filter_confidence(four)[0], 1)      # B371: 4 votes are enough again (owner 03 Dec 13:28)
+        three = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1]]}}
+        self.assertEqual(ab.filter_confidence(three)[0], 0)
         five = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["VWAP", 1], ["RSI 14", 1]]}}
         self.assertEqual(ab.filter_confidence(five)[0], 1)
         self.assertEqual(ab.MORNING_DEFAULT["start"], "09:16")
