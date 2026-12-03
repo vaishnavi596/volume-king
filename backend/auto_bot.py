@@ -32,6 +32,8 @@ MAX_LOSS_PCT = 25.0     # stop is never more than -25% below the entry premium
 MIN_BOXES = 4
 MIN_VOTES = 5            # B346: a filter % needs at least this many directional votes (4 votes made "100%" too cheap)
 MORNING_FROM = 9 * 60 + 16   # B346 (owner 03 Dec): the bot is active from 09:16
+PICK_EVERY_S = 60        # B346: the 11-name 'what is worth buying now' board is recomputed this often
+PICK_FRESH_S = 150       # a tap on the board only trades a row at most this old
 ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the bot closes on it
 BE_AT_PCT = 10.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
@@ -894,6 +896,147 @@ class AutoBot:
             except Exception as exc:
                 parts.append("%s त्रुटि %s ⚠" % (name, type(exc).__name__))
         self._log("%02d:%02d तैयारी-जाँच: %s" % (minute // 60, minute % 60, " | ".join(parts)))
+
+    # ---- B346: pick board (11 names: which ITM-1/2 premium is worth watching / taking now) + one-tap bot trade ----
+    def _pick_names(self):
+        with self.lock:
+            pool = dict(self.state.get("pool") or {})
+            extras = list(pool.get("extras") or []) if self._pool_cfg().get("enabled") else []
+        return list(NAMES) + extras
+
+    def _pick_row(self, name):
+        row = {"n": name, "idx": name in NAMES, "st": "NO", "d": 0, "pct": None, "why": ""}
+        box_row, scan_row = self.deps["signals"](name)
+        bd, bp, _bn = box_confidence(box_row)
+        fd, fp, _fn = filter_confidence(scan_row)
+        if not bd or not fd:
+            row["why"] = "आँकड़े अधूरे / बराबर"
+            return row
+        if bd != fd:
+            row["why"] = "बॉक्स और फ़िल्टर उल्टी दिशा में"
+            return row
+        votes = ((scan_row or {}).get("5m") or {}).get("votes") or []
+        cd, ncat, _sign = category_agreement(votes)
+        side = "CE" if bd > 0 else "PE"
+        row.update({"d": bd, "side": side, "cats": ncat})
+        pick = self.deps["strikes"](name)
+        spot = self.deps["spot"](name)
+        if not pick or not spot:
+            row["why"] = "कॉन्ट्रैक्ट / भाव नहीं"
+            return row
+        expiry, strikes = pick
+        strikes = sorted(strikes)
+        atm = min(strikes, key=lambda k: abs(k - spot))
+        i = strikes.index(atm)
+        step = -1 if side == "CE" else 1      # in-the-money side: a lower strike for a call, a higher one for a put (slower to melt)
+        best = None
+        for k in (1, 2):
+            j = i + step * k
+            if not 0 <= j < len(strikes):
+                continue
+            plan = self.deps["plan"](name, expiry, strikes[j], side)
+            if not plan or not plan.get("ok") or not isinstance(plan.get("premium"), (int, float)):
+                continue
+            score = (1 if plan.get("plan") == "NOW" else 0, plan.get("rr_now") or 0.0)
+            if best is None or score > best[0]:
+                best = (score, k, strikes[j], plan)
+        if not best:
+            row["why"] = "प्लान नहीं मिला"
+            return row
+        _score, k, strike, plan = best
+        prem = plan["premium"]
+        pct = plan.get("agree_pct") or 0
+        strength = (bp + fp) / 2.0
+        stop, target, factor, label, _notes = context_levels(prem, plan, strength, pct)
+        vix_get = self.deps.get("vix")
+        skip, vfactor, _vn = vix_rule(vix_get() if vix_get else None, bd)
+        tier = lot_tier(strength, pct, ncat, name not in NAMES)
+        lots = max(1, int(round(min(tier, 3) * factor * vfactor)))
+        if lots < 2:
+            target = min(target, round(prem * 1.15, 2))
+        wait = None
+        try:
+            w0 = (plan.get("wait") or [{}])[0].get("premium")
+            if isinstance(w0, (int, float)) and 0 < w0 < prem:
+                wait = round(w0, 2)
+        except (IndexError, AttributeError, TypeError):
+            pass
+        if skip:
+            st, why = "NO", skip
+        elif cd != bd:
+            st, why = "NO", "4 में से %d वर्ग ही एक दिशा में" % ncat
+        elif plan.get("plan") == "NOW" and pct >= 70:
+            st, why = "NOW", ""
+        elif plan.get("plan") in ("NOW", "WAIT") and pct >= 55:
+            st, why = "WAIT", plan.get("text", "")
+        else:
+            st, why = "NO", plan.get("text", "") or "सलाह कमज़ोर"
+        row.update({"st": st, "pct": int(pct), "why": why[:90], "exp": expiry, "strike": strike, "step": k, "prem": round(prem, 2),
+                    "lots": lots, "stop": round(stop, 2), "target": round(target, 2), "wait": wait, "label": label, "strength": round(strength)})
+        return row
+
+    def picks_refresh(self):
+        """Recompute the board at most once a minute, market hours only. Never trades. Called from the bot loop after step()."""
+        now = self.clock()
+        ist = datetime.fromtimestamp(now, IST)
+        minute = ist.hour * 60 + ist.minute
+        if ist.weekday() >= 5 or not (9 * 60 + 15 <= minute <= 15 * 60 + 30):
+            return
+        if now - getattr(self, "_picks_last", 0.0) < PICK_EVERY_S:
+            return
+        self._picks_last = now
+        rows = []
+        for n in self._pick_names():
+            try:
+                rows.append(self._pick_row(n))
+            except Exception as exc:
+                rows.append({"n": n, "idx": n in NAMES, "st": "NO", "d": 0, "pct": None, "why": "त्रुटि " + type(exc).__name__})
+        order = {"NOW": 0, "WAIT": 1, "NO": 2}
+        rows.sort(key=lambda r: (order.get(r["st"], 2), -(r.get("pct") or 0)))
+        with self.lock:
+            self.state["picks"] = {"at": int(now), "rows": rows}
+
+    def picks_payload(self):
+        with self.lock:
+            pk = dict(self.state.get("picks") or {})
+            opened = {t["name"] for t in self._open_mine()}
+        rows = [dict(r, open=r["n"] in opened) for r in pk.get("rows") or []]
+        return {"at": pk.get("at"), "rows": rows, "now_n": sum(1 for r in rows if r["st"] == "NOW"),
+                "wait_n": sum(1 for r in rows if r["st"] == "WAIT"), "no_n": sum(1 for r in rows if r["st"] == "NO")}
+
+    def take_pick(self, name):
+        """One tap on the board: the bot opens this row's trade with ITS sizing / stop / target and then manages and exits it like its own trades (paper only)."""
+        now = self.clock()
+        with self.lock:
+            if not self.cfg["enabled"]:
+                raise ValueError("ऑटो-बॉट बंद है: पहले चालू कीजिए (वरना सौदे को कोई संभालेगा नहीं)")
+            pk = self.state.get("picks") or {}
+            row = next((r for r in pk.get("rows") or [] if r.get("n") == name), None)
+            if not row or now - (pk.get("at") or 0) > PICK_FRESH_S:
+                raise ValueError("बोर्ड पुराना है, कुछ सेकंड बाद फिर दबाइए")
+            if row.get("st") not in ("NOW", "WAIT") or not row.get("strike"):
+                raise ValueError("इस नाम पर अभी सौदा लायक नहीं: %s" % (row.get("why") or "संकेत कमज़ोर"))
+            mine_open = self._open_mine()
+            if any(t["name"] == name for t in mine_open):
+                raise ValueError("इस नाम का सौदा पहले से खुला है")
+            if len(mine_open) >= self._max_open():
+                raise ValueError("एक साथ %d सौदे खुले हैं" % self._max_open())
+            lots = int(row["lots"])
+            partial = 50.0 if lots >= 2 else None
+            pos = self.deps["open"](name, row["exp"], row["strike"], row["side"], lots, row["stop"], row["target"], partial)
+            self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": row["side"], "strike": row["strike"],
+                                        "exit_by": None, "morning": False, "picked": True})
+            self.state["last_trade"][name] = now
+            try:
+                self._jopen(pos, name, row["side"], row["strike"], lots, row["prem"], row["stop"], row["target"], partial,
+                            "हाथ से चुना (बोर्ड)", {"box": row.get("strength"), "filter": row.get("strength"), "cats": row.get("cats"),
+                                                  "advisor": row.get("pct"), "notes": ["बोर्ड से एक टैप: %s ITM-%s" % (row["side"], row.get("step"))]}, now)
+            except Exception:
+                pass
+            self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [बोर्ड से चुना, सलाहकार %s%%]" % (
+                name, row["strike"], row["side"], lots, row["prem"], row["stop"], row["target"], row.get("pct")))
+            self._save()
+        return {"ok": True, "name": name, "strike": row["strike"], "side": row["side"], "lots": lots, "stop": row["stop"], "target": row["target"]}
 
     # ---- one cycle ----
     def step(self):

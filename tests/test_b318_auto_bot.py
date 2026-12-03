@@ -795,3 +795,39 @@ class B346AdviceExit(unittest.TestCase):
         adv["a"] = {"action": "EXIT", "level": "act", "title": "x"}
         bot._manage(mine, t[0]); self.assertEqual(closed, [])       # must persist 60 s
         bot._manage(mine, t[0] + 61); self.assertEqual(closed, [("x1", "BOT_ADVICE_EXIT")])
+
+
+class B346PickBoard(unittest.TestCase):
+    def test_board_rows_and_one_tap_take(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0], agree=80)
+        bot.set_config(True, 4, 5, [])
+        bot.picks_refresh()
+        pk = bot.picks_payload()
+        self.assertEqual(len(pk["rows"]), 3)
+        top = pk["rows"][0]
+        self.assertEqual((top["st"], top["side"], top["strike"], top["step"]), ("NOW", "CE", 24450.0, 1))   # ATM 24500 -> ITM-1 call = lower strike
+        self.assertGreaterEqual(top["lots"], 1); self.assertLess(top["stop"], top["prem"]); self.assertGreater(top["target"], top["prem"])
+        self.assertEqual(pk["now_n"], 3)
+        res = bot.take_pick(top["n"])
+        self.assertTrue(res["ok"]); self.assertEqual(len(opened), 1)
+        self.assertTrue(bot.state["taken"][-1]["picked"])
+        with self.assertRaises(ValueError):
+            bot.take_pick(top["n"])                      # already open
+        t[0] += 400
+        with self.assertRaises(ValueError):
+            bot.take_pick("BANKNIFTY")                   # board older than PICK_FRESH_S
+
+    def test_take_needs_bot_on_and_a_worthy_row(self):
+        t = [ts(10, 0)]
+        bot, opened, _ = make(lambda: t[0], agree=40)
+        bot.picks_refresh()
+        with self.assertRaises(ValueError):
+            bot.take_pick("NIFTY")                       # bot switched off
+        bot.set_config(True, 4, 5, [])
+        self.assertEqual(bot.picks_payload()["rows"][0]["st"], "NO")
+        with self.assertRaises(ValueError):
+            bot.take_pick("NIFTY")                       # weak advice
+        t2 = [ts(8, 0)]
+        bot2, _, _ = make(lambda: t2[0]); bot2.picks_refresh()
+        self.assertEqual(bot2.picks_payload()["rows"], [])   # outside market hours nothing is computed

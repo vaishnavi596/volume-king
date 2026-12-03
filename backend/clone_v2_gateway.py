@@ -1272,6 +1272,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             payload["board"] = app.state.auto_bot.board()
         except Exception:
             pass
+        try:   # B346: the 11-name pick board (display); the one-tap trade is POST /clone-v2/auto/take
+            payload["picks"] = app.state.auto_bot.picks_payload()
+        except Exception:
+            pass
         return paper_json(payload)
 
     @app.get("/clone-v2/paper/study")
@@ -2190,6 +2194,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 
+    class AutoTakeIn(BaseModel):
+        name: str
+    globals()['AutoTakeIn'] = AutoTakeIn
+
+    @app.post("/clone-v2/auto/take")
+    def auto_take(body: AutoTakeIn, x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        try:
+            return paper_json(auto.take_pick(body.name))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from None
+
     @app.get("/clone-v2/auto/status")
     def auto_status(x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
@@ -2200,6 +2218,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             time.sleep(20)
             try:
                 auto.step()
+            except Exception:
+                pass
+            try:
+                auto.picks_refresh()
             except Exception:
                 pass
 
