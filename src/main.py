@@ -9808,11 +9808,23 @@ console.log('BOT KING Lightweight Charts ready');
         return max(verified_history or candidates,key=revision_order) if candidates else {}
     watch_three_minute_cache={}
     watch_three_minute_inflight=set()
+    def server_watch_signal(sym):
+        """B386 (owner 03 Dec 17:04): while an order is running the phone must not redo 51 names of analysis. When the server's scanner table is fresh the
+        Watchlist signal is that table's own 1m row; None (-> the old local path) when the table is stale or has no row for this name."""
+        try:
+            if not server_table_fresh():return None
+        except NameError:return None
+        except Exception:return None
+        try:
+            return v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],"1m").get(sym)
+        except Exception:return None
     def watch_three_minute_signal(sym):
         """Use matching 1m Dhan history; retain prior HIST votes on transient gaps."""
         pending={"source":"Dhan","timeframe":"1m","historical":True,
                  "live_verified":False,"freshness":"unverified","bias":"WAIT"}
         if prefs.get("source")!="Dhan":return pending
+        srv=server_watch_signal(sym)   # B386: the server already ran the 17 filters on 1m candles for every name; the phone only shows them
+        if srv:return srv
         context=(provider_generation[0],tuple(filter_selected),
                  tuple(sorted(filter_modes.items())),prefs.get("confidence",75))
         def historical_or_wait(reason):
@@ -9868,6 +9880,7 @@ console.log('BOT KING Lightweight Charts ready');
         return tuple(tuple(bar[:6]) for bar in bars),analyze(bars,selected,"1m")
     async def prepare_watch_three_minute_signal(sym):
         if not app_active[0] or lifecycle_background[0] or sym not in all_watch_symbols():return
+        if server_watch_signal(sym):return   # B386: the server row is used as is - no local analysis (frees the phone while an order runs)
         captured=watch_three_minute_worker_input(sym)
         if captured is None:return
         identity,completed,selected=captured
