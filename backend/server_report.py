@@ -49,9 +49,20 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             import server_doctor as _sdr
         _ri = _sdr.ram_info()
         lines.extend(_sdr.ram_lines(_ri))
-        check("ram_ok", not _ri.get("total_mb") or _ri["avail_pct"] >= 6.0, "avail=%s%%" % _ri.get("avail_pct"))
+        check("ram_ok", not _ri.get("total_mb") or _ri["avail_pct"] >= 8.0, "avail=%s%%" % _ri.get("avail_pct"))
     except Exception as exc:
         lines.append("सर्वर RAM पढ़ नहीं सके (%s)" % type(exc).__name__)
+
+    try:   # B385: which data files are the biggest (they are loaded into memory by the gateway / runner)
+        _fs = []
+        for _d in (base, base.parent / "botking-clone-v2-runtime"):
+            for _f in _d.glob("*"):
+                if _f.is_file():
+                    _fs.append((_f.stat().st_size, _f.name))
+        _fs.sort(reverse=True)
+        lines.append("सबसे बड़ी डेटा-फ़ाइलें: " + " • ".join("%s %d KB" % (n, sz // 1024) for sz, n in _fs[:8]))
+    except Exception as exc:
+        lines.append("फ़ाइलों का आकार पढ़ नहीं सके (%s)" % type(exc).__name__)
 
     q = _json(base / "quotes-latest.json") or {}
     qa = int(now - q["at"]) if isinstance(q.get("at"), (int, float)) else None

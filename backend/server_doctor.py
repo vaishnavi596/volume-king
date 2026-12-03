@@ -44,7 +44,8 @@ def ram_info(proc="/proc"):
         total, avail = mem.get("MemTotal", 0), mem.get("MemAvailable", mem.get("MemFree", 0))
         if total:
             out.update({"total_mb": total // 1024, "avail_mb": avail // 1024, "avail_pct": round(100.0 * avail / total, 1),
-                        "swap_used_mb": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)) // 1024})
+                        "swap_used_mb": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)) // 1024,
+                        "cache_mb": (mem.get("Buffers", 0) + mem.get("Cached", 0)) // 1024, "slab_mb": mem.get("Slab", 0) // 1024})
     except (OSError, ValueError, IndexError):
         return out
     procs = []
@@ -59,7 +60,7 @@ def ram_info(proc="/proc"):
                         if line.startswith("VmRSS:"):
                             rss = int(line.split()[1]) // 1024
                             break
-                if rss < 20:
+                if rss < 8:      # B385: was 20 MB - small leftovers (old servers, agents) must be visible too
                     continue
                 with open(os.path.join(proc, d, "cmdline"), "rb") as fh:
                     cmd = fh.read(200).replace(b"\0", b" ").decode("utf-8", "replace").strip()
@@ -69,7 +70,9 @@ def ram_info(proc="/proc"):
     except OSError:
         pass
     procs.sort(reverse=True)
-    out["top"] = procs[:5]
+    out["top"] = procs[:12]
+    out["procs_total_mb"] = sum(x[0] for x in procs)
+    out["procs_n"] = len(procs)
     try:
         import shutil
         du = shutil.disk_usage("/")
@@ -87,6 +90,8 @@ def ram_lines(info=None):
     out = ["सर्वर RAM: कुल %s MB • खाली %s MB (%s%%) • स्वैप %s MB%s" % (
         info["total_mb"], info["avail_mb"], info["avail_pct"], info.get("swap_used_mb", 0),
         (" • डिस्क %s%% भरी, %s GB खाली" % (info["disk_pct"], info["disk_free_gb"])) if "disk_pct" in info else "")]
+    if "cache_mb" in info:
+        out.append("  कैश/बफ़र %s MB • स्लैब %s MB • %s प्रोसेस (≥8 MB) मिलाकर %s MB" % (info["cache_mb"], info.get("slab_mb", 0), info.get("procs_n", "?"), info.get("procs_total_mb", "?")))
     for rss, pid, cmd in info.get("top", []):
         out.append("  %s MB • pid %s • %s" % (rss, pid, cmd))
     return out
