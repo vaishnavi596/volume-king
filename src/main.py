@@ -5942,7 +5942,11 @@ def app_main(page:ft.Page):
             if _spot is not None and not (math.isfinite(_spot) and _spot>0):_spot=None
             _ce,_pe=chain_tint.side_change(context["rows"])
             _lean=chain_lean_state.update((_sym,expiry.value),_ce,_pe)
-            _W=(58,52,48,56,48,52,58)   # B309: fixed widths, 7 columns always fit one phone width
+            _bw=(58,52,48,56,48,52,58)   # B309: fixed widths, 7 columns always fit one phone width
+            try:_avail=float(page.width or 360)-34   # B372: the table (380 px) was wider than a 360 dp phone, so it scrolled sideways and each refresh jumped to the PE side; now it is scaled to the screen
+            except (TypeError,ValueError):_avail=326.0
+            _f=max(0.78,min(1.0,_avail/386.0))
+            _W=tuple(int(round(w*_f)) for w in _bw)
             def _cell(child,i,bg=None,border=None):
                 return ft.Container(content=child,width=_W[i],bgcolor=bg,border=border,alignment=ft.alignment.center,padding=0)
             def _t(v,color,bold=False,size=9):   # B326: ~20% bigger and every figure bold (owner: letters too small to read)
@@ -6032,7 +6036,7 @@ def app_main(page:ft.Page):
                 ft.Row([ft.DataTable(columns=[ft.DataColumn(ft.Container(content=txt(h,10,GOLD,True),width=_W[i],alignment=ft.alignment.center)) for i,h in enumerate(
                     ["CE ₹","CE OI","CE ΔOI","Strike","PE ΔOI","PE OI","PE ₹"])],
                     rows=display_rows,column_spacing=1,horizontal_margin=1,data_row_min_height=34,data_row_max_height=36,
-                    heading_row_height=28,divider_thickness=0.5)],scroll=ft.ScrollMode.AUTO,alignment=ft.MainAxisAlignment.CENTER,on_scroll=lambda e:last_scroll_monotonic.__setitem__(0,time.monotonic()),on_scroll_interval=300),   # B303: 7 columns, no sideways scroll (B309: fixed widths)
+                    heading_row_height=28,divider_thickness=0.5)],alignment=ft.MainAxisAlignment.CENTER,on_scroll=lambda e:last_scroll_monotonic.__setitem__(0,time.monotonic()),on_scroll_interval=300),   # B303: 7 columns, no sideways scroll (B309: fixed widths; B372: scaled to the screen)   # B303: 7 columns, no sideways scroll (B309: fixed widths)
                 txt("OI/ΔOI unverified context; ΔOI is NOT traded cash • L=लाख Cr=करोड़ K=हज़ार • — = डेटा नहीं • रंग सिर्फ़ दिखाने के लिए, वोट में नहीं",10,MUTED)],spacing=3)
         if prefs.get("source") == "Dhan":
             return ft.Column([
