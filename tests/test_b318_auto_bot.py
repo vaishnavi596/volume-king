@@ -132,7 +132,7 @@ class Tests(unittest.TestCase):
 
     def test_journal_records_path_peak_trough_and_explains_the_exit(self):
         t = [ts(10, 0)]
-        bot, opened, live = make(lambda: t[0], agree=80)
+        bot, opened, live = make(lambda: t[0], agree=68)   # B346: agree>=70 now earns 2+ lots; 68 keeps this 1-lot case
         px = {"v": 100.0}
         bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "booked": False}, px["v"]) if i in live else (None, None)
         bot.deps["closed_info"] = lambda i: {"reason": "STOP_LOSS", "exit": 80.0, "pnl": -400.0, "closed_at": t[0]}
@@ -218,7 +218,7 @@ class Tests(unittest.TestCase):
         bot.deps["vix"] = lambda: {"ltp": 16.0, "chg": 1.0}
         bot.set_config(True, 4, 2, [self.rule(lots=2)])
         bot.step(); t[0] += 20; bot.step()
-        self.assertEqual(opened[0][3], 1)                      # 2 lots x 0.5
+        self.assertEqual(opened[0][3], 2)                      # B346: strong tier 3 (cap 3) x VIX 0.5 = 1.5 -> 2
 
     def test_manage_breakeven_trail_and_time_stop(self):
         t = [ts(10, 0)]
@@ -255,7 +255,7 @@ class Tests(unittest.TestCase):
         bot.step()
         self.assertEqual(len(opened), 1)
         name, strike, side, lots, stop, target, partial = opened[0]
-        self.assertEqual((name, strike, side, lots, stop, target, partial), ("NIFTY", 24500.0, "CE", 2, 80.0, 132.0, 50.0))
+        self.assertEqual((name, strike, side, lots, stop, target, partial), ("NIFTY", 24500.0, "CE", 3, 80.0, 132.0, 50.0))   # B346: rule 2 lots x strong tier 3, capped at 3
 
     def test_bearish_buys_pe_and_disagreement_blocks(self):
         t = [ts(10, 0)]
@@ -759,3 +759,16 @@ class BotMarkOnCardsB342(unittest.TestCase):
         self.assertTrue(live[1]["t"].startswith("🤖 NIFTY"))
         self.assertTrue(live[2]["t"].startswith("SBIN"))
         self.assertEqual(sc.build(book, 1.0, None)["cards"][-1]["lines"][1]["t"][:3], "NIF")
+
+
+class B346Tiers(unittest.TestCase):
+    def test_lot_tiers_and_vote_floor(self):
+        self.assertEqual(ab.lot_tier(90, 85, 4, False), 3)
+        self.assertEqual(ab.lot_tier(90, 85, 4, True), 2)
+        self.assertEqual(ab.lot_tier(80, 72, 3, False), 2)
+        self.assertEqual(ab.lot_tier(80, 60, 4, False), 1)
+        four = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["VWAP", 1]]}}
+        self.assertEqual(ab.filter_confidence(four)[0], 0)      # 4 votes are no longer enough
+        five = {"5m": {"votes": [["Supertrend", 1], ["EMA 9/21", 1], ["MACD", 1], ["VWAP", 1], ["RSI 14", 1]]}}
+        self.assertEqual(ab.filter_confidence(five)[0], 1)
+        self.assertEqual(ab.MORNING_DEFAULT["start"], "09:16")

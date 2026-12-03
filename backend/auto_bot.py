@@ -30,6 +30,9 @@ BOXES = ("T", "C", "M", "F", "N", "O")
 MAX_GAIN_PCT = 40.0     # target is never more than +40% of the entry premium
 MAX_LOSS_PCT = 25.0     # stop is never more than -25% below the entry premium
 MIN_BOXES = 4
+MIN_VOTES = 5            # B346: a filter % needs at least this many directional votes (4 votes made "100%" too cheap)
+MORNING_FROM = 9 * 60 + 16   # B346 (owner 03 Dec): the bot is active from 09:16
+BE_AT_PCT = 10.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
 COOLDOWN_S = 900    # same name: 15 min after its EXIT (owner 02 Dec: no need to re-enter the same name); other names never wait
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
@@ -58,7 +61,7 @@ STOCK_MIN_FILTER = 80.0      # ... but more filter agreement
 POOL_MARGIN = 10.0             # a newcomer must out-rank the weakest member by this much to replace it
 POOL_SNAP_KEEP = 400
 POOL_DEFAULT = {"enabled": True, "extras": POOL_EXTRAS, "trade_stocks": True}   # owner 02 Dec 12:02: paper only, so the chosen stocks trade too (1 lot); set False to go back to shadow
-MORNING_DEFAULT = {"enabled": True, "start": "09:17", "last_entry": "09:25", "exit": "09:30", "min_box": 80.0, "min_filter": 80.0}
+MORNING_DEFAULT = {"enabled": True, "start": "09:16", "last_entry": "09:25", "exit": "09:30", "min_box": 80.0, "min_filter": 80.0}
 
 
 def _hhmm(text, default):
@@ -121,13 +124,24 @@ def filter_confidence(scan_row):
     bull = sum(1 for v in votes if v[1] == 1)
     bear = sum(1 for v in votes if v[1] == -1)
     total = bull + bear
-    if total < 4:
+    if total < MIN_VOTES:
         return 0, 0.0, total
     if bull > bear:
         return 1, round(100.0 * bull / total, 1), total
     if bear > bull:
         return -1, round(100.0 * bear / total, 1), total
     return 0, 50.0, total
+
+
+def lot_tier(strength, agree, ncat, is_stock):
+    """B346 (owner 03 Dec): lots follow how strong the market is. Strong = 3, good = 2, otherwise 1 (shares at most 2)."""
+    if strength >= 85 and agree >= 80 and ncat >= 4:
+        tier = 3
+    elif strength >= 78 and agree >= 70 and ncat >= 3:
+        tier = 2
+    else:
+        tier = 1
+    return min(tier, 2) if is_stock else tier
 
 
 def vix_rule(vix, direction):
@@ -785,6 +799,11 @@ class AutoBot:
                         self._close_with(t["id"], px, "BOT_TRAIL")
                         self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
                         self._jev(t["id"], "बोट ने ट्रेल से निकाला @ %.2f (शिखर %.2f से -%d%%)" % (px, t["peak"], TRAIL_PCT))
+                elif not t.get("be") and px >= first * (1 + BE_AT_PCT / 100.0):
+                    self.deps["edit_stop"](t["id"], round(first * 0.99, 2))
+                    t["be"] = True
+                    self._log("%s: +%d%% पहुँचा → स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], BE_AT_PCT, first * 0.99))
+                    self._jev(t["id"], "बोट ने +%d%% पर स्टॉप खरीद-भाव पर किया" % BE_AT_PCT)
                 elif t.get("exit_by") is None and now - t["t"] > (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) and px < first * 1.05:
                     self._close_with(t["id"], px, "BOT_TIME_STOP")
                     self._log("%s: समय-स्टॉप: चाल नहीं (%.2f)" % (t["name"], px))
@@ -829,6 +848,22 @@ class AutoBot:
             return False, "बाज़ार झूल रहा है: 15 मिनट में %d बार दिशा पलटी" % len(rec["flips"])
         return True, ""
 
+    def _ready_check(self, today, minute, now):
+        """B346: once per day at 09:16 (or the first cycle after) log whether the three indices have boxes and 5m votes, so a data gap is visible at once."""
+        if minute < MORNING_FROM or minute > 9 * 60 + 40 or self.state.get("ready_day") == today:
+            return
+        self.state["ready_day"] = today
+        parts = []
+        for name in NAMES:
+            try:
+                box_row, scan_row = self.deps["signals"](name)
+                bd, bp, bn = box_confidence(box_row)
+                fd, fp, fn = filter_confidence(scan_row)
+                parts.append("%s बॉक्स %d • वोट %d%s" % (name, bn, fn, "" if bn >= MIN_BOXES and fn >= MIN_VOTES else " ⚠"))
+            except Exception as exc:
+                parts.append("%s त्रुटि %s ⚠" % (name, type(exc).__name__))
+        self._log("%02d:%02d तैयारी-जाँच: %s" % (minute // 60, minute % 60, " | ".join(parts)))
+
     # ---- one cycle ----
     def step(self):
         now = self.clock()
@@ -847,6 +882,10 @@ class AutoBot:
             if not self.cfg["enabled"] or ist.weekday() >= 5:
                 return
             minute = ist.hour * 60 + ist.minute
+            try:
+                self._ready_check(today, minute, now)
+            except Exception:
+                pass
             try:
                 open_ids = set(self.deps["open_ids"]())
             except Exception:
@@ -923,7 +962,7 @@ class AutoBot:
 
     def _one(self, rule, name, st, now, minute, mine_open):
         morn = self.cfg.get("morning") or {}
-        in_morning = bool(morn.get("enabled")) and _hhmm(morn.get("start"), 0) <= minute < _hhmm(morn.get("last_entry"), 0)
+        in_morning = bool(morn.get("enabled")) and min(_hhmm(morn.get("start"), MORNING_FROM), MORNING_FROM) <= minute < _hhmm(morn.get("last_entry"), 0)
         if not in_morning and not (_hhmm(rule["start"], 0) <= minute < _hhmm(rule["end"], 0)):
             st["why"] = "समय-सीमा के बाहर (%s–%s)" % (rule["start"], rule["end"])
             self.state["seen"].pop(name, None)
@@ -1028,7 +1067,9 @@ class AutoBot:
         mfactor = 0.5 if in_morning else 1.0   # B320: the opening minutes are the riskiest: half size
         if in_morning:
             notes.append("सुबह की खिड़की: आधे लॉट, %s पर निकास" % morn.get("exit", "09:30"))
-        lots = max(1, int(round(rule["lots"] * factor * vfactor * sfactor * mfactor)))
+        tier = lot_tier(strength, plan.get("agree_pct") or 0, ncat, is_stock)
+        notes.append("बाज़ार की ताक़त %.0f%% → %d लॉट-स्तर" % (strength, tier))
+        lots = max(1, int(round(min(rule["lots"] * tier, max(3, rule["lots"])) * factor * vfactor * sfactor * mfactor)))
         partial = 50.0 if lots >= 2 else None
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
