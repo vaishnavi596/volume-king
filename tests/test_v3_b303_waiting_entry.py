@@ -117,7 +117,8 @@ class Source(unittest.TestCase):
         self.assertIn("tk_limit", src)
         self.assertIn("desk_cache.setdefault(\"open\",{}).setdefault(\"orders\",True)", src)
         self.assertNotIn("content.append(desk_report_tile())", src)
-        self.assertIn("alignment=ft.MainAxisAlignment.CENTER),   # B303", src)
+        self.assertIn("alignment=ft.MainAxisAlignment.CENTER", src)   # B355 added on_scroll to the same Row
+        self.assertIn("# B303: 7 columns, no sideways scroll", src)
         gw = open(os.path.join(HERE, "..", "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
         self.assertIn("wings=10", gw)
         self.assertIn("body.limit", gw)
