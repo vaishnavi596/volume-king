@@ -1087,7 +1087,7 @@ FOCUS_FILE = CHAINS_FILE.parent / "chain-focus.json"
 FOCUS_MAX_AGE_S = 25
 
 
-ORDER_LANE_EVERY_S = 3      # B317: while a paper/live order is open, its underlying is refreshed this often (candles + chain)
+ORDER_LANE_EVERY_S = 12     # B362 (was 3): a 1-minute bar changes once a minute and the open option's PRICE comes from the urgent quote lane, so the order's underlying candles every 12 s are enough - the rest of Dhan's history lane stays free for the 54-name scan
 
 
 def open_order_names(key, names):
@@ -1168,10 +1168,10 @@ def oi_loop(key):
         _ord = [x for x in (BOX_STATE.get("order_names") or []) if x in names]
         if _ord:   # B317 order mode: the open order's chain every turn (about every 3-4 s), the round robin only in between
             _turn = int(now // OI_CALL_GAP_S)
-            if fx and fx not in _ord and _turn % 2 == 1:   # B358: every 2nd turn (was every 3rd); the viewed chain is also asked for when the server has no row for it yet   # B320: every 3rd turn the chain a phone is viewing (the owner opened NIFTY while the order was on another name: blank chain)
-                pass
-            else:
-                fx = _ord[_turn % len(_ord)]
+            if _turn % 4 == 0:   # B362: the open order's chain only every 4th turn (~13 s; was every turn), the viewed chain on odd turns (B358), the round robin in between
+                fx = _ord[(_turn // 4) % len(_ord)]
+            elif not (fx and fx not in _ord and _turn % 2 == 1):
+                fx = None
             BOX_STATE["oi_focus_turn"] = True
         picked_focus = bool(fx) and bool(BOX_STATE.get("oi_focus_turn"))
         if picked_focus:   # B310: every other call goes to the chain a phone is viewing; the round-robin still advances on the other turns

@@ -956,3 +956,13 @@ class B361InvestedOneNumber(unittest.TestCase):
         import v3_capital
         o=[{"status":"OPEN","entry":10,"qty":100,"invested":700,"stop":8,"side":"BUY"}]
         self.assertEqual(v3_capital.day_summary(100000,o,1.0)["invested"],700)
+
+
+class B362OrderLaneRelief(unittest.TestCase):
+    def test_wiring(self):
+        b=os.path.join(os.path.dirname(__file__),"..")
+        r=open(os.path.join(b,"backend","clone_signal_runner.py"),encoding="utf-8").read()
+        m=open(os.path.join(b,"src","main.py"),encoding="utf-8").read()
+        self.assertIn("ORDER_LANE_EVERY_S = 12",r)
+        self.assertIn("_turn % 4 == 0",r)
+        self.assertIn('desk_cache.get("at",-1e9)<15',m)

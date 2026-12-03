@@ -12495,7 +12495,7 @@ console.log('BOT KING Lightweight Charts ready');
     desk_refresh_busy=[False]
     def request_desk_refresh(force):
         if desk_refresh_busy[0] and not force:return
-        if not force and time.monotonic()-desk_cache.get("at",-1e9)<8:return   # a re-render must never trigger a fetch loop
+        if not force and time.monotonic()-desk_cache.get("at",-1e9)<15:return   # a re-render must never trigger a fetch loop (B362: 8 -> 15 s; the server does all the trading and exits, the phone only displays)
         desk_refresh_busy[0]=True
         async def run():
             try:
