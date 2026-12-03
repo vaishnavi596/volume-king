@@ -12276,6 +12276,10 @@ console.log('BOT KING Lightweight Charts ready');
                 rows.append(txt("🤖 ऑटो-बॉट के सौदे" if _last_grp[0] else "✋ मेरे मैनुअल सौदे",13,GREEN if not _last_grp[0] else GOLD,True))
             text,color=desk.order_line(o)
             big_,bcol_,status_=desk.order_status(o)
+            if o.get("ltp") and o.get("stop") is not None and o.get("target") is not None:   # B363: the new SL/target line below already says how far each is - drop the old duplicates
+                import re as _re2
+                text=_re2.sub(r"\s*•\s*स्टॉप से [\d.]+% दूर","",str(text))
+                status_=_re2.sub(r"\s*•\s*(?:टारगेट|स्टॉप) से ≈?[\d.]+% दूर","",str(status_))
             col=[txt(desk.order_tag(o,_i,min(len(opens),12)),11,GOLD,True),txt(text,12,DESK_COLORS.get(color,WHITE),True),
                  txt("लाभ-हानि "+big_,22,DESK_COLORS.get(bcol_,WHITE),True),   # B301: big profit/loss
                  txt(status_,11,GOLD)]

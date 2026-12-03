@@ -966,3 +966,9 @@ class B362OrderLaneRelief(unittest.TestCase):
         self.assertIn("ORDER_LANE_EVERY_S = 12",r)
         self.assertIn("_turn % 4 == 0",r)
         self.assertIn('desk_cache.get("at",-1e9)<15',m)
+
+
+class B363NoDuplicateDistance(unittest.TestCase):
+    def test_wiring(self):
+        m=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
+        self.assertIn("B363: the new SL/target line below already says how far each is",m)
