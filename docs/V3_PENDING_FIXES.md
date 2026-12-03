@@ -200,3 +200,4 @@
 147. B348: auto trades have no edit button/chips (bot adjusts itself); manual edit dialog opens pre-filled with advisor's new SL/target
 148. B349: hand BUY of a new contract tries one paced Dhan call even in cooldown (was refused after 2-3 s)
 149. B350: updater reads [live-ok] on the Atom fallback path too (busy paper trade held new code back; sha 3503eb3 waited at 09:52)
+150. B351: server autoupdater no longer waits for open paper trades (paper only); fixes apply within ~1 min of a push

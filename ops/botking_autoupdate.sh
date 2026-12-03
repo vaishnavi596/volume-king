@@ -89,9 +89,11 @@ except Exception:
     sys.exit(0)   # unreadable state: be careful, treat as busy
 PYB
 }
-if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then
-  if busy; then status "$SHA" "NEW_CODE_WAITING_OPEN_TRADE"; exit 0; fi
-fi
+# B351 (owner 03 Dec): paper only - fixes are FIRST priority. New code is applied at once, with or without an open/waiting paper trade
+# (positions live in paper_state.json and survive the ~10 s restart). Re-enable the busy() wait below before any live mode.
+# if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then
+#   if busy; then status "$SHA" "NEW_CODE_WAITING_OPEN_TRADE"; exit 0; fi
+# fi
 if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
 mark_running update
 W="$(mktemp -d)"; trap 'rm -rf "$W"; rm -f "$RUNF"' EXIT
