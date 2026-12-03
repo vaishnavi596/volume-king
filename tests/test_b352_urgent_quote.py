@@ -14,6 +14,10 @@ class UrgentQuoteB352(unittest.TestCase):
         df.DhanFeed._retry_after = 0.0
         df.DhanFeed._quote_next_allowed = 0.0
 
+    def tearDown(self):   # the class-level cooldown must never leak into other tests
+        df.DhanFeed._retry_after = 0.0
+        df.DhanFeed._quote_next_allowed = 0.0
+
     def _feed(self, opener):
         return df.DhanFeed("cid", "tok", opener=opener)
 
