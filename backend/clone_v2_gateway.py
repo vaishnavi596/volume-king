@@ -691,7 +691,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     @app.post("/clone-v2/market/quotes")
     def market_quotes(body: MarketRequest,
-                      x_botking_key: Optional[str] = Header(default=None)):
+                      x_botking_key: Optional[str] = Header(default=None),
+                      x_botking_lane: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         symbols = body.symbols
         if (not isinstance(symbols, list) or not 1 <= len(symbols) <= 73
@@ -700,6 +701,36 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 or sum(s not in indices for s in symbols) > 70):
             raise HTTPException(422, "Invalid or duplicate clone selection")
         selection = tuple(sorted(symbols))
+        # B378: the phone's own quote polling (45 of 139 calls were Dhan 429s in 10 min, each one starting a 30 s cooldown for EVERY lane) is answered from the
+        # server's own quote table when that table is <=4 s old and has every asked name - no extra Dhan call, same ltp / change / trade-time fields.
+        try:
+            if regular_session_now() and x_botking_lane != "server":
+                _qp = os.environ.get("BOTKING_QUOTES_FILE", "/home/opc/botking-clone-v2-private/quotes-latest.json")
+                _mt = os.stat(_qp).st_mtime
+                if quote_cache["mt"] != _mt:
+                    quote_cache["data"] = json.loads(read_private_text("BOTKING_QUOTES_FILE", _qp, 65536))
+                    quote_cache["mt"] = _mt
+                _qd = quote_cache["data"]
+                if _qd.get("market_open") and 0 <= time.time() - float(_qd["at"]) <= 4:
+                    _rows = _qd.get("rows") or {}
+                    _qs = {}
+                    for _s in symbols:
+                        _r = _rows.get(_s)
+                        if not isinstance(_r, dict) or type(_r.get("ltp")) not in (int, float) or not _r["ltp"] > 0:
+                            _qs = None
+                            break
+                        _q = {"symbol": _s, "ltp": float(_r["ltp"]), "source": "dhan", "freshness": "unverified"}
+                        if type(_r.get("chg")) in (int, float):
+                            _q["change_pct"] = _r["chg"]
+                        if type(_r.get("ts")) in (int, float):
+                            _q.update(exchange_trade_timestamp=_r["ts"], timestamp_origin="DHAN_QUOTE_LAST_TRADE_TIME")
+                        _qs[_s] = _q
+                    if _qs:
+                        return JSONResponse({"source": "dhan", "quotes": _qs, "unavailable": [],
+                                             "freshness": "unverified", "live_orders_enabled": False},
+                                            headers={"Cache-Control": "no-store"})
+        except Exception:
+            pass   # any doubt -> the normal Dhan path below
         with market_lock:
             now = time.monotonic()
             cache = market_cache.get(selection)

@@ -10253,13 +10253,16 @@ console.log('BOT KING Lightweight Charts ready');
             if tv_pending[0] is None:
                 chart_delivery_identity[0]=identity
 
+    def _table_fresh_safe():   # B378: server_table_fresh is defined further down; the loop can start before that line ran (NameError at app start)
+        try:return server_table_fresh()
+        except NameError:return False
     async def scanner_fast_signal_loop():
         while True:
             try:
                 # Market-closed: do not recalculate 51 symbols repeatedly.
                 # Still render a selected symbol's SAVED chart on demand,
                 # including its bounded local WebView recovery.
-                if regular_hours() and app_active[0] and (current[0]==3 or (current[0]==0 and not server_table_fresh())):
+                if regular_hours() and app_active[0] and (current[0]==3 or (current[0]==0 and not _table_fresh_safe())):
                     # Do not recompute the entire shared 5m universe for
                     # inactive dashboard/scanner pages every 2 seconds.
                     # B327: Home no longer needs the phone's own 51-name analysis while the server table is fresh.

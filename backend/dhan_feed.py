@@ -120,7 +120,11 @@ class DhanFeed:
         """B352: same read-only quote call, but it is not refused by the shared 30 s cooldown and a 429 on it does not extend that cooldown."""
         DhanFeed._urgent.on = True
         try:
-            return self.batch_quote(instruments)
+            try:
+                return self.batch_quote(instruments)
+            except DhanRateLimitError:   # B378: Dhan's own 1 req/s window was hit by another caller; one order may wait 1.3 s and try once more
+                time.sleep(1.3)
+                return self.batch_quote(instruments)
         finally:
             DhanFeed._urgent.on = False
 

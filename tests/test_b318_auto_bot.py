@@ -603,7 +603,7 @@ class PoolBoardTests(unittest.TestCase):
         # the phone's own 51-name Home analysis stays off while the server table is fresh
         seg = main[main.index("async def super_five_minute_refresh"):main.index("def historical_five_minute_technical")]
         self.assertIn("if server_table_fresh():", seg)
-        self.assertIn("current[0]==0 and not server_table_fresh()", main)
+        self.assertIn("current[0]==0 and not _table_fresh_safe()", main)   # B378: guarded alias of server_table_fresh
 
 
 class PoolBoardPriceFallbackTests(unittest.TestCase):

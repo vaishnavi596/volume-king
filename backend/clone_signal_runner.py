@@ -244,7 +244,7 @@ STOCK_NEWS_PER_CYCLE = 5
 def post(path, body, key, timeout=25):
     req = urllib.request.Request(
         GATEWAY + path, data=json.dumps(body).encode(), method="POST",
-        headers={"X-BotKing-Key": key, "Content-Type": "application/json"})
+        headers={"X-BotKing-Key": key, "Content-Type": "application/json", "X-BotKing-Lane": "server"})   # B378: marks the runner's own refresh so the gateway never answers it from the table it is refreshing
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(req, timeout=timeout) as resp:
         return json.loads(resp.read(5_000_000))
