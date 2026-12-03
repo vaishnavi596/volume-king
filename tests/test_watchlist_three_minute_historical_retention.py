@@ -55,6 +55,7 @@ class WatchThreeMinuteHistoricalRetentionTests(unittest.TestCase):
                "provider_generation":generated,"watch_three_minute_cache":cache,
                "historical_indicator_cache":{},
                "shared_history":lambda sym,tf:bars,"time":time,"math":math,
+               "server_watch_signal":lambda sym:None,   # B386: the server-first path is outside what this test pins
                "quality_check":quality,"analyze":analyze,
                "signal_percentages":percentages,"retain_last_filter_votes":retain_last_filter_votes,
                "log_error":lambda label,exc:calls.append("error"),
