@@ -108,7 +108,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","cards","study","auto/config","auto/status")+self._READ_ONLY_EXTRA:
+        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","cards","study","auto/config","auto/status","auto/take")+self._READ_ONLY_EXTRA:
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -281,6 +281,10 @@ class CloneV2Gateway:
         if config is None:
             return self._paper_call("GET","auto/config")
         return self._paper_call("POST","auto/config",body=config)
+
+    def auto_take(self, name):
+        """B346: one tap on the pick board - the server bot opens that row's PAPER trade with its own lots / stop / target and manages the exit."""
+        return self._paper_call("POST","auto/take",body={"name":str(name)})
 
     def auto_status(self):
         """B318: today's auto-bot trades, per-name reason it is waiting, and its short log."""

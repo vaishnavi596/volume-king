@@ -3100,6 +3100,7 @@ def app_main(page:ft.Page):
             ft.Container(content=ft.ExpansionTile(title=txt("सर्वर • आपके पीछे क्या हुआ (दबाकर खोलें)",12,GOLD,True),
                 controls=[server_away_section(),]),bgcolor=PANEL,border_radius=10),   # B316: long server log collapsed
             wrap_delta_section("dashboard_risk",risk_overview(),risk_overview),
+            picks_card(),   # B346: the 11-name pick board sits just above the collapsed 9:20 tile
             ft.Container(content=ft.ExpansionTile(title=txt("9:20 एक नज़र • पीछे की निगरानी (दबाकर खोलें)",12,MUTED,True),
                 controls=[oi_lock_card(),f18_card()]),bgcolor=PANEL,border_radius=10),   # B320: background watch cards moved to the bottom, collapsed
         ]
@@ -11223,6 +11224,79 @@ console.log('BOT KING Lightweight Charts ready');
         return txt(text,12,DESK_COLORS.get(color,MUTED))
     def desk_now_ok():
         return app_active[0] and not lifecycle_background[0] and clone_v2_gateway.connected
+    def picks_data():
+        """B346: the server's 11-name pick board (ITM-1/2 premium worth watching / taking). None while absent or older than 4 minutes."""
+        c=desk_cache.get("cards")
+        b=(c or {}).get("picks") if isinstance(c,dict) else None
+        if not isinstance(b,dict) or not isinstance(b.get("rows"),list) or not b["rows"]:return None
+        if time.time()-float(b.get("at") or 0)>240:return None
+        return b
+    def pick_open_ticket(r):
+        """Board row -> Options ticket, filled with the board's strike, premium, lots, stop and target (all still editable)."""
+        try:
+            prefs["opt_mode"]="order";save()
+            open_stock(r["n"])
+            ticket_pick(float(r["strike"]),r["side"],float(r["prem"]))
+            tk_lots.value=str(int(r.get("lots") or 1))
+            tk_sl_price.value=format(float(r["stop"]),".2f");tk_tg_price.value=format(float(r["target"]),".2f")
+            if r.get("st")=="WAIT" and r.get("wait"):tk_limit.value=format(float(r["wait"]),".2f")
+            tk_recalc("sl_price")
+            tk_note.value="बोर्ड से भरा: %s ATM-%s • %s लॉट • SL %s • टार्गेट %s • सब बदल सकते हैं"%(r["side"],r.get("step"),tk_lots.value,tk_sl_price.value,tk_tg_price.value)
+            page.update()
+        except Exception as exc:log_error("pick_open_ticket",exc)
+    async def pick_take_run(name):
+        try:res=await asyncio.to_thread(clone_v2_gateway.auto_take,name)
+        except Exception as exc:res={"ok":False,"reason":type(exc).__name__}
+        if isinstance(res,dict) and res.get("ok") and res.get("strike"):
+            msg="ऑटो-बॉट ने लिया: %s %g %s • %s लॉट • SL %s • टार्गेट %s • अब बॉट ही संभालेगा और निकलेगा"%(name,res["strike"],res.get("side"),res.get("lots"),res.get("stop"),res.get("target"))
+        else:msg="नहीं लिया: "+str((res or {}).get("reason") or (res or {}).get("detail") or "सर्वर ने मना किया")
+        try:page.open(ft.SnackBar(content=ft.Text(msg)))
+        except Exception as exc:log_error("pick_take_msg",exc)
+    def pick_dialog(r):
+        def close(e=None):
+            try:page.close(dlg)
+            except Exception:pass
+        def to_ticket(e):
+            close();pick_open_ticket(r)
+        def to_bot(e):
+            close();page.run_task(pick_take_run,r["n"])
+        side_txt="CALL (CE)" if r.get("side")=="CE" else "PUT (PE)"
+        lines=[txt("%s • %s %g (ATM से %s कदम अंदर) • ₹%s"%(r["n"],side_txt,float(r["strike"]),r.get("step"),r["prem"]),13,WHITE,True),
+               txt("लेने लायक %s%% • %s लॉट • स्टॉप ₹%s • टारगेट ₹%s"%(r.get("pct"),r.get("lots"),r.get("stop"),r.get("target")),12,GOLD)]
+        if r.get("st")=="WAIT":lines.append(txt("सलाह: रुकिए"+((" • प्रतीक्षा-भाव ₹%s"%r["wait"]) if r.get("wait") else "")+(" • "+str(r.get("why")) if r.get("why") else ""),11,MUTED))
+        lines.append(txt("टिकट: आप खुद देखकर लेते हैं • ऑटो-बॉट: बॉट लेता है, स्टॉप संभालता है और खुद निकलता है (पेपर)",10,MUTED))
+        dlg=ft.AlertDialog(title=txt("🎯 "+str(r["n"]),15,GOLD,True),content=ft.Column(lines,spacing=4,tight=True),
+                           actions=[ft.TextButton("टिकट में खोलें",on_click=to_ticket),ft.TextButton("ऑटो-बॉट से लें",on_click=to_bot),ft.TextButton("बंद",on_click=close)])
+        page.open(dlg)
+    def picks_card():
+        b=picks_data()
+        if not b:
+            return card(ft.Column([txt("🎯 11 में से अभी लेने लायक",13,GOLD,True),txt("बोर्ड बाज़ार खुलने (9:15) के बाद, हर मिनट सर्वर से बनेगा",10,MUTED)],spacing=2))
+        head=[txt("🎯 11 में से अभी लेने लायक: %s"%b.get("now_n",0),13,GOLD,True),
+              txt("✅%s लें  ⏳%s रुकें  ❌%s नहीं"%(b.get("now_n",0),b.get("wait_n",0),b.get("no_n",0)),11,MUTED)]
+        rows=[ft.Row(head,spacing=10,wrap=True,run_spacing=2)]
+        for r in b["rows"][:12]:
+            if not isinstance(r,dict) or not r.get("n"):continue
+            st=r.get("st");good=st=="NOW";wt=st=="WAIT"
+            icon="✅" if good else "⏳" if wt else "❌"
+            col=GREEN if good else GOLD if wt else MUTED
+            if r.get("strike"):
+                arrow="▲CE" if r.get("side")=="CE" else "▼PE"
+                mid="%s %g (-%s) ₹%s"%(arrow,float(r["strike"]),r.get("step"),r.get("prem"))
+                tail="%s%%"%r.get("pct")
+            else:
+                mid=str(r.get("why") or "—")[:34];tail=""
+            line=ft.Row([ft.Container(content=txt(str(r["n"])[:11],12,WHITE,True),width=92),
+                         ft.Container(content=txt(mid,11,col if (good or wt) else MUTED),expand=True),
+                         txt(tail,11,col,True),txt(icon,12)],spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            extra=[]
+            if r.get("strike") and (good or wt):
+                extra=[txt("%s लॉट • SL ₹%s • टारगेट ₹%s%s"%(r.get("lots"),r.get("stop"),r.get("target"),(" • प्रतीक्षा ₹%s"%r["wait"]) if (wt and r.get("wait")) else ""),9,MUTED)]
+            cell=ft.Container(content=ft.Column([line]+extra,spacing=0),padding=ft.padding.symmetric(vertical=2),
+                              on_click=(lambda e,v=r:pick_dialog(v)) if (r.get("strike") and (good or wt)) else None)
+            rows.append(cell)
+        rows.append(txt("ATM से 1–2 कदम अंदर (ITM) वाला प्रीमियम • % = सलाहकार की सहमति • दबाइए: टिकट में खोलें / ऑटो-बॉट से लें",9,MUTED))
+        return card(ft.Column(rows,spacing=0))
     def pool_board_rows():
         """B327: the pool board the SERVER built (3 indices + chosen shares). None when absent/old -> the old server-table board is used."""
         c=desk_cache.get("cards")

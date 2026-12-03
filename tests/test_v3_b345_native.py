@@ -62,3 +62,16 @@ class NativeB345(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PickBoardB346(unittest.TestCase):
+    def test_app_wiring(self):
+        root = os.path.join(os.path.dirname(__file__), "..")
+        m = open(os.path.join(root, "src", "main.py"), encoding="utf-8").read()
+        for k in ("def picks_card", "def pick_dialog", "def pick_open_ticket", "clone_v2_gateway.auto_take", "picks_card(),   # B346"):
+            self.assertIn(k, m)
+        self.assertLess(m.index("picks_card(),   # B346"), m.index("9:20 एक नज़र"))   # board sits just above the collapsed 9:20 tile
+        c = open(os.path.join(root, "src", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn('"auto/take"', c); self.assertIn("def auto_take", c)
+        g = open(os.path.join(root, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn("/clone-v2/auto/take", g); self.assertIn("picks_refresh()", g); self.assertIn('payload["picks"]', g)
