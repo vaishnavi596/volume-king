@@ -1,7 +1,5 @@
 import io, json, time, unittest, urllib.error
-import sys, pathlib
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
-import dhan_feed as df
+from backend import dhan_feed as df
 
 
 class _Resp:
