@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 
 BASE = "https://github.com/vaishnavi596/volume-king/releases/download/ota-latest/"
-MAX_BAD_STARTS = 2
+MAX_BAD_STARTS = 5   # B345 (APK-only): was 2 - quick close/reopen cycles switched the OTA code off
 EXCLUDE = {"ota_boot.py", "_build_version.py", "_build_role.py"}
 
 

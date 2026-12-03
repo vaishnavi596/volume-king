@@ -68,12 +68,12 @@ class OtaTests(unittest.TestCase):
         man, raw = bundle({"foo.py": "1\n"}, base_min="2.3.400", version="2.3.400")
         self.assertEqual(ota_boot.check_and_stage(opener(man, raw)), "नया APK चाहिए")
 
-    def test_two_unfinished_starts_switch_it_off(self):
+    def test_unfinished_starts_switch_it_off(self):
         man, raw = bundle({"foo.py": "1\n"})
         ota_boot.check_and_stage(opener(man, raw))
-        self.assertTrue(ota_boot.prepare())       # start 1 (unfinished)
-        self.assertTrue(ota_boot.prepare())       # start 2 (unfinished)
-        self.assertFalse(ota_boot.prepare())      # start 3: switched off
+        for _ in range(ota_boot.MAX_BAD_STARTS):
+            self.assertTrue(ota_boot.prepare())   # unfinished starts
+        self.assertFalse(ota_boot.prepare())      # next start: switched off
         self.assertFalse(ota_boot.prepare())
 
     def test_mark_ok_keeps_it(self):

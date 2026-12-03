@@ -189,3 +189,4 @@
 138. B343 (03 Dec 01:15): OTA 'stuck at 300' root cause - ota_boot counts a start as bad unless it stays up 25 s; 2 quick restarts quarantine the bundle and staging only began at 40 s. Timers now 8 s / 10 s. ota_boot.py itself is APK-only (MAX_BAD_STARTS=2 unchanged) - consider raising it in the next full APK.
 
 139. B344 (03 Dec 01:25): completed_three_minute_bars memoised per 3-minute slot (watch tick took 58 s: 51 names x 3 rebuilds from days of 1m bars).
+140. B345 (APK 2.3.345): ऐप के अंदर नया APK डाउनलोड+इंस्टॉल (प्रोग्रेस, अनुमति), OTA "अभी लागू करें" (ऐप बंद होगा), ota_boot MAX_BAD_STARTS=5, native helper flutter_ext/botking_installer. APK बना कर फ़ोन पर जाँचना बाकी।

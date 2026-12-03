@@ -15,6 +15,7 @@ if _OTA_ON and not globals().get("_OTA_EXEC"):
             ota_boot.fail(repr(_ota_exc))
 import flet as ft
 import json
+import os
 import time
 import math
 import option_ticket
@@ -59,6 +60,7 @@ import v3_server_ctl
 import v3_pin_ui
 import v3_oi_lock_ui
 import v3_app_update
+import v3_native
 import uuid
 import v3_f18_ui
 import v3_server_scan
@@ -11320,7 +11322,31 @@ console.log('BOT KING Lightweight Charts ready');
         body.append(note("टिकाऊपन = 9 अलग जाँचें (1m/5m/15m, VWAP, कल का बंद, 5 व 30 दिन, M60, T/C/F, न्यूज़) • अनुमान है, गारंटी नहीं"))
         return section("SUPER FIVE • सर्वर • कितनी देर टिक सकता है",ft.Column(body,spacing=2))
     # ---- B298: in-app update from GitHub Releases (check + download link only; Android asks for one install tap) ----
-    upd={"res":None,"busy":False,"auto":False}
+    upd={"res":None,"busy":False,"auto":False,"dl":None,"path":None,"msg":""}
+    native={"bridge":None}   # B345: set below when this APK has the native helper
+    def ota_next_staged():
+        """B345: newer OTA code is downloaded and waits for the next start."""
+        try:
+            if not ota_boot:return None
+            nxt=ota_boot._read(ota_boot.data_dir()/"next.json") or {}
+            return nxt.get("ota") if nxt else None
+        except Exception:return None
+    def app_restart(e=None):
+        """B345: safe close so the next (manual) start applies the staged code. A started bad-start counter is cleared first."""
+        try:
+            if ota_boot:ota_boot.mark_ok()
+        except Exception:pass
+        b=native.get("bridge")
+        if b is not None:
+            try:b.exit_app();return
+            except Exception as exc:log_error("app_restart_native",exc)
+        for name in ("window_destroy","window_close"):
+            fn=getattr(page,name,None)
+            if callable(fn):
+                try:fn();return
+                except Exception:pass
+        try:page.window.destroy()
+        except Exception:pass
     def update_run_check(e=None):
         if upd["busy"]:return
         upd["busy"]=True;desk_hosts_refresh("update","updatebar")
@@ -11338,12 +11364,66 @@ console.log('BOT KING Lightweight Charts ready');
     def update_open(e=None):
         res=upd["res"] or {}
         if res.get("url"):page.launch_url(res["url"])
+    def update_install(e=None):
+        """B345: download inside the app (progress bar), check the file, then hand it to the Android installer. Falls back to the browser."""
+        res=upd["res"] or {}
+        if not res.get("url"):return
+        b=native.get("bridge")
+        if b is None:update_open();return
+        if upd["dl"] and upd["dl"].get("busy"):return
+        def paint():
+            try:desk_hosts_refresh("update","updatebar")
+            except Exception as exc:log_error("app_update_paint",exc)
+        def work():
+            try:
+                path=upd.get("path")
+                want=int(float(res.get("size_mb") or 0)*1048576)
+                if not (path and os.path.exists(path)):
+                    last=[0.0]
+                    def prog(done,total):
+                        now=time.time()
+                        if now-last[0]<0.7 and done!=total:return
+                        last[0]=now;upd["dl"]={"busy":True,"done":done,"total":total};paint()
+                    path,_h=v3_native.download_apk(res["url"],progress=prog)
+                    upd["path"]=path
+                upd["dl"]={"busy":False,"done":1,"total":1}
+                upd["msg"]="फ़ाइल उतर गई • इंस्टॉल की स्क्रीन खुल रही है…";paint()
+                out=b.install(path)
+                if out.startswith("done"):
+                    upd["msg"]="इंस्टॉल की स्क्रीन खुली है • \"इंस्टॉल\" दबाइए • बाद में ऐप ख़ुद बंद होगा, उसे दोबारा खोलिए"
+                else:
+                    upd["msg"]="अनुमति चाहिए या इंस्टॉलर नहीं खुला (%s) • अनुमति देकर बटन फिर दबाइए (फ़ाइल दोबारा नहीं उतरेगी)"%out[:80]
+            except Exception as exc:
+                upd["dl"]=None;upd["path"]=None
+                upd["msg"]="डाउनलोड/इंस्टॉल नहीं हो सका (%s) • नीचे \"ब्राउज़र से डाउनलोड\" दबाइए"%type(exc).__name__
+                log_error("app_update_install",exc)
+            paint()
+        upd["dl"]={"busy":True,"done":0,"total":0};upd["msg"]="";paint()
+        runner=getattr(page,"run_thread",None)
+        if callable(runner):runner(work)
+        else:
+            import threading;threading.Thread(target=work,daemon=True).start()
     def update_body():
         res=upd["res"];rows=[txt("अपडेट जाँच चल रही है…" if upd["busy"] else v3_app_update.status_text(res,APP_VERSION),13,GOLD if (res or {}).get("state")=="new" else WHITE,True)]
         if (res or {}).get("state")=="new":
             rows.append(note("साइज़ करीब %s MB • बटन दबाएँ → डाउनलोड होगा → खुली फ़ाइल पर \"इंस्टॉल\" दबाएँ। डेटा और PIN बने रहते हैं।"%res.get("size_mb")))
             if res.get("notes"):rows.append(note(res["notes"]))
-            rows.append(ft.ElevatedButton("नया वर्ज़न %s डाउनलोड करें"%res.get("version"),on_click=update_open,bgcolor=GOLD,color=BG))
+            _dl=upd.get("dl") or {}
+            if native.get("bridge") is not None:
+                if _dl.get("busy"):
+                    _t=_dl.get("total") or 0;_d=_dl.get("done") or 0
+                    rows.append(ft.ProgressBar(value=(_d/_t) if _t else None,color=GOLD,bgcolor=BORDER))
+                    rows.append(note("डाउनलोड हो रहा है • %s%s MB"%(("%d%% • "%int(100*_d/_t)) if _t else "",round(_d/1048576,1))))
+                else:
+                    rows.append(ft.ElevatedButton("नया वर्ज़न %s डाउनलोड और इंस्टॉल करें"%res.get("version"),on_click=update_install,bgcolor=GOLD,color=BG))
+                if upd.get("msg"):rows.append(note(upd["msg"]))
+                rows.append(ft.TextButton("ब्राउज़र से डाउनलोड",on_click=update_open))
+            else:
+                rows.append(ft.ElevatedButton("नया वर्ज़न %s डाउनलोड करें"%res.get("version"),on_click=update_open,bgcolor=GOLD,color=BG))
+        _on=ota_next_staged()
+        if _on:
+            rows.append(note("नया कोड %s तैयार है • अभी लागू करने के लिए ऐप बंद करके दोबारा खोलना होगा"%_on))
+            rows.append(ft.ElevatedButton("अभी लागू करें (ऐप बंद होगा)",on_click=app_restart,bgcolor=GOLD,color=BG))
         if ota_boot:rows.append(note(ota_boot.status()+((" • जाँच: "+OTA_LAST["text"]) if OTA_LAST["text"] else "")))
         rows.append(ft.OutlinedButton("अपडेट जाँचें",on_click=update_run_check,disabled=upd["busy"]))
         return ft.Column(rows,spacing=4)
@@ -11352,9 +11432,22 @@ console.log('BOT KING Lightweight Charts ready');
     def update_bar():
         def build():
             res=upd["res"]
-            if (res or {}).get("state")!="new":return ft.Container()
+            _on=ota_next_staged()
+            if (res or {}).get("state")!="new":
+                if _on:   # B345: staged OTA code -> one tap closes the app safely, one tap on the icon starts the new code
+                    return ft.Container(content=ft.Row([txt("🔄 नया कोड %s तैयार"%_on,13,BG,True),
+                        ft.ElevatedButton("अभी लागू करें",on_click=app_restart,bgcolor=BG,color=GOLD)],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                        bgcolor=GOLD,padding=ft.padding.symmetric(horizontal=8,vertical=4),border_radius=6)
+                return ft.Container()
+            _dl=upd.get("dl") or {}
+            if _dl.get("busy"):
+                _t=_dl.get("total") or 0;_d=_dl.get("done") or 0
+                return ft.Container(content=ft.Column([txt("⬇ नया वर्ज़न %s डाउनलोड हो रहा है%s"%(res.get("version"),(" • %d%%"%int(100*_d/_t)) if _t else ""),12,BG,True),
+                    ft.ProgressBar(value=(_d/_t) if _t else None,color=BG,bgcolor=GOLD)],spacing=2),
+                    bgcolor=GOLD,padding=ft.padding.symmetric(horizontal=8,vertical=4),border_radius=6)
+            _use=update_install if native.get("bridge") is not None else update_open
             return ft.Container(content=ft.Row([txt("🆕 नया वर्ज़न %s आया है"%res.get("version"),13,BG,True),
-                ft.ElevatedButton("डाउनलोड",on_click=update_open,bgcolor=BG,color=GOLD)],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                ft.ElevatedButton("डाउनलोड और इंस्टॉल" if native.get("bridge") is not None else "डाउनलोड",on_click=_use,bgcolor=BG,color=GOLD)],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 bgcolor=GOLD,padding=ft.padding.symmetric(horizontal=8,vertical=4),border_radius=6)
         if not upd["auto"]:
             upd["auto"]=True;update_run_check()
@@ -14495,6 +14588,12 @@ console.log('BOT KING Lightweight Charts ready');
                 page.run_task(resume_interrupted_closed_watch_history)
         page.update()
     page.on_app_lifecycle_state_change=lifecycle_changed
+    try:   # B345: native helper (install + clean exit) exists only in APKs built with it; never add the control elsewhere
+        if v3_native.native_ok(APP_VERSION):
+            native["bridge"]=v3_native.bridge_class(ft)()
+            page.overlay.append(native["bridge"])
+    except Exception as exc:
+        native["bridge"]=None;log_error("native_bridge",exc)
     select(current[0])   # B314: repaint once everything is defined (the first render used placeholders)
 
 OTA_LAST={"text":"","failed":False}
