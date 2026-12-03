@@ -948,3 +948,11 @@ class B360NetPnlEverywhere(unittest.TestCase):
         import v3_capital
         o=[{"status":"CLOSED","pnl":1000,"net_pnl":800},{"status":"CLOSED","pnl":500}]
         self.assertEqual(v3_capital.day_summary(100000,o,1.0)["realised"],1300)
+
+
+class B361InvestedOneNumber(unittest.TestCase):
+    def test_summary_uses_server_invested(self):
+        import sys;sys.path.insert(0,os.path.join(os.path.dirname(__file__),"..","src"))
+        import v3_capital
+        o=[{"status":"OPEN","entry":10,"qty":100,"invested":700,"stop":8,"side":"BUY"}]
+        self.assertEqual(v3_capital.day_summary(100000,o,1.0)["invested"],700)

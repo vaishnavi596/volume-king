@@ -23,7 +23,8 @@ def day_summary(capital, orders, risk_pct=1.0):
             continue
         open_n += 1
         entry = _n(o.get("entry")) or 0.0
-        invested += entry * qty
+        _inv = _n(o.get("invested"))   # B361: the server's own money-in-use (fills minus partial sells) when it sends one
+        invested += _inv if _inv is not None else entry * qty
         stop = _n(o.get("stop"))
         sign = 1 if o.get("side") == "BUY" else -1
         if stop is not None and entry:

@@ -12201,7 +12201,8 @@ console.log('BOT KING Lightweight Charts ready');
                 out.append(ft.Row([txt("SL %s"%format(sl,",.2f"),10,RED),ft.Container(content=ft.ProgressBar(value=pos,height=8,color=GREEN if ltp>=entry else GOLD,bgcolor=PANEL),expand=True),txt("टार्गेट %s"%format(tg,",.2f"),10,GREEN)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))
                 if qty:
                     out.append(txt("SL लगा तो %s₹%s • टार्गेट लगा तो +₹%s • SL से %.0f%% दूर • टार्गेट से %.0f%% दूर"%("-" if sl<entry else "+",format(abs((sl-entry)*qty),",.0f"),format((tg-entry)*qty,",.0f"),100*(ltp-sl)/ltp,100*(tg-ltp)/ltp),10,MUTED))
-            inv=entry*qty
+            inv=o.get("invested") if isinstance(o.get("invested"),(int,float)) else entry*qty
+            if o.get("averaged"):out.append(txt("औसत एंट्री ₹%s  (%s बार में लिया, अब कुल %s मात्रा)"%(format(entry,",.2f"),o.get("buys") or 2,int(qty)),11,GOLD,True))
             capv=capital_values()[0]
             if inv:out.append(txt("लगी पूँजी ₹%s%s"%(format(inv,",.0f"),(" (कुल का %.0f%%)"%(100*inv/capv)) if capv else ""),10,MUTED))
         except Exception as exc:log_error("home_trade_detail",exc)
@@ -12253,7 +12254,7 @@ console.log('BOT KING Lightweight Charts ready');
         for w in summ["warnings"]:rows.append(txt("⚠ "+w,11,RED))
         # B347 (owner 03 Dec): hand orders and auto-bot orders are listed apart, each with its own money in use; the total sits on top
         def _grp(lst):
-            inv=sum((x.get("entry") or 0)*(x.get("qty") or 0) for x in lst)
+            inv=sum((x.get("invested") if isinstance(x.get("invested"),(int,float)) else (x.get("entry") or 0)*(x.get("qty") or 0)) for x in lst)
             fl=sum((x.get("floating_pnl") or 0) for x in lst)
             return inv,fl
         _flagged=any("bot" in x for x in orders)   # B352: an old server sends no bot flag at all - then nothing is called "manual"
@@ -12261,7 +12262,9 @@ console.log('BOT KING Lightweight Charts ready');
         _unk=[x for x in opens if not _flagged]
         _mi,_mf=_grp(_man);_bi,_bf=_grp(_bot);_ui,_uf=_grp(_unk)
         _pk=((book.get("capital") or {}).get("day_peak"))
-        rows.append(txt("कुल लगी पूँजी ₹%s%s"%(format(_mi+_bi+_ui,",.0f"),(" • आज की पीक ₹"+format(_pk,",.0f")) if isinstance(_pk,(int,float)) else ""),13,GOLD,True))
+        _tot=_mi+_bi+_ui;_capv=capital_values()[0] or 0
+        rows.append(txt("कुल लगी पूँजी अभी ₹%s%s%s"%(format(_tot,",.0f"),(" (%.0f%%)"%(100*_tot/_capv)) if _capv else "",
+                        (" • आज की पीक ₹"+format(_pk,",.0f")+((" (%.0f%% पूँजी का)"%(100*_pk/_capv)) if _capv else "")+((" • "+time.strftime("%H:%M",time.localtime((book.get("capital") or {}).get("day_at")))) if isinstance((book.get("capital") or {}).get("day_at"),(int,float)) and (book.get("capital") or {}).get("day_at") else "")) if isinstance(_pk,(int,float)) else ""),13,GOLD,True))
         rows.append(txt("✋ मैनुअल: %d सौदे • लगी ₹%s • %s₹%s   |   🤖 ऑटो: %d सौदे • लगी ₹%s • %s₹%s"%(
             len(_man),format(_mi,",.0f"),"+" if _mf>=0 else "-",format(abs(_mf),",.0f"),len(_bot),format(_bi,",.0f"),"+" if _bf>=0 else "-",format(abs(_bf),",.0f")),11,WHITE,True))
         if _unk:rows.append(txt("⚠ सर्वर अपडेट बाक़ी: मैनुअल/ऑटो का निशान अभी नहीं आ रहा (%d सौदे)"%len(_unk),11,GOLD,True))

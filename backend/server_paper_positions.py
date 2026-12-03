@@ -682,6 +682,9 @@ class PaperEngine:
                 else:
                     px = self.last_price.get(p["symbol"])
                     row["ltp"] = px
+                    row["invested"] = round(self._invested(p), 2)   # B361: money really held now (fills minus partial sells) - one number for every screen
+                    row["averaged"] = bool(p.get("averaged"))
+                    row["buys"] = len(p.get("fills") or []) or 1
                     if px is not None:
                         sign = 1 if p["side"] == "BUY" else -1
                         row["floating_pnl"] = round((sum((px - f["price"]) * f["qty"] for f in p["fills"])
