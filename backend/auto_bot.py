@@ -657,6 +657,10 @@ class AutoBot:
                 self.cfg.update({k: data["cfg"][k] for k in self.cfg if k in (data.get("cfg") or {})})
                 if isinstance(data.get("state"), dict):
                     self.state.update(data["state"])
+            if not self.state.get("md200"):   # B380: one-time - the day limit becomes 200 now (paper only); a later hand-set value is kept
+                self.cfg["max_day"] = max(int(self.cfg.get("max_day") or 0), 200)
+                self.state["md200"] = True
+                self._save()
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
@@ -683,8 +687,8 @@ class AutoBot:
     def set_config(self, enabled, max_day, max_open, rules):
         if not isinstance(enabled, bool):
             raise ValueError("चालू/बंद सही नहीं")
-        if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 30:
-            raise ValueError("दिन के अधिकतम सौदे 1 से 30")
+        if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 200:   # B380 (owner 03 Dec 14:50): paper only - up to 200 a day so the whole day can be analysed
+            raise ValueError("दिन के अधिकतम सौदे 1 से 200")
         if isinstance(max_open, bool) or not isinstance(max_open, int) or not 1 <= max_open <= 10:
             raise ValueError("एक साथ खुले 1 से 10")
         cleaned = [clean_rule(r) for r in (rules or [])]

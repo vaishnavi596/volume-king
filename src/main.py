@@ -6470,7 +6470,7 @@ def app_main(page:ft.Page):
     ab_lots=ft.TextField(label="लॉट",value="1",dense=True,width=70,keyboard_type=ft.KeyboardType.NUMBER)
     ab_start=ft.TextField(label="शुरू HH:MM",value="09:20",dense=True,width=105)
     ab_end=ft.TextField(label="अंत HH:MM",value="14:30",dense=True,width=105)
-    ab_day=ft.Dropdown(label="दिन में",value="4",dense=True,width=95,options=[ft.dropdown.Option(str(i)) for i in (1,2,3,4,6,8,10,15,20,25,30)])
+    ab_day=ft.Dropdown(label="दिन में",value="4",dense=True,width=95,options=[ft.dropdown.Option(str(i)) for i in (1,2,3,4,6,8,10,15,20,25,30,50,100,150,200)])   # B380: up to 200 (paper only)
     ab_open=ft.Dropdown(label="एक साथ",value="5",dense=True,width=95,options=[ft.dropdown.Option(str(i)) for i in (1,2,3,4,5,6,8,10)])
     ab_msg=ft.Text("",size=12,color=MUTED)
     ab_status=ft.Column([],spacing=1)

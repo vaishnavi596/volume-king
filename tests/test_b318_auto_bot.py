@@ -320,11 +320,12 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bot.set_config(True, 4, 2, [bad])
         with self.assertRaises(ValueError):
-            bot.set_config(True, 31, 2, [])
+            bot.set_config(True, 201, 2, [])   # B380: ceiling is 200
         self.assertTrue(bot.status()["paper_only"])
 
     def test_restart_keeps_config(self):
         bot, _, _ = make(lambda: ts(10, 0))
+        bot.state["md200"] = True            # B380: the one-time 200 migration already ran; a hand-set value is then kept
         bot.set_config(True, 3, 1, [self.rule()])
         again = ab.AutoBot(bot.path, bot.deps, clock=lambda: ts(10, 0))
         self.assertEqual(again.get_config()["max_day"], 3)
@@ -460,12 +461,12 @@ class StockRuleTests(unittest.TestCase):
 
 
 class MaxDayLimitTests(unittest.TestCase):
-    def test_max_day_up_to_30(self):
+    def test_max_day_up_to_200(self):
         bot, _, _ = make(lambda: ts(10, 0))
-        bot.set_config(False, 30, 1, [])
-        self.assertEqual(bot.get_config()["max_day"], 30)
+        bot.set_config(False, 200, 1, [])
+        self.assertEqual(bot.get_config()["max_day"], 200)
         with self.assertRaises(ValueError):
-            bot.set_config(False, 31, 1, [])
+            bot.set_config(False, 201, 1, [])
 
 
 class LoadSampleTests(unittest.TestCase):
@@ -1118,3 +1119,16 @@ class B379Archive(unittest.TestCase):
         self.assertEqual(len(_j.load(open(_o.path.join(d, files[0])))), 6000)
         self.assertGreaterEqual(ab.TAPE_KEEP, 30000)
         self.assertGreaterEqual(ab.SCOUT_KEEP, 10000)
+
+
+class B380DayLimit200(unittest.TestCase):
+    def test_one_time_migration_to_200(self):
+        bot, _, _ = make(lambda: ts(10, 0))
+        bot.set_config(True, 30, 1, [])
+        bot.state.pop("md200", None)
+        bot._save()
+        again = ab.AutoBot(bot.path, bot.deps, clock=lambda: ts(10, 0))
+        self.assertEqual(again.get_config()["max_day"], 200)
+        again.set_config(True, 50, 1, [])
+        third = ab.AutoBot(bot.path, bot.deps, clock=lambda: ts(10, 0))
+        self.assertEqual(third.get_config()["max_day"], 50)
