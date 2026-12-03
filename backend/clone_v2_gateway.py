@@ -1639,7 +1639,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         rows = data.get("rows")
         if symbol is not None and isinstance(rows, dict):
             data = dict(data, rows={symbol: rows[symbol]} if symbol in rows else {})
-            if symbol in (rows or {}) and len(symbol) <= 20 and symbol.replace("-", "").replace("&", "").isalnum():
+            if len(symbol) <= 20 and symbol.replace("-", "").replace("&", "").isalnum():
                 # B310: the runner refreshes the chain a phone is looking at every other call (see clone_signal_runner.oi_focus)
                 try:
                     fbase = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")

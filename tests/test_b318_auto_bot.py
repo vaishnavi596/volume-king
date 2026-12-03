@@ -922,3 +922,14 @@ class B357PendingNotOpen(unittest.TestCase):
         o=[{"status":"OPEN","entry":10,"qty":100,"stop":8,"side":"BUY"},{"status":"PENDING","entry":50,"qty":100,"side":"BUY"},{"status":"CANCELLED","entry":50,"qty":100}]
         r=v3_capital.day_summary(100000,o,1.0)
         self.assertEqual(r["open"],1);self.assertEqual(r["invested"],1000)
+
+
+class B358ChainFocusAndWhy(unittest.TestCase):
+    def test_wiring(self):
+        b=os.path.join(os.path.dirname(__file__),"..")
+        g=open(os.path.join(b,"backend","clone_v2_gateway.py"),encoding="utf-8").read()
+        r=open(os.path.join(b,"backend","clone_signal_runner.py"),encoding="utf-8").read()
+        m=open(os.path.join(b,"src","main.py"),encoding="utf-8").read()
+        self.assertNotIn("if symbol in (rows or {}) and len(symbol) <= 20",g)
+        self.assertIn("_turn % 2 == 1",r)
+        self.assertIn("क्यों नहीं: ",m)

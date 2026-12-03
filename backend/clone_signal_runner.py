@@ -1168,7 +1168,7 @@ def oi_loop(key):
         _ord = [x for x in (BOX_STATE.get("order_names") or []) if x in names]
         if _ord:   # B317 order mode: the open order's chain every turn (about every 3-4 s), the round robin only in between
             _turn = int(now // OI_CALL_GAP_S)
-            if fx and fx not in _ord and _turn % 3 == 2:   # B320: every 3rd turn the chain a phone is viewing (the owner opened NIFTY while the order was on another name: blank chain)
+            if fx and fx not in _ord and _turn % 2 == 1:   # B358: every 2nd turn (was every 3rd); the viewed chain is also asked for when the server has no row for it yet   # B320: every 3rd turn the chain a phone is viewing (the owner opened NIFTY while the order was on another name: blank chain)
                 pass
             else:
                 fx = _ord[_turn % len(_ord)]
