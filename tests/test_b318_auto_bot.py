@@ -1048,3 +1048,15 @@ class B367UrgentAlwaysForOptions(unittest.TestCase):
     def test_wiring(self):
         g=open(os.path.join(os.path.dirname(__file__),"..","backend","clone_v2_gateway.py"),encoding="utf-8").read()
         self.assertIn('getattr(feed, "urgent_quote", None) if _has_opt else None',g)
+
+
+class B368HandOrderAndChain(unittest.TestCase):
+    def test_wiring(self):
+        b=os.path.join(os.path.dirname(__file__),"..")
+        g=open(os.path.join(b,"backend","clone_v2_gateway.py"),encoding="utf-8").read()
+        r=open(os.path.join(b,"backend","clone_signal_runner.py"),encoding="utf-8").read()
+        m=open(os.path.join(b,"src","main.py"),encoding="utf-8").read()
+        self.assertIn('if callable(getattr(feed, "urgent_quote", None)):',g)
+        self.assertIn("OI_BACKOFF_S if not picked_focus else 8",r)
+        self.assertIn("def tk_rebase_from_server(why):",m)
+        self.assertIn("tk_rebase_from_server(_why)",m)

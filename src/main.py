@@ -5262,6 +5262,24 @@ def app_main(page:ft.Page):
         option_expiry_choice.value="Manual";expiry.value=d;expiry.read_only=False
         refresh_option_expiry(object())
         page.update()
+    def tk_rebase_from_server(why):
+        """B368 (owner 03 Dec): the ticket's premium comes from the chain, which can be minutes old; the server fills at its LIVE premium and refuses levels that no longer fit.
+        The refusal carries that live premium - take it, refill SL / averages / target / lots / waiting price from it and say so, so one more BUY tap is enough."""
+        try:
+            import re as _re3
+            m=_re3.search(r"(?:server entry premium|मौजूदा प्रीमियम \()\s*([0-9]+(?:\.[0-9]+)?)",str(why))
+            if not m:return False
+            live=float(m.group(1))
+            if live<=0:return False
+            old=tk.get("prem");tk["prem"]=format(live,".2f")
+            tk["auto_done"]=False;tk["auto_vals"]=None;tk["sl_touched"]=False
+            for _c in (tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots,tk_sl_price,tk_sl_pct,tk_tg_price,tk_tg_pct,tk_limit):_c.value=""
+            tk_sl_pct.value=tk["sl_pct"]
+            tk_autofill("pick",tk_adv.get("res"));tk_recalc(None)
+            tk_note.value=("सर्वर का लाइव भाव ₹%s है (टिकट पर ₹%s पुरानी चेन का था) • SL, औसत, टार्गेट, लॉट और प्रतीक्षा-भाव इसी भाव से फिर भरे • जाँचकर BUY फिर दबाएँ"%(tk["prem"],old))
+            return True
+        except Exception as exc:
+            log_error("ticket_rebase",exc);return False
     async def ticket_server_open():
         # B300: one BUY at a time + a 20 s same-contract guard, so a second tap cannot create a second position
         key="|".join(str(x) for x in (chain_symbol.value,expiry.value,option_strike.value,option_side.value,tk_limit.value))
@@ -5314,7 +5332,9 @@ def app_main(page:ft.Page):
                 tk_note.value=str(tk_note.value)+" • ⏱ टैप से सर्वर-जवाब तक %.1f सेकंड"%_dt
                 await paper_server_refresh()
             else:
-                tk_note.value="नहीं खुला: "+v3_server_ctl.paper_refusal(res)+" • ⏱ %.1f सेकंड"%_dt
+                _why=v3_server_ctl.paper_refusal(res)
+                tk_note.value="नहीं खुला: "+_why+" • ⏱ %.1f सेकंड"%_dt
+                tk_rebase_from_server(_why)
         except Exception as exc:
             tk_note.value="नहीं खुला: "+str(exc)[:120]
         finally:

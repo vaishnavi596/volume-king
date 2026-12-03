@@ -1221,7 +1221,7 @@ def oi_loop(key):
             if exc.code == 429:   # shared Dhan limit (phones, index lane): retry the same name after a longer pause
                 if not picked_focus:
                     BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] - 1) % n
-                time.sleep(OI_BACKOFF_S)
+                time.sleep(OI_BACKOFF_S if not picked_focus else 8)   # B368: a refused turn for the chain a phone is VIEWING retries in 8 s (the gateway refuses locally during its own cooldown, no extra Dhan hit) - 31 s per refusal kept the viewed chain 260 s old
         except Exception as exc:
             stats["fail"] += 1
             stats["last"] = "%s: %s" % (name, type(exc).__name__)

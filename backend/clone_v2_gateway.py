@@ -1470,8 +1470,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             last_request[0] = time.monotonic()
             feed = provider()
             reader = getattr(feed, "batch_ltp", None)
-            if quota_remaining() > 0 and callable(getattr(feed, "urgent_quote", None)):
-                reader = feed.urgent_quote   # B352: a hand order is not refused by the shared cooldown
+            if callable(getattr(feed, "urgent_quote", None)):
+                reader = feed.urgent_quote   # B352/B368: a hand order is never refused by the shared cooldown - also when only the FEED's own cooldown runs while the gateway clock is 0 (that gave 'Option quote unavailable')
             try:
                 result = reader([(seg, sid)])
             except Exception as exc:
