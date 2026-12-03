@@ -1062,3 +1062,13 @@ class B368HandOrderAndChain(unittest.TestCase):
         self.assertIn("OI_BACKOFF_S if not picked_focus else 8",r)
         self.assertIn("def tk_rebase_from_server(why):",m)
         self.assertIn("tk_rebase_from_server(_why)",m)
+
+
+class B374WaitingOnHome(unittest.TestCase):
+    def test_wiring(self):
+        import pathlib
+        ui = (pathlib.Path(__file__).resolve().parents[1] / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("def waiting_block():", ui)
+        self.assertIn("rows.extend(waiting_block())", ui)
+        self.assertIn("_rows[2:2]=waiting_block()", ui)
+        self.assertIn("प्रतीक्षा रद्द •", ui)

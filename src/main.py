@@ -12272,6 +12272,25 @@ console.log('BOT KING Lightweight Charts ready');
         if _reconnecting and not orders:
             return section("आज का हिसाब",ft.Column([note("सर्वर से दोबारा जुड़ रहा है… (आख़िरी हिसाब आते ही यहीं दिखेगा)")],spacing=3))
         sp_=desk.dashboard_split(orders)
+        def waiting_block():
+            """B374 (owner 03 Dec): waiting (pullback) orders are listed on Home with a cancel button; a cancelled one stays visible in the folded tile."""
+            w_=sp_.get("waiting") or []
+            if not w_:return []
+            out_=[txt("⏳ प्रतीक्षा-ऑर्डर • %d (भाव आते ही खरीदेंगे)"%len(w_),13,GOLD,True)]
+            for o_ in w_[:12]:
+                lim_=o_.get("limit");px_=o_.get("ltp")
+                who_="🤖 " if o_.get("bot") else "✋ "
+                t_="%s%s %s×%s • ₹%s या नीचे%s"%(who_,o_.get("symbol",""),o_.get("side",""),o_.get("qty",""),("%g"%lim_) if isinstance(lim_,(int,float)) else "—",
+                    (" • अभी ₹%g"%px_) if isinstance(px_,(int,float)) else "")
+                if isinstance(o_.get("to_limit_pct"),(int,float)):t_+=" • %.1f%% गिरना बाक़ी"%max(0,o_["to_limit_pct"])
+                def _wc(e,oid=o_.get("id"),sym=o_.get("symbol","")):
+                    def yes(ev):
+                        page.close(dlg_);page.run_task(paper_server_close,oid);request_desk_refresh(True)
+                    dlg_=ft.AlertDialog(title=txt("प्रतीक्षा-ऑर्डर रद्द करें? "+str(sym),14,GOLD,True),content=txt("ऑर्डर लगा ही नहीं है, पैसा नहीं लगा; रद्द होने पर कटे सौदों की सूची में दिखेगा।",12,WHITE),
+                        actions=[ft.TextButton("हाँ, रद्द करें",on_click=yes),ft.TextButton("नहीं",on_click=lambda ev:page.close(dlg_))])
+                    page.open(dlg_)
+                out_.append(ft.Row([ft.Container(txt(t_,11,GOLD),expand=True),ft.TextButton("रद्द",on_click=_wc,style=ft.ButtonStyle(color=RED))],spacing=4))
+            return out_
         def day_rows():
             """B320 (owner 02 Dec): today's result stays on Home after the trades close - total, wins/losses, each closed trade, auto-bot line."""
             big_,col_,det_=desk.pnl_head(sp_)
@@ -12293,6 +12312,8 @@ console.log('BOT KING Lightweight Charts ready');
                 t_,k_=desk.order_line(c_)
                 nv_=c_.get("net_pnl")
                 _cl.append(txt(t_+((" • खर्च काटकर %+.0f"%nv_) if isinstance(nv_,(int,float)) else ""),11,DESK_COLORS.get(k_,WHITE)))
+            for c_ in sp_.get("cancelled") or []:   # B374: a cancelled waiting order stays visible (folded) after the cancel
+                _cl.append(txt("%s%s • प्रतीक्षा रद्द • %s"%("🤖 " if c_.get("bot") else "✋ ",c_.get("symbol",""),{"MANUAL_CANCEL":"आपने रद्द किया","BOT_WAIT_EXPIRED":"20 मिनट में नहीं भरा","EXPIRED":"समय निकला"}.get(c_.get("reason"),"रद्द")),11,MUTED))
             if _cl:out.append(closed_tile("कटे सौदे (आज) %d"%len(_cl),_cl))   # B366: folded by default
             if time.time()-ab_last[0]>20:
                 ab_last[0]=time.time();page.run_task(ab_load)   # the auto-bot status is read from the server here too (not only on the Options page)
@@ -12300,7 +12321,8 @@ console.log('BOT KING Lightweight Charts ready');
             return out
         if not opens:
             _rows=day_rows()   # B320 (owner 02 Dec): the heading is fixed - it shows even before any order (zero result + auto-bot status)
-            if not sp_["closed"] and not sp_["cancelled"]:_rows.append(note("आज अभी कोई सौदा नहीं"))
+            _rows[2:2]=waiting_block()   # B374: waiting orders show even with no open trade
+            if not sp_["closed"] and not sp_["cancelled"] and not sp_["waiting"]:_rows.append(note("आज अभी कोई सौदा नहीं"))
             return section("आज का हिसाब",ft.Column(_rows,spacing=3))
         summ,cap,rp=capital_summary()
         adv={it.get("id"):it for it in ((desk_cache.get("advice") or {}).get("items") or [])}
@@ -12325,6 +12347,7 @@ console.log('BOT KING Lightweight Charts ready');
         rows.append(txt("✋ मैनुअल: %d सौदे • लगी ₹%s • %s₹%s   |   🤖 ऑटो: %d सौदे • लगी ₹%s • %s₹%s"%(
             len(_man),format(_mi,",.0f"),"+" if _mf>=0 else "-",format(abs(_mf),",.0f"),len(_bot),format(_bi,",.0f"),"+" if _bf>=0 else "-",format(abs(_bf),",.0f")),11,WHITE,True))
         if _unk:rows.append(txt("⚠ सर्वर अपडेट बाक़ी: मैनुअल/ऑटो का निशान अभी नहीं आ रहा (%d सौदे)"%len(_unk),11,GOLD,True))
+        rows.extend(waiting_block())   # B374
         _sorted_opens=sorted(_unk[:12],key=lambda x:x.get("opened_at") or 0)+sorted(_man[:12],key=lambda x:x.get("opened_at") or 0)+sorted(_bot[:12],key=lambda x:x.get("opened_at") or 0)
         _last_grp=[None]
         for _i,o in enumerate(_sorted_opens,1):
