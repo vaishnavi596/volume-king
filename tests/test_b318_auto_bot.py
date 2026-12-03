@@ -1042,3 +1042,9 @@ class B366FoldClosedAndSkipIdleRepaint(unittest.TestCase):
         m=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
         for t in ("def closed_tile(title,controls):","closed_tile(\"कटे सौदे (आज) %d\"%len(_cl),_cl)","_fold=card.get(\"id\")==\"closed\"","def desk_data_unchanged():","not desk_data_unchanged()"):
             self.assertIn(t,m)
+
+
+class B367UrgentAlwaysForOptions(unittest.TestCase):
+    def test_wiring(self):
+        g=open(os.path.join(os.path.dirname(__file__),"..","backend","clone_v2_gateway.py"),encoding="utf-8").read()
+        self.assertIn('getattr(feed, "urgent_quote", None) if _has_opt else None',g)

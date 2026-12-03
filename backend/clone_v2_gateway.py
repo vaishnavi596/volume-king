@@ -2006,7 +2006,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 time.sleep(wait)
             last_request[0] = time.monotonic()
             feed = provider()
-            reader = getattr(feed, "urgent_quote", None) if (_has_opt and quota_remaining() > 0) else None
+            reader = getattr(feed, "urgent_quote", None) if _has_opt else None   # B367: always for open OPTION trades (the feed's own cooldown can run while the gateway's quota clock is 0 -> DhanCooldownError, the doctor's red 'paper_error')
             reader = reader or getattr(feed, "batch_quote", None)
             result = (reader if callable(reader) else feed.batch_ltp)(
                 [(known[x] if x in known else opt_inst[x]) for x in symbols])
