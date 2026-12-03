@@ -217,6 +217,9 @@ class Doctor:
         status = _read(os.path.join(self.base, "autoupdate-status.json")) or {}
         if str(status.get("result", "")).startswith("FAILED") and status.get("sha"):
             problems.append(("updater", "अपडेट फेल (%s)" % status.get("result"), "update_now", "update_now"))
+        _ist = datetime.fromtimestamp(now, IST)
+        if market_open and _ist.hour * 60 + _ist.minute < 9 * 60 + 18:
+            market_open = False   # B346: the first minutes after 09:15 the quote lane still runs its slow pre-open cadence; a restart then blanks the runner's first candle cycle (03 Dec: 09:14 restart left the bot blind ~6 min)
         if market_open:
             for key, fname, limit, first, escalate in CHECKS:
                 age = _age(self.base, fname, now)

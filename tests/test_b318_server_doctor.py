@@ -47,6 +47,16 @@ class DoctorTests(unittest.TestCase):
         self.doc.step(True)
         self.assertEqual(self.req(), "restart_all")                           # escalated
 
+    def test_no_repair_in_the_first_minutes_after_open(self):
+        self.t[0] = 1_800_000_000.0 - 254 * 60        # 09:16 IST: the quote lane is still on its slow pre-open cadence
+        self.fresh(skip=("quotes-latest.json",))
+        put(self.base, "quotes-latest.json", self.t[0] - 300)
+        self.assertEqual(self.doc.step(True), [])
+        self.assertIsNone(self.req())
+        self.t[0] += 3 * 60                           # 09:19 IST: normal rules again
+        self.doc.step(True)
+        self.assertEqual(self.req(), "restart_runner")
+
     def test_gives_up_after_three_and_logs_recovery(self):
         for _ in range(5):
             self.fresh(skip=("quotes-latest.json",)); put(self.base, "quotes-latest.json", self.t[0] - 300)
