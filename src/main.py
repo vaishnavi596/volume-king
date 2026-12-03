@@ -11251,7 +11251,9 @@ console.log('BOT KING Lightweight Charts ready');
             if not isinstance(bl,(int,float)) or isinstance(bl,bool):bl=None
             if bl is None and pct is not None:bl=(pct if up else 100-pct if dn else 50)
             strip=[]
-            if bl is not None:   # B333: green/red bullish-bearish strip back under each row (owner 02 Dec 20:50)
+            if pct is not None and not up and not dn:   # B345: conflict/equal row = ONE yellow strip (a green/red split contradicted the yellow badge)
+                strip=[ft.Container(height=4,bgcolor=GOLD,border_radius=3)]
+            elif bl is not None:   # B333: green/red bullish-bearish strip back under each row (owner 02 Dec 20:50)
                 g=max(2,min(98,int(round(bl))))
                 strip=[ft.Row([ft.Container(expand=g,height=4,bgcolor=GREEN,border_radius=3),ft.Container(expand=100-g,height=4,bgcolor=RED,border_radius=3)],spacing=1)]
             col=[line]+strip+([txt(why,9,MUTED)] if why else [])
