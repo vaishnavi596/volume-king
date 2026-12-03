@@ -43,3 +43,25 @@ class UrgentQuoteB352(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CandleCooldownDoesNotFreezeQuotesB353(unittest.TestCase):
+    def tearDown(self):
+        df.DhanFeed._retry_after = 0.0
+        df.DhanFeed._history_retry_after = 0.0
+        df.DhanFeed._quote_next_allowed = 0.0
+        df.DhanFeed._history_next_allowed = 0.0
+
+    def test_history_429_leaves_quotes_running(self):
+        ok = json.dumps({"status": "success", "data": {"NSE_EQ": {"1": {"last_price": 5.0}}}}).encode()
+        f = df.DhanFeed("c", "t", opener=lambda req, timeout=0: _Resp(ok))
+        df.DhanFeed._history_retry_after = time.monotonic() + 30
+        self.assertEqual(f.batch_quote([("NSE_EQ", 1)])["data"]["NSE_EQ"]["1"]["last_price"], 5.0)
+        with self.assertRaises(df.DhanCooldownError):
+            f._post("/charts/intraday", {})
+
+    def test_quote_429_still_blocks_candles(self):
+        f = df.DhanFeed("c", "t", opener=lambda req, timeout=0: _Resp(b"{}"))
+        df.DhanFeed._retry_after = time.monotonic() + 30
+        with self.assertRaises(df.DhanCooldownError):
+            f._post("/charts/intraday", {})

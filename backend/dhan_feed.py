@@ -100,6 +100,7 @@ class DhanFeed:
     # for the 1/s Quote API. 0.35 s (about 3/s) keeps a wide margin; any 429 still starts the 30 s cooldown.
     HISTORY_MIN_INTERVAL_SECONDS = 0.35
     _retry_after = 0.0
+    _history_retry_after = 0.0   # B353: a 429 on the candle lane must not freeze the price (quote) lane - they are separate Dhan limits
     _chain_retry_after = 0.0   # B309: a 429 on the option-chain lane (1 call / 3 s) must not freeze index/stock quotes and candles
     _option_next_allowed = 0.0
     OPTION_CHAIN_INTERVAL_SECONDS = 3.0
@@ -129,7 +130,9 @@ class DhanFeed:
             raise DhanFeedError("Unsupported read-only endpoint")
         is_chain = endpoint in ("/optionchain", "/optionchain/expirylist")
         with self._rate_lock:
-            _until = max(self._retry_after, DhanFeed._chain_retry_after) if is_chain else self._retry_after
+            _is_hist = endpoint in ("/charts/intraday", "/charts/historical", "/charts/rollingoption")
+            _until = (max(self._retry_after, DhanFeed._chain_retry_after) if is_chain
+                      else max(self._retry_after, DhanFeed._history_retry_after) if _is_hist else self._retry_after)
             if time.monotonic() < _until and not _urg:
                 raise DhanCooldownError(_until - time.monotonic())
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -159,8 +162,9 @@ class DhanFeed:
                     if remaining > 0:
                         time.sleep(remaining)
                     with self._rate_lock:
-                        if time.monotonic() < self._retry_after and not _urg:
-                            raise DhanCooldownError(self._retry_after - time.monotonic())
+                        _lane_until = max(self._retry_after, DhanFeed._history_retry_after) if is_history else self._retry_after
+                        if time.monotonic() < _lane_until and not _urg:
+                            raise DhanCooldownError(_lane_until - time.monotonic())
                     if is_quote:
                         type(self)._quote_next_allowed = (
                             time.monotonic() + self.QUOTE_MIN_INTERVAL_SECONDS)
@@ -181,6 +185,8 @@ class DhanFeed:
                 with self._rate_lock:
                     if is_chain:
                         DhanFeed._chain_retry_after = max(DhanFeed._chain_retry_after, time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS)
+                    elif endpoint in ("/charts/intraday", "/charts/historical", "/charts/rollingoption"):
+                        DhanFeed._history_retry_after = max(DhanFeed._history_retry_after, time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS)
                     else:
                         DhanFeed._retry_after = max(DhanFeed._retry_after, time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS)
                 _rl = DhanRateLimitError("Dhan rate limit reached")
