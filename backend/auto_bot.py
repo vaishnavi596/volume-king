@@ -920,7 +920,7 @@ class AutoBot:
         side = "CE" if bd > 0 else "PE"
         row.update({"d": bd, "side": side, "cats": ncat})
         pick = self.deps["strikes"](name)
-        spot = self.deps["spot"](name)
+        spot = (self.deps.get("spot_loose") or self.deps["spot"])(name)   # the board is display only: a 2-minute-old quote is fine (the 10 s live rule is for real entries)
         if not pick or not spot:
             row["why"] = "कॉन्ट्रैक्ट / भाव नहीं"
             return row

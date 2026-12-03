@@ -831,3 +831,25 @@ class B346PickBoard(unittest.TestCase):
         t2 = [ts(8, 0)]
         bot2, _, _ = make(lambda: t2[0]); bot2.picks_refresh()
         self.assertEqual(bot2.picks_payload()["rows"], [])   # outside market hours nothing is computed
+
+
+class B346Hotfix(unittest.TestCase):
+    def test_option_without_live_price_gets_no_fake_advice(self):
+        import trade_advisor as ta
+        ctx = {"price": 936.4, "atr5": 2.0, "profile": {"atr14": 15.0, "range10": 20.0, "range5": 18.0, "range30": 22.0},
+               "sup": [], "res": [], "day_high": 940.0, "day_low": 930.0, "vwap": 935.0}
+        pos = {"id": "p1", "kind": "OPTION", "symbol": "INDUSINDBK 940 PE 29Dec26", "side": "BUY", "entry": 28.6, "stop": 22.88, "target": 32.89,
+               "fills": [{"price": 28.6, "qty": 700}], "opened_at": 1}
+        try:
+            out = ta.assess(pos, ctx, 100.0, None)
+        except Exception:
+            self.skipTest("context stub too thin for agreement()")
+        self.assertEqual(out["action"], "HOLD"); self.assertIsNone(out["r"]); self.assertIsNone(out["new_stop"])
+
+    def test_board_uses_loose_quote(self):
+        t = [ts(10, 0)]
+        bot, _, _ = make(lambda: t[0], agree=80)
+        bot.deps["spot"] = lambda n: None                      # live (10 s) quote missing
+        bot.deps["spot_loose"] = lambda n: 24510.0             # 2-minute quote present
+        bot.picks_refresh()
+        self.assertEqual(bot.picks_payload()["rows"][0]["st"], "NOW")

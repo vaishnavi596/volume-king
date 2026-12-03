@@ -191,3 +191,15 @@ class OptionEntry(unittest.TestCase):
 
 def t_now():
     return FIXED_NOW
+
+
+class OptionWithoutPriceB346(unittest.TestCase):
+    def test_no_fake_advice_without_live_option_price(self):
+        now = 1_800_000_000.0
+        ctx = ctx_for(now)
+        pos = {"id": "o1", "kind": "OPTION", "symbol": "NIFTY 25000 PE 29Dec26", "side": "BUY", "entry": 28.6, "stop": 22.88, "target": 32.89,
+               "fills": [{"price": 28.6, "qty": 700}], "opened_at": now - 600}
+        out = ta.assess(pos, ctx, now, None)
+        self.assertEqual(out["action"], "HOLD"); self.assertIsNone(out["r"]); self.assertIsNone(out["new_stop"])
+        out2 = ta.assess(pos, ctx, now, 30.0)       # with a real option price the normal logic runs again
+        self.assertIsNotNone(out2["r"])

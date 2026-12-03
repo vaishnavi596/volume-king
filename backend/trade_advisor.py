@@ -179,6 +179,9 @@ def assess(pos, ctx, now, last_price=None):
     def done(action, level, title, extra=None):
         out.update(action=action, level=level, title=title, reasons=reasons + (extra or []))
         return out
+    if kind_opt and not last_price:   # B346: no live option price yet -> the underlying's price must never stand in for it (it gave R=+158 and a 'raise stop' above the premium)
+        out["r"] = None
+        return done("HOLD", "watch", "भाव का इंतज़ार: ऑप्शन का ताज़ा भाव आते ही सलाह मिलेगी", ["ऑप्शन का भाव अभी नहीं आया, इसलिए सलाह रुकी है"])
     near_stop = stop is not None and abs(px - stop) <= 0.2 * unit
     if bad and (r < 0.5 or near_stop):
         return done("EXIT", "act", "निकल जाइए: बाज़ार उलटा, इस ऑर्डर में संभावना घट गई")
