@@ -42,6 +42,7 @@ AVG_ON = True              # B377 (owner 03 Dec 14:01): an open bot trade gets O
 AVG_LOTS_X = 1.0           # lots added at the level = this x the first lots (owner: 4 lots running -> 4 more)
 WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same advisor agreement as an immediate one
 WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
+WAIT_MAX_DIP_PCT = 1.0     # B381: today 6 of 6 pullback orders never filled (they waited for a 2%+ dip while the signal was already in the trade's favour): the limit sits at most this % under the live premium
 WAIT_PENDING_S = 20 * 60   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
 TIME_STOP_S = 25 * 60
@@ -1300,7 +1301,7 @@ class AutoBot:
             npend = sum(1 for t in mine_open if t.get("wait") and not t.get("filled"))
             if (w0 and 0 < w0 < plan["premium"] and (plan.get("agree_pct") or 0) >= WAIT_MIN_PCT and npend < WAIT_MAX_PENDING
                     and self.deps.get("cancel_pending")):
-                wait_px = round(w0, 2)
+                wait_px = round(max(w0, plan["premium"] * (1 - WAIT_MAX_DIP_PCT / 100.0)), 2)
         if plan.get("plan") != "NOW" and wait_px is None:
             st["why"] = "प्लान %s: %s" % (plan.get("plan"), plan.get("text", ""))
             return

@@ -73,7 +73,7 @@ def phone_findings(master, active, ctx):
     if sc:
         if sc.get("selected_filters") != 17:
             out.append(_f("warn", "फ़िल्टर", "सक्रिय फ़िल्टर %s हैं (मालिक का सेट 17)" % sc.get("selected_filters"), "फ़िल्टर बदले गए हैं", "Settings → फ़िल्टर → Restore default 17", None, "f17"))
-        elif (sc.get("remaining_unavailable") or 0) > 0:
+        elif (sc.get("remaining_unavailable") or 0) > 0 and market and ctx.get("phone_dhan"):   # B381: the phone scans only with its own Dhan on and the market open; otherwise the server table does it
             out.append(_f("warn", "फ़िल्टर", "%s फ़िल्टर की गणना नहीं हो पा रही" % sc["remaining_unavailable"], "इनका डेटा नहीं मिला", "Scanner Refresh; न हो तो रिपोर्ट भेजें", None, "f_calc"))
         else:
             ok.append("17 फ़िल्टर: %s गणना + %s संदर्भ" % (sc.get("calculated"), sc.get("oi_context_only")))

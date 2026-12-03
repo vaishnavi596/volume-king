@@ -73,7 +73,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             _why[k_ + ": " + str(v_)] = _why.get(k_ + ": " + str(v_), 0) + 1
     if _why:
         lines.append("खाली बॉक्स के कारण: %s" % dict(sorted(_why.items(), key=lambda kv: -kv[1])[:6]))
-    check("boxes_complete", b.get("count") == 54 and all(len(miss.get(k, [])) <= 12 for k in "TCM"), "T/C/M missing=%s" % {k: len(miss.get(k, [])) for k in "TCM"})
+    check("boxes_complete", b.get("count") == 54 and all(len(miss.get(k, [])) <= 12 for k in ("TCM" if market_open else "TC")), "T/C/M missing=%s" % {k: len(miss.get(k, [])) for k in "TCM"})
     if b.get("oi_stats"):
         lines.append("ऑप्शन चेन कॉल: %s" % b["oi_stats"])
         st_ = b["oi_stats"] if isinstance(b["oi_stats"], dict) else {}
@@ -117,6 +117,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.extend(_ab.tape_summary(tape, day0))
             except Exception as exc:
                 lines.append("ऑटो-बोट टेप पढ़ नहीं सके (%s)" % type(exc).__name__)
+            try:   # B381: dated archive files (B379) - proof the whole day is kept for the after-market analysis
+                _rt = Path(base).parent / "botking-clone-v2-runtime"
+                _arch = sorted(_rt.glob("paper_state.json.auto.json.*-2*.json"))[-6:]
+                lines.append("अभिलेख-फ़ाइलें (दिन भर का डेटा): " + (" • ".join("%s %d KB" % (f.name.replace("paper_state.json.auto.json.", ""), f.stat().st_size // 1024) for f in _arch) or "अभी कोई नहीं"))
+            except Exception as exc:
+                lines.append("अभिलेख-फ़ाइलें पढ़ नहीं सके (%s)" % type(exc).__name__)
             try:   # B320: shadow scout over all optionable names
                 scout = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json.scout.json") or []
                 lines.extend(_ab.scout_summary(scout, day0))

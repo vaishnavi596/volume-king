@@ -1017,9 +1017,9 @@ class B365WaitOrder(unittest.TestCase):
         bot.set_config(True, 4, 2, [self.rule()])
         bot.step(); t[0] += 20; bot.step()
         self.assertEqual(len(placed), 1)
-        self.assertEqual(placed[0]["limit"], 90.0)
-        self.assertLess(placed[0]["stop"], 90.0)
-        self.assertGreater(placed[0]["target"], 90.0)
+        self.assertEqual(placed[0]["limit"], 99.0)   # B381: advisor asked 90 (-10%); the limit is capped at WAIT_MAX_DIP_PCT (1%) under the live 100
+        self.assertLess(placed[0]["stop"], 99.0)
+        self.assertGreater(placed[0]["target"], 99.0)
 
     def test_weak_agreement_or_no_wait_level_places_nothing(self):
         t = [ts(10, 0)]
