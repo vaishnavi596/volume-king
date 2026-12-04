@@ -2947,3 +2947,19 @@ Full policy in docs/SMART_4_PLATINUM.md. Previous #538 1987/1987 verified; #539 
 - Done: (1) time-stop OFF by default (`cfg["time_stop"]=True` restores 25 min index / 90 min share); carry-forward was already default ON, so no 15:15 square-off and no next-day stale exit; morning-window (09:16-09:30) trades still close at their window end (separate feature) and waiting orders still lapse. (2) study_levels: avg1 = the 90% pullback of the month's study, avg2 = 2x, stop = 3x (was 50% / 75% / beyond 90%); premium clamps: stop up to 40% (was 25%), levels need 5% / 8% gaps; with room for one averaging lot the bot uses level 1 (was the deeper level); the old "expected value < 0 -> half lots" rule is skipped in this mode (the 60%-reach formula is always negative with a far stop).
 - Risk to watch: a far stop means a full stop-loss costs up to ~40% of the premium (BANKNIFTY 1 lot about Rs 15k, was about 3.8k) - a rupee-loss cap per trade is the natural next step (awaiting the owner's number).
 - Marked for next (owner asked to list): learn from each closed trade's own path (peak, lowest, U-turn point, time spent) and feed it back into stop/averaging distances; same-direction cluster limit; negative expected-value gate.
+
+### 4 Dec 2026 20:10 — AUDIT + PLAN "trade manager" (owner: move with the market, same rules for bot and manual trades) — NOT built yet
+Correction of my 19:09 statement: the advisor's 14 checks DO include box F (futures build-up) and box O (OI), but as 2 single votes among ~12 others, so they can never decide an exit or stop an averaging; the per-contract live OI is only used at entry (premium strength).
+Audit (wrong or harmful so far):
+1. Winners are scratched, losers run (avg win ~+990 vs avg loss ~-2,445): B394 "stop to cost at +2%" + advisor RAISE_STOP put the stop right under price; TCS peak +3.4% exited +23, CIPLA 1460 peak +2.6% exited +7, HCLTECH peak +5.6% exited +33. -> loosen/replace by a trail based on the market state.
+2. B400 fixed far averaging + stop up to 40% of premium: conflicts with "move with the market" and has no guard (BANKNIFTY 1 lot full stop ~Rs 15k). -> keep only as outer rails behind a rupee cap; levels to be decided by the market state.
+3. Entry has no measurable edge in the 4-day data (all confidence bins 52-56%; ADX>=25 34%; RSI 39%; chosen pool 47% vs not chosen 49%); the "expected value" line was negative on every trade that carried it. Same-direction clusters entered in one minute (4-5 trades) = one big bet.
+4. B383 weak-EV half-lots rule is switched off in wide mode (B400); fine, to be replaced by the state-based rule.
+5. Order block / FVG / pivot filters are 45-51% and marked "info only" - they should not drive decisions.
+Plan (numbered, one continuous list):
+ 1. Shadow recorder (no trading effect): every 3 min per name store the market state = futures price vs futures OI (4 build-up types) + option-chain call/put dOI near ATM + last swing low/high (U-turn) + today's correction/up-leg; later fill in the next 15/30 min move. Futures build-up already exists on the server (futures_buildup, box F) - extend to stocks if the data allows.
+ 2. Thesis guard for bot trades, shadow first: record "would have stopped averaging / would have exited" for every open trade next to what really happened; 2-3 days -> report.
+ 3. Switch on after the report: adverse state -> no averaging; 2 adverse checks in a row -> exit (bot); favourable state -> trail wide and let it run (fixes item 1).
+ 4. Manual trades: same guard, warnings 1 / 2 / 3 (Telegram + app card) and exit on the third; owner can switch it off per trade.
+ 5. Rupee cap per trade as the outer rail (needs the owner's number); same-direction cluster limit; negative-EV gate replaced by the state rule.
+ 6. Removal list after the report: B394 cost-lock at +2%, fixed 90%/2x/3x levels (kept only as rails), order-block/FVG/pivot votes.
