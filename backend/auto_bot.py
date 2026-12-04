@@ -118,6 +118,7 @@ WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same adv
 WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
 WAIT_MAX_DIP_PCT = 1.0     # B381: today 6 of 6 pullback orders never filled (they waited for a 2%+ dip while the signal was already in the trade's favour): the limit sits at most this % under the live premium
 FLOW_CONFIRM_S = 120       # B405: the money must stay against the trade this long (recorder rows every 60 s) before the bot exits; both futures and options against (score -3) exits at once
+FLOW_CLEAR_S = 60         # B409: how long the money must stay non-adverse before the "against us" clock restarts
 FLOW_MIN_AGE_S = 180       # B402: a trade younger than this is not judged yet
 FLOW_CHASE_MAX_PCT = 10.0  # B402: strong money with us -> a waiting order is taken at the market if the premium is within this % of where it was placed
 WAIT_PENDING_S = 12 * 60   # B383: was 20 min; the ladder below (5 min: follow the dip, 10 min: take it or drop it) runs inside this   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
@@ -1228,9 +1229,14 @@ class AutoBot:
         if fv is None:
             return False
         if fv["state"] != "ADVERSE":
-            t["fadv_n"] = 0
-            t.pop("fadv_t0", None)
+            # B409: one calm row in a flickering market does not wipe the count - the picture must stay non-adverse for FLOW_CLEAR_S (two recorder rows) first
+            t.setdefault("fadv_clear", fv["t"])
+            if fv["t"] - t["fadv_clear"] >= FLOW_CLEAR_S:
+                t["fadv_n"] = 0
+                t.pop("fadv_t0", None)
+                t.pop("fadv_clear", None)
             return False
+        t.pop("fadv_clear", None)
         ev = fv["ev"]
         why = "फ्यूचर्स %s • कॉल %s • पुट %s" % (ev.get("fut_state") or "-", ev.get("cl") or "-", ev.get("pl") or "-")
         if not t.get("fadv_t0"):
@@ -1268,6 +1274,14 @@ class AutoBot:
                 first = (p.get("fills") or [{"price": p["entry"]}])[0]["price"]
                 fv = self._flow(t, now)
                 t["flow"] = None if fv is None else {"s": fv["s"], "state": fv["state"], "t": fv["t"]}
+                if fv is None:   # B409: no fresh money data for this trade: the old rules protect it; say so once so the report shows the gap
+                    t.setdefault("nodata_since", now)
+                    if now - t["nodata_since"] >= 600 and not t.get("nodata_logged"):
+                        t["nodata_logged"] = True
+                        self._log("%s: 10 मिनट से पैसे का ताज़ा डेटा नहीं — पुराने नियम (स्टॉप / सलाह) चल रहे हैं" % t["name"])
+                else:
+                    t.pop("nodata_since", None)
+                    t.pop("nodata_logged", None)
                 if self._flow_step(t, p, px, now, fv):   # B402: the money flipped against us twice -> out
                     continue
                 fav = fv is not None and fv["state"] == "FAVOUR"

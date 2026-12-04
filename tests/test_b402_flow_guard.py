@@ -63,18 +63,32 @@ class Guard(unittest.TestCase):
         bot.fast_manage()
         self.assertEqual(closed, [("x1", "BOT_FLOW_EXIT")])
 
-    def test_money_returning_clears_the_count(self):
+    def test_one_calm_row_does_not_reset_but_two_do(self):
+        now = ts(11, 0)
+        bot, t, closed, _d, _s = self.setup(rows(now - 20, "SHORT_BUILDUP"))
+        bot.fast_manage()                                   # adverse clock starts
+        t[0] += 60
+        bot.state_rows = rows(t[0] - 20, "LONG_BUILDUP")    # ONE calm row (flicker)
+        bot.fast_manage()
+        self.assertEqual(bot.state["taken"][0]["fadv_n"], 1)
+        t[0] += 60
+        bot.state_rows = rows(t[0] - 20, "SHORT_BUILDUP")   # adverse again: the old clock still counts (120 s since the first row)
+        bot.fast_manage()
+        self.assertEqual(closed, [("x1", "BOT_FLOW_EXIT")])
+
+    def test_money_returning_for_two_rows_clears_the_count(self):
         now = ts(11, 0)
         bot, t, closed, _d, _s = self.setup(rows(now - 20, "SHORT_BUILDUP"))
         bot.fast_manage()
-        t[0] += 60
-        bot.state_rows = rows(t[0] - 20, "LONG_BUILDUP")
-        bot.fast_manage()
+        for _ in range(2):
+            t[0] += 60
+            bot.state_rows = rows(t[0] - 20, "LONG_BUILDUP")
+            bot.fast_manage()
         self.assertEqual(bot.state["taken"][0]["fadv_n"], 0)
-        t[0] += 100
+        t[0] += 60
         bot.state_rows = rows(t[0] - 20, "SHORT_BUILDUP")
         bot.fast_manage()
-        self.assertEqual(closed, [])                   # the clock restarted when the money came back
+        self.assertEqual(closed, [])                        # the clock restarted when the money really came back
 
     def test_pe_trade_is_favoured_by_money_down(self):
         now = ts(11, 0)
