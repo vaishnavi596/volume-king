@@ -1617,17 +1617,23 @@ class AutoBot:
             notes.append("1 लॉट: टारगेट +15%")
         _ent = wait_px if wait_px is not None else premium
         avg_kw = {}
-        if AVG_ON and _study and stop is not None and 0 < stop < _study["levels"][1] < _study["levels"][0] < _ent:
-            _al = max(1, int(round(lots * AVG_LOTS_X)))
+        _cap = max([int(r.get("lots") or 1) for r in (self.cfg.get("rules") or [])] + [int(rule["lots"])])   # the owner's lots setting (2); shares trade 1 lot but share the same total
+        _room = max(0, _cap - lots)     # B393 (owner 04 Dec 10:29): entry + all averaging lots together never exceed the lots setting; 1 lot in -> at most +1 lot averaged
+        if _room < 1:
+            if AVG_ON:
+                notes.append("लॉट-सीमा %d पूरी: एवरेज नहीं" % _cap)
+        elif AVG_ON and _study and stop is not None and 0 < stop < _study["levels"][1] < _study["levels"][0] < _ent:
+            _al = min(max(1, int(round(lots * AVG_LOTS_X))), _room)
             _l1, _l2 = _study["levels"]
-            _avg1 = (_ent * lots + _l1 * _al) / float(lots + _al)
+            _lv = [_l1, _l2] if _room >= 2 * _al else [_l2]      # room for one step only: the deeper level (about halfway to the stop)
+            _avg1 = (_ent * lots + _lv[0] * _al) / float(lots + _al)
             _tg = round(_avg1 * (target / _ent), 2)           # after the first average the target is measured from the blended price (safe if only level 1 fills)
             if _tg > _avg1:
-                avg_kw = {"levels": [{"price": _l1, "lots": _al}, {"price": _l2, "lots": _al}], "target_avg": _tg}
-                notes.append("एवरेज-1 ₹%.2f और एवरेज-2 ₹%.2f पर +%d-%d लॉट (अपने-आप); पूरे भरने पर कुल %d लॉट" % (_l1, _l2, _al, _al, lots + 2 * _al))
+                avg_kw = {"levels": [{"price": p, "lots": _al} for p in _lv], "target_avg": _tg}
+                notes.append("एवरेज %s पर +%d लॉट हर बार (अपने-आप); पूरे भरने पर कुल %d लॉट (सीमा %d)" % (" और ".join("₹%.2f" % p for p in _lv), _al, lots + len(_lv) * _al, _cap))
         elif AVG_ON and stop is not None and 0 < stop < _ent:
             _lvl = round(_ent - 0.5 * (_ent - stop), 2)          # halfway between entry and stop
-            _al = max(1, int(round(lots * AVG_LOTS_X)))
+            _al = min(max(1, int(round(lots * AVG_LOTS_X))), _room)
             if stop < _lvl < _ent:
                 _avg_px = (_ent * lots + _lvl * _al) / float(lots + _al)
                 _tg = round(_avg_px * (target / _ent), 2)

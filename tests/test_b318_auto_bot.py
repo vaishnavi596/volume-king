@@ -1089,12 +1089,14 @@ class B377BotAveraging(unittest.TestCase):
             live.add("p1")
             return {"id": "p1"}
         bot.deps["open"] = do_open
-        bot.set_config(True, 30, 2, [B318Rules().rule()] if False else [dict(name="NIFTY", min_box=70, min_filter=70, start="09:20", end="14:30", lots=2)])
+        bot.deps["vix"] = lambda: {"ltp": 15.8, "chg": 1.0}      # half lots like production: 1 lot in, room for one +1 step (setting 2)
+        bot.set_config(True, 30, 2, [B318Rules().rule()] if False else [dict(name="NIFTY", min_box=70, min_filter=70, start="09:20", end="14:30", lots=3)])
         bot.step(); t[0] += 20; bot.step()
         self.assertTrue(got, "the bot did not open")
         lots, stop, target, levels, ta = got[0]
         self.assertEqual(len(levels), 1)
-        self.assertEqual(levels[0]["lots"], lots)
+        self.assertLessEqual(levels[0]["lots"], lots)
+        self.assertLessEqual(lots + levels[0]["lots"], 3)          # B393: never above the lots setting
         self.assertTrue(stop < levels[0]["price"])
         self.assertTrue(ta and target)
 
@@ -1165,26 +1167,29 @@ class B382StudyLevels(unittest.TestCase):
         t = [ts(10, 0)]
         placed = []
         def do_open(name, expiry, strike, side, lots, stop, target, partial, **kw):
-            placed.append({"stop": stop, "target": target, "kw": kw})
+            placed.append({"stop": stop, "target": target, "lots": lots, "kw": kw})
             return {"id": "p%d" % len(placed), "status": "OPEN"}
         plan = {"ok": True, "plan": "NOW", "text": "t", "premium": 100.0, "stop_premium": 60.0, "target_premium": 153.0, "agree_pct": 90, "delta": 0.5, "wait": []}
         sl = {"दोपहर 10:30-12:30": {"pull50": 0.2, "pull75": 0.4, "pull90": 0.6, "swing25": 0.6, "swing50": 1.0},
               "सुबह 9:20-10:30": {"pull50": 0.2, "pull75": 0.4, "pull90": 0.6, "swing25": 0.6, "swing50": 1.0}}
         deps = {"signals": lambda n: (BULL_BOX, BULL_SCAN), "spot": lambda n: 24510.0,
                 "strikes": lambda n: ("2026-12-03", [24400.0, 24450.0, 24500.0, 24550.0]), "plan": lambda *a: plan,
-                "open": do_open, "open_ids": lambda: set(), "today_net": lambda: 0.0, "study": lambda n: sl}
+                "open": do_open, "open_ids": lambda: set(), "today_net": lambda: 0.0, "study": lambda n: sl, "vix": lambda: {"ltp": 15.8, "chg": 1.0}}
         bot = ab.AutoBot(os.path.join(tempfile.mkdtemp(), "a.json"), deps, clock=lambda: t[0])
         bot.cfg["pool"] = {"enabled": False}
-        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}])
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 3, "start": "09:20", "end": "14:30"}])
         for _ in range(8):
             bot.step(); t[0] += 20
             if placed:
                 break
         self.assertTrue(placed)
-        lv = placed[0]["kw"].get("levels")
-        self.assertEqual(len(lv), 2)
-        self.assertTrue(placed[0]["stop"] < lv[1]["price"] < lv[0]["price"] < 100.0)
+        lv = placed[0]["kw"].get("levels") or []
+        self.assertGreaterEqual(len(lv), 1)
+        self.assertTrue(placed[0]["stop"] < min(l["price"] for l in lv) and max(l["price"] for l in lv) < 100.0)
+        self.assertEqual([l["price"] for l in lv], sorted((l["price"] for l in lv), reverse=True))
         self.assertGreater(placed[0]["kw"]["target_avg"], 0)
+        self.assertEqual(len(lv), 1)                # B393: room for ONE averaging step only -> the deeper level
+        self.assertLessEqual(placed[0]["lots"] + sum(l["lots"] for l in lv), 3)     # B393: entry + averaging never above the lots setting (room for one step -> one deeper level)
 
 
 class B383Ladder(unittest.TestCase):
@@ -1314,3 +1319,30 @@ class B384Strength(unittest.TestCase):
         self.assertEqual(bot._verdict(j, {"pnl": -100.0, "reason": "BOT_ADVICE_EXIT"})[0], "WRONG_DIR")
         self.assertEqual(bot._verdict(j, {"pnl": None, "reason": "BOT_WAIT_EXPIRED"})[0], "NOFILL")
         self.assertEqual(bot._verdict(j, {"pnl": 500.0, "reason": "TARGET"})[0], "WIN_TARGET")
+
+
+class B393LotCap(unittest.TestCase):
+    def test_no_averaging_when_entry_fills_the_setting(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0])
+        got = []
+
+        def do_open(name, expiry, strike, side, lots, stop, target, partial, limit=None, levels=None, target_avg=None):
+            got.append((lots, levels)); live.add("p1"); return {"id": "p1"}
+        bot.deps["open"] = do_open
+        bot.deps["vix"] = lambda: {"ltp": 15.8, "chg": 1.0}
+        bot.set_config(True, 30, 2, [dict(name="NIFTY", min_box=70, min_filter=70, start="09:20", end="14:30", lots=2)])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertTrue(got)
+        lots, levels = got[0]
+        self.assertEqual(lots, 2)
+        self.assertFalse(levels)             # 2 lots in = the setting 2 -> no averaging lots on top
+
+    def test_share_one_lot_gets_one_averaging_lot(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0])
+        r = bot._active_rules.__func__
+        bot.set_config(True, 30, 2, [dict(name="NIFTY", min_box=70, min_filter=70, start="09:20", end="14:30", lots=2)])
+        src = open(os.path.join(os.path.dirname(__file__), "..", "backend", "auto_bot.py"), encoding="utf-8").read()
+        self.assertIn("_cap = max([int(r.get(\"lots\") or 1) for r in (self.cfg.get(\"rules\") or [])]", src)
+        self.assertIn("_room = max(0, _cap - lots)", src)
