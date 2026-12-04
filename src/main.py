@@ -14391,11 +14391,15 @@ console.log('BOT KING Lightweight Charts ready');
             try:
                 if desk_now_ok() and prefs.get("source")=="Dhan":
                     payload=await asyncio.to_thread(clone_v2_gateway.server_candles)
-                    rows=v3_server_candles.seed_rows(payload,time.time(),bool(refresh_hours() and regular_hours()))
+                    mkt_open=bool(refresh_hours() and regular_hours())
+                    def _prep(payload=payload,mkt_open=mkt_open):   # B387: cleaning + validating ~54x800 bars took 1.6-2.6 s ON the app loop (freeze watchdog 3 Dec 17:18/17:55) - now off the loop
+                        rows_=v3_server_candles.seed_rows(payload,time.time(),mkt_open)
+                        return rows_,{n for n,b in rows_.items() if valid_candle_history(b)}
+                    rows,valid_names=await asyncio.to_thread(_prep)
                     generation=provider_generation[0];filled=0
                     for name,bars in rows.items():
                         if shared_history(name,"1m"):continue
-                        if not valid_candle_history(bars):continue
+                        if name not in valid_names:continue
                         chart_snapshots[(name,"1m",generation)]={"source":"Dhan","symbol":name,"interval":"1m","bars":bars,
                             "_scanner_timeframe":"1m","historical":True,"live_verified":False,
                             "freshness":"historical_unverified","_server_candles":True}

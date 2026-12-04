@@ -222,8 +222,16 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     if kind in ("orders", "market") and orders is not None:
         lines.append("आज की ऑर्डर बुक: कुल %s • खुले %s" % (orders.get("count"), orders.get("open")))
         for o in (orders.get("orders") or [])[:15]:
-            lines.append("  %s %s %s • %s • %s" % (o.get("symbol"), o.get("side"), o.get("qty"), o.get("reason") or o.get("status"),
-                                                   o.get("pnl") if o.get("pnl") is not None else o.get("floating_pnl")))
+            try:   # B387: say WHO opened it and WHEN (an overnight OPEN row was ambiguous: manual order, carried trade or bot leftover)
+                from datetime import datetime as _dt, timezone as _tz, timedelta as _td
+                oa = o.get("opened_at")
+                when = _dt.fromtimestamp(oa, _tz(_td(hours=5, minutes=30))).strftime("%d-%m %H:%M") if isinstance(oa, (int, float)) and oa > 0 else "-"
+            except (OverflowError, OSError, ValueError):
+                when = "-"
+            lines.append("  %s %s %s • %s • %s • %s खुला %s • स्रोत %s • भाव %s" % (
+                o.get("symbol"), o.get("side"), o.get("qty"), o.get("reason") or o.get("status"),
+                o.get("pnl") if o.get("pnl") is not None else o.get("floating_pnl"), o.get("mode") or "PAPER", when,
+                o.get("entry_source") or "-", o.get("ltp") if o.get("ltp") is not None else "नहीं मिला"))
     if kind in ("orders", "market") and report:
         for d in (report.get("days") or [])[:5]:
             lines.append("  रिपोर्ट %s: %s ट्रेड, जीते %s, हारे %s, लाभ-हानि %s (अनुमानित ख़र्च %s, ख़र्च के बाद %s)" % (
