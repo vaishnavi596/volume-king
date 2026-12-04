@@ -5,8 +5,8 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "backend"))
-sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.path.append(os.path.join(ROOT, "backend"))
+sys.path.append(os.path.join(ROOT, "tests"))
 import server_paper_positions as sp  # noqa: E402
 import auto_bot as ab  # noqa: E402,F401
 from test_v3_b295_paper_costs import at, Clock  # noqa: E402
