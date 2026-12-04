@@ -1739,6 +1739,15 @@ class AutoBot:
         if not plan or not plan.get("ok"):
             st["why"] = "प्लान नहीं मिला: %s" % ((plan or {}).get("reason") or "अज्ञात")
             return
+        _fv0 = self._flow({"name": name, "side": side}, now)   # B403 (owner 4 Dec): before buying, the money must not be against the trade; strongly with it -> no waiting
+        if _fv0 is not None and _fv0["state"] == "ADVERSE":
+            st["why"] = "पैसा उलटी दिशा में (फ्यूचर्स %s) — सौदा नहीं" % (_fv0["ev"].get("fut_state") or "-")
+            self.state["seen"].pop(name, None)
+            return
+        _flow_now = False
+        if plan.get("plan") == "WAIT" and _fv0 is not None and _fv0["s"] >= 3 and (plan.get("agree_pct") or 0) >= WAIT_MIN_PCT:
+            plan = dict(plan, plan="NOW")
+            _flow_now = True
         wait_px = None
         if plan.get("plan") == "WAIT":   # B365: a pullback order at the advisor's own waiting premium instead of skipping the name
             try:
@@ -1763,6 +1772,8 @@ class AutoBot:
             label = label + " प्रतीक्षा"
             premium = wait_px
         notes.append(vnote)
+        if _flow_now:
+            notes.append("पैसा मज़बूती से साथ है → इंतज़ार नहीं, अभी लिया")
         if is_stock:
             notes.append("शेयर-प्रयोग: बॉक्स≥%d / फ़िल्टर≥%d" % (STOCK_MIN_BOX, STOCK_MIN_FILTER))
             label = label + " शेयर"

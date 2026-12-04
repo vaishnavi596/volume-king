@@ -106,3 +106,41 @@ class Waiting(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EntryGate(unittest.TestCase):
+    """B403: no new trade against the money; strong money with the trade turns a WAIT plan into an immediate entry."""
+    def _bot(self, flow_rows, plan):
+        t = [ts(10, 30)]
+        opened = []
+        bot, opened, live = make(lambda: t[0], plan=plan, opened=opened)
+        bot.deps["flow"] = lambda n: flow_rows
+        bot.deps["cancel_pending"] = lambda *a: True
+        bot.deps["plan"] = lambda *a: {"ok": True, "plan": plan, "text": "t", "premium": 100.0, "stop_premium": 60.0, "target_premium": 153.0, "agree_pct": 80,
+                                       "wait": [{"premium": 96.0}]}
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}])
+        bot.state["day"] = "2026-12-02"
+        return bot, t, opened
+
+    def run_cycles(self, bot, t, n=4):
+        for _ in range(n):
+            bot.step(); t[0] += 20
+
+    def test_adverse_money_blocks_entry(self):
+        now = ts(10, 30)
+        bot, t, opened = self._bot(rows(now - 20, "SHORT_BUILDUP", call_side=-1), "NOW")   # money DOWN, signals bullish (CE)
+        self.run_cycles(bot, t)
+        self.assertEqual(opened, [])
+        self.assertIn("पैसा उलटी दिशा", bot.state["status"]["NIFTY"]["why"])
+
+    def test_strong_money_makes_wait_plan_immediate(self):
+        now = ts(10, 30)
+        bot, t, opened = self._bot(rows(now - 20, "LONG_BUILDUP", put_side=1), "WAIT")
+        self.run_cycles(bot, t)
+        self.assertTrue(opened)
+        self.assertFalse(any(x.get("wait") for x in bot.state["taken"]))
+
+    def test_no_data_keeps_old_behaviour(self):
+        bot, t, opened = self._bot([], "NOW")
+        self.run_cycles(bot, t)
+        self.assertTrue(opened)
