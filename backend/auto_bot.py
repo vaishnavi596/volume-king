@@ -1240,7 +1240,13 @@ class AutoBot:
         carry = self.cfg.get("carry", True)   # owner 4 Dec 09:23: a filled trade may carry forward to the next day (default ON); only the waiting orders are dropped at 15:15
         for t in mine_open:
             filled_open = not (t.get("wait") and not t.get("filled"))
-            if t.get("closed_by_bot") or not (eod or t.get("carried")) or (carry and filled_open):
+            try:
+                _pp = (self.deps.get("position")(t["id"]) or (None, None))[0] if self.deps.get("position") else None
+            except Exception:
+                _pp = None
+            _own = _pp.get("carry") if isinstance(_pp, dict) else None   # B397: this trade's own choice wins over the bot-wide switch
+            _carry = _own if isinstance(_own, bool) else carry
+            if t.get("closed_by_bot") or not (eod or t.get("carried")) or (_carry and filled_open):
                 continue
             try:
                 if t.get("wait") and not t.get("filled") and self.deps.get("cancel_pending"):

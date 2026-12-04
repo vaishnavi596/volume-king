@@ -108,7 +108,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","cards","study","auto/config","auto/status","auto/take")+self._READ_ONLY_EXTRA:
+        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","cards","study","auto/config","auto/status","auto/take")+self._READ_ONLY_EXTRA:
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -373,6 +373,10 @@ class CloneV2Gateway:
             if fields.get(k) is not None:body[k]=float(fields[k])
         if fields.get("clear"):body["clear"]=[str(c) for c in fields["clear"]]
         return self._paper_call("POST","edit",body)
+
+    def paper_carry(self, pos_id, carry):
+        """B397: True = this trade stays overnight, False = cut at 15:15, None = follow the server's global setting."""
+        return self._paper_call("POST","carry",{"id":str(pos_id),"carry":(None if carry is None else bool(carry))})
 
     def paper_close(self, pos_id, price=None):
         body={"id":str(pos_id)}

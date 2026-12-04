@@ -513,12 +513,14 @@ class PaperEngine:
                     self.last_price[sym] = float(px)
                     self.price_at[sym] = self.clock()
             self._trigger_pending(lambda q: self.last_price.get(q["symbol"]))
-            square = self._square_off_due()
+            window = self._square_off_window()
+            square_all = window and self.get_settings()["square_off"]
             for p in self.open_positions():
                 px = self.last_price.get(p["symbol"])
                 if px is None:
                     continue
-                if square:   # B295: optional 15:15 IST square-off at the last price (BOTKING_PAPER_SQUAREOFF=1)
+                # B295 + B397: 15:15 IST square-off at the last price - this trade's own choice (carry False = cut, True = keep) wins over the global setting
+                if window and (p.get("carry") is False or (p.get("carry") is None and square_all)):
                     self._close(p, px, "SQUARE_OFF")
                     closed.append(dict(p))
                     continue
@@ -552,8 +554,21 @@ class PaperEngine:
     _level_dirty = False
 
     def _square_off_due(self):
-        if not self.get_settings()["square_off"]:
-            return False
+        return bool(self.get_settings()["square_off"]) and self._square_off_window()
+
+    def set_carry(self, pos_id, carry):
+        """B397: per-trade overnight choice. True = keep to the next day, False = square off at 15:15, None = follow the global setting."""
+        if carry is not None and not isinstance(carry, bool):
+            raise ValueError("carry must be true, false or null")
+        with self.lock:
+            pos = next((p for p in self.open_positions() + self.pending_positions() if p["id"] == pos_id), None)
+            if pos is None:
+                raise KeyError("open position not found")
+            pos["carry"] = carry
+            self._save()
+            return dict(pos)
+
+    def _square_off_window(self):
         from datetime import datetime, timezone, timedelta
         t = datetime.fromtimestamp(self.clock(), timezone(timedelta(hours=5, minutes=30)))
         return t.weekday() < 5 and (15 * 60 + 15) <= t.hour * 60 + t.minute < (15 * 60 + 35)

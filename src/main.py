@@ -12399,7 +12399,15 @@ console.log('BOT KING Lightweight Charts ready');
             def _home_edit(e,oid=o.get("id"),oo=o):
                 full=next((x for x in (paper_hb_cache.get("positions") or []) if x.get("id")==oid),oo)
                 paper_edit_dialog(full)
-            col.append(ft.Row(([] if o.get("bot") else [ft.OutlinedButton("सुधारें",on_click=_home_edit,height=34)])+[ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8))   # B348: auto trades fix themselves - no edit button
+            _full=next((x for x in (paper_hb_cache.get("positions") or []) if x.get("id")==o.get("id")),None) or {}
+            _cut=(_full.get("carry") is False)   # B397: this trade's own overnight choice (default: carried to the next day)
+            async def _toggle_carry(oid=o.get("id"),cut=_cut):
+                res=await asyncio.to_thread(lambda:clone_v2_gateway.paper_carry(oid,cut))   # cut now -> carry; carried -> cut at 15:15
+                page.open(ft.SnackBar(content=ft.Text(("रात को रखा जाएगा" if cut else "15:15 पर कटेगा") if res.get("ok") else "नहीं हुआ: "+str(res.get("detail") or res.get("reason"))[:80])))
+                await paper_server_refresh();request_desk_refresh(True)
+            col.append(ft.Row(([] if o.get("bot") else [ft.OutlinedButton("सुधारें",on_click=_home_edit,height=34)])
+                              +[ft.OutlinedButton(("✂ 15:15 पर कटेगा" if _cut else "🌙 कल तक रखेंगे"),on_click=lambda e,f=_toggle_carry:page.run_task(f),height=34),
+                                ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8,wrap=True))   # B348: auto trades fix themselves - no edit button; B397: carry / cut-at-15:15 toggle
             rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8))
         if sp_["closed"]:rows.extend(day_rows()[2:])   # B320: closed trades of today stay under the open ones
         if _reconnecting:rows.append(note("⚠ सर्वर से दोबारा जुड़ रहा है — ये आँकड़े आख़िरी बार के हैं"))

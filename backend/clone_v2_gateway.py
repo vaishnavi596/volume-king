@@ -1599,6 +1599,21 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             raise HTTPException(422, str(exc)) from None
         return paper_json({"position": pos})
 
+    class PaperCarry(BaseModel):
+        id: str
+        carry: Optional[bool] = None
+    globals()['PaperCarry'] = PaperCarry
+
+    @app.post("/clone-v2/paper/carry")
+    def paper_carry(body: PaperCarry, x_botking_key: Optional[str] = Header(default=None)):
+        """B397: this trade stays overnight (carry true) or is cut at 15:15 (carry false); null = follow the global setting."""
+        authorized(x_botking_key)
+        try:
+            pos = paper.set_carry(body.id, body.carry)
+        except KeyError:
+            raise HTTPException(404, "Open paper position not found") from None
+        return paper_json({"position": pos})
+
     @app.post("/clone-v2/paper/open-option")
     def paper_open_option(body: PaperOpenOption, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
