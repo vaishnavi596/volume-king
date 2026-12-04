@@ -101,6 +101,8 @@ AVG_ON = True              # B377 (owner 03 Dec 14:01): an open bot trade gets O
 STUDY_ON = True            # B382 (owner 03 Dec 15:59): stop / target / two averaging levels come from the name's own 26-day move study when it exists
 STUDY_TARGET_REACH = 0.60  # target = the swing size that 6 of 10 swings reach (haircut below, entry is mid-swing)
 STUDY_TARGET_HAIRCUT = 0.8
+STUDY_AVG1_X, STUDY_AVG2_X, STUDY_STOP_X = 1.0, 2.0, 3.0   # B400 (owner 04 Dec 17:48): averaging FAR - level 1 at the 90% pullback, level 2 at twice it, stop at three times it (NIFTY: about 50 / 100 / 150 points); was 50% / 75% / beyond 90%
+STUDY_WIDE = True
 WAIT_FOLLOW_S = 5 * 60     # B383: a waiting order that has not filled in 5 min moves up to the lowest premium actually seen
 WAIT_CHASE_S = 10 * 60     # B383: at 10 min it is taken at the market if the premium is still near where it was placed, else dropped
 WAIT_CHASE_MAX_PCT = 2.0
@@ -112,7 +114,7 @@ WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at 
 WAIT_MAX_DIP_PCT = 1.0     # B381: today 6 of 6 pullback orders never filled (they waited for a 2%+ dip while the signal was already in the trade's favour): the limit sits at most this % under the live premium
 WAIT_PENDING_S = 12 * 60   # B383: was 20 min; the ladder below (5 min: follow the dip, 10 min: take it or drop it) runs inside this   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
-TIME_STOP_S = 25 * 60
+TIME_STOP_S = 25 * 60   # B400 (owner 04 Dec 17:48): the time-stop is OFF by default (cfg["time_stop"]=True turns it on) - no trade is cut because of the clock; the owner cuts by hand
 TIME_STOP_SHARE_S = 90 * 60   # B399 (owner 04 Dec): a share can sit flat for a long time and then move - wait 90 min (was 40, B326); the stop still protects the downside
 TRAIL_PCT = 8.0
 MIN_STOP_PCT = 10.0
@@ -355,6 +357,8 @@ def study_levels(slots, minute, premium, spot, delta, pricer=None, fav=1):
         s25, s50 = float(sl["swing25"]), float(sl["swing50"])
         sw = (s25 + (s50 - s25) * 0.6) * STUDY_TARGET_HAIRCUT   # swing25 = reached by 75% of swings, swing50 = by 50%: 60% sits 0.6 of the way from s25 to s50
         p50, p75, p90 = float(sl["pull50"]), float(sl["pull75"]), float(sl["pull90"])
+        if STUDY_WIDE:   # B400: far averaging, far stop (the month's own pullbacks, scaled)
+            p50, p75, p90 = p90 * STUDY_AVG1_X, p90 * STUDY_AVG2_X, p90 * STUDY_STOP_X
         how = "डेल्टा"
         p0 = pricer(0.0, 0) if pricer else None
         if pricer and p0 and p0 > 0:
@@ -367,9 +371,14 @@ def study_levels(slots, minute, premium, spot, delta, pricer=None, fav=1):
             tgt, a1, a2, sd = f(sw), f(p50), f(p75), f(p90)
     except (TypeError, ValueError, KeyError, AttributeError, ZeroDivisionError):
         return None
-    sd = min(max(sd, 0.10 * premium), 0.25 * premium)             # floors: a pullback smaller than the premium's own noise / spread is not a level
-    a2 = min(max(a2, 0.05 * premium), sd - 0.03 * premium)
-    a1 = min(max(a1, 0.03 * premium), a2 - 0.02 * premium)
+    if STUDY_WIDE:   # B400: room for far levels (stop up to 40% of the premium)
+        sd = min(max(sd, 0.15 * premium), 0.40 * premium)
+        a2 = min(max(a2, 0.10 * premium), sd - 0.08 * premium)
+        a1 = min(max(a1, 0.05 * premium), a2 - 0.05 * premium)
+    else:
+        sd = min(max(sd, 0.10 * premium), 0.25 * premium)             # floors: a pullback smaller than the premium's own noise / spread is not a level
+        a2 = min(max(a2, 0.05 * premium), sd - 0.03 * premium)
+        a1 = min(max(a1, 0.03 * premium), a2 - 0.02 * premium)
     if not (0 < a1 < a2 < sd):
         return None
     tgt = min(max(tgt, 0.05 * premium), 0.30 * premium)
@@ -1137,7 +1146,7 @@ class AutoBot:
                     t["be"] = True
                     self._log("%s: +%d%% पहुँचा → स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], BE_AT_PCT, first * 0.99))
                     self._jev(t["id"], "बोट ने +%d%% पर स्टॉप खरीद-भाव पर किया" % BE_AT_PCT)
-                elif t.get("exit_by") is None and p.get("carry") is not True and now - t["t"] > (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) and px < first * 1.05:   # B398: a trade the owner marked "keep" (carry true) is not cut by the 25/40-minute time-stop
+                elif t.get("exit_by") is None and self.cfg.get("time_stop", False) and p.get("carry") is not True and now - t["t"] > (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) and px < first * 1.05:   # B398: a trade the owner marked "keep" (carry true) is not cut by the 25/40-minute time-stop
                     self._close_with(t["id"], px, "BOT_TIME_STOP")
                     self._log("%s: समय-स्टॉप: चाल नहीं (%.2f)" % (t["name"], px))
                     self._jev(t["id"], "बोट ने समय-स्टॉप से निकाला @ %.2f: %d मिनट में +5%% चाल नहीं हुई" % (px, (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) // 60))
@@ -1709,7 +1718,7 @@ class AutoBot:
                         _g, _l = 100.0 * (target / _e0 - 1.0), 100.0 * (1.0 - stop / _e0)
                         _ev = STUDY_TARGET_REACH * (_g - _c) - (1.0 - STUDY_TARGET_REACH) * (_l + _c)
                         notes.append("ख़र्च ≈ %.1f%% • अपेक्षित कमाई %+.1f%% प्रति सौदा (टारगेट +%.0f%%, स्टॉप -%.0f%%, 60%% संभावना मानकर)" % (_c, _ev, _g, _l))
-                        if _ev < 0 and lots > 1:
+                        if _ev < 0 and lots > 1 and not STUDY_WIDE:   # B400: with far stops and averaging this 60%-reach formula is always negative - it no longer halves the lots
                             lots = max(1, lots // 2)
                             notes.append("अपेक्षित कमाई कमज़ोर → आधे लॉट (%d)" % lots)
                 except Exception:
@@ -1740,7 +1749,7 @@ class AutoBot:
         elif AVG_ON and _study and stop is not None and 0 < stop < _study["levels"][1] < _study["levels"][0] < _ent:
             _al = min(max(1, int(round(lots * AVG_LOTS_X))), _room)
             _l1, _l2 = _study["levels"]
-            _lv = [_l1, _l2] if _room >= 2 * _al else [_l2]      # room for one step only: the deeper level (about halfway to the stop)
+            _lv = [_l1, _l2] if _room >= 2 * _al else ([_l1] if STUDY_WIDE else [_l2])      # room for one step only: B400 far-averaging mode -> level 1 (about 50 NIFTY points); before: the deeper level
             _avg1 = (_ent * lots + _lv[0] * _al) / float(lots + _al)
             _tg = round(_avg1 * (target / _ent), 2)           # after the first average the target is measured from the blended price (safe if only level 1 fills)
             if _tg > _avg1:

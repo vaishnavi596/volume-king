@@ -244,6 +244,8 @@ class Tests(unittest.TestCase):
         t[0] += 1000; bot.step(); t[0] += 20; bot.step()
         self.assertEqual(len(opened), 2)
         t[0] += 26 * 60; bot.step()
+        self.assertNotEqual(calls[-1][0] if calls else None, "close")      # B400: time-stop is OFF by default
+        bot.cfg["time_stop"] = True; t[0] += 20; bot.step()
         self.assertEqual(calls[-1][0], "close")
 
     def test_takes_trade_after_two_confirmations_with_clamped_levels(self):
