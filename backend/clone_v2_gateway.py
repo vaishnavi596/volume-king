@@ -2036,7 +2036,42 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         orders = paper.orders() if kind in ("orders", "market") else None
         rep = paper.report(5) if kind in ("orders", "market") else None
         return paper_json(srep.build(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind,
-                                      memory=(brain.summary() if brain is not None else None)))
+                                      memory=(brain.summary() if brain is not None else None), guard=guard_report_lines(base)))
+
+    def guard_report_lines(base):
+        """B408: for the server report - recorder health, the bot's trades, and every hand-placed option trade with its warning count."""
+        out = []
+        try:
+            now = time.time()
+            fp = os.path.join(base, "market-flow.jsonl")
+            fa = (now - os.stat(fp).st_mtime) if os.path.exists(fp) else None
+            pp = os.path.join(base, "flow-priority.json")
+            pa = (now - os.stat(pp).st_mtime) if os.path.exists(pp) else None
+            out.append("  रिकॉर्डर: फ़ाइल %s पुरानी • प्राथमिकता-सूची %s पुरानी" % (
+                ("%d सेकंड" % fa) if fa is not None else "नहीं बनी", ("%d सेकंड" % pa) if pa is not None else "नहीं बनी"))
+            _ab = getattr(app.state, "auto_bot", None)
+            if _ab is not None:
+                out.extend(_ab.guard_lines(now))
+                with _ab.lock:
+                    bot_ids = {t.get("id") for t in _ab.state.get("taken", [])}
+            else:
+                bot_ids = set()
+            with paper.lock:
+                mine = [dict(p) for p in paper.open_positions() if p.get("id") not in bot_ids]
+            for p in mine:
+                nm = str(p["symbol"]).split()[0] if p.get("kind") == "OPTION" else p["symbol"]
+                if p.get("kind") != "OPTION":
+                    out.append("  हाथ का सौदा %s: शेयर/फ्यूचर — पैसे की निगरानी सिर्फ़ ऑप्शन पर" % p["symbol"])
+                    continue
+                g = (advice_state.get("guard") or {}).get(p["id"]) or {}
+                ev = mflow.flow(auto_flow(nm), now)
+                fv = mflow.trade_view(ev, 1 if "CE" in str(p.get("symbol", "")).split() else -1)
+                out.append("  हाथ का सौदा %s • निगरानी %s • चेतावनी %s/3 • पैसा: %s" % (
+                    p["symbol"], "बंद" if p.get("guard") is False else "चालू", g.get("n", 0),
+                    ("%s (स्कोर %+d)" % (fv["state"], fv["s"])) if fv else "डेटा नहीं (ताज़ा रिकॉर्ड नहीं)"))
+        except Exception as exc:
+            out.append("  निगरानी की रिपोर्ट नहीं बनी (%s)" % type(exc).__name__)
+        return out
 
     def brain_snapshot(pos):
         name = str(pos["symbol"]).split()[0] if pos.get("kind") == "OPTION" else pos["symbol"]

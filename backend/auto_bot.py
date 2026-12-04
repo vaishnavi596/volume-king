@@ -1087,6 +1087,7 @@ class AutoBot:
             return False
         if fv["state"] == "ADVERSE" and cancel and not t.get("closed_by_bot"):
             if cancel(t["id"], "BOT_WAIT_FLOW"):
+                self._fstat("wait_cancel")
                 t["closed_by_bot"] = True
                 self.state["last_trade"][t["name"]] = now
                 self._log("%s: पैसा उलटा चला → प्रतीक्षा-ऑर्डर रद्द" % t["name"])
@@ -1099,6 +1100,7 @@ class AutoBot:
                 t["fchase"] = True
                 ltp = float(q["ltp"])
                 if ltp > q["limit"] and ltp <= ref * (1 + FLOW_CHASE_MAX_PCT / 100.0) and rp(t["id"], round(ltp * 1.003, 2)):
+                    self._fstat("wait_chase")
                     self._log("%s: पैसा मज़बूती से साथ है → इंतज़ार छोड़कर बाज़ार-भाव %.2f पर लिया" % (t["name"], ltp))
         return False
 
@@ -1162,6 +1164,52 @@ class AutoBot:
             self._log("%s: बड़ी चाल का दिन → मुनाफ़े में है, स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], cost))
             self._jev(t["id"], "बोट ने बड़ी चाल के दिन स्टॉप खरीद-भाव पर किया (%.2f)" % cost)
 
+    def _fstat(self, key, name=None):
+        """B408: today's money-guard counters for the report (distinct names for the blocks, plain counts for the rest); reset with the day."""
+        st = self.state.setdefault("fstat", {})
+        if st.get("day") != self.state.get("day"):
+            st.clear(); st["day"] = self.state.get("day")
+        if name is None:
+            st[key] = st.get(key, 0) + 1
+        else:
+            lst = st.setdefault(key, [])
+            if name not in lst:
+                lst.append(name)
+
+    def guard_lines(self, now=None):
+        """B408: report lines - every open / waiting bot trade with its money state, and today's guard counters."""
+        now = now or self.clock()
+        out = []
+        with self.lock:
+            try:
+                live = set(self.deps["open_ids"]())
+            except Exception:
+                live = set()
+            for t in self.state.get("taken", []):
+                if t.get("id") not in live:
+                    continue
+                f = t.get("flow")
+                rows = []
+                try:
+                    rows = self.deps["flow"](t["name"]) if self.deps.get("flow") else []
+                except Exception:
+                    rows = []
+                last = rows[-1] if rows else None
+                age = ("%d सेकंड" % (now - last["t"])) if last else "रिकॉर्ड नहीं"
+                fut = ("फ्यूचर्स %s %d सेकंड पुराना" % (last.get("bu") or "-", now - last["ft"])) if last and last.get("ft") else ("फ्यूचर्स %s" % ((last or {}).get("bu") or "-"))
+                out.append("  बोट %s %s %s • %s • पैसा: %s • रिकॉर्ड %s पुराना • %s" % (
+                    t["name"], t.get("side"), "इंतज़ार" if t.get("wait") and not t.get("filled") else "खुला",
+                    "उलटे पैसे की गिनती %s" % t.get("fadv_n", 0) if t.get("fadv_n") else "सब ठीक",
+                    ("%s (स्कोर %+d)" % (f["state"], f["s"])) if f else "डेटा नहीं (पुराने नियम)", age, fut))
+            fs = self.state.get("fstat") or {}
+            if fs.get("day") != self.state.get("day"):
+                fs = {}
+            if True:
+                out.append("  आज: एवरेज रोका %s • पैसे से निकास %s • इंतज़ार-ऑर्डर रद्द %s • इंतज़ार छोड़कर तुरंत लिया %s • सुबह वाला सौदा रखा %s • पैसा उलटा, सौदा नहीं लिया (नाम) %s" % (
+                    fs.get("avg_stop", 0), fs.get("exit", 0), fs.get("wait_cancel", 0), fs.get("wait_chase", 0) + fs.get("entry_now", 0), fs.get("morning_kept", 0),
+                    ",".join(fs.get("entry_block") or []) or "-"))
+        return out
+
     def _flow(self, t, now):
         """B402 (owner 4 Dec): where is the money going? Futures price+OI are the master, the option window (who buys / who writes) is the map.
         Returns the verdict seen from this trade (FAVOUR / NEUTRAL / ADVERSE), or None when there is no fresh data (then the old rules apply)."""
@@ -1191,6 +1239,7 @@ class AutoBot:
             if p.get("levels") and not p.get("averaged") and self.deps.get("drop_levels"):
                 try:
                     self.deps["drop_levels"](t["id"])
+                    self._fstat("avg_stop")
                     self._log("%s: पैसा उलटा चला (%s) → औसत बंद" % (t["name"], why))
                     self._jev(t["id"], "बोट ने औसत बंद किया: पैसा उलटा चला (%s)" % why)
                 except Exception:
@@ -1199,6 +1248,7 @@ class AutoBot:
         held = fv["t"] - t["fadv_t0"]                # how long (by recorder rows) the picture has stayed against us
         if (strong or held >= FLOW_CONFIRM_S) and now - t["t"] >= FLOW_MIN_AGE_S:
             self._close_with(t["id"], px, "BOT_FLOW_EXIT")
+            self._fstat("exit")
             t["closed_by_bot"] = True
             self._log("%s: पैसा उलटा (%s%s) → निकास @ %.2f" % (t["name"], "बहुत साफ़" if strong else "%d सेकंड टिका" % held, ", " + why, px))
             self._jev(t["id"], "बोट ने निकाला @ %.2f: पैसे ने दिशा बदली (%s)" % (px, why))
@@ -1309,6 +1359,7 @@ class AutoBot:
                     if fv is not None and fv["state"] != "ADVERSE":   # B404 (owner 4 Dec): no clock cut - with fresh money data the trade stays and the money guard manages it
                         t["exit_by"] = None
                         t["morning_kept"] = True
+                        self._fstat("morning_kept")
                         self._log("%s: सुबह की खिड़की ख़त्म, पैसा साथ/बराबर (%s) → सौदा रखा, अब पैसे से चलेगा" % (t["name"], fv["state"]))
                         continue
                     self._close_with(t["id"], px, "BOT_MORNING_EXIT")
@@ -1769,12 +1820,14 @@ class AutoBot:
         _fv0 = self._flow({"name": name, "side": side}, now)   # B403 (owner 4 Dec): before buying, the money must not be against the trade; strongly with it -> no waiting
         if _fv0 is not None and _fv0["state"] == "ADVERSE":
             st["why"] = "पैसा उलटी दिशा में (फ्यूचर्स %s) — सौदा नहीं" % (_fv0["ev"].get("fut_state") or "-")
+            self._fstat("entry_block", name)
             self.state["seen"].pop(name, None)
             return
         _flow_now = False
         if plan.get("plan") == "WAIT" and _fv0 is not None and _fv0["s"] >= 3 and (plan.get("agree_pct") or 0) >= WAIT_MIN_PCT:
             plan = dict(plan, plan="NOW")
             _flow_now = True
+            self._fstat("entry_now")
         wait_px = None
         if plan.get("plan") == "WAIT":   # B365: a pullback order at the advisor's own waiting premium instead of skipping the name
             try:

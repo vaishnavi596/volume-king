@@ -30,7 +30,7 @@ def _hm(ts):
     return datetime.fromtimestamp(ts, IST).strftime("%d %b %H:%M:%S")
 
 
-def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health", memory=None):
+def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health", memory=None, guard=None):
     base = Path(base)
     lines, checks = [], []
 
@@ -237,6 +237,9 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 o.get("symbol"), o.get("side"), o.get("qty"), o.get("reason") or o.get("status"),
                 o.get("pnl") if o.get("pnl") is not None else o.get("floating_pnl"), o.get("mode") or "PAPER", when,
                 o.get("entry_source") or "-", o.get("ltp") if o.get("ltp") is not None else "नहीं मिला"))
+    if kind in ("orders", "market", "health") and guard:   # B408: the money guard, point by point (bot trades, hand-placed trades, recorder health)
+        lines.append("पैसे की निगरानी (हर खुले सौदे पर):")
+        lines.extend(guard)
     if kind in ("orders", "market") and report:
         for d in (report.get("days") or [])[:5]:
             lines.append("  रिपोर्ट %s: %s ट्रेड, जीते %s, हारे %s, लाभ-हानि %s (अनुमानित ख़र्च %s, ख़र्च के बाद %s)" % (

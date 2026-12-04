@@ -168,3 +168,31 @@ class MorningKept(unittest.TestCase):
             bot.state["taken"] = [{"id": "m1", "name": "NIFTY", "t": int(t[0]) - 900, "side": "CE", "strike": 24500, "exit_by": 9 * 60 + 30, "morning": True, "filled": True}]
             bot.fast_manage()
             self.assertEqual("BOT_MORNING_EXIT" in closed, closed_expected)
+
+
+class ReportLines(unittest.TestCase):
+    def test_guard_lines_show_each_open_trade_and_counters(self):
+        now = ts(11, 0)
+        t = [now]
+        bot, _o, live = make(lambda: t[0])
+        bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "levels": []}, 98.0)
+        bot.deps["close"] = lambda i, px, reason="MANUAL": live.discard(i)
+        bot.deps["flow"] = lambda n: rows(now - 20, "SHORT_BUILDUP")
+        bot.set_config(True, 4, 2, [])
+        live.add("x1"); bot.state["day"] = "2026-12-02"
+        bot.state["taken"] = [{"id": "x1", "name": "NIFTY", "t": int(now) - 900, "side": "CE", "strike": 24500, "exit_by": None, "filled": True}]
+        bot.fast_manage()
+        txt = "\\n".join(bot.guard_lines(now))
+        self.assertIn("NIFTY", txt)
+        self.assertIn("ADVERSE", txt)
+        self.assertIn("एवरेज रोका", txt)
+        t[0] += 150
+        bot.deps["flow"] = lambda n: rows(t[0] - 20, "SHORT_BUILDUP")
+        bot.fast_manage()
+        self.assertIn("पैसे से निकास 1", "\\n".join(bot.guard_lines(t[0])))
+
+    def test_report_wiring(self):
+        g = open(os.path.join(ROOT, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn("guard=guard_report_lines(base)", g)
+        r = open(os.path.join(ROOT, "backend", "server_report.py"), encoding="utf-8").read()
+        self.assertIn("पैसे की निगरानी (हर खुले सौदे पर)", r)
