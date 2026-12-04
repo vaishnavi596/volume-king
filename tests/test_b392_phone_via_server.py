@@ -14,6 +14,9 @@ class PhoneViaServer(unittest.TestCase):
         self.assertIn("BOTKING_PHONE_DHAN", GW)          # escape hatch: =1 restores the old phone->Dhan path
         self.assertIn("0 <= time.time() - _at <= 240", GW)   # stale file -> old path, never serve old bars as fresh
 
+    def test_name_must_have_a_fresh_last_bar(self):
+        self.assertIn("0 <= time.time() - _rows[-1][0] <= 180", GW)   # B395: a fresh file with an old name falls back to Dhan, never serves stale bars
+
     def test_candle_route_takes_lane_header(self):
         i = GW.index("def market_candles(")
         self.assertIn("x_botking_lane", GW[i:i + 300])

@@ -902,7 +902,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 _cd = advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True)
                 _at = _cd.get("at")
                 _rows = (_cd.get("bars") or {}).get(body.symbol)
-                if isinstance(_at, (int, float)) and 0 <= time.time() - _at <= 240 and isinstance(_rows, list) and _rows:
+                # B395: the FILE may be fresh while this one name is not (share candles are fetched every 2nd sweep) - the name's own last bar must be <=180 s old, else the old Dhan path
+                if (isinstance(_at, (int, float)) and 0 <= time.time() - _at <= 240 and isinstance(_rows, list) and _rows
+                        and 0 <= time.time() - _rows[-1][0] <= 180):
                     _ist = timezone(timedelta(hours=5, minutes=30))
                     _bars = []
                     for _b in _rows:
