@@ -2074,7 +2074,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def paper_poll_loop():
         while True:
-            time.sleep(5)   # B310: option contracts of OPEN trades are not in the server quote file; one paced batch call every 5 s (was 20 s)
+            try:   # B390: while an option trade is open or waiting its premium is polled every 2 s (was 5 s) - stop/target/fill checks react 2.5x faster; the quote gate allows ~0.95 req/s, so 0.5/s here + the 0.33/s price lane still fits
+                _hot = bool(paper.open_instruments())
+            except Exception:
+                _hot = False
+            time.sleep(2 if _hot else 5)   # B310: option contracts of OPEN trades are not in the server quote file; one paced batch call (idle: every 5 s)
             try:
                 paper_poll_once()
                 paper.last_error = None if paper.last_error in ("DhanRateLimitError", "DhanCooldownError") else paper.last_error   # B369: a good poll clears an old transient 429 (only these transient names; real file errors stay) so the doctor reflects NOW
