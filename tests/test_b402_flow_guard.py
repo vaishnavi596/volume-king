@@ -144,3 +144,19 @@ class EntryGate(unittest.TestCase):
         bot, t, opened = self._bot([], "NOW")
         self.run_cycles(bot, t)
         self.assertTrue(opened)
+
+
+class MorningKept(unittest.TestCase):
+    def test_morning_trade_kept_when_money_not_against(self):
+        for rws, closed_expected in ((rows(ts(9, 40) - 20, "LONG_BUILDUP", put_side=1), False), (rows(ts(9, 40) - 20, "SHORT_BUILDUP", call_side=-1), True), ([], True)):
+            t = [ts(9, 40)]
+            bot, _o, live = make(lambda: t[0])
+            closed = []
+            bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0}, 101.0)
+            bot.deps["close"] = lambda i, px, reason="MANUAL": closed.append(reason)
+            bot.deps["flow"] = lambda n, r=rws: r
+            bot.set_config(True, 4, 2, [])
+            live.add("m1"); bot.state["day"] = "2026-12-02"
+            bot.state["taken"] = [{"id": "m1", "name": "NIFTY", "t": int(t[0]) - 900, "side": "CE", "strike": 24500, "exit_by": 9 * 60 + 30, "morning": True, "filled": True}]
+            bot.fast_manage()
+            self.assertEqual("BOT_MORNING_EXIT" in closed, closed_expected)

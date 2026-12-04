@@ -2985,3 +2985,6 @@ Check after 2-3 days: report "पैसा-कहाँ रिकॉर्ड" h
 Walk-through result: pool = 3 indices + 8 shares = 11 (re-ranked every 5 min, changed at most every 30 min); order path `_one` -> WAIT plan / NOW plan; waiting ladder; manage; exit. One gap found: entry never looked at the money, so the bot could buy against it and B402 would cut it ~6 min later.
 Fix: `_one` now skips a name when the money (futures master + option map) is ADVERSE for the intended side ("पैसा उलटी दिशा में"); a WAIT plan with money strongly with it (score 3, advisor >= 70%) is taken NOW instead of a pullback order. No data -> old behaviour.
 Known remaining clock rules: morning-window (09:16-09:30) trades close at window end; waiting orders lapse after 12 min (offered to the owner, not changed).
+
+## 2026-12-04 21:55 — B404 morning-window clock cut removed (owner: "हाँ")
+At the window's exit time a morning trade is no longer closed when fresh money data says FAVOUR / NEUTRAL: exit_by is cleared and the money guard manages it. ADVERSE or no data -> old close (BOT_MORNING_EXIT). Waiting-order 12-min lapse unchanged (its 5/10-min ladder already chases or drops).

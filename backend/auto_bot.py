@@ -1286,6 +1286,12 @@ class AutoBot:
             try:
                 p, px = get_pos(t["id"])
                 if p and isinstance(px, (int, float)):
+                    fv = self._flow(t, now)
+                    if fv is not None and fv["state"] != "ADVERSE":   # B404 (owner 4 Dec): no clock cut - with fresh money data the trade stays and the money guard manages it
+                        t["exit_by"] = None
+                        t["morning_kept"] = True
+                        self._log("%s: सुबह की खिड़की ख़त्म, पैसा साथ/बराबर (%s) → सौदा रखा, अब पैसे से चलेगा" % (t["name"], fv["state"]))
+                        continue
                     self._close_with(t["id"], px, "BOT_MORNING_EXIT")
                     t["closed_by_bot"] = True
                     self._log("%s: सुबह की खिड़की का निकास %02d:%02d पर (%.2f)" % (t["name"], t["exit_by"] // 60, t["exit_by"] % 60, px))
