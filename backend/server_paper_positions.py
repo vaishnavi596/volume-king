@@ -568,6 +568,18 @@ class PaperEngine:
             self._save()
             return dict(pos)
 
+    def set_guard(self, pos_id, guard):
+        """B402: per-trade switch of the money guard (manual trades: warnings then exit). False = off for this trade; True / None = on."""
+        if guard is not None and not isinstance(guard, bool):
+            raise ValueError("guard must be true, false or null")
+        with self.lock:
+            pos = next((p for p in self.open_positions() + self.pending_positions() if p["id"] == pos_id), None)
+            if pos is None:
+                raise KeyError("open position not found")
+            pos["guard"] = guard
+            self._save()
+            return dict(pos)
+
     def _square_off_window(self):
         from datetime import datetime, timezone, timedelta
         t = datetime.fromtimestamp(self.clock(), timezone(timedelta(hours=5, minutes=30)))

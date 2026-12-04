@@ -2968,3 +2968,15 @@ Plan (numbered, one continuous list):
 - Owner: after entry, only one question matters — where is the money going (OI, futures, option money); no fixed rupee cap, no clock cuts, wait-and-watch/carry stays.
 - Finding: the chain's own OI change is vs YESTERDAY's close, so a real intraday flip (put -> call) was never visible. New `backend/market_flow.py` records every 3 min per name (indices + 51 shares): price, futures build-up state, and the 7-strike window as money (OI x premium) for calls and puts -> `market-flow.jsonl`. `flow()` compares last vs 15 min ago (put money build minus call money build, futures veto). `outcomes()` scores each verdict against the next 15/30 min.
 - Hooked in `box_publish` (market hours only) and in server report (health/market) as "पैसा-कहाँ रिकॉर्ड". NO effect on trades yet. Next: 2-3 days of report -> thesis guard (stop averaging / exit / wide trail) -> manual-trade warnings 1/2/3.
+
+## 2026-12-04 21:10 — B402 money guard (owner: "पैसा कहाँ लगा" decides after entry; no fixed rupee cap, no clock cuts)
+Design (owner-agreed): futures price + open interest = MASTER; the 7-strike option window = MAP (who buys / who writes). `market_flow.flow()` now scores net -3..+3:
+futures LONG_BUILDUP +2 / SHORT_COVERING +1 / SHORT_BUILDUP -2 / LONG_UNWINDING -1, plus options +-1 from each side's OI change vs average-premium change over 10 min
+(OI up+premium up = BUYING, OI up+premium down = WRITING, OI down+premium up = COVERING, OI down+premium down = UNWIND; call buying/covering, put writing = up). Rows older than 7 min give no verdict (old rules then apply unchanged).
+Seen from a trade (CE=+1, PE=-1): s>=2 FAVOUR, s<=-2 ADVERSE.
+Bot trades (`_flow_step`, in `_manage`): ADVERSE first sight -> drop unfilled averaging level; ADVERSE on a 2nd separate recorder row (>=3 min apart, trade >=3 min old) -> close `BOT_FLOW_EXIT` (small loss or profit kept). Money back on our side resets the count.
+FAVOUR -> filters stand down: advisor EXIT / RAISE_STOP ignored, B394 wild-day cost-lock + no-average rule skipped, B346 "+10% -> stop to cost" skipped (those scratched TCS/CIPLA/HCLTECH winners). Neutral / no data -> old rules as before.
+Waiting (pullback) orders (`_wait_flow`): ADVERSE -> cancelled (`BOT_WAIT_FLOW`); score 3 (strong) -> taken at market if premium within 10% of where it was placed (was: wait 10 min, 2%).
+Hand-placed option trades (`advise_all`): ADVERSE on a recorder row = warning 1/2/3 (app advice title + advice changes list), third -> closed `FLOW_EXIT`. Per-trade switch "👁 पैसे की निगरानी" on Home (POST /paper/carry with set_guard; position field `guard=false` = off). No new route.
+Kept: B400 far levels (outer rails only), 8% trail after half-booked, carry per trade. Time-stop stays off. Telegram warnings NOT added (app + advice list only).
+Check after 2-3 days: report "पैसा-कहाँ रिकॉर्ड" hit-rate (अगर 55-60% से कम, गार्ड को सलाह-मोड में डालना), BOT_FLOW_EXIT count and their P&L vs what the trade did afterwards.

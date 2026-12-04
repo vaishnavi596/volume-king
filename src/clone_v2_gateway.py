@@ -378,6 +378,10 @@ class CloneV2Gateway:
         """B397: True = this trade stays overnight, False = cut at 15:15, None = follow the server's global setting."""
         return self._paper_call("POST","carry",{"id":str(pos_id),"carry":(None if carry is None else bool(carry))})
 
+    def paper_guard(self, pos_id, guard):
+        """B402: per-trade switch of the money guard on a hand-placed trade (False = no warnings / no automatic exit for this trade)."""
+        return self._paper_call("POST","carry",{"id":str(pos_id),"set_guard":True,"guard":(None if guard is None else bool(guard))})
+
     def paper_close(self, pos_id, price=None):
         body={"id":str(pos_id)}
         if price is not None:body["price"]=float(price)

@@ -49,6 +49,8 @@ def make_row(name, now, px, fut, chain):
     row = {"t": int(now), "n": name, "px": px}
     if isinstance(fut, dict):
         row["bu"] = fut.get("buildup"); row["fo"] = fut.get("oi_change_pct")
+        if type(fut.get("t")) in (int, float):
+            row["ft"] = int(fut["t"])
     wm = window_money((chain or {}).get("metrics")) if isinstance(chain, dict) else None
     if wm:
         row["cm"], row["pm"], row["co"], row["po"] = [round(x, 1) for x in wm]
@@ -98,37 +100,96 @@ def _at(rows, t):
     return best
 
 
-def flow(rows, now=None, span=900):
-    """Plain verdict for one name from its recent rows.
+FUT_SCORE = {"LONG_BUILDUP": 2, "SHORT_COVERING": 1, "SHORT_BUILDUP": -2, "LONG_UNWINDING": -1}
+FUT_MAX_AGE_S = 1500        # a share's futures row older than this is ignored (shares refresh a few at a time)
+ROW_MAX_AGE_S = 420         # the newest recorder row must be this fresh, else no verdict (never act on old money)
+SPAN_S = 600
+MIN_OI_PCT = 0.5            # a side's OI must change by this % of itself to count
+MIN_PREM_PCT = 1.0          # ... and its average premium by this % to say buyers / writers
 
-    BULL  = put money building and/or call money leaving, price not falling   (पैसा ऊपर की तरफ़)
-    BEAR  = call money building and/or put money leaving, price not rising    (पैसा नीचे की तरफ़)
-    None  = not enough data / mixed.  Returns dict(verdict, dcm, dpm, dpx_pct, fut)."""
+
+def side_state(oi0, oi1, m0, m1, call):
+    """One option side over the span -> score for 'money goes UP' (+) or DOWN (-), and a plain label.
+    OI up + premium up = BUYING; OI up + premium down = WRITING (sellers); OI down + premium up = COVERING (writers leave);
+    OI down + premium down = UNWIND (buyers leave). Call buying / put writing / call covering are bullish; the mirror is bearish."""
+    if not (oi0 and oi1 and m0 and m1):
+        return 0.0, None
+    p0, p1 = m0 / oi0, m1 / oi1
+    doi = (oi1 - oi0) / oi0 * 100.0
+    dpr = (p1 - p0) / p0 * 100.0 if p0 else 0.0
+    if abs(doi) < MIN_OI_PCT or abs(dpr) < MIN_PREM_PCT:
+        return 0.0, None
+    if doi > 0 and dpr > 0:
+        lab, sc = "BUYING", 1.0
+    elif doi > 0:
+        lab, sc = "WRITING", -1.0
+    elif dpr > 0:
+        lab, sc = "COVERING", 1.0
+    else:
+        lab, sc = "UNWIND", -0.5
+    # for calls: buying/covering are bullish, writing/unwind bearish; for puts the signs flip
+    return (sc if call else -sc), lab
+
+
+def flow(rows, now=None, span=SPAN_S):
+    """The money verdict for one name. Futures are the master (price + open interest), the option window is the map.
+    net = futures score (+-2 build-up, +-1 covering/unwinding) + options score (+-1); positive = money going UP.
+    Returns None when there is not enough fresh data, else {net, fut, opt, t, cl, pl, fut_state}."""
     if not rows:
         return None
     last = rows[-1]
-    now = now or last["t"]
-    old = _at(rows, last["t"] - span)
-    if not old or last["t"] - old["t"] < span * 0.6:
+    now = now or time.time()
+    if now - last["t"] > ROW_MAX_AGE_S:
         return None
-    if None in (last.get("cm"), last.get("pm"), old.get("cm"), old.get("pm")):
-        return {"verdict": None, "why": "no option money", "fut": last.get("bu")}
-    base = max(last["cm"] + last["pm"], 1.0)
-    dcm = (last["cm"] - old["cm"]) / base * 100.0
-    dpm = (last["pm"] - old["pm"]) / base * 100.0
-    dpx = ((last["px"] - old["px"]) / old["px"] * 100.0) if old.get("px") else 0.0
-    net = dpm - dcm                      # put build minus call build
-    verdict = None
-    if net >= 1.0:
-        verdict = "BULL"
-    elif net <= -1.0:
-        verdict = "BEAR"
-    fut = last.get("bu") or ""
-    if verdict == "BULL" and "SHORT" in fut.upper() and "COVER" not in fut.upper():
-        verdict = None                   # futures say fresh shorts: not a clean "money up"
-    if verdict == "BEAR" and ("LONG BUILD" in fut.upper() or "LONG_BUILD" in fut.upper()):
-        verdict = None
-    return {"verdict": verdict, "dcm": round(dcm, 2), "dpm": round(dpm, 2), "dpx_pct": round(dpx, 2), "fut": fut}
+    old = _at(rows, last["t"] - span)
+    have_opt = bool(old and last["t"] - old["t"] >= span * 0.6 and None not in (last.get("co"), last.get("po"), old.get("co"), old.get("po")))
+    fut_state = last.get("bu")
+    ft = last.get("ft")
+    fut = FUT_SCORE.get(fut_state, 0) if (fut_state and (not ft or now - ft <= FUT_MAX_AGE_S)) else 0
+    opt, cl, pl = 0, None, None
+    if have_opt:
+        cs, cl = side_state(old["co"], last["co"], old["cm"], last["cm"], True)
+        ps, pl = side_state(old["po"], last["po"], old["pm"], last["pm"], False)
+        tot = cs + ps
+        opt = 1 if tot >= 1 else (-1 if tot <= -1 else 0)
+    if not fut and not have_opt:
+        return None
+    return {"net": fut + opt, "fut": fut, "opt": opt, "t": last["t"], "cl": cl, "pl": pl, "fut_state": fut_state}
+
+
+def trade_view(ev, d):
+    """Verdict seen from a trade of direction d (+1 CE / long, -1 PE): FAVOUR (>=2), ADVERSE (<=-2), else NEUTRAL; s = signed score."""
+    if not ev:
+        return None
+    s = ev["net"] * d
+    return {"s": s, "state": "FAVOUR" if s >= 2 else ("ADVERSE" if s <= -2 else "NEUTRAL"), "t": ev["t"], "ev": ev}
+
+
+_cache = {"key": None, "data": {}}
+
+
+def recent(path, name, max_bytes=700000):
+    """Rows of one name from the tail of the recorder file; cached by file size/mtime so a 3 s manage loop is cheap."""
+    path = Path(path)
+    try:
+        st = path.stat()
+        key = (st.st_mtime_ns, st.st_size, str(path))
+        if _cache["key"] != key:
+            with open(path, "rb") as fh:
+                fh.seek(max(0, st.st_size - max_bytes))
+                raw = fh.read().decode("utf-8", "ignore").splitlines()[1:]
+            data = {}
+            for ln in raw:
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("n") and type(r.get("t")) is int:
+                    data.setdefault(r["n"], []).append(r)
+            _cache["key"], _cache["data"] = key, data
+    except OSError:
+        return []
+    return _cache["data"].get(name, [])
 
 
 def outcomes(data, horizon=1800):
@@ -138,14 +199,14 @@ def outcomes(data, horizon=1800):
         for i, r in enumerate(rows):
             if r["t"] - rows[0]["t"] < 900:
                 continue
-            f = flow(rows[:i + 1])
-            if not f or not f.get("verdict"):
+            f = flow(rows[:i + 1], now=r["t"])
+            if not f or abs(f["net"]) < 2:
                 continue
             nxt = _at(rows, r["t"] + horizon)
             if not nxt or nxt["t"] - r["t"] < horizon * 0.8 or not r.get("px"):
                 continue
             mv = (nxt["px"] - r["px"]) / r["px"] * 100.0
-            k = f["verdict"]
+            k = "BULL" if f["net"] > 0 else "BEAR"
             if abs(mv) < MIN_PCT:
                 stat[k][2] += 1
             elif (mv > 0) == (k == "BULL"):
@@ -170,9 +231,9 @@ def report_lines(path):
                 hz // 60, lab, r, w, f, (" • सही %d%%" % round(100 * r / tot)) if tot else ""))
     now_rows = []
     for name, rows in data.items():
-        f = flow(rows)
-        if f and f.get("verdict"):
-            now_rows.append("%s %s" % (name, "ऊपर" if f["verdict"] == "BULL" else "नीचे"))
+        f = flow(rows, now=rows[-1]["t"])
+        if f and abs(f["net"]) >= 2:
+            now_rows.append("%s %s" % (name, "ऊपर" if f["net"] > 0 else "नीचे"))
     if now_rows:
         lines.append("  अभी पैसा: " + " • ".join(sorted(now_rows)[:14]))
     return lines

@@ -1602,6 +1602,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     class PaperCarry(BaseModel):
         id: str
         carry: Optional[bool] = None
+        guard: Optional[bool] = None
+        set_guard: bool = False
     globals()['PaperCarry'] = PaperCarry
 
     @app.post("/clone-v2/paper/carry")
@@ -1609,7 +1611,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         """B397: this trade stays overnight (carry true) or is cut at 15:15 (carry false); null = follow the global setting."""
         authorized(x_botking_key)
         try:
-            pos = paper.set_carry(body.id, body.carry)
+            pos = paper.set_guard(body.id, body.guard) if body.set_guard else paper.set_carry(body.id, body.carry)
         except KeyError:
             raise HTTPException(404, "Open paper position not found") from None
         return paper_json({"position": pos})
@@ -1830,6 +1832,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         from . import trade_advisor as advisor
     except ImportError:
         import trade_advisor as advisor
+    try:
+        from . import market_flow as mflow
+    except ImportError:
+        import market_flow as mflow
     # ---- B286: memory bank (records trades, advice and outcomes; never touches an order) ----
     brain = None
     if os.environ.get("BOTKING_PAPER_POLL") == "1" or os.environ.get("BOTKING_BRAIN_FILE"):
@@ -1896,6 +1902,41 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     item["auto_applied"] = what
                     advice_state["changes"] = (advice_state["changes"] + [{"at": int(now), "id": pos["id"], "symbol": pos["symbol"], "action": "AUTO_PROTECT",
                                                                            "title": "ऑटो-सुधार: " + what, "new_stop": ch.get("stop"), "new_target": ch.get("target")}])[-100:]
+            except Exception as exc:
+                paper.last_error = type(exc).__name__
+            try:   # B402: the owner's hand-placed option trades: money against the trade -> warning 1, 2, then exit on 3 (one count per recorder row, >= 3 min apart)
+                if pos.get("kind") == "OPTION" and pos.get("status") == "OPEN" and pos.get("guard") is not False:
+                    _ab2 = getattr(app.state, "auto_bot", None)
+                    _bot_ids2 = set()
+                    if _ab2 is not None:
+                        with _ab2.lock:
+                            _bot_ids2 = {t.get("id") for t in _ab2.state.get("taken", [])}
+                    if pos["id"] not in _bot_ids2:
+                        _gs = advice_state.setdefault("guard", {})
+                        _g = _gs.setdefault(pos["id"], {"n": 0, "t": 0})
+                        _ev = mflow.flow(auto_flow(name), now)
+                        _fv = mflow.trade_view(_ev, 1 if "CE" in str(pos.get("symbol", "")).split() else -1)
+                        if _fv is None or _fv["state"] != "ADVERSE":
+                            _g["n"] = 0
+                        elif _g["t"] != _fv["t"]:
+                            _g["t"] = _fv["t"]
+                            _g["n"] += 1
+                            _why = "फ्यूचर्स %s • कॉल %s • पुट %s" % (_ev.get("fut_state") or "-", _ev.get("cl") or "-", _ev.get("pl") or "-")
+                            if _g["n"] >= 3:
+                                _px = paper.last_price.get(pos["symbol"])
+                                if isinstance(_px, (int, float)) and _px > 0:
+                                    paper.close(pos["id"], _px, "FLOW_EXIT")
+                                    _title = "पैसे ने 3 बार दिशा बदली → सौदा बंद (%s)" % _why
+                                else:
+                                    _title = None
+                            else:
+                                _title = "⚠ चेतावनी %d/3: पैसा आपके सौदे के उलटा चल रहा है (%s)" % (_g["n"], _why)
+                            if _title:
+                                advice_state["changes"] = (advice_state["changes"] + [{"at": int(now), "id": pos["id"], "symbol": pos["symbol"],
+                                                                                       "action": "FLOW_WARN" if _g["n"] < 3 else "FLOW_EXIT", "title": _title}])[-100:]
+                        if _g["n"] and _fv is not None and _fv["state"] == "ADVERSE" and _g["n"] < 3:
+                            item["title"] = "⚠ चेतावनी %d/3: पैसा उलटा • %s" % (_g["n"], item.get("title", ""))
+                            item["flow_warn"] = _g["n"]
             except Exception as exc:
                 paper.last_error = type(exc).__name__
             if brain is not None:
@@ -2216,6 +2257,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             p = next((dict(x) for x in paper.open_positions() if x["id"] == pos_id), None)
             return p, (paper.last_price.get(p["symbol"]) if p else None)
 
+    def auto_flow(name):   # B402: the recorded money rows (futures build-up + call/put option money) of one name
+        return mflow.recent(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "market-flow.jsonl"), name)
+
     def auto_advice(pos_id):
         """B346: the SAME live opinion the order book shows (advisor.assess) - the bot acts on it too."""
         with paper.lock:
@@ -2330,7 +2374,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe,
+                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "flow": auto_flow, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
 
     class AutoRuleIn(BaseModel):

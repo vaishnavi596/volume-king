@@ -24,6 +24,11 @@ try:
 except ImportError:
     from filter_lab import CATEGORY, category_agreement
 
+try:
+    from . import market_flow
+except ImportError:
+    import market_flow
+
 IST = timezone(timedelta(hours=5, minutes=30))
 NAMES = ("NIFTY", "BANKNIFTY", "SENSEX")
 BOXES = ("T", "C", "M", "F", "N", "O")
@@ -112,6 +117,9 @@ AVG_LOTS_X = 1.0           # lots added at the level = this x the first lots (ow
 WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same advisor agreement as an immediate one
 WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
 WAIT_MAX_DIP_PCT = 1.0     # B381: today 6 of 6 pullback orders never filled (they waited for a 2%+ dip while the signal was already in the trade's favour): the limit sits at most this % under the live premium
+FLOW_EXIT_CHECKS = 2       # B402: the money must be against the trade on this many separate recorder rows (>= 3 min apart) before the bot exits
+FLOW_MIN_AGE_S = 180       # B402: a trade younger than this is not judged yet
+FLOW_CHASE_MAX_PCT = 10.0  # B402: strong money with us -> a waiting order is taken at the market if the premium is within this % of where it was placed
 WAIT_PENDING_S = 12 * 60   # B383: was 20 min; the ladder below (5 min: follow the dip, 10 min: take it or drop it) runs inside this   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
 TIME_STOP_S = 25 * 60   # B400 (owner 04 Dec 17:48): the time-stop is OFF by default (cfg["time_stop"]=True turns it on) - no trade is cut because of the clock; the owner cuts by hand
@@ -1044,6 +1052,8 @@ class AutoBot:
                     t["t"] = int(now)
                     self._log("%s: प्रतीक्षा-ऑर्डर भरा @%.2f" % (t["name"], p.get("entry") or 0))
                     continue
+                if self._wait_flow(t, now, cancel):   # B402: the money decides: against us -> drop the order, strongly with us -> take it now
+                    continue
                 self._wait_ladder(t, now)
                 if cancel and now - t["t"] > WAIT_PENDING_S and not t.get("closed_by_bot"):
                     if cancel(t["id"], "BOT_WAIT_EXPIRED"):
@@ -1052,6 +1062,29 @@ class AutoBot:
                         self._log("%s: प्रतीक्षा-ऑर्डर %d मिनट में नहीं भरा → रद्द" % (t["name"], WAIT_PENDING_S // 60))
             except Exception:
                 pass
+
+    def _wait_flow(self, t, now, cancel):
+        """B402 (owner 4 Dec): 'waiting for 125 -> 100, it went to 200'. When the money is strongly on our side (score 3) the waiting order is taken at the market
+        (premium still within FLOW_CHASE_MAX_PCT of where it was placed); when the money is against us it is cancelled at once."""
+        fv = self._flow(t, now)
+        if fv is None:
+            return False
+        if fv["state"] == "ADVERSE" and cancel and not t.get("closed_by_bot"):
+            if cancel(t["id"], "BOT_WAIT_FLOW"):
+                t["closed_by_bot"] = True
+                self.state["last_trade"][t["name"]] = now
+                self._log("%s: पैसा उलटा चला → प्रतीक्षा-ऑर्डर रद्द" % t["name"])
+                return True
+        if fv["s"] >= 3 and not t.get("fchase"):
+            q_fn, rp = self.deps.get("pending"), self.deps.get("reprice")
+            q = q_fn(t["id"]) if q_fn else None
+            ref = t.get("ref")
+            if rp and q and isinstance(q.get("ltp"), (int, float)) and isinstance(q.get("limit"), (int, float)) and ref:
+                t["fchase"] = True
+                ltp = float(q["ltp"])
+                if ltp > q["limit"] and ltp <= ref * (1 + FLOW_CHASE_MAX_PCT / 100.0) and rp(t["id"], round(ltp * 1.003, 2)):
+                    self._log("%s: पैसा मज़बूती से साथ है → इंतज़ार छोड़कर बाज़ार-भाव %.2f पर लिया" % (t["name"], ltp))
+        return False
 
     def _wait_ladder(self, t, now):
         """B383 (owner 03 Dec 16:09): a waiting order does not sit at one price. It records the lowest premium seen; after 5 minutes it moves up to that level
@@ -1113,6 +1146,46 @@ class AutoBot:
             self._log("%s: बड़ी चाल का दिन → मुनाफ़े में है, स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], cost))
             self._jev(t["id"], "बोट ने बड़ी चाल के दिन स्टॉप खरीद-भाव पर किया (%.2f)" % cost)
 
+    def _flow(self, t, now):
+        """B402 (owner 4 Dec): where is the money going? Futures price+OI are the master, the option window (who buys / who writes) is the map.
+        Returns the verdict seen from this trade (FAVOUR / NEUTRAL / ADVERSE), or None when there is no fresh data (then the old rules apply)."""
+        get = self.deps.get("flow")
+        if not get:
+            return None
+        try:
+            ev = market_flow.flow(get(t["name"]), now)
+            return market_flow.trade_view(ev, 1 if t.get("side") == "CE" else -1)
+        except Exception:
+            return None
+
+    def _flow_step(self, t, p, px, now, fv):
+        """True when the bot closed the trade. Money against the trade: the first sight stops averaging, the same picture on a second recorder row
+        (>= 3 minutes later) closes it - at a small loss or with the profit kept. Money back on our side clears the count."""
+        if fv is None:
+            return False
+        if fv["state"] != "ADVERSE":
+            t["fadv_n"] = 0
+            return False
+        if t.get("flow_t") != fv["t"]:
+            t["flow_t"] = fv["t"]
+            t["fadv_n"] = t.get("fadv_n", 0) + 1
+            ev = fv["ev"]
+            why = "फ्यूचर्स %s • कॉल %s • पुट %s" % (ev.get("fut_state") or "-", ev.get("cl") or "-", ev.get("pl") or "-")
+            if t["fadv_n"] == 1 and p.get("levels") and not p.get("averaged") and self.deps.get("drop_levels"):
+                try:
+                    self.deps["drop_levels"](t["id"])
+                    self._log("%s: पैसा उलटा चला (%s) → औसत बंद" % (t["name"], why))
+                    self._jev(t["id"], "बोट ने औसत बंद किया: पैसा उलटा चला (%s)" % why)
+                except Exception:
+                    pass
+            if t["fadv_n"] >= FLOW_EXIT_CHECKS and now - t["t"] >= FLOW_MIN_AGE_S:
+                self._close_with(t["id"], px, "BOT_FLOW_EXIT")
+                t["closed_by_bot"] = True
+                self._log("%s: पैसा दो बार उलटा (%s) → निकास @ %.2f" % (t["name"], why, px))
+                self._jev(t["id"], "बोट ने निकाला @ %.2f: पैसे ने दिशा बदली (%s)" % (px, why))
+                return True
+        return False
+
     def _manage(self, mine_open, now):
         """After entry: half booked -> stop to cost + trail; no movement in 25 minutes -> close (time decay)."""
         get_pos = self.deps.get("position")
@@ -1124,12 +1197,17 @@ class AutoBot:
                 if not p or not isinstance(px, (int, float)):
                     continue
                 first = (p.get("fills") or [{"price": p["entry"]}])[0]["price"]
-                if int(self._regime(now).get("level") or 0) >= 1:
+                fv = self._flow(t, now)
+                t["flow"] = None if fv is None else {"s": fv["s"], "state": fv["state"], "t": fv["t"]}
+                if self._flow_step(t, p, px, now, fv):   # B402: the money flipped against us twice -> out
+                    continue
+                fav = fv is not None and fv["state"] == "FAVOUR"
+                if int(self._regime(now).get("level") or 0) >= 1 and not fav:   # B402: with the money on our side the wild-day cost-lock / no-average rule stands down
                     try:
                         self._regime_guard(t, p, px, first)
                     except Exception:
                         pass
-                if self._advice_step(t, p, px, now):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
+                if self._advice_step(t, p, px, now, fav):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
                     continue
                 if p.get("booked"):
                     if not t.get("be"):
@@ -1141,7 +1219,7 @@ class AutoBot:
                         self._close_with(t["id"], px, "BOT_TRAIL")
                         self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
                         self._jev(t["id"], "बोट ने ट्रेल से निकाला @ %.2f (शिखर %.2f से -%d%%)" % (px, t["peak"], TRAIL_PCT))
-                elif not t.get("be") and px >= first * (1 + BE_AT_PCT / 100.0):
+                elif not fav and not t.get("be") and px >= first * (1 + BE_AT_PCT / 100.0):
                     self.deps["edit_stop"](t["id"], round(first * 0.99, 2))
                     t["be"] = True
                     self._log("%s: +%d%% पहुँचा → स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], BE_AT_PCT, first * 0.99))
@@ -1153,7 +1231,7 @@ class AutoBot:
             except Exception:
                 continue
 
-    def _advice_step(self, t, p, px, now):
+    def _advice_step(self, t, p, px, now, fav=False):
         """True when the bot closed the trade. EXIT advice must persist ADVICE_EXIT_S (and the trade be >= 2 minutes old); RAISE_STOP only ever raises the stop."""
         get_adv = self.deps.get("advice")
         if not get_adv:
@@ -1163,6 +1241,9 @@ class AutoBot:
         except Exception:
             return False
         if not isinstance(a, dict):
+            return False
+        if fav:   # B402: money is on our side -> the filter-vote opinion neither exits nor squeezes the stop (it scratched TCS/CIPLA/HCLTECH winners)
+            t.pop("adv_exit_since", None)
             return False
         if a.get("action") == "EXIT" and a.get("level") == "act" and now - t["t"] >= 120:
             since = t.setdefault("adv_exit_since", now)
