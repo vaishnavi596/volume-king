@@ -37,6 +37,65 @@ PICK_FRESH_S = 150       # a tap on the board only trades a row at most this old
 ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the bot closes on it
 BE_AT_PCT = 10.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
+# B394 (owner 04 Dec 10:52): "आज की चाल" - a wild NIFTY day (250-point swing, 150-point recovery, repeated) must change how the bot behaves. Levels from NIFTY's own 1-minute bars
+# of today (zig-zag of closes); the limits come from the 27-day swing study (NIFTY avg swing 66 pts, 90% <=120, only 1% >205 = 0.8%).
+REG_ZZ_PCT = 0.25            # a reversal of this size (percent of price) closes a swing
+REG_BIG_PCT = 0.35           # swings of this size count as "big" (two of them = caution)
+REG_CAUTION_SWING_PCT = 0.45 # one swing this big (~115 NIFTY points) = caution
+REG_SAFE_SWING_PCT = 0.78    # one swing this big (~200 NIFTY points) = safe zone
+REG_SAFE_RANGE_PCT = 1.9     # day high-low this big (~500 NIFTY points) = safe zone
+REG_CALM_PCT = 0.15          # last 15 minutes narrower than this (~40 NIFTY points) = the safe zone relaxes to caution
+REG_CALM_BARS = 15
+
+
+def day_regime(bars, now):
+    """Pure. bars = 1-minute [ts, o, h, l, c, v]. Level 0 normal / 1 caution (no averaging, half lots, open profits locked to cost) / 2 safe zone (no new trades)."""
+    out = {"level": 0, "max_swing": 0.0, "range_pct": 0.0, "n_big": 0, "calm": False, "n": 0, "swings": []}
+    try:
+        day = datetime.fromtimestamp(now, IST).date()
+        rows = [b for b in (bars or []) if len(b) >= 5 and datetime.fromtimestamp(b[0], IST).date() == day]
+    except Exception:
+        return out
+    out["n"] = len(rows)
+    if len(rows) < 10:
+        return out
+    hi, lo = max(b[2] for b in rows), min(b[3] for b in rows)
+    first = rows[0][1] or rows[0][4]
+    if not first:
+        return out
+    out["range_pct"] = round((hi - lo) / first * 100.0, 2)
+    pivot = ext = rows[0][4]
+    direction, swings = 0, []
+    for b in rows[1:]:
+        c = b[4]
+        if direction == 0:
+            if abs(c - pivot) / pivot * 100.0 >= REG_ZZ_PCT:
+                direction, ext = (1 if c > pivot else -1), c
+            continue
+        if direction > 0:
+            if c > ext:
+                ext = c
+            elif (ext - c) / ext * 100.0 >= REG_ZZ_PCT:
+                swings.append(abs(ext - pivot) / pivot * 100.0)
+                pivot, ext, direction = ext, c, -1
+        else:
+            if c < ext:
+                ext = c
+            elif (c - ext) / ext * 100.0 >= REG_ZZ_PCT:
+                swings.append(abs(pivot - ext) / pivot * 100.0)
+                pivot, ext, direction = ext, c, 1
+    if direction:
+        swings.append(abs(ext - pivot) / pivot * 100.0)      # the leg still running
+    mx = max(swings) if swings else 0.0
+    out.update(max_swing=round(mx, 2), n_big=sum(1 for s in swings if s >= REG_BIG_PCT), swings=[round(s, 2) for s in swings][-8:])
+    level = 2 if (mx >= REG_SAFE_SWING_PCT or out["range_pct"] >= REG_SAFE_RANGE_PCT) else (1 if (mx >= REG_CAUTION_SWING_PCT or out["n_big"] >= 2) else 0)
+    tail = rows[-REG_CALM_BARS:]
+    if level == 2 and len(tail) >= REG_CALM_BARS and (max(b[2] for b in tail) - min(b[3] for b in tail)) / tail[-1][4] * 100.0 < REG_CALM_PCT:
+        level, out["calm"] = 1, True
+    out["level"] = level
+    return out
+
+
 COOLDOWN_S = 900    # B392 (owner 04 Dec 09:52): 15-minute pause on a name after its exit (GRASIM was stopped at 09:22 and bought again at 09:41, stopped again). B376 had set 0.
 AVG_ON = True              # B377 (owner 03 Dec 14:01): an open bot trade gets ONE automatic averaging level instead of a second trade on the same name
 STUDY_ON = True            # B382 (owner 03 Dec 15:59): stop / target / two averaging levels come from the name's own 26-day move study when it exists
@@ -486,7 +545,7 @@ class AutoBot:
         why = str(why or "")
         for key, code in (("सौदा लिया", "taken"), ("झूल", "choppy"), ("दिशा अभी बनी", "unstable"), ("भरोसा कम", "low_conf"), ("वर्ग", "categories"),
                           ("उल्टी दिशा", "disagree"), ("आँकड़े पुराने", "stale"), ("आँकड़े अधूरे", "incomplete"), ("VIX", "vix"), ("प्लान", "plan"),
-                          ("ठहराव", "cooldown"), ("पुष्टि", "confirming"), ("समय-सीमा", "time"), ("पहले से खुला", "open"), ("सौदे पूरे", "day_limit"),
+                          ("ठहराव", "cooldown"), ("सुरक्षित क्षेत्र", "regime"), ("पुष्टि", "confirming"), ("समय-सीमा", "time"), ("पहले से खुला", "open"), ("सौदे पूरे", "day_limit"),
                           ("एक साथ", "max_open")):
             if key in why:
                 return code
@@ -1010,6 +1069,41 @@ class AutoBot:
             if ref and t["low"] < ref and new > lim and rp(t["id"], new):
                 self._log("%s: 5 मिनट में भाव %.2f तक ही गिरा, ऑर्डर %.2f से बढ़ाकर %.2f किया" % (t["name"], t["low"], lim, new))
 
+    def _regime(self, now):
+        """B394: today's NIFTY move level (0 normal / 1 caution / 2 safe zone), recomputed at most every 20 s; level changes are logged."""
+        c = getattr(self, "_reg_cache", None)
+        if c is not None and 0 <= now - c[0] < 20:
+            return c[1]
+        r = {"level": 0}
+        get = self.deps.get("day_bars")
+        if get:
+            try:
+                r = day_regime(get("NIFTY"), now)
+            except Exception:
+                r = {"level": 0}
+        prev = int((self.state.get("regime") or {}).get("level") or 0)
+        self._reg_cache = (now, r)
+        self.state["regime"] = dict(r, at=int(now))
+        if int(r.get("level") or 0) != prev:
+            lab = {0: "सामान्य", 1: "सावधान", 2: "सुरक्षित क्षेत्र"}
+            self._log("आज की चाल: %s → %s (सबसे बड़ा स्विंग %.2f%%, दिन की चाल %.1f%%%s)" % (lab.get(prev, "?"), lab.get(int(r.get("level") or 0), "?"), r.get("max_swing", 0), r.get("range_pct", 0), ", शांत" if r.get("calm") else ""))
+        return r
+
+    def _regime_guard(self, t, p, px, first):
+        """B394: on a wild day (level >= 1) an open trade gets no more lots (unfilled averaging levels dropped) and a profit is locked: stop to cost."""
+        if p.get("levels") and not p.get("averaged") and self.deps.get("drop_levels") and not t.get("rg_drop"):
+            self.deps["drop_levels"](t["id"])
+            t["rg_drop"] = True
+            self._log("%s: बड़ी चाल का दिन → औसत-स्तर हटाया" % t["name"])
+            self._jev(t["id"], "बोट ने औसत-स्तर हटाया: आज NIFTY की बड़ी चाल")
+        cost = round(first * 0.99, 2)
+        cur = p.get("stop")
+        if not t.get("rg_be") and px >= first * 1.02 and isinstance(cur, (int, float)) and cur < cost < px:
+            self.deps["edit_stop"](t["id"], cost)
+            t["rg_be"] = True
+            self._log("%s: बड़ी चाल का दिन → मुनाफ़े में है, स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], cost))
+            self._jev(t["id"], "बोट ने बड़ी चाल के दिन स्टॉप खरीद-भाव पर किया (%.2f)" % cost)
+
     def _manage(self, mine_open, now):
         """After entry: half booked -> stop to cost + trail; no movement in 25 minutes -> close (time decay)."""
         get_pos = self.deps.get("position")
@@ -1021,6 +1115,11 @@ class AutoBot:
                 if not p or not isinstance(px, (int, float)):
                     continue
                 first = (p.get("fills") or [{"price": p["entry"]}])[0]["price"]
+                if int(self._regime(now).get("level") or 0) >= 1:
+                    try:
+                        self._regime_guard(t, p, px, first)
+                    except Exception:
+                        pass
                 if self._advice_step(t, p, px, now):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
                     continue
                 if p.get("booked"):
@@ -1469,6 +1568,11 @@ class AutoBot:
         if gap < COOLDOWN_S:
             st["why"] = "ठहराव: %d मिनट बाकी" % ((COOLDOWN_S - gap) // 60 + 1)
             return
+        _rg = self._regime(now)
+        if int(_rg.get("level") or 0) >= 2:      # B394: a wild NIFTY day - the safe zone: no new trade until the market is calm again
+            st["why"] = "सुरक्षित क्षेत्र: आज NIFTY की बड़ी चाल (सबसे बड़ा स्विंग %.2f%%, दिन की चाल %.1f%%) — नया सौदा नहीं" % (_rg.get("max_swing", 0), _rg.get("range_pct", 0))
+            self.state["seen"].pop(name, None)
+            return
         age_get = self.deps.get("age")
         if age_get:
             try:
@@ -1576,6 +1680,11 @@ class AutoBot:
         tier = lot_tier(strength, plan.get("agree_pct") or 0, ncat, is_stock)
         notes.append("बाज़ार की ताक़त %.0f%% → %d लॉट-स्तर" % (strength, tier))
         lots = max(1, int(round(min(rule["lots"] * tier, max(3, rule["lots"])) * factor * vfactor * sfactor * mfactor)))
+        _rg_lvl = int(self._regime(now).get("level") or 0)
+        if _rg_lvl >= 1:                      # B394: caution day - half size, and no averaging below
+            if lots > 1:
+                lots = max(1, lots // 2)
+            notes.append("बड़ी चाल का दिन (सावधान): आधे लॉट (%d), एवरेज बंद" % lots)
         _study = None
         if STUDY_ON and self.deps.get("study"):          # B382: levels from the name's own move study
             try:
@@ -1618,9 +1727,9 @@ class AutoBot:
         _ent = wait_px if wait_px is not None else premium
         avg_kw = {}
         _cap = max([int(r.get("lots") or 1) for r in (self.cfg.get("rules") or [])] + [int(rule["lots"])])   # the owner's lots setting (2); shares trade 1 lot but share the same total
-        _room = max(0, _cap - lots)     # B393 (owner 04 Dec 10:29): entry + all averaging lots together never exceed the lots setting; 1 lot in -> at most +1 lot averaged
+        _room = 0 if _rg_lvl >= 1 else max(0, _cap - lots)     # B394: no averaging on a wild day. B393 (owner 04 Dec 10:29): entry + all averaging lots together never exceed the lots setting; 1 lot in -> at most +1 lot averaged
         if _room < 1:
-            if AVG_ON:
+            if AVG_ON and _rg_lvl < 1:
                 notes.append("लॉट-सीमा %d पूरी: एवरेज नहीं" % _cap)
         elif AVG_ON and _study and stop is not None and 0 < stop < _study["levels"][1] < _study["levels"][0] < _ent:
             _al = min(max(1, int(round(lots * AVG_LOTS_X))), _room)

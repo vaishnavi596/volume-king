@@ -111,6 +111,11 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("ऑटो-बोट: %s • नियम %s • आज %s/%s सौदे (एक साथ ≤%s)" % (
                 "चालू" if cfg.get("enabled") else "बंद", ", ".join("%s %s%%/%s%% %s–%s %sलॉट" % (x["name"], int(x["min_box"]), int(x["min_filter"]), x["start"], x["end"], x["lots"]) for x in cfg.get("rules", [])) or "—",
                 len(ast.get("taken") or []), cfg.get("max_day"), (((cfg.get("max_open") if cfg.get("max_open", 0) > 2 else _abp.POOL_MAX_OPEN)) if (cfg.get("pool") or {}).get("enabled", True) else cfg.get("max_open"))))
+            _rg = ast.get("regime") or {}
+            if _rg:   # B394: today's NIFTY move level
+                lines.append("आज की चाल (NIFTY): %s • सबसे बड़ा स्विंग %s%% • दिन की चाल %s%% • बड़े स्विंग %s • स्विंग %s" % (
+                    {0: "सामान्य", 1: "सावधान (एवरेज बंद, आधे लॉट)", 2: "सुरक्षित क्षेत्र (नया सौदा नहीं)"}.get(int(_rg.get("level") or 0), "?") + (" • शांत" if _rg.get("calm") else ""),
+                    _rg.get("max_swing", "—"), _rg.get("range_pct", "—"), _rg.get("n_big", "—"), "/".join(str(x) for x in (_rg.get("swings") or [])) or "—"))
             for nm, v in (ast.get("status") or {}).items():
                 lines.append("  %s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s" % (nm, v.get("box", "—"), v.get("filter", "—"), v.get("cats", "—"), v.get("why", "")))
             lines.extend("  " + l for l in (ast.get("log") or [])[-8:])

@@ -1345,4 +1345,4 @@ class B393LotCap(unittest.TestCase):
         bot.set_config(True, 30, 2, [dict(name="NIFTY", min_box=70, min_filter=70, start="09:20", end="14:30", lots=2)])
         src = open(os.path.join(os.path.dirname(__file__), "..", "backend", "auto_bot.py"), encoding="utf-8").read()
         self.assertIn("_cap = max([int(r.get(\"lots\") or 1) for r in (self.cfg.get(\"rules\") or [])]", src)
-        self.assertIn("_room = max(0, _cap - lots)", src)
+        self.assertIn("max(0, _cap - lots)", src)
