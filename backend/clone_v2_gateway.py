@@ -2351,12 +2351,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             except Exception:
                 pass
 
+    def auto_fast_loop():
+        """B391: the bot's management of its OPEN trades runs every 3 s (the full cycle with entry search stays at 20 s)."""
+        while True:
+            time.sleep(3)
+            try:
+                auto.fast_manage()
+            except Exception:
+                pass
+
     if os.environ.get("BOTKING_PAPER_POLL") == "1":
         threading.Thread(target=paper_poll_loop, name="paper-poll", daemon=True).start()
         threading.Thread(target=paper_fast_loop, name="paper-fast", daemon=True).start()
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
         threading.Thread(target=oi_backtest_loop, name="oi-backtest", daemon=True).start()
         threading.Thread(target=auto_loop, name="auto-bot", daemon=True).start()
+        threading.Thread(target=auto_fast_loop, name="auto-fast", daemon=True).start()
     app.state.paper_engine = paper
     app.state.auto_bot = auto
     app.state.brain_memory = brain

@@ -1104,6 +1104,36 @@ class AutoBot:
             except Exception:
                 continue
 
+    def fast_manage(self):
+        """B391 (owner 4 Dec): while a bot trade is open its management (advice exit, trail, add/average follow-up, waiting-order ladder, stops to cost) must not wait for the
+        20 s full cycle. Called every ~3 s by the gateway: touches ONLY trades that are already open/waiting - never looks for a new entry."""
+        now = self.clock()
+        ist = datetime.fromtimestamp(now, IST)
+        if ist.weekday() >= 5 or not self.cfg.get("enabled"):
+            return False
+        if not self.lock.acquire(timeout=1.0):
+            return False
+        try:
+            if self.state.get("day") != ist.date().isoformat() or not self.state.get("taken"):
+                return False
+            open_ids = set(self.deps["open_ids"]())
+            mine_open = [t for t in self.state["taken"] if t["id"] in open_ids and not t.get("closed_by_bot")]
+            if not mine_open:
+                return False
+            minute = ist.hour * 60 + ist.minute
+            self._morning_exit(mine_open, minute, now)
+            self._eod_exit(mine_open, minute, now)
+            mine_open = [t for t in mine_open if not t.get("closed_by_bot")]
+            self._wait_orders(mine_open, now)
+            self._manage(mine_open, now)
+            try:
+                self._jtick(open_ids, now)
+            except Exception:
+                pass
+            return True
+        finally:
+            self.lock.release()
+
     def _eod_exit(self, mine_open, minute, now):
         """B388: with carry-forward OFF the bot's own trades never stay overnight - from 15:15 every open one is closed at the last price,
         and a trade carried over from an earlier day is closed at the first cycle of the next session. With carry-forward ON (default) only waiting orders are dropped."""

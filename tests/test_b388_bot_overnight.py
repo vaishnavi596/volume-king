@@ -62,3 +62,20 @@ class Overnight(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FastManage(unittest.TestCase):
+    def test_fast_manage_acts_on_open_trades_only_and_does_not_open_new_ones(self):
+        t = [ts(10, 0, day=(2026, 12, 3))]
+        bot, opened, live = make(lambda: t[0])
+        edits = []
+        bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "booked": False}, 101.0)
+        bot.deps["edit_stop"] = lambda i, s: edits.append(s)
+        bot.deps["advice"] = lambda i: {"action": "RAISE_STOP", "new_stop": 95.0}
+        bot.set_config(True, 4, 2, [])
+        bot.state["day"] = "2026-12-03"
+        self.assertFalse(bot.fast_manage())                       # nothing open -> does nothing
+        live.add("x1"); bot.state["taken"] = [trade(t=t[0] - 600)]
+        self.assertTrue(bot.fast_manage())
+        self.assertEqual(edits, [95.0])
+        self.assertEqual(opened, [])                              # never opens a trade
