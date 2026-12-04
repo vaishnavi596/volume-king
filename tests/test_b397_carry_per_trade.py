@@ -9,9 +9,25 @@ sys.path.append(os.path.join(ROOT, "backend"))
 sys.path.append(os.path.join(ROOT, "tests"))
 import server_paper_positions as sp  # noqa: E402
 import auto_bot as ab  # noqa: E402,F401
-from test_v3_b295_paper_costs import at, Clock  # noqa: E402
-from test_b388_bot_overnight import trade  # noqa: E402
 from test_b318_auto_bot import make, ts  # noqa: E402
+from datetime import datetime, timezone, timedelta  # noqa: E402
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def at(h, m, day=23):
+    return datetime(2026, 11, day, h, m, tzinfo=IST).timestamp()
+
+
+class Clock:
+    def __init__(self, t): self.t = t
+    def __call__(self): return self.t
+
+
+def trade(i="x1", **kw):
+    d = {"id": i, "name": "HEROMOTOCO", "t": 0, "side": "PE", "strike": 5350}
+    d.update(kw)
+    return d
 
 
 class EngineCarry(unittest.TestCase):
