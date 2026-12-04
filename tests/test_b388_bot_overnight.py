@@ -14,13 +14,13 @@ def trade(i="x1", **kw):
 
 
 class Overnight(unittest.TestCase):
-    def setup(self, day, hm):
+    def setup(self, day, hm, carry=False):
         t = [ts(*hm, day=day)]
         bot, _o, live = make(lambda: t[0])
         closed = []
         bot.deps["position"] = lambda i: ({"entry": 139.55, "fills": [{"price": 139.55}], "stop": 112.0}, 150.0) if i in live else (None, None)
         bot.deps["close"] = lambda i, px, reason="MANUAL": (closed.append((i, reason)), live.discard(i))
-        bot.set_config(True, 4, 2, [])
+        bot.set_config(True, 4, 2, [], carry=carry)
         return t, bot, live, closed
 
     def test_square_off_at_1515_for_the_bots_own_trades(self):
@@ -28,6 +28,17 @@ class Overnight(unittest.TestCase):
         live.add("x1"); bot.state["day"] = "2026-12-03"; bot.state["taken"] = [trade()]
         bot.step()
         self.assertEqual(closed, [("x1", "BOT_SQUARE_OFF")])
+
+    def test_carry_forward_default_keeps_the_trade_open_overnight(self):
+        t, bot, live, closed = self.setup((2026, 12, 3), (15, 16), carry=True)
+        live.add("x1"); bot.state["day"] = "2026-12-03"; bot.state["taken"] = [trade()]
+        bot.step()
+        self.assertEqual(closed, [])
+        t2 = ts(9, 20, day=(2026, 12, 4)); t[0] = t2
+        bot.step()
+        self.assertEqual(closed, [])                                   # next morning too
+        self.assertTrue(any(x["id"] == "x1" for x in bot.state["taken"]))   # and the bot still manages it
+        self.assertTrue(bot.cfg["carry"])
 
     def test_before_1515_nothing_is_closed(self):
         t, bot, live, closed = self.setup((2026, 12, 3), (14, 50))

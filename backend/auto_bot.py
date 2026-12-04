@@ -327,7 +327,7 @@ class AutoBot:
         open_ids()->set of open/pending paper position ids, today_net()->float."""
         self.path, self.deps, self.clock = path, deps, clock
         self.lock = threading.Lock()
-        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT)}
+        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True}
         self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": [], "pool": {}}
         self.pool_hist = {}
         self._pool_last = 0.0
@@ -797,7 +797,7 @@ class AutoBot:
         with self.lock:
             return json.loads(json.dumps(self.cfg))
 
-    def set_config(self, enabled, max_day, max_open, rules):
+    def set_config(self, enabled, max_day, max_open, rules, carry=None):
         if not isinstance(enabled, bool):
             raise ValueError("चालू/बंद सही नहीं")
         if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 200:   # B380 (owner 03 Dec 14:50): paper only - up to 200 a day so the whole day can be analysed
@@ -809,7 +809,8 @@ class AutoBot:
             raise ValueError("हर नाम का एक ही नियम")
         with self.lock:
             self.cfg = {"enabled": enabled, "max_day": max_day, "max_open": max_open, "rules": cleaned,
-                        "morning": dict(self.cfg.get("morning") or MORNING_DEFAULT), "pool": dict(self.cfg.get("pool") or POOL_DEFAULT)}
+                        "morning": dict(self.cfg.get("morning") or MORNING_DEFAULT), "pool": dict(self.cfg.get("pool") or POOL_DEFAULT),
+                        "carry": (carry if isinstance(carry, bool) else self.cfg.get("carry", True))}
             self._log("नियम सहेजे: %s, %d नियम" % ("चालू" if enabled else "बंद", len(cleaned)))
             self._save()
             return json.loads(json.dumps(self.cfg))
@@ -1104,11 +1105,13 @@ class AutoBot:
                 continue
 
     def _eod_exit(self, mine_open, minute, now):
-        """B388 (owner 4 Dec): the bot's own trades never stay overnight - from 15:15 every open one is closed at the last price (a waiting one is cancelled),
-        and a trade carried over from an earlier day is closed at the first cycle of the next session."""
+        """B388: with carry-forward OFF the bot's own trades never stay overnight - from 15:15 every open one is closed at the last price,
+        and a trade carried over from an earlier day is closed at the first cycle of the next session. With carry-forward ON (default) only waiting orders are dropped."""
         eod = minute >= 15 * 60 + 15
+        carry = self.cfg.get("carry", True)   # owner 4 Dec 09:23: a filled trade may carry forward to the next day (default ON); only the waiting orders are dropped at 15:15
         for t in mine_open:
-            if t.get("closed_by_bot") or not (eod or t.get("carried")):
+            filled_open = not (t.get("wait") and not t.get("filled"))
+            if t.get("closed_by_bot") or not (eod or t.get("carried")) or (carry and filled_open):
                 continue
             try:
                 if t.get("wait") and not t.get("filled") and self.deps.get("cancel_pending"):

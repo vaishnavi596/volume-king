@@ -2300,6 +2300,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         max_day: int = 4
         max_open: int = 2
         rules: List[AutoRuleIn] = []
+        carry: Optional[bool] = None
     globals()['AutoConfigIn'] = AutoConfigIn
 
     @app.get("/clone-v2/auto/config")
@@ -2311,7 +2312,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def auto_config_set(body: AutoConfigIn, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         try:
-            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules]))
+            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 
