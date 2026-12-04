@@ -2963,3 +2963,8 @@ Plan (numbered, one continuous list):
  4. Manual trades: same guard, warnings 1 / 2 / 3 (Telegram + app card) and exit on the third; owner can switch it off per trade.
  5. Rupee cap per trade as the outer rail (needs the owner's number); same-direction cluster limit; negative-EV gate replaced by the state rule.
  6. Removal list after the report: B394 cost-lock at +2%, fixed 90%/2x/3x levels (kept only as rails), order-block/FVG/pivot votes.
+
+## 2026-12-04 20:40 — B401 "पैसा कहाँ लगा" recorder (shadow only)
+- Owner: after entry, only one question matters — where is the money going (OI, futures, option money); no fixed rupee cap, no clock cuts, wait-and-watch/carry stays.
+- Finding: the chain's own OI change is vs YESTERDAY's close, so a real intraday flip (put -> call) was never visible. New `backend/market_flow.py` records every 3 min per name (indices + 51 shares): price, futures build-up state, and the 7-strike window as money (OI x premium) for calls and puts -> `market-flow.jsonl`. `flow()` compares last vs 15 min ago (put money build minus call money build, futures veto). `outcomes()` scores each verdict against the next 15/30 min.
+- Hooked in `box_publish` (market hours only) and in server report (health/market) as "पैसा-कहाँ रिकॉर्ड". NO effect on trades yet. Next: 2-3 days of report -> thesis guard (stop averaging / exit / wide trail) -> manual-trade warnings 1/2/3.

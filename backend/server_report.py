@@ -260,6 +260,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_ms.report_lines(_ms.load(str(base / "move-study.json"))))
         except Exception:
             pass
+    if kind in ("health", "market"):   # B401: where did the money go (shadow record)
+        try:
+            import market_flow as _mf
+            lines.extend(_mf.report_lines(str(base / "market-flow.jsonl")))
+        except Exception:
+            pass
     if kind in ("health", "market"):   # B301: who is calling the gateway (and how many 429s) in the last 10 minutes
         try:
             import call_stats as _cs

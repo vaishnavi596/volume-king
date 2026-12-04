@@ -96,6 +96,12 @@ def stock_state_save():
         atomic_write(STOCK_FILE, json.dumps({"fut": STOCK_STATE["fut"], "news": STOCK_STATE["news"], "oi": BOX_STATE.get("oi", {})}, separators=(",", ":")))
     except Exception:
         pass
+try:
+    import market_flow   # B401
+except ImportError:
+    market_flow = None
+FLOW_FILE = Path(os.environ.get("BOTKING_FLOW_OUT", str(OUT_FILE.parent / "market-flow.jsonl")))
+FLOW_REC = market_flow.Recorder(FLOW_FILE) if market_flow else None
 BOX_STATE = {"rows": {}, "cursor": 0, "oi": {}, "oi_cursor": 0, "chains": {}, "bars": {}, "last_out": {}}
 CHAINS_FILE = Path(os.environ.get("BOTKING_CHAINS_OUT", str(OUT_FILE.parent / "chains-latest.json")))
 try:   # B294: OI lock (display only, never a vote); the runner keeps working without it
@@ -1512,6 +1518,13 @@ def box_publish(now):
         if isinstance(o, dict) and type(o.get("bullish")) in (int, float):
             row["O"] = {"b": o["bullish"], "s": o["bearish"], "expiry": o.get("expiry"), "pcr": o.get("pcr")}
         rows[name] = row
+    if market_open and market_flow is not None:   # B401: "where did the money go" recorder (shadow; never trades)
+        try:
+            FLOW_REC.tick(now, list(SYMBOLS) + list(STOCK_ROSTER),
+                          lambda n: float((BOX_STATE["bars"].get(n) or [[0, 0, 0, 0, 0]])[-1][4] or 0),
+                          lambda n: futs.get(n), lambda n: BOX_STATE["chains"].get(n))
+        except Exception:
+            pass
     table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats), "missing": {b: [k for k in rows if not rows[k].get(b)] for b in "TCMFNO"},
                                                     "news_n_only": [k for k in rows if isinstance(rows[k].get("N"), dict) and "b" not in rows[k]["N"]]})
     text = json.dumps(table, separators=(",", ":"))
