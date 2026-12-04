@@ -127,7 +127,7 @@ class TimeStopRespectsCarry(unittest.TestCase):
         closed = []
         bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "carry": carry}, 101.0)
         bot.deps["close"] = lambda i, px, reason="MANUAL": closed.append((i, reason))
-        tr = trade(t=t[0] - 3600, name="HEROMOTOCO")
+        tr = trade(t=t[0] - 6000, name="HEROMOTOCO")   # B399: share time-stop is 90 min
         bot._manage([tr], t[0])
         return closed
 
