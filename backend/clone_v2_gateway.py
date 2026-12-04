@@ -711,7 +711,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     quote_cache["data"] = json.loads(read_private_text("BOTKING_QUOTES_FILE", _qp, 65536))
                     quote_cache["mt"] = _mt
                 _qd = quote_cache["data"]
-                if _qd.get("market_open") and 0 <= time.time() - float(_qd["at"]) <= 8:   # B392: was 4 s; the server lane writes every 3 s
+                if _qd.get("market_open") and 0 <= time.time() - float(_qd["at"]) <= 45:   # B396: was 8 s; the live table is 20-34 s old in market hours (owner report 11:52), so 8 s never hit and 96 of 185 phone quote calls were Dhan 429s that froze every lane for 30 s
                     _rows = _qd.get("rows") or {}
                     _qs = {}
                     for _s in symbols:

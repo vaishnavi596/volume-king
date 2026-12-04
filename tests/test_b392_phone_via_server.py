@@ -22,7 +22,7 @@ class PhoneViaServer(unittest.TestCase):
         self.assertIn("x_botking_lane", GW[i:i + 300])
 
     def test_quote_table_reuse_window(self):
-        self.assertIn("float(_qd[\"at\"]) <= 8", GW)
+        self.assertIn("float(_qd[\"at\"]) <= 45", GW)   # B396
 
     def test_fifteen_minute_pause(self):
         self.assertIn("COOLDOWN_S = 900", BOT)
