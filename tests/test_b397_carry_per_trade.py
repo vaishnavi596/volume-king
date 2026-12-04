@@ -118,3 +118,21 @@ class AppWiring(unittest.TestCase):
         self.assertIn("def paper_carry(", cl)
         self.assertIn("clone_v2_gateway.paper_carry(", mn)
         self.assertIn("कल तक रखेंगे", mn)
+
+
+class TimeStopRespectsCarry(unittest.TestCase):
+    def _run(self, carry):
+        t = [ts(10, 0)]
+        bot, _o, live = make(lambda: t[0])
+        closed = []
+        bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "carry": carry}, 101.0)
+        bot.deps["close"] = lambda i, px, reason="MANUAL": closed.append((i, reason))
+        tr = trade(t=t[0] - 3600, name="HEROMOTOCO")
+        bot._manage([tr], t[0])
+        return closed
+
+    def test_default_trade_is_time_stopped(self):
+        self.assertTrue(self._run(None))
+
+    def test_trade_marked_keep_is_not_time_stopped(self):
+        self.assertEqual(self._run(True), [])

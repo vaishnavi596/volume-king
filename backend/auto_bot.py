@@ -1137,7 +1137,7 @@ class AutoBot:
                     t["be"] = True
                     self._log("%s: +%d%% पहुँचा → स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], BE_AT_PCT, first * 0.99))
                     self._jev(t["id"], "बोट ने +%d%% पर स्टॉप खरीद-भाव पर किया" % BE_AT_PCT)
-                elif t.get("exit_by") is None and now - t["t"] > (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) and px < first * 1.05:
+                elif t.get("exit_by") is None and p.get("carry") is not True and now - t["t"] > (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) and px < first * 1.05:   # B398: a trade the owner marked "keep" (carry true) is not cut by the 25/40-minute time-stop
                     self._close_with(t["id"], px, "BOT_TIME_STOP")
                     self._log("%s: समय-स्टॉप: चाल नहीं (%.2f)" % (t["name"], px))
                     self._jev(t["id"], "बोट ने समय-स्टॉप से निकाला @ %.2f: %d मिनट में +5%% चाल नहीं हुई" % (px, (TIME_STOP_S if t["name"] in NAMES else TIME_STOP_SHARE_S) // 60))
