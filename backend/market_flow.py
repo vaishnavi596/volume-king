@@ -259,3 +259,28 @@ class Recorder:
                 continue
         append(self.path, rows, now)
         return len(rows)
+
+
+def due(names, last, now, age, limit):
+    """Names whose last refresh is older than `age` seconds (oldest first, at most `limit`). `last` maps name -> last refresh time (missing = never)."""
+    cand = [(last.get(n) or 0, n) for n in names if now - (last.get(n) or 0) > age]
+    cand.sort()
+    return [n for _t, n in cand[:limit]]
+
+
+def write_priority(path, open_names, pool_names, now):
+    """The bot tells the data runner which names matter right now: names with an open / waiting trade ('open') and the chosen shortlist ('pool')."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"at": int(now), "open": list(open_names), "pool": list(pool_names)}), encoding="utf-8")
+    tmp.replace(path)
+
+
+def read_priority(path, now, max_age=900):
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        if 0 <= now - d["at"] <= max_age:
+            return list(d.get("open") or []), list(d.get("pool") or [])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return [], []

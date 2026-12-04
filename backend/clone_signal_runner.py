@@ -980,6 +980,45 @@ def load_lot_sizes(now):
     return cached.get("lots") or {}
 
 
+def fut_refresh_name(key, name, futures, lo, today_iso, now):
+    """One name's futures lean + build-up (1 Dhan call). Never raises."""
+    try:
+        resp = post("/clone-v2/market/futures/candles", {"underlying": name, "interval": 1,
+                                                        "from_date": lo, "to_date": today_iso}, key)
+        bars = resp.get("bars") or []
+        last_day = datetime.fromtimestamp(bars[-1][0], IST).date().isoformat() if bars else None
+        idx = [k for k, b in enumerate(bars) if datetime.fromtimestamp(b[0], IST).date().isoformat() == last_day]
+        day_bars = [bars[k] for k in idx]
+        oi_all = resp.get("oi")
+        day_oi = [oi_all[k] for k in idx] if isinstance(oi_all, list) and len(oi_all) == len(bars) else None
+        lean = m_lean(day_bars, 30)
+        if not lean:
+            return False
+        row = {"expiry": futures[name][3], "bullish": lean["bullish"], "bearish": lean["bearish"],
+               "lean": lean["lean"], "strength": lean["strength"], "t": int(now), "day": last_day}
+        bu = futures_buildup(day_bars, day_oi) if futures_buildup and day_oi else None
+        if bu:
+            row["buildup"] = bu["state"]; row["oi_change_pct"] = bu["oi_change_pct"]
+            sign = 1 if bu["direction"] == "BULLISH" else -1
+            tilt = row["bullish"] - 50
+            if tilt != 0 and (tilt > 0) == (sign == 1):
+                row["bullish"] = max(0, min(100, round(50 + tilt * (1 + 0.25 * bu["weight"]))))
+            elif tilt != 0:
+                row["bullish"] = round(50 + tilt / 2)
+            row["bearish"] = 100 - row["bullish"]
+        STOCK_STATE["fut"][name] = row
+        return True
+    except Exception:
+        return False   # one share failing never stops the rotation
+
+
+def load_futures():
+    try:
+        return (json.loads(FUTURES_FILE.read_text(encoding="utf-8")).get("futures") if FUTURES_FILE.exists() else {}) or {}
+    except (OSError, ValueError):
+        return {}
+
+
 def stock_refresh(key, now, today_iso):
     """B260: rotate through the roster shares: a few futures leans and a few headline cues per cycle (display + ledger
     context only, never a vote). Leans come from the last session's candles when the market is closed."""
@@ -992,35 +1031,15 @@ def stock_refresh(key, now, today_iso):
     start = STOCK_STATE["cursor"]
     picked = [names[(start + k) % len(names)] for k in range(min(STOCK_FUT_PER_CYCLE, len(names)))] if names else []
     lo = (datetime.fromtimestamp(now, IST).date() - timedelta(days=4)).isoformat()
-    for name in picked:
-        try:
-            resp = post("/clone-v2/market/futures/candles", {"underlying": name, "interval": 1,
-                                                            "from_date": lo, "to_date": today_iso}, key)
-            bars = resp.get("bars") or []
-            last_day = datetime.fromtimestamp(bars[-1][0], IST).date().isoformat() if bars else None
-            idx = [k for k, b in enumerate(bars) if datetime.fromtimestamp(b[0], IST).date().isoformat() == last_day]
-            day_bars = [bars[k] for k in idx]
-            oi_all = resp.get("oi")
-            day_oi = [oi_all[k] for k in idx] if isinstance(oi_all, list) and len(oi_all) == len(bars) else None
-            lean = m_lean(day_bars, 30)
-            if not lean:
-                continue
-            row = {"expiry": futures[name][3], "bullish": lean["bullish"], "bearish": lean["bearish"],
-                   "lean": lean["lean"], "strength": lean["strength"], "t": int(now), "day": last_day}
-            bu = futures_buildup(day_bars, day_oi) if futures_buildup and day_oi else None
-            if bu:
-                row["buildup"] = bu["state"]; row["oi_change_pct"] = bu["oi_change_pct"]
-                sign = 1 if bu["direction"] == "BULLISH" else -1
-                tilt = row["bullish"] - 50
-                if tilt != 0 and (tilt > 0) == (sign == 1):
-                    row["bullish"] = max(0, min(100, round(50 + tilt * (1 + 0.25 * bu["weight"]))))
-                elif tilt != 0:
-                    row["bullish"] = round(50 + tilt / 2)
-                row["bearish"] = 100 - row["bullish"]
-            STOCK_STATE["fut"][name] = row
-        except Exception:
-            continue   # one share failing never stops the rotation
-    STOCK_STATE["cursor"] = (start + STOCK_FUT_PER_CYCLE) % max(1, len(names) or 1)
+    _open, _pool = market_flow.read_priority(PRIORITY_FILE, now) if market_flow else ([], [])   # B406: names that matter right now are refreshed first
+    _prio = [n for n in market_flow.due(_open, {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 30, 5)
+             + market_flow.due(_pool, {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 90, 6) if n in futures] if market_flow else []
+    _prio = list(dict.fromkeys(_prio))
+    _prio = [n for n in _prio if n not in SYMBOLS]   # the indices' futures come from the minute cycle itself
+    _rot = picked[:max(3, STOCK_FUT_PER_CYCLE - len(_prio))]   # the rotation keeps at least 3 names a cycle; the cursor advances only by what was used
+    for name in _prio + [n for n in _rot if n not in _prio]:
+        fut_refresh_name(key, name, futures, lo, today_iso, now)
+    STOCK_STATE["cursor"] = (start + len(_rot)) % max(1, len(names) or 1)
     if v3_news_cue is not None:
         opener = urllib.request.build_opener()
         base = int(now // 60) * STOCK_NEWS_PER_CYCLE
@@ -1090,6 +1109,7 @@ def chains_save():
 
 
 FOCUS_FILE = CHAINS_FILE.parent / "chain-focus.json"
+PRIORITY_FILE = CHAINS_FILE.parent / "flow-priority.json"   # B406: written by the bot: names with an open/waiting trade + the chosen shortlist
 FOCUS_MAX_AGE_S = 25
 
 
@@ -1143,6 +1163,13 @@ def order_lane_loop(key):
                 except Exception:
                     pass
                 time.sleep(0.4)
+            try:   # B406: the money verdict of a trade needs its FUTURES fresh too (shares' futures used to be refreshed in a ~8 minute rotation)
+                _fut = load_futures()
+                for name in market_flow.due([n for n in focus if n in _fut], {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, time.time(), 30, 3):
+                    fut_refresh_name(key, name, _fut, lo, today_iso, time.time())
+                    time.sleep(0.4)
+            except Exception:
+                pass
             box_publish(time.time())
         except Exception:
             pass
@@ -1179,6 +1206,16 @@ def oi_loop(key):
             elif not (fx and fx not in _ord and _turn % 2 == 1):
                 fx = None
             BOX_STATE["oi_focus_turn"] = True
+        if not fx and market_flow:   # B406: the open trades' and the shortlist's chains first (refreshed when older than 30 s / 120 s), then the round robin
+            try:
+                _po, _pp = market_flow.read_priority(PRIORITY_FILE, now)
+                _last = {k: (v or {}).get("t") for k, v in BOX_STATE["chains"].items()}
+                _d = market_flow.due([x for x in _po if x in names], _last, now, 30, 1) or market_flow.due([x for x in _pp if x in names], _last, now, 120, 1)
+                if _d:
+                    fx = _d[0]
+                    BOX_STATE["oi_focus_turn"] = True
+            except Exception:
+                pass
         picked_focus = bool(fx) and bool(BOX_STATE.get("oi_focus_turn"))
         if picked_focus:   # B310: every other call goes to the chain a phone is viewing; the round-robin still advances on the other turns
             name = fx

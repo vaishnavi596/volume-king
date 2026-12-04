@@ -2260,6 +2260,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def auto_flow(name):   # B402: the recorded money rows (futures build-up + call/put option money) of one name
         return mflow.recent(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "market-flow.jsonl"), name)
 
+    def auto_priority(open_names, pool_names, now):   # B406: names the data runner should refresh first
+        mflow.write_priority(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "flow-priority.json"), open_names, pool_names, now)
+
     def auto_advice(pos_id):
         """B346: the SAME live opinion the order book shows (advisor.assess) - the bot acts on it too."""
         with paper.lock:
@@ -2374,7 +2377,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "flow": auto_flow, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe,
+                    "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "age": auto_age, "universe": auto_universe,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
 
     class AutoRuleIn(BaseModel):

@@ -2991,3 +2991,12 @@ At the window's exit time a morning trade is no longer closed when fresh money d
 
 ## 2026-12-04 22:20 — B405 faster money guard (owner: "3 मिनट + 6 मिनट में मार्केट कहाँ का कहाँ")
 Recorder every 60 s (was 180; uses data already in memory, no new API calls); a row older than 4 min gives no verdict (was 7). Exit rule: score -3 (futures AND options against) -> exit at the first row; score -2 -> exit when the picture has stayed against the trade >= 120 s (recorder time). First sight still stops averaging at once. Manual trades: one warning per 2 min of adverse money, a -3 picture counts double, third warning closes. Limit: futures/option-chain rows of shares refresh only a few names per cycle, so their data can still be minutes old (the verdict ignores a share's futures row older than 25 min).
+
+## 2026-12-04 22:40 — B406 data freshness (owner: how up to date can the data be? checked from the code, market closed Sat/Sun)
+Measured from the runner's loops (Dhan allows ~1 call per 1.05 s for ALL lanes, ~57/min; the quote table alone uses ~20/min):
+- Index futures + index chain: every minute / every ~1-3 min (fine).
+- Share futures: rotation of 6 names per minute over 51 shares = each share ~8.5 min old on average (this is what the money guard reads for shares).
+- Share option chain: round robin of 69 slots at 3.3 s (fast) or 12 s (steady, once 40 names have O) = 5 to 15 min per share.
+- Open-trade names: chain every ~13 s and 1m candles every 12 s already, but their FUTURES were NOT in that lane -> up to ~8 min old. Fixed.
+Fix B406: bot writes `flow-priority.json` (open/waiting-trade names + shortlist, only when changed or every 60 s). Runner: stock futures refresh opens-first (older than 30 s, <=5 names) then shortlist (older than 90 s, <=6), rotation keeps >=3 names/min and its cursor advances only by what it used; order lane also refreshes the open trades' futures every 30 s; chain loop takes open names (30 s) then shortlist names (120 s) before the round robin. Extra Dhan load: roughly 8-15 calls/min only while trades are open, ~5/min otherwise; the other ~40 shares stay slow on purpose (not traded).
+Not done: faster refresh for ALL 51 shares (would need ~100 more calls per 3 min = 429 storm). Check Monday: 429 totals in the report, fut/chain age of open names.

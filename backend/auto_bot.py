@@ -1063,6 +1063,22 @@ class AutoBot:
             except Exception:
                 pass
 
+    def _publish_priority(self, mine_open, now):
+        """B406: tell the data runner which names matter (open / waiting trades first, then the chosen shortlist) so their futures and chains are refreshed first.
+        Written when the list changes or every 60 s."""
+        pub = self.deps.get("priority")
+        if not pub:
+            return
+        try:
+            op = sorted({t["name"] for t in mine_open})
+            pool = [n for n in (self.state.get("pool") or {}).get("extras") or [] if n not in op] + [n for n in NAMES if n not in op]
+            key = (tuple(op), tuple(pool))
+            if key != getattr(self, "_prio_key", None) or now - getattr(self, "_prio_at", 0) >= 60:
+                self._prio_key, self._prio_at = key, now
+                pub(op, pool, now)
+        except Exception:
+            pass
+
     def _wait_flow(self, t, now, cancel):
         """B402 (owner 4 Dec): 'waiting for 125 -> 100, it went to 200'. When the money is strongly on our side (score 3) the waiting order is taken at the market
         (premium still within FLOW_CHASE_MAX_PCT of where it was placed); when the money is against us it is cancelled at once."""
@@ -1324,6 +1340,7 @@ class AutoBot:
             mine_open = [t for t in mine_open if not t.get("closed_by_bot")]
             self._wait_orders(mine_open, now)
             self._manage(mine_open, now)
+            self._publish_priority(mine_open, now)
             try:
                 self._jtick(open_ids, now)
             except Exception:
@@ -1593,6 +1610,7 @@ class AutoBot:
             mine_open = [t for t in mine_open if not t.get("closed_by_bot")]
             self._wait_orders(mine_open, now)
             self._manage(mine_open, now)
+            self._publish_priority(mine_open, now)
             try:
                 self._jtick(open_ids, now)
             except Exception:
