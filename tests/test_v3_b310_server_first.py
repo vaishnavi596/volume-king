@@ -105,7 +105,7 @@ def test_telegram_running_trade_lines_only_and_close_never_lost():
 
 def test_live_order_speed_server_and_phone():
     g = rd("backend", "clone_v2_gateway.py")
-    assert "time.sleep(5)   # B310" in g
+    assert "time.sleep(2 if _hot else 5)   # B310" in g
     m = rd("src", "main.py")
     assert "async def live_orders_fast_poll" in m and "page.run_task(live_orders_fast_poll)" in m and "await asyncio.sleep(3)" in m
 
