@@ -37,7 +37,7 @@ PICK_FRESH_S = 150       # a tap on the board only trades a row at most this old
 ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the bot closes on it
 BE_AT_PCT = 10.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
-COOLDOWN_S = 0      # B376 (owner 03 Dec 13:56): no waiting after an exit - the rules (direction, categories, advisor, stable + confirmed signal) alone decide; a name still cannot be bought twice at the same time
+COOLDOWN_S = 900    # B392 (owner 04 Dec 09:52): 15-minute pause on a name after its exit (GRASIM was stopped at 09:22 and bought again at 09:41, stopped again). B376 had set 0.
 AVG_ON = True              # B377 (owner 03 Dec 14:01): an open bot trade gets ONE automatic averaging level instead of a second trade on the same name
 STUDY_ON = True            # B382 (owner 03 Dec 15:59): stop / target / two averaging levels come from the name's own 26-day move study when it exists
 STUDY_TARGET_REACH = 0.60  # target = the swing size that 6 of 10 swings reach (haircut below, entry is mid-swing)

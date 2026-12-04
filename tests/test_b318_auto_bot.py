@@ -312,7 +312,10 @@ class Tests(unittest.TestCase):
         t[0] += 1800; bot.step()            # still open 30 min later: seen open
         live.clear()                         # closed (e.g. time-stop)
         t[0] += 60; bot.step(); t[0] += 20; bot.step()
-        self.assertEqual(len(opened), 2)     # B376: no cool-down - the signal still holds, so the rules buy it again after the exit
+        self.assertEqual(len(opened), 1)     # B392 (owner 04 Dec): 15-minute pause on the name after its exit (B376 had removed it)
+        self.assertIn("ठहराव", bot.status()["names"]["NIFTY"]["why"])
+        t[0] += 900; bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 2)     # after the 15 minutes the rules decide again
 
     def test_config_validation_and_paper_only(self):
         bot, _, _ = make(lambda: ts(10, 0))

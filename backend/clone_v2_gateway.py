@@ -711,7 +711,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     quote_cache["data"] = json.loads(read_private_text("BOTKING_QUOTES_FILE", _qp, 65536))
                     quote_cache["mt"] = _mt
                 _qd = quote_cache["data"]
-                if _qd.get("market_open") and 0 <= time.time() - float(_qd["at"]) <= 4:
+                if _qd.get("market_open") and 0 <= time.time() - float(_qd["at"]) <= 8:   # B392: was 4 s; the server lane writes every 3 s
                     _rows = _qd.get("rows") or {}
                     _qs = {}
                     for _s in symbols:
@@ -886,13 +886,38 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     @app.post("/clone-v2/market/candles")
     def market_candles(body: MarketCandles,
-                       x_botking_key: Optional[str] = Header(default=None)):
+                       x_botking_key: Optional[str] = Header(default=None),
+                       x_botking_lane: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         if (body.symbol not in known or body.interval not in (1, 5, 15, 25, 60)
                 or body.from_date > body.to_date
                 or (body.to_date - body.from_date).days > 5
                 or body.to_date > datetime.now(timezone(timedelta(hours=5, minutes=30))).date()):
             raise HTTPException(422, "Invalid Clone Dhan candle selection")
+        # B392 (owner 04 Dec 09:52): the phone no longer talks to Dhan for 1-minute candles. In market hours they come from the server's own candle file
+        # (written by the signal runner, <=240 s old). Only when that file is stale / lacks the name does the old Dhan path below run.
+        if (x_botking_lane != "server" and body.interval == 1 and os.environ.get("BOTKING_PHONE_DHAN", "0") != "1"
+                and regular_session_now()):
+            try:
+                _cd = advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True)
+                _at = _cd.get("at")
+                _rows = (_cd.get("bars") or {}).get(body.symbol)
+                if isinstance(_at, (int, float)) and 0 <= time.time() - _at <= 240 and isinstance(_rows, list) and _rows:
+                    _ist = timezone(timedelta(hours=5, minutes=30))
+                    _bars = []
+                    for _b in _rows:
+                        _d = datetime.fromtimestamp(_b[0], _ist).date()
+                        if body.from_date <= _d <= body.to_date:
+                            _bars.append([int(_b[0]), float(_b[1]), float(_b[2]), float(_b[3]), float(_b[4]), float(_b[5])])
+                    if _bars:
+                        return JSONResponse({
+                            "source": "dhan", "symbol": body.symbol, "interval": "1m", "bars": _bars,
+                            "candle_origin": "DHAN_INTRADAY_TIMESTAMP", "last_candle_timestamp": _bars[-1][0],
+                            "normalized_bars_sha256": hashlib.sha256(json.dumps(_bars, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest(),
+                            "freshness": "historical_unverified", "served_from": "server_candles",
+                            "live_orders_enabled": False}, headers={"Cache-Control": "no-store"})
+            except Exception:
+                pass   # any doubt -> the normal Dhan path below
         cache_key = (body.symbol, body.interval, body.from_date, body.to_date)
         # A lock stripe coalesces concurrent same-request misses across 1–4 phones.
         # Recheck inside lock so only one provider fetch runs for a matching key.
