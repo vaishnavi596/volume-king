@@ -210,3 +210,32 @@ class ReportLines(unittest.TestCase):
         self.assertIn("guard=guard_report_lines(base)", g)
         r = open(os.path.join(ROOT, "backend", "server_report.py"), encoding="utf-8").read()
         self.assertIn("पैसे की निगरानी (हर खुले सौदे पर)", r)
+
+
+class SameDirection(unittest.TestCase):
+    def test_third_trade_in_same_direction_is_refused(self):
+        t = [ts(10, 30)]
+        bot, opened, live = make(lambda: t[0])
+        bot.set_config(True, 6, 5, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}])
+        bot.state["day"] = "2026-12-02"
+        bot.state["taken"] = [{"id": "a", "name": "TCS", "t": int(t[0]) - 900, "side": "CE", "strike": 1, "exit_by": None, "filled": True},
+                              {"id": "b", "name": "INFY", "t": int(t[0]) - 900, "side": "CE", "strike": 1, "exit_by": None, "filled": True}]
+        live.update({"a", "b"})
+        bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0}, 101.0)
+        for _ in range(4):
+            bot.step(); t[0] += 20
+        self.assertEqual(opened, [])                       # NIFTY signal is bullish (CE): already 2 CE open
+        self.assertIn("एक ही दिशा", bot.state["status"]["NIFTY"]["why"])
+
+    def test_opposite_direction_is_not_blocked_by_the_limit(self):
+        t = [ts(10, 30)]
+        bot, opened, live = make(lambda: t[0])
+        bot.set_config(True, 6, 5, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}])
+        bot.state["day"] = "2026-12-02"
+        bot.state["taken"] = [{"id": "a", "name": "TCS", "t": int(t[0]) - 900, "side": "PE", "strike": 1, "exit_by": None, "filled": True},
+                              {"id": "b", "name": "INFY", "t": int(t[0]) - 900, "side": "PE", "strike": 1, "exit_by": None, "filled": True}]
+        live.update({"a", "b"})
+        bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0}, 101.0)
+        for _ in range(4):
+            bot.step(); t[0] += 20
+        self.assertTrue(opened)

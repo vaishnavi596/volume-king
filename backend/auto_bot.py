@@ -118,6 +118,7 @@ WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same adv
 WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
 WAIT_MAX_DIP_PCT = 1.0     # B381: today 6 of 6 pullback orders never filled (they waited for a 2%+ dip while the signal was already in the trade's favour): the limit sits at most this % under the live premium
 FLOW_CONFIRM_S = 120       # B405: the money must stay against the trade this long (recorder rows every 60 s) before the bot exits; both futures and options against (score -3) exits at once
+SAME_DIR_MAX = 2          # B410: open + waiting bot trades allowed in one direction (CE = up, PE = down) at the same time
 FLOW_CLEAR_S = 60         # B409: how long the money must stay non-adverse before the "against us" clock restarts
 FLOW_MIN_AGE_S = 180       # B402: a trade younger than this is not judged yet
 FLOW_CHASE_MAX_PCT = 10.0  # B402: strong money with us -> a waiting order is taken at the market if the premium is within this % of where it was placed
@@ -1206,9 +1207,9 @@ class AutoBot:
             if fs.get("day") != self.state.get("day"):
                 fs = {}
             if True:
-                out.append("  आज: एवरेज रोका %s • पैसे से निकास %s • इंतज़ार-ऑर्डर रद्द %s • इंतज़ार छोड़कर तुरंत लिया %s • सुबह वाला सौदा रखा %s • पैसा उलटा, सौदा नहीं लिया (नाम) %s" % (
+                out.append("  आज: एवरेज रोका %s • पैसे से निकास %s • इंतज़ार-ऑर्डर रद्द %s • इंतज़ार छोड़कर तुरंत लिया %s • सुबह वाला सौदा रखा %s • पैसा उलटा, सौदा नहीं लिया (नाम) %s • एक दिशा की सीमा से रुके (नाम) %s" % (
                     fs.get("avg_stop", 0), fs.get("exit", 0), fs.get("wait_cancel", 0), fs.get("wait_chase", 0) + fs.get("entry_now", 0), fs.get("morning_kept", 0),
-                    ",".join(fs.get("entry_block") or []) or "-"))
+                    ",".join(fs.get("entry_block") or []) or "-", ",".join(fs.get("dir_block") or []) or "-"))
         return out
 
     def _flow(self, t, now):
@@ -1830,6 +1831,12 @@ class AutoBot:
         plan = self.deps["plan"](name, expiry, strike, side)
         if not plan or not plan.get("ok"):
             st["why"] = "प्लान नहीं मिला: %s" % ((plan or {}).get("reason") or "अज्ञात")
+            return
+        _open_ids = {m.get("id") for m in mine_open}
+        _same = sum(1 for tk in self.state["taken"] if tk.get("id") in _open_ids and tk.get("side") == side)
+        if _same >= SAME_DIR_MAX:   # B410 (owner 4 Dec): 4-5 trades in one direction at the same minute are really one big bet - at most SAME_DIR_MAX open (or waiting) per direction
+            st["why"] = "एक ही दिशा (%s) के %d सौदे पहले से खुले — और नहीं" % ("तेज़ी" if side == "CE" else "मंदी", _same)
+            self._fstat("dir_block", name)
             return
         _fv0 = self._flow({"name": name, "side": side}, now)   # B403 (owner 4 Dec): before buying, the money must not be against the trade; strongly with it -> no waiting
         if _fv0 is not None and _fv0["state"] == "ADVERSE":
