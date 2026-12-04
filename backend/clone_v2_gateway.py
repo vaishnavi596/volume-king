@@ -1841,6 +1841,21 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 continue
             item = advisor.assess(pos, ctx, now, paper.last_price.get(pos["symbol"]))
             items.append(item)
+            try:   # B387: the owner's hand-placed trades get the same automatic protection as the bot's (never an exit)
+                bot_ids = set()
+                _ab = getattr(app.state, "auto_bot", None)
+                if _ab is not None:
+                    with _ab.lock:
+                        bot_ids = {t.get("id") for t in _ab.state.get("taken", [])}
+                ch = advisor.auto_protect_changes(pos, item) if (pos["id"] not in bot_ids and os.environ.get("BOTKING_MANUAL_AUTOPROTECT", "1") != "0") else {}
+                if ch:
+                    paper.edit_levels(pos["id"], ch)
+                    what = " • ".join(("स्टॉप %s → %s" % (pos.get("stop"), ch["stop"])) if k == "stop" else ("टारगेट %s → %s" % (pos.get("target"), ch["target"])) for k in ch)
+                    item["auto_applied"] = what
+                    advice_state["changes"] = (advice_state["changes"] + [{"at": int(now), "id": pos["id"], "symbol": pos["symbol"], "action": "AUTO_PROTECT",
+                                                                           "title": "ऑटो-सुधार: " + what, "new_stop": ch.get("stop"), "new_target": ch.get("target")}])[-100:]
+            except Exception as exc:
+                paper.last_error = type(exc).__name__
             if brain is not None:
                 try:
                     brain.record_advice(item, now)

@@ -357,6 +357,7 @@ class PaperEngine:
                 return False
             self._cancel(p, reason)
             self._level_dirty = True
+            self._save()   # B388: persist at once - an unsaved cancel came back as a live waiting order after a server restart and then filled with nobody watching it
             return True
 
     def set_limit(self, pos_id, limit):
@@ -447,8 +448,14 @@ class PaperEngine:
                 raise ValueError("stop-loss can be changed but not removed")
             stop = float(new["stop"]) if "stop" in new else pos.get("stop")
             target = (None if new.get("target") is None else float(new["target"])) if "target" in new else pos.get("target")
+            px_now = self.last_price.get(pos["symbol"])
+            locked = False
             if stop is not None and not ((stop < ref) if buy else (stop > ref)):
-                raise ValueError("stop-loss must be on the loss side of the entry")
+                # B387: a PROFIT-LOCKING stop (at cost or above) is allowed once the trade is in profit, as long as it stays on the safe side of the live price
+                locked = (pos.get("status") == "OPEN" and self._num(px_now)
+                          and ((ref <= stop < px_now) if buy else (px_now < stop <= ref)))
+                if not locked:
+                    raise ValueError("stop-loss must be on the loss side of the entry")
             if target is not None and not ((target > ref) if buy else (target < ref)):
                 raise ValueError("target must be on the profit side of the entry")
             if "levels" in new:
@@ -470,6 +477,9 @@ class PaperEngine:
             for k in ("stop_if_averaged", "target_if_averaged"):
                 if k in new:
                     pos[k] = None if new[k] is None else float(new[k])
+            if locked:
+                pos["levels"] = []   # B387: no averaging below a profit-locked stop
+                pos["stop_locked"] = True
             pos["stop"] = stop
             pos["target"] = target
             pos.setdefault("edits", []).append({"t": self.clock(), "fields": sorted(changes)})

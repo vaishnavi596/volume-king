@@ -160,7 +160,8 @@ def assess(pos, ctx, now, last_price=None):
     px = last_price if last_price else ctx["price"]
     fills = pos.get("fills") or []
     avg = (sum(f["price"] * f["qty"] for f in fills) / sum(f["qty"] for f in fills)) if fills else pos["entry"]
-    unit = abs(avg - pos["stop"]) if pos.get("stop") else (0.2 * avg if kind_opt else 1.5 * (ctx["atr5"] or 0.01 * avg))
+    stop_locked = bool(pos.get("stop")) and (pos["stop"] - avg) * d_pos >= 0   # B387: stop already at/above cost -> 1 R must not collapse to ~0
+    unit = abs(avg - pos["stop"]) if (pos.get("stop") and not stop_locked) else (0.2 * avg if kind_opt else 1.5 * (ctx["atr5"] or 0.01 * avg))
     unit = unit or 0.01 * avg
     r = (px - avg) * d_pos / unit
     ag = agreement(ctx, d_mkt)
@@ -198,6 +199,16 @@ def assess(pos, ctx, now, last_price=None):
         if better:
             out["new_stop"] = round(lock, 2)
             return done("RAISE_STOP", "act", "स्टॉप-लॉस ऊपर कीजिए ताकि मुनाफ़ा सुरक्षित रहे")
+    if target is not None and stop is not None and not bad:   # B387: profit protection by progress to the target (owner 4 Dec: hold, never cut a loss, but lock gains)
+        total = abs(target - avg)
+        prog = ((px - avg) * d_pos / total) if total else 0
+        if prog >= 0.5:
+            lock = avg + d_pos * (0.4 * total if prog >= 0.75 else 0.0)
+            better = (lock > stop) if d_pos > 0 else (lock < stop)
+            safe = (lock < px) if d_pos > 0 else (lock > px)
+            if better and safe:
+                out["new_stop"] = round(lock, 2)
+                return done("RAISE_STOP", "act", "आधे से ज़्यादा रास्ता तय: स्टॉप %s ले आइए" % ("लागत पर" if prog < 0.75 else "मुनाफ़े के 40% पर"))
     if target is not None and good and not kind_opt:
         total = abs(target - avg)
         if total > 0 and abs(px - avg) >= 0.75 * total and (px - avg) * d_pos > 0:
@@ -300,3 +311,21 @@ def option_entry(call, spot, strike, expiry_ts, premium, ctx, now):
             "stop_premium": round(stop_p, 2), "target_premium": round(target_p, 2), "rr_now": round(rr_now, 2),
             "max_pay": round(max_pay, 2), "wait": wait, "agree_pct": pct, "verdict": base["verdict"], "yes": base["yes"], "no": base["no"],
             "underlying_stop": base["stop"], "underlying_target": base["target"], "days_to_expiry": round(days, 2), "notes": notes}
+
+
+def auto_protect_changes(pos, item):
+    """B387: edits (for paper.edit_levels) that the advisor's opinion allows to apply BY ITSELF to an open position:
+    stop only ever moves toward profit and stays on the safe side of the live price; target only ever moves further out. NEVER an exit."""
+    if not isinstance(item, dict) or not isinstance(pos, dict):
+        return {}
+    buy = pos.get("side") == "BUY"
+    px = item.get("px")
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+    out = {}
+    ns, cur = item.get("new_stop"), pos.get("stop")
+    if item.get("action") == "RAISE_STOP" and num(ns) and num(cur) and num(px) and ((cur < ns < px) if buy else (px < ns < cur)):
+        out["stop"] = round(float(ns), 2)
+    nt, ct = item.get("new_target"), pos.get("target")
+    if item.get("action") == "EXTEND_TARGET" and num(nt) and num(ct) and ((nt > ct) if buy else (nt < ct)):
+        out["target"] = round(float(nt), 2)
+    return out

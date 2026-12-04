@@ -933,7 +933,7 @@ class AutoBot:
         if _wn:
             out.append("  एंट्री के समय: " + " | ".join(_wn))
         reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़",
-                  "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास"}.get(ex["reason"], str(ex["reason"]))
+                  "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास", "BOT_SQUARE_OFF": "बोट: 15:15 स्क्वायर-ऑफ़", "BOT_STALE_EXIT": "बोट: पिछले दिन का सौदा निकाला"}.get(ex["reason"], str(ex["reason"]))
         xpx = ex.get("px")
         out.append("निकास %s • %s%s • नतीजा %s" % (hm(ex["t"]), reason, (" @ %.2f" % xpx) if isinstance(xpx, (int, float)) else "",
                                                     ("%+.0f" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "—"))
@@ -1100,6 +1100,30 @@ class AutoBot:
                     t["closed_by_bot"] = True
                     self._log("%s: सुबह की खिड़की का निकास %02d:%02d पर (%.2f)" % (t["name"], t["exit_by"] // 60, t["exit_by"] % 60, px))
                     self._jev(t["id"], "बोट ने सुबह-खिड़की के समय पर निकाला @ %.2f" % px)
+            except Exception:
+                continue
+
+    def _eod_exit(self, mine_open, minute, now):
+        """B388 (owner 4 Dec): the bot's own trades never stay overnight - from 15:15 every open one is closed at the last price (a waiting one is cancelled),
+        and a trade carried over from an earlier day is closed at the first cycle of the next session."""
+        eod = minute >= 15 * 60 + 15
+        for t in mine_open:
+            if t.get("closed_by_bot") or not (eod or t.get("carried")):
+                continue
+            try:
+                if t.get("wait") and not t.get("filled") and self.deps.get("cancel_pending"):
+                    if self.deps["cancel_pending"](t["id"], "BOT_EOD"):
+                        t["closed_by_bot"] = True
+                        self._log("%s: प्रतीक्षा-ऑर्डर दिन के अंत में रद्द" % t["name"])
+                        continue
+                get_pos = self.deps.get("position")
+                p, px = get_pos(t["id"]) if get_pos else (None, None)
+                if p and isinstance(px, (int, float)):
+                    why = "BOT_SQUARE_OFF" if eod else "BOT_STALE_EXIT"
+                    self._close_with(t["id"], px, why)
+                    t["closed_by_bot"] = True
+                    self._log("%s: %s @ %.2f" % (t["name"], "15:15 का स्क्वायर-ऑफ़" if eod else "पिछले दिन का सौदा बंद", px))
+                    self._jev(t["id"], "बोट ने %s @ %.2f" % ("15:15 पर निकाला" if eod else "पिछले दिन का बचा सौदा निकाला", px))
             except Exception:
                 continue
 
@@ -1281,7 +1305,16 @@ class AutoBot:
         today = ist.date().isoformat()
         with self.lock:
             if self.state["day"] != today:
-                self.state.update({"day": today, "taken": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "pool": {}})
+                carried = []
+                try:   # B388: a bot trade still open at the day change must stay managed (it used to be forgotten and showed up as a 'manual' order nobody closed)
+                    live = set(self.deps["open_ids"]())
+                    for t in self.state.get("taken", []):
+                        if t.get("id") in live and not t.get("closed_by_bot"):
+                            t["carried"] = True
+                            carried.append(t)
+                except Exception:
+                    carried = []
+                self.state.update({"day": today, "taken": carried, "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "pool": {}})
                 self.pool_hist, self._pool_open, self._pool_last = {}, {}, 0.0
             try:
                 if ist.weekday() < 5:
@@ -1306,8 +1339,20 @@ class AutoBot:
                 elif t.get("seen_open") and not t.get("exit_seen"):
                     t["exit_seen"] = True
                     self.state["last_trade"][t["name"]] = now
+            for t in self.state["taken"]:   # B388: a trade the bot had written off (wait order 'cancelled') that is in fact OPEN is taken back under management
+                if t.get("closed_by_bot") and t["id"] in open_ids and self.deps.get("position"):
+                    try:
+                        pp, _px = self.deps["position"](t["id"])
+                    except Exception:
+                        pp = None
+                    if pp:
+                        t["closed_by_bot"] = False
+                        t["filled"] = True
+                        self._log("%s: भूला हुआ खुला सौदा वापस सँभाला" % t["name"])
+                        self._jev(t["id"], "बोट ने भूला हुआ खुला सौदा वापस अपने प्रबंधन में लिया")
             mine_open = [t for t in self.state["taken"] if t["id"] in open_ids]
             self._morning_exit(mine_open, minute, now)
+            self._eod_exit(mine_open, minute, now)
             mine_open = [t for t in mine_open if not t.get("closed_by_bot")]
             self._wait_orders(mine_open, now)
             self._manage(mine_open, now)
