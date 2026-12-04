@@ -42,31 +42,39 @@ class Guard(unittest.TestCase):
         bot.state["taken"] = [{"id": "x1", "name": "NIFTY", "t": int(t[0]) - age, "side": side, "strike": 24500, "exit_by": None, "filled": True}]
         return bot, t, closed, dropped, stops
 
-    def test_adverse_stops_averaging_then_exits_on_second_row(self):
+    def test_adverse_stops_averaging_then_exits_after_two_minutes(self):
         now = ts(11, 0)
-        bot, t, closed, dropped, _ = self.setup(rows(now - 20, "SHORT_BUILDUP", call_side=-1))   # futures short build-up + call writing = money DOWN; trade is a CE
+        bot, t, closed, dropped, _ = self.setup(rows(now - 20, "SHORT_BUILDUP"))   # futures short build-up alone = score -2 against a CE
         bot.fast_manage()
         self.assertEqual(dropped, ["x1"])
         self.assertEqual(closed, [])                   # first sight: no exit yet
+        t[0] += 60
+        bot.state_rows = rows(t[0] - 20, "SHORT_BUILDUP")
         bot.fast_manage()
-        self.assertEqual(closed, [])                   # same recorder row is not counted twice
-        t[0] += 200
-        bot.state_rows = rows(t[0] - 20, "SHORT_BUILDUP", call_side=-1)    # a NEW row, still adverse
+        self.assertEqual(closed, [])                   # only 60 s held
+        t[0] += 90
+        bot.state_rows = rows(t[0] - 20, "SHORT_BUILDUP")
+        bot.fast_manage()
+        self.assertEqual(closed, [("x1", "BOT_FLOW_EXIT")])   # 150 s held >= 120
+
+    def test_very_clear_adverse_exits_at_once(self):
+        now = ts(11, 0)
+        bot, t, closed, dropped, _ = self.setup(rows(now - 20, "SHORT_BUILDUP", call_side=-1))   # futures AND call writing = -3
         bot.fast_manage()
         self.assertEqual(closed, [("x1", "BOT_FLOW_EXIT")])
 
     def test_money_returning_clears_the_count(self):
         now = ts(11, 0)
-        bot, t, closed, _d, _s = self.setup(rows(now - 20, "SHORT_BUILDUP", call_side=-1))
+        bot, t, closed, _d, _s = self.setup(rows(now - 20, "SHORT_BUILDUP"))
         bot.fast_manage()
-        t[0] += 200
+        t[0] += 60
         bot.state_rows = rows(t[0] - 20, "LONG_BUILDUP")
         bot.fast_manage()
         self.assertEqual(bot.state["taken"][0]["fadv_n"], 0)
-        t[0] += 200
-        bot.state_rows = rows(t[0] - 20, "SHORT_BUILDUP", call_side=-1)
+        t[0] += 100
+        bot.state_rows = rows(t[0] - 20, "SHORT_BUILDUP")
         bot.fast_manage()
-        self.assertEqual(closed, [])                   # count restarted from 1
+        self.assertEqual(closed, [])                   # the clock restarted when the money came back
 
     def test_pe_trade_is_favoured_by_money_down(self):
         now = ts(11, 0)
@@ -87,7 +95,7 @@ class Guard(unittest.TestCase):
         bot, t, closed, dropped, stops = self.setup(rows(now - 20, "LONG_BUILDUP", put_side=1))
         bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "levels": [], "averaged": False}, 112.0)   # +12% would normally move the stop to cost
         bot.deps["advice"] = lambda i: {"action": "EXIT", "level": "act", "title": "x"}
-        bot.fast_manage(); t[0] += 400; bot.fast_manage()
+        bot.fast_manage(); t[0] += 200; bot.state_rows = rows(t[0] - 20, "LONG_BUILDUP", put_side=1); bot.fast_manage()
         self.assertEqual((closed, stops), ([], []))
 
 

@@ -2988,3 +2988,6 @@ Known remaining clock rules: morning-window (09:16-09:30) trades close at window
 
 ## 2026-12-04 21:55 — B404 morning-window clock cut removed (owner: "हाँ")
 At the window's exit time a morning trade is no longer closed when fresh money data says FAVOUR / NEUTRAL: exit_by is cleared and the money guard manages it. ADVERSE or no data -> old close (BOT_MORNING_EXIT). Waiting-order 12-min lapse unchanged (its 5/10-min ladder already chases or drops).
+
+## 2026-12-04 22:20 — B405 faster money guard (owner: "3 मिनट + 6 मिनट में मार्केट कहाँ का कहाँ")
+Recorder every 60 s (was 180; uses data already in memory, no new API calls); a row older than 4 min gives no verdict (was 7). Exit rule: score -3 (futures AND options against) -> exit at the first row; score -2 -> exit when the picture has stayed against the trade >= 120 s (recorder time). First sight still stops averaging at once. Manual trades: one warning per 2 min of adverse money, a -3 picture counts double, third warning closes. Limit: futures/option-chain rows of shares refresh only a few names per cycle, so their data can still be minutes old (the verdict ignores a share's futures row older than 25 min).

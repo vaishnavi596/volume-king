@@ -1918,9 +1918,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                         _fv = mflow.trade_view(_ev, 1 if "CE" in str(pos.get("symbol", "")).split() else -1)
                         if _fv is None or _fv["state"] != "ADVERSE":
                             _g["n"] = 0
-                        elif _g["t"] != _fv["t"]:
+                        elif _fv["t"] - _g["t"] >= 120:   # B405: one warning per 2 minutes of the money staying against the trade (a 'score -3' picture counts double)
                             _g["t"] = _fv["t"]
-                            _g["n"] += 1
+                            _g["n"] = min(3, _g["n"] + (2 if _fv["s"] <= -3 else 1))
                             _why = "फ्यूचर्स %s • कॉल %s • पुट %s" % (_ev.get("fut_state") or "-", _ev.get("cl") or "-", _ev.get("pl") or "-")
                             if _g["n"] >= 3:
                                 _px = paper.last_price.get(pos["symbol"])

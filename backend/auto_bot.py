@@ -117,7 +117,7 @@ AVG_LOTS_X = 1.0           # lots added at the level = this x the first lots (ow
 WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same advisor agreement as an immediate one
 WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
 WAIT_MAX_DIP_PCT = 1.0     # B381: today 6 of 6 pullback orders never filled (they waited for a 2%+ dip while the signal was already in the trade's favour): the limit sits at most this % under the live premium
-FLOW_EXIT_CHECKS = 2       # B402: the money must be against the trade on this many separate recorder rows (>= 3 min apart) before the bot exits
+FLOW_CONFIRM_S = 120       # B405: the money must stay against the trade this long (recorder rows every 60 s) before the bot exits; both futures and options against (score -3) exits at once
 FLOW_MIN_AGE_S = 180       # B402: a trade younger than this is not judged yet
 FLOW_CHASE_MAX_PCT = 10.0  # B402: strong money with us -> a waiting order is taken at the market if the premium is within this % of where it was placed
 WAIT_PENDING_S = 12 * 60   # B383: was 20 min; the ladder below (5 min: follow the dip, 10 min: take it or drop it) runs inside this   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
@@ -1165,25 +1165,28 @@ class AutoBot:
             return False
         if fv["state"] != "ADVERSE":
             t["fadv_n"] = 0
+            t.pop("fadv_t0", None)
             return False
-        if t.get("flow_t") != fv["t"]:
-            t["flow_t"] = fv["t"]
-            t["fadv_n"] = t.get("fadv_n", 0) + 1
-            ev = fv["ev"]
-            why = "फ्यूचर्स %s • कॉल %s • पुट %s" % (ev.get("fut_state") or "-", ev.get("cl") or "-", ev.get("pl") or "-")
-            if t["fadv_n"] == 1 and p.get("levels") and not p.get("averaged") and self.deps.get("drop_levels"):
+        ev = fv["ev"]
+        why = "फ्यूचर्स %s • कॉल %s • पुट %s" % (ev.get("fut_state") or "-", ev.get("cl") or "-", ev.get("pl") or "-")
+        if not t.get("fadv_t0"):
+            t["fadv_t0"] = fv["t"]
+            t["fadv_n"] = 1
+            if p.get("levels") and not p.get("averaged") and self.deps.get("drop_levels"):
                 try:
                     self.deps["drop_levels"](t["id"])
                     self._log("%s: पैसा उलटा चला (%s) → औसत बंद" % (t["name"], why))
                     self._jev(t["id"], "बोट ने औसत बंद किया: पैसा उलटा चला (%s)" % why)
                 except Exception:
                     pass
-            if t["fadv_n"] >= FLOW_EXIT_CHECKS and now - t["t"] >= FLOW_MIN_AGE_S:
-                self._close_with(t["id"], px, "BOT_FLOW_EXIT")
-                t["closed_by_bot"] = True
-                self._log("%s: पैसा दो बार उलटा (%s) → निकास @ %.2f" % (t["name"], why, px))
-                self._jev(t["id"], "बोट ने निकाला @ %.2f: पैसे ने दिशा बदली (%s)" % (px, why))
-                return True
+        strong = fv["s"] <= -3                       # futures AND options both against: no second look needed
+        held = fv["t"] - t["fadv_t0"]                # how long (by recorder rows) the picture has stayed against us
+        if (strong or held >= FLOW_CONFIRM_S) and now - t["t"] >= FLOW_MIN_AGE_S:
+            self._close_with(t["id"], px, "BOT_FLOW_EXIT")
+            t["closed_by_bot"] = True
+            self._log("%s: पैसा उलटा (%s%s) → निकास @ %.2f" % (t["name"], "बहुत साफ़" if strong else "%d सेकंड टिका" % held, ", " + why, px))
+            self._jev(t["id"], "बोट ने निकाला @ %.2f: पैसे ने दिशा बदली (%s)" % (px, why))
+            return True
         return False
 
     def _manage(self, mine_open, now):

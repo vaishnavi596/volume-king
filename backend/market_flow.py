@@ -9,7 +9,7 @@ import json
 import time
 from pathlib import Path
 
-EVERY_S = 180
+EVERY_S = 60
 KEEP_LINES = 40000
 HORIZONS = (900, 1800)
 MIN_PCT = 0.15          # price move (%) below which a 15-min window counts as flat
@@ -102,7 +102,7 @@ def _at(rows, t):
 
 FUT_SCORE = {"LONG_BUILDUP": 2, "SHORT_COVERING": 1, "SHORT_BUILDUP": -2, "LONG_UNWINDING": -1}
 FUT_MAX_AGE_S = 1500        # a share's futures row older than this is ignored (shares refresh a few at a time)
-ROW_MAX_AGE_S = 420         # the newest recorder row must be this fresh, else no verdict (never act on old money)
+ROW_MAX_AGE_S = 240         # the newest recorder row must be this fresh, else no verdict (never act on old money)
 SPAN_S = 600
 MIN_OI_PCT = 0.5            # a side's OI must change by this % of itself to count
 MIN_PREM_PCT = 1.0          # ... and its average premium by this % to say buyers / writers
