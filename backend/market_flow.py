@@ -51,10 +51,55 @@ def make_row(name, now, px, fut, chain):
         row["bu"] = fut.get("buildup"); row["fo"] = fut.get("oi_change_pct")
         if type(fut.get("t")) in (int, float):
             row["ft"] = int(fut["t"])
-    wm = window_money((chain or {}).get("metrics")) if isinstance(chain, dict) else None
+    metrics = (chain or {}).get("metrics") if isinstance(chain, dict) else None
+    wm = window_money(metrics)
     if wm:
         row["cm"], row["pm"], row["co"], row["po"] = [round(x, 1) for x in wm]
+        w = strike_window(metrics)
+        if w:
+            row["w"] = w
     return row
+
+
+def strike_window(metrics, half=5):
+    """Compact per-strike copy of the centre (2*half+1) strikes: [strike, call OI, call price, put OI, put price]. The window slides with the price,
+    so a change is only ever measured on strikes that are in BOTH snapshots (see _common)."""
+    win = metrics.get("atm_window") if isinstance(metrics, dict) else None
+    rows = win.get("rows") if isinstance(win, dict) else None
+    if not isinstance(rows, (list, tuple)) or len(rows) < 7:
+        return None
+    mid = len(rows) // 2
+    out = []
+    for r in rows[max(0, mid - half):mid + half + 1]:
+        try:
+            out.append([r["strike"], r["ce"]["oi"], r["ce"]["last_price"], r["pe"]["oi"], r["pe"]["last_price"]])
+        except (KeyError, TypeError):
+            return None
+        if any(_num(x) is None for x in out[-1]):
+            return None
+    return out
+
+
+def _common(old, last):
+    """Call/put OI and money summed over the strikes present in BOTH rows (None when fewer than 3 are shared); falls back to the stored sums for rows without a window."""
+    wo, wl = old.get("w"), last.get("w")
+    if wo and wl:
+        mo = {r[0]: r for r in wo}
+        c0 = c1 = cm0 = cm1 = p0 = p1 = pm0 = pm1 = 0.0
+        n = 0
+        for r in wl:
+            o = mo.get(r[0])
+            if not o:
+                continue
+            n += 1
+            c0 += o[1]; c1 += r[1]; cm0 += o[1] * o[2]; cm1 += r[1] * r[2]
+            p0 += o[3]; p1 += r[3]; pm0 += o[3] * o[4]; pm1 += r[3] * r[4]
+        if n < 3:
+            return None
+        return c0, c1, cm0, cm1, p0, p1, pm0, pm1
+    if None in (last.get("co"), last.get("po"), old.get("co"), old.get("po")):
+        return None
+    return old["co"], last["co"], old["cm"], last["cm"], old["po"], last["po"], old["pm"], last["pm"]
 
 
 def append(path, rows, now):
@@ -142,14 +187,16 @@ def flow(rows, now=None, span=SPAN_S):
     if now - last["t"] > ROW_MAX_AGE_S:
         return None
     old = _at(rows, last["t"] - span)
-    have_opt = bool(old and last["t"] - old["t"] >= span * 0.6 and None not in (last.get("co"), last.get("po"), old.get("co"), old.get("po")))
+    cm_ = _common(old, last) if (old and span * 0.6 <= last["t"] - old["t"] <= span * 2) else None   # an old row from yesterday / hours ago is never a baseline
+    have_opt = cm_ is not None
     fut_state = last.get("bu")
     ft = last.get("ft")
     fut = FUT_SCORE.get(fut_state, 0) if (fut_state and (not ft or now - ft <= FUT_MAX_AGE_S)) else 0
     opt, cl, pl = 0, None, None
     if have_opt:
-        cs, cl = side_state(old["co"], last["co"], old["cm"], last["cm"], True)
-        ps, pl = side_state(old["po"], last["po"], old["pm"], last["pm"], False)
+        c0, c1, cm0, cm1, p0, p1, pm0, pm1 = cm_
+        cs, cl = side_state(c0, c1, cm0, cm1, True)
+        ps, pl = side_state(p0, p1, pm0, pm1, False)
         tot = cs + ps
         opt = 1 if tot >= 1 else (-1 if tot <= -1 else 0)
     if not fut and not have_opt:
@@ -168,7 +215,7 @@ def trade_view(ev, d):
 _cache = {"key": None, "data": {}}
 
 
-def recent(path, name, max_bytes=700000):
+def recent(path, name, max_bytes=1500000):
     """Rows of one name from the tail of the recorder file; cached by file size/mtime so a 3 s manage loop is cheap."""
     path = Path(path)
     try:
@@ -199,7 +246,7 @@ def outcomes(data, horizon=1800):
         for i, r in enumerate(rows):
             if r["t"] - rows[0]["t"] < 900:
                 continue
-            f = flow(rows[:i + 1], now=r["t"])
+            f = flow(rows[max(0, i - 40):i + 1], now=r["t"])
             if not f or abs(f["net"]) < 2:
                 continue
             nxt = _at(rows, r["t"] + horizon)
