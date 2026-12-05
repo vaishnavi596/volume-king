@@ -7,6 +7,10 @@ on:
       - pilot/v1-pure-original-clone-phone-20261120
     paths:
       - .github/workflows/clone-b3-full-regression.yml
+      - ops/install_server_away_20261127.sh
+      - ops/botking_autoupdate.sh
+      - backend/market_flow.py
+      - backend/auto_bot.py
       - .github/workflows/v3-b218-side-by-side-preview-apk.yml
       - .github/workflows/v3-b219-side-by-side-preview-apk.yml
       - .github/workflows/v3-b220-side-by-side-preview-apk.yml
