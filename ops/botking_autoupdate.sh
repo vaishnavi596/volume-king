@@ -94,6 +94,10 @@ PYB
 # if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then
 #   if busy; then status "$SHA" "NEW_CODE_WAITING_OPEN_TRADE"; exit 0; fi
 # fi
+# B427: never deploy a server commit until its B3 regression gate has completed successfully.
+GATE_JSON="$(curl -fsSL -m 25 "https://api.github.com/repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=100" 2>/dev/null)" || { status "$SHA" "WAITING_FOR_CI_STATUS"; exit 0; }
+GATE_STATE="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); rs=[r for r in d.get("workflow_runs",[]) if r.get("name")=="BOT KING CLONE B3 Full Regression Gate (No APK)"]; r=max(rs,key=lambda x:x.get("created_at","")) if rs else None; print("WAITING_FOR_CI" if not r or r.get("status")!="completed" else ("CI_PASS" if r.get("conclusion")=="success" else "CI_FAILED"))' <<< "$GATE_JSON" 2>/dev/null)"
+[ "$GATE_STATE" = "CI_PASS" ] || { status "$SHA" "$GATE_STATE"; exit 0; }
 if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
 mark_running update
 W="$(mktemp -d)"; trap 'rm -rf "$W"; rm -f "$RUNF"' EXIT
@@ -102,5 +106,7 @@ curl -fsSL -m 40 --retry 3 "$RAW/ops/install_server_away_20261127.sh" -o "$W/i.s
 curl -fsSL -m 40 --retry 3 "$RAW/backend/server_paper_positions.py" -o "$W/p.py" || { status "$SHA" "BLOCKED_DOWNLOAD"; exit 0; }
 grep -q '^LIVE_ORDERS_ENABLED = False' "$W/p.py" || { status "$SHA" "BLOCKED_LIVE_ORDERS_GUARD"; exit 0; }
 OUT="$(bash "$W/i.sh" "$SHA" 2>&1)"
+printf "%s\\n" "$OUT" > "$PRIV/autoupdate-install-$SHA.log"
+chmod 600 "$PRIV/autoupdate-install-$SHA.log"
 if echo "$OUT" | grep -q SERVER_AWAY_INSTALL_OK; then rm -f "$FAILF"; echo "$SHA" > "$STATE"; TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST' > "$APPLIED_AT"; status "$SHA" "UPDATED_OK"; replay now
 else echo "$SHA $(date +%s)" > "$FAILF"; status "$SHA" "FAILED_ROLLED_BACK"; echo "$OUT" | tail -5; fi
