@@ -102,5 +102,7 @@ curl -fsSL -m 40 --retry 3 "$RAW/ops/install_server_away_20261127.sh" -o "$W/i.s
 curl -fsSL -m 40 --retry 3 "$RAW/backend/server_paper_positions.py" -o "$W/p.py" || { status "$SHA" "BLOCKED_DOWNLOAD"; exit 0; }
 grep -q '^LIVE_ORDERS_ENABLED = False' "$W/p.py" || { status "$SHA" "BLOCKED_LIVE_ORDERS_GUARD"; exit 0; }
 OUT="$(bash "$W/i.sh" "$SHA" 2>&1)"
+printf "%s\\n" "$OUT" > "$PRIV/autoupdate-install-$SHA.log"
+chmod 600 "$PRIV/autoupdate-install-$SHA.log"
 if echo "$OUT" | grep -q SERVER_AWAY_INSTALL_OK; then rm -f "$FAILF"; echo "$SHA" > "$STATE"; TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST' > "$APPLIED_AT"; status "$SHA" "UPDATED_OK"; replay now
 else echo "$SHA $(date +%s)" > "$FAILF"; status "$SHA" "FAILED_ROLLED_BACK"; echo "$OUT" | tail -5; fi
