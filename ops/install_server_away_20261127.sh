@@ -10,7 +10,7 @@ SIG="$ROOT/signals"
 SERVICE="botking-clone-v2.service"
 RUNNER="botking-clone-signal-runner.service"
 test "$(id -un)" = "opc" || { echo "BLOCKED: run as opc"; exit 1; }
-systemctl cat "$SERVICE" >/dev/null 2>&1 || { echo "BLOCKED: gateway unit missing"; exit 1; }
+sudo systemctl cat "$SERVICE" >/dev/null 2>&1 || { echo "BLOCKED: gateway unit missing or unreadable"; exit 1; }
 # B428: this installer may be invoked by an older updater; enforce the B3 gate here too.
 GATE_JSON="$(curl -fsSL -m 25 "https://api.github.com/repos/vaishnavi596/volume-king/actions/runs?head_sha=$SRC&event=push&per_page=100" 2>/dev/null)" || { echo "BLOCKED: B3 workflow status unavailable"; exit 1; }
 GATE_STATE="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); rs=[r for r in d.get("workflow_runs",[]) if r.get("name")=="BOT KING CLONE B3 Full Regression Gate (No APK)"]; r=max(rs,key=lambda x:x.get("created_at","")) if rs else None; print("WAITING_FOR_CI" if not r or r.get("status")!="completed" else ("CI_PASS" if r.get("conclusion")=="success" else "CI_FAILED"))' <<< "$GATE_JSON" 2>/dev/null)"
@@ -86,7 +86,7 @@ grep -q "def flow(" "$WORK/market_flow.py" && grep -q "def trade_view(" "$WORK/m
 python3 -m py_compile "$WORK/clone_replay.py"
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/botking_autoupdate.sh" -o "$WORK/botking_autoupdate.sh" && bash -n "$WORK/botking_autoupdate.sh" && grep -q "^LIVE_ORDERS_ENABLED\|LIVE_ORDERS_ENABLED = False" "$WORK/botking_autoupdate.sh" && sudo install -m 755 "$WORK/botking_autoupdate.sh" /usr/local/bin/botking-autoupdate.sh || echo "NOTE: updater self-refresh skipped"
 # B254: check GitHub every 30 minutes (the updater itself decides: apply only while the market is closed)
-if systemctl cat botking-autoupdate.timer >/dev/null 2>&1; then
+if sudo systemctl cat botking-autoupdate.timer >/dev/null 2>&1; then
   sudo tee /etc/systemd/system/botking-autoupdate.timer >/dev/null <<'TIMER_U'
 [Unit]
 Description=BOT KING updater timer (every minute, B273)
@@ -124,7 +124,7 @@ python3 -m py_compile "$ROOT/market_flow.py"
 # B427: prove the exact module used by AutoBot exists in the runtime and imports before restarting the gateway.
 test -s "$ROOT/market_flow.py" || { echo "BLOCKED: market_flow.py missing after runtime install"; exit 1; }
 PYTHONPATH="$ROOT" /usr/bin/python3.9 -c 'import market_flow; from auto_bot import AutoBot; assert callable(market_flow.flow) and callable(market_flow.trade_view) and AutoBot' || { echo "BLOCKED: runtime market_flow/AutoBot import smoke test failed"; exit 1; }
-if ! systemctl cat "$RUNNER" >/dev/null 2>&1; then
+if ! sudo systemctl cat "$RUNNER" >/dev/null 2>&1; then
   sudo tee /etc/systemd/system/$RUNNER >/dev/null <<'U'
 [Unit]
 Description=BOT KING Clone read-only signal runner (analysis only, no orders)
