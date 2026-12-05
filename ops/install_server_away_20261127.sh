@@ -10,7 +10,7 @@ SIG="$ROOT/signals"
 SERVICE="botking-clone-v2.service"
 RUNNER="botking-clone-signal-runner.service"
 test "$(id -un)" = "opc" || { echo "BLOCKED: run as opc"; exit 1; }
-test "$(systemctl is-active "$SERVICE")" = active || { echo "BLOCKED: gateway inactive"; exit 1; }
+systemctl cat "$SERVICE" >/dev/null 2>&1 || { echo "BLOCKED: gateway unit missing"; exit 1; }
 TS="$(date +%Y%m%d%H%M%S)"
 WORK="$(mktemp -d "$ROOT/.upd.XXXXXXXX")"; trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$SIG"
@@ -76,6 +76,9 @@ for f in auto_bot.py filter_lab.py server_doctor.py; do   # B318: paper auto-bot
   curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/$f" -o "$WORK/$f" && python3 -m py_compile "$WORK/$f" || { echo "BLOCKED: $f download/compile failed"; exit 1; }
 done
 grep -q "class AutoBot" "$WORK/auto_bot.py" && grep -q "class Lab" "$WORK/filter_lab.py" && grep -q "class Doctor" "$WORK/server_doctor.py" || { echo "BLOCKED: wrong auto-bot candidate"; exit 1; }
+curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/market_flow.py" -o "$WORK/market_flow.py"
+python3 -m py_compile "$WORK/market_flow.py"
+grep -q "def flow(" "$WORK/market_flow.py" && grep -q "def trade_view(" "$WORK/market_flow.py" || { echo "BLOCKED: wrong market-flow candidate"; exit 1; }
 python3 -m py_compile "$WORK/clone_replay.py"
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/botking_autoupdate.sh" -o "$WORK/botking_autoupdate.sh" && bash -n "$WORK/botking_autoupdate.sh" && grep -q "^LIVE_ORDERS_ENABLED\|LIVE_ORDERS_ENABLED = False" "$WORK/botking_autoupdate.sh" && sudo install -m 755 "$WORK/botking_autoupdate.sh" /usr/local/bin/botking-autoupdate.sh || echo "NOTE: updater self-refresh skipped"
 # B254: check GitHub every 30 minutes (the updater itself decides: apply only while the market is closed)
@@ -94,14 +97,14 @@ fi
 for f in scanner_engine.py v3_live_candle_bridge.py v3_equity_session_calendar.py v3_m_forward.py v3_option_oi_flow.py v3_news_cue.py v3_fut_buildup.py v3_heavyweights.py analysis_quality.py historical_session_window.py five_engine.py filter_wiring_audit.py; do
   curl -fsSL -m 40 --retry 3 "$BASE/$SRC/src/$f" -o "$WORK/$f"
 done
-for f in oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_v2_gateway.py device_registry.py clone_signal_runner.py scanner_engine.py v3_live_candle_bridge.py v3_equity_session_calendar.py v3_m_forward.py v3_option_oi_flow.py v3_news_cue.py v3_fut_buildup.py v3_heavyweights.py analysis_quality.py historical_session_window.py five_engine.py filter_wiring_audit.py; do python3 -m py_compile "$WORK/$f"; done
+for f in market_flow.py oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_v2_gateway.py device_registry.py clone_signal_runner.py scanner_engine.py v3_live_candle_bridge.py v3_equity_session_calendar.py v3_m_forward.py v3_option_oi_flow.py v3_news_cue.py v3_fut_buildup.py v3_heavyweights.py analysis_quality.py historical_session_window.py five_engine.py filter_wiring_audit.py; do python3 -m py_compile "$WORK/$f"; done
 grep -q '/clone-v2/signals/latest' "$WORK/clone_v2_gateway.py" || { echo "BLOCKED: wrong gateway candidate"; exit 1; }
 grep -q 'preview-option' "$WORK/clone_v2_gateway.py" && grep -q 'lot_by_expiry' "$WORK/clone_signal_runner.py" && grep -q 'parse_option_contracts' "$WORK/clone_signal_runner.py" && grep -q 'open-option' "$WORK/clone_v2_gateway.py" && grep -q 'def change_events' "$WORK/clone_signal_runner.py" || { echo "BLOCKED: wrong runner candidate"; exit 1; }
 grep -q "futures/candles" "$WORK/clone_v2_gateway.py" && grep -q "parse_future_contracts" "$WORK/clone_signal_runner.py" || { echo "BLOCKED: wrong futures candidate"; exit 1; }
 grep -q "snapshot/quotes" "$WORK/clone_v2_gateway.py" && grep -q "def quote_loop" "$WORK/clone_signal_runner.py" || { echo "BLOCKED: wrong quote-lane candidate"; exit 1; }
 grep -q "snapshot/chains" "$WORK/clone_v2_gateway.py" && grep -q "snapshot/candles" "$WORK/clone_v2_gateway.py" && grep -q "def box_fetch_loop" "$WORK/clone_signal_runner.py" && grep -q "snapshot/scanner" "$WORK/clone_v2_gateway.py" && grep -q "def scanner_publish" "$WORK/clone_signal_runner.py" && grep -q "def server_quote_price" "$WORK/clone_v2_gateway.py" && grep -q "entry_source" "$WORK/server_paper_positions.py" && grep -q "def report" "$WORK/server_paper_positions.py" && grep -q "def orders" "$WORK/server_paper_positions.py" && grep -q "def durability" "$WORK/clone_signal_runner.py" && grep -q "def build" "$WORK/server_report.py" && grep -q "server-report" "$WORK/clone_v2_gateway.py" && grep -q "def option_entry" "$WORK/trade_advisor.py" && grep -q "paper/option-entry" "$WORK/clone_v2_gateway.py" && grep -q "def assess" "$WORK/trade_advisor.py" && grep -q "paper/advice" "$WORK/clone_v2_gateway.py" && grep -q "def daily_fetch_loop" "$WORK/clone_signal_runner.py" || { echo "BLOCKED: wrong data-store candidate"; exit 1; }
 grep -q "snapshot/boxes" "$WORK/clone_v2_gateway.py" && grep -q "def box_refresh" "$WORK/clone_signal_runner.py" && grep -q "def build_row" "$WORK/box_table.py" || { echo "BLOCKED: wrong box-table candidate"; exit 1; }
-for f in oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_v2_gateway.py device_registry.py dhan_option_metrics.py dhan_feed.py server_paper_positions.py trade_advisor.py server_report.py brain_memory.py pin_login.py oi_backtest.py oi_lock.py history_bank.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done
+for f in market_flow.py oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_v2_gateway.py device_registry.py dhan_option_metrics.py dhan_feed.py server_paper_positions.py trade_advisor.py server_report.py brain_memory.py pin_login.py oi_backtest.py oi_lock.py history_bank.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done
 for f in auto_bot.py filter_lab.py server_doctor.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done   # B318
 for f in filter_lab.py server_doctor.py; do [ -f "$SIG/$f" ] && cp -p "$SIG/$f" "$SIG/$f.rollback-$TS"; install -m 600 "$WORK/$f" "$SIG/$f"; done   # B318 (runner imports)
 [ -f "$ROOT/trade_review.py" ] && cp -p "$ROOT/trade_review.py" "$ROOT/trade_review.py.rollback-$TS"; install -m 640 "$WORK/trade_review.py" "$ROOT/trade_review.py"
