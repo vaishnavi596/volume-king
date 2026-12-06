@@ -1,0 +1,114 @@
+name: BOT KING V3 B3 Renewal Server Audit (Read Only)
+run-name: V3 B3 renewal audit • no changes • owner requested
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly AUDIT_V3_B3_ONLY to run a read-only server audit"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: botking-v3-b3-renewal-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main' && inputs.confirm == 'AUDIT_V3_B3_ONLY'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    # Legacy environment name is retained only to access the existing SSH secrets.
+    # No V1/V2 service is started, stopped, enabled, or modified.
+    environment: oracle-v2
+    steps:
+      - name: Validate owner confirmation
+        shell: bash
+        run: |
+          test "${{ inputs.confirm }}" = "AUDIT_V3_B3_ONLY"
+          echo "V3_B3_AUDIT=CONFIRMED"
+
+      - name: Read-only audit of current Oracle runtime and renewal metadata
+        shell: bash
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$ORACLE_HOST" && test -n "$ORACLE_SSH_KEY"
+          case "$ORACLE_HOST" in *[!a-zA-Z0-9.:-]*|"") echo "INVALID_ORACLE_HOST"; exit 1;; esac
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$ORACLE_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/botking_oracle"
+          printf '%s ssh-ed25519 %s\n' "$ORACLE_HOST" 'AAAAC3NzaC1lZDI1NTE5AAAAIPZcGGcUv+XxxpyAgGcwlAusDv5RvrIB8HaOnKYkbFFu' > "$HOME/.ssh/known_hosts"
+          trap 'rm -f "$HOME/.ssh/botking_oracle" "$HOME/.ssh/known_hosts"' EXIT
+          chmod 600 "$HOME/.ssh/botking_oracle" "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -P '' -f "$HOME/.ssh/botking_oracle" >/dev/null 2>&1
+          ssh -T -i "$HOME/.ssh/botking_oracle" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=10 "opc@$ORACLE_HOST" 'bash -s' <<'REMOTE'
+          set -eu
+          echo "AUDIT_MODE=READ_ONLY"
+          echo "REMOTE_USER=$(id -un)"
+          echo "REMOTE_HOST=$(hostname -s)"
+          echo "V3_GATEWAY_SERVICE=$(systemctl is-active botking-clone-v2.service 2>/dev/null || true)"
+          echo "V3_GATEWAY_PORT=$(ss -lnt '( sport = :8002 )' | grep -q LISTEN && echo LISTEN || echo ABSENT)"
+          echo "V3_SIGNAL_RUNNER=$(systemctl is-active botking-clone-signal-runner.service 2>/dev/null || true)"
+          echo "WEB_RENEW_SERVICE=$(systemctl show botking-clone-web-renew.service -p ActiveState -p SubState -p Result --no-pager | tr '\n' ' ')"
+          echo "WEB_RENEW_TIMER=$(systemctl is-active botking-clone-web-renew.timer 2>/dev/null || true)"
+          echo "TOKEN_HEALTH_SERVICE=$(systemctl show botking-clone-token-health.service -p ActiveState -p SubState -p Result --no-pager | tr '\n' ' ')"
+          echo "LEGACY_DHAN_RENEW_SERVICE=$(systemctl show botking-dhan-renewal.service -p ActiveState -p SubState -p Result --no-pager | tr '\n' ' ')"
+          echo "LEGACY_DHAN_RENEW_TIMER=$(systemctl is-active botking-dhan-renewal.timer 2>/dev/null || true)"
+          python3 - <<'PY'
+          import hashlib, json, os, stat
+          from pathlib import Path
+          root=Path("/home/opc/botking-clone-v2-private")
+          token=root/"dhan-token"
+          state=root/"dhan-web-renewal-state.json"
+          pending=root/"dhan-web-renewal-pending.json"
+          recovery=root/"dhan-web-renewal-recovery"
+          def safe_meta(path):
+              print(path.name+"_EXISTS="+str(path.exists()))
+              if path.is_file() and not path.is_symlink():
+                  try:
+                      d=json.loads(path.read_text())
+                      print(path.name+"_KEYS="+",".join(sorted(d.keys())))
+                      for key in ("source","expires_at","state","started_utc"):
+                          if key in d: print(path.name+"_"+key.upper()+"="+str(d[key])[:100])
+                      if "fingerprint" in d: print(path.name+"_FINGERPRINT_PRESENT="+str(bool(d["fingerprint"])))
+                      return d
+                  except Exception as e:
+                      print(path.name+"_READ_ERROR="+type(e).__name__)
+              return {}
+          if token.is_file() and not token.is_symlink():
+              st=token.stat()
+              print("TOKEN_FILE_PRESENT=YES")
+              print("TOKEN_FILE_OWNER_UID="+str(st.st_uid))
+              print("TOKEN_FILE_MODE="+oct(stat.S_IMODE(st.st_mode)))
+              print("TOKEN_FILE_SIZE="+str(st.st_size))
+              try:
+                  raw=token.read_text().strip()
+                  print("TOKEN_STATE_FINGERPRINT_MATCH="+str(
+                      bool(state.exists()) and not state.is_symlink() and
+                      hashlib.sha256(raw.encode()).hexdigest()==str(
+                          json.loads(state.read_text()).get("fingerprint","")
+                      )
+                  ))
+              except Exception as e:
+                  print("TOKEN_FINGERPRINT_CHECK_ERROR="+type(e).__name__)
+          else:
+              print("TOKEN_FILE_PRESENT=NO_OR_UNSAFE")
+          d=safe_meta(state)
+          safe_meta(pending)
+          print("RECOVERY_FILE_OR_DIR_PRESENT="+str(recovery.exists()))
+          print("RECOVERY_IS_FILE="+str(recovery.is_file()))
+          print("RECOVERY_IS_DIR="+str(recovery.is_dir()))
+          PY
+          echo "RENEW_SCRIPT_METADATA:"
+          stat -c 'WEB_RENEW_SCRIPT_OWNER=%U MODE=%a SIZE=%s' /usr/local/libexec/botking-clone-web-renew.py 2>/dev/null || true
+          echo "V3_SOURCE_MARKERS:"
+          grep -nE 'B3[0-9]{2,}|B39[0-9]' /home/opc/botking-clone-v2-runtime/clone_v2_gateway.py 2>/dev/null | head -12 || true
+          echo "AUDIT_COMPLETE_NO_FILES_OR_SERVICES_CHANGED"
+          REMOTE
