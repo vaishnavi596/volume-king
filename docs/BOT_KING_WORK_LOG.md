@@ -3024,3 +3024,9 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 ## B412 (07 Dec 2026) - 1-lot trades lock half of the peak gain
 - Owner 10:15: "stop does not move, trade is cut in loss". Check: averaging levels are far by design (B400, 90% pullback) and dropped on ADVERSE money (B402); the stop moved only to cost at +10% or on advisor RAISE_STOP, and the trail (8% from peak) ran ONLY after half was booked - a 1-lot trade can never book half, so it never trailed (GRASIM peaked +8%, came back, exit at cost).
 - `LOCK_START_PCT = 6`, `LOCK_SHARE = 0.5`: from +6% peak the stop rises to entry + half of the peak gain, only while the money is not FAVOUR (FAVOUR = let it run). The stop only ever rises.
+
+## B413 (07 Dec 2026) - stale futures can no longer make a trade FAVOUR; deep drawdown ends FAVOUR
+- Case: TECHM CE 930 (entry 43.35) rode FAVOUR (futures LONG_BUILDUP 588-762 s old, accepted up to 1500 s) while the premium fell to -16%; BOT_FLOW_EXIT at 36.85 = -7620. FAVOUR suppressed the advisor exit and cost-lock rules the whole time.
+- `FUT_MAX_AGE_S` 1500 -> 300 (older futures = no futures score = NEUTRAL = old rules protect). `FAV_MAX_DD_PCT = 8`: FAVOUR stops suppressing the old rules when the premium is 8% under the entry (the price is the proof).
+- Market report 10:42: runner 553 /market/* calls per 10 min (429: 248) vs phones 156 (429: 122); "money says down" 15-min hit-rate 14% (1/7) with old futures in the mix - re-check after B413.
+- Updater stuck on WAITING_FOR_CI_STATUS for 131a626 (unauthenticated GitHub API hourly limit, many pushes in one hour): resolves by itself when the hourly window resets.

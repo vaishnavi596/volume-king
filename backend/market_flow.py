@@ -146,7 +146,7 @@ def _at(rows, t):
 
 
 FUT_SCORE = {"LONG_BUILDUP": 2, "SHORT_COVERING": 1, "SHORT_BUILDUP": -2, "LONG_UNWINDING": -1}
-FUT_MAX_AGE_S = 1500        # a share's futures row older than this is ignored (shares refresh a few at a time)
+FUT_MAX_AGE_S = 300         # B413: was 1500 - on 07 Dec an old LONG_BUILDUP (10+ min) kept TECHM 'FAVOUR' while the premium fell -16%. A futures row older than 5 min is ignored (no verdict -> the old rules protect the trade)
 ROW_MAX_AGE_S = 240         # the newest recorder row must be this fresh, else no verdict (never act on old money)
 SPAN_S = 600
 MIN_OI_PCT = 0.5            # a side's OI must change by this % of itself to count

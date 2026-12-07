@@ -99,6 +99,16 @@ class Guard(unittest.TestCase):
         self.assertEqual((closed, dropped), ([], []))
         self.assertEqual(bot.state["taken"][0]["flow"]["state"], "FAVOUR")
 
+    def test_b413_old_futures_give_no_favour_and_deep_drawdown_ends_favour(self):
+        now = ts(11, 0)
+        bot, t, closed, dropped, stops = self.setup(rows(now - 400, "LONG_BUILDUP", call_side=1))   # futures 400 s old: ignored (limit 300)
+        bot.fast_manage()
+        self.assertNotEqual((bot.state["taken"][0].get("flow") or {}).get("state"), "FAVOUR")
+        bot2, t2, c2, d2, st2 = self.setup(rows(now - 20, "LONG_BUILDUP", call_side=1))            # fresh money with us
+        bot2.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "levels": [{"price": 90}], "averaged": False}, 90.0)
+        bot2.fast_manage()
+        self.assertTrue(bot2.state["taken"][0].get("fav_dd_logged"))                               # premium -10%: FAVOUR no longer suppresses the old rules
+
     def test_no_data_changes_nothing(self):
         bot, t, closed, dropped, _ = self.setup([])
         bot.fast_manage()

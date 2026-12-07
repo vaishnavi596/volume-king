@@ -127,6 +127,7 @@ POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in para
 TIME_STOP_S = 25 * 60   # B400 (owner 04 Dec 17:48): the time-stop is OFF by default (cfg["time_stop"]=True turns it on) - no trade is cut because of the clock; the owner cuts by hand
 TIME_STOP_SHARE_S = 90 * 60   # B399 (owner 04 Dec): a share can sit flat for a long time and then move - wait 90 min (was 40, B326); the stop still protects the downside
 TRAIL_PCT = 8.0
+FAV_MAX_DD_PCT = 8.0     # B413: 'money is with us' stops counting once the premium is this far below the entry - the price is the proof, the old exit rules take over again
 LOCK_START_PCT = 6.0     # B412 (owner 07 Dec): a trade that cannot book half (1 lot) never trailed - GRASIM went +8% and came back to cost (0). From +6% the stop now locks LOCK_SHARE of the peak gain
 LOCK_SHARE = 0.5         # ... but only while the money is NOT with us (FAVOUR = let it run, as before)
 MIN_STOP_PCT = 10.0
@@ -1288,6 +1289,12 @@ class AutoBot:
                 if self._flow_step(t, p, px, now, fv):   # B402: the money flipped against us twice -> out
                     continue
                 fav = fv is not None and fv["state"] == "FAVOUR"
+                if fav and px < first * (1 - FAV_MAX_DD_PCT / 100.0):   # B413
+                    fav = False
+                    if not t.get("fav_dd_logged"):
+                        t["fav_dd_logged"] = True
+                        self._log("%s: पैसा साथ दिखता है पर भाव खरीद से -%d%% नीचे — पुराने नियम फिर चालू" % (t["name"], FAV_MAX_DD_PCT))
+                        self._jev(t["id"], "बोट: पैसा साथ बताता है पर भाव %.2f (खरीद से -%d%% नीचे) — पुराने स्टॉप/सलाह नियम फिर चालू" % (px, FAV_MAX_DD_PCT))
                 if int(self._regime(now).get("level") or 0) >= 1 and not fav:   # B402: with the money on our side the wild-day cost-lock / no-average rule stands down
                     try:
                         self._regime_guard(t, p, px, first)
