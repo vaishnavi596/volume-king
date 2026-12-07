@@ -43,3 +43,20 @@ class LiveFutures(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class B419RateLimitKeepsLive(unittest.TestCase):
+    def test_429_does_not_switch_live_futures_off(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn('"DhanRateLimitError", "DhanCooldownError", "DhanLocalPacingError"', src)
+
+    def test_call_stats_splits_real_dhan_429(self):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+        import call_stats as cs
+        cs.EVENTS.clear(); cs.STAGES.clear()
+        cs.record("/clone-v2/market/candles", 429, lane="server", stage="PROVIDER_QUOTA")
+        cs.record("/clone-v2/market/candles", 429, lane="server", stage="PROVIDER_COOLDOWN")
+        txt = "\n".join(cs.summary_lines())
+        self.assertIn("असली Dhan 1", txt)
+        self.assertIn("हमारी अपनी रोक (cooldown/pacing) 1", txt)

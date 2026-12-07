@@ -1399,7 +1399,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         async def _count_calls(request, call_next):
             resp = await call_next(request)
             try:
-                _cs.record(request.url.path, resp.status_code, lane=request.headers.get("x-botking-lane", ""))
+                _cs.record(request.url.path, resp.status_code, lane=request.headers.get("x-botking-lane", ""), stage=resp.headers.get("x-botking-429-stage", ""))
             except Exception:
                 pass
             return resp
@@ -2218,9 +2218,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _extra = [p for p in _futs.values() if p not in _pairs]
             try:
                 result = (reader if callable(reader) else feed.batch_ltp)(_pairs + _extra)
-            except Exception:
-                if not _extra:
-                    raise
+            except Exception as _ex:
+                if not _extra or type(_ex).__name__ in ("DhanRateLimitError", "DhanCooldownError", "DhanLocalPacingError"):
+                    raise   # B419: a 429 / cooldown is not the futures' fault - do not switch live futures off for 10 minutes because of it
                 live_fut_off[0] = time.monotonic() + 600   # the extra futures made the call fail: option prices come first, futures pause for 10 minutes
                 result = (reader if callable(reader) else feed.batch_ltp)(_pairs)
                 _futs = {}

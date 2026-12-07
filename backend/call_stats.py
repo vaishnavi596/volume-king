@@ -8,13 +8,16 @@ from collections import Counter, deque
 WINDOW_S = 600
 LOCK = threading.Lock()
 EVENTS = deque(maxlen=30000)
+STAGES = deque(maxlen=30000)   # B419: (time, 429 stage) of /market/* refusals
 
 
-def record(path, status, now=None, lane=""):
+def record(path, status, now=None, lane="", stage=""):
     p = str(path or "")
     p = p.replace("/clone-v2/", "", 1) if p.startswith("/clone-v2/") else p
     with LOCK:
         EVENTS.append((now or time.time(), p[:48], int(status), "S" if str(lane or "").lower() == "server" else "P"))
+        if int(status) == 429 and p.startswith("market/"):
+            STAGES.append((now or time.time(), str(stage or "?")[:20]))   # B419: PROVIDER_QUOTA = Dhan really said 429; PROVIDER_COOLDOWN/LOCAL_PACING = our own wait
 
 
 def summary_lines(now=None, window=WINDOW_S, top=8):
@@ -37,6 +40,10 @@ def summary_lines(now=None, window=WINDOW_S, top=8):
         window // 60, len(rows), market, sum(c429.values()), sum(c5xx.values()))]
     if lanes:
         out.append("  /market/* किसने माँगा: रनर %d (429: %d) • फ़ोन/बाकी %d (429: %d)" % (lanes["S"], lanes["S429"], lanes["P"], lanes["P429"]))
+    with LOCK:
+        _st = Counter(g for t, g in STAGES if now - t <= window)
+    if _st:
+        out.append("  429 किसका: असली Dhan %d • हमारी अपनी रोक (cooldown/pacing) %d" % (_st.get("PROVIDER_QUOTA", 0), sum(n for g, n in _st.items() if g != "PROVIDER_QUOTA")))
     for p, n in total.most_common(top):
         out.append("  %s: %d%s%s" % (p, n, (" • 429: %d" % c429[p]) if c429[p] else "", (" • 5xx: %d" % c5xx[p]) if c5xx[p] else ""))
     return out
