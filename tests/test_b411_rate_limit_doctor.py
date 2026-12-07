@@ -23,7 +23,7 @@ class B411(unittest.TestCase):
         d._request = lambda action, now: reqs.append(action) or True
         # no data files at all = every check is "old"; during 429 nothing is restarted
         d.step(True, False)
-        self.assertTrue([r for r in reqs if r.startswith("restart")])   # without 429 the doctor restarts, as before
+        self.assertEqual([r for r in reqs if r.startswith("restart")], [])   # B416: old data alone never restarts anything now
         reqs.clear(); d2 = sd.Doctor(tempfile.mkdtemp(), now_fn=lambda: t); d2._request = lambda a, n: reqs.append(a) or True
         d2.step(True, True)
         self.assertEqual([r for r in reqs if r.startswith("restart")], [])

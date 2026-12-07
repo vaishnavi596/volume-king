@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
 MAX_FIX_PER_DAY = 3
+RESTART_ON_STALE = False   # B416 (owner 07 Dec): a restart never cured old data (Dhan 429 / slow lanes) and its first-cycle burst made it worse - old data is only LOGGED now; the RAM guard and the updater repair still act
 MIN_GAP_S = 600
 LOG_KEEP = 120
 HEARTBEAT_EVERY_S = 3600
@@ -228,10 +229,10 @@ class Doctor:
         if market_open:
             for key, fname, limit, first, escalate in CHECKS:
                 age = _age(self.base, fname, now)
-                if (age is None or age > limit) and rate_limited:   # B411: Dhan itself is refusing (429) - a restart cannot fix that and its first-cycle burst makes it worse
+                if (age is None or age > limit) and (rate_limited or not RESTART_ON_STALE):   # B411: Dhan itself is refusing (429) - a restart cannot fix that and its first-cycle burst makes it worse
                     if not st["bad"].get("rl_" + key):
                         st["bad"]["rl_" + key] = int(now)
-                        self._log(now, "ℹ %s पुराना क्योंकि Dhan 429 दे रहा है — रीस्टार्ट से फ़ायदा नहीं, इंतज़ार" % key)
+                        self._log(now, ("ℹ %s पुराना क्योंकि Dhan 429 दे रहा है — रीस्टार्ट से फ़ायदा नहीं, इंतज़ार" if rate_limited else "ℹ %s पुराना — रीस्टार्ट नहीं (उससे डेटा ताज़ा नहीं होता), सिर्फ़ दर्ज") % key)
                     continue
                 if age is None or age > limit:
                     problems.append((key, "%s %s सेकंड पुराना/ग़ायब (सीमा %s)" % (key, age if age is not None else "?", limit), first, escalate))

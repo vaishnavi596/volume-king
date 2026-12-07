@@ -11,6 +11,8 @@ def put(base, name, at):
 
 class DoctorTests(unittest.TestCase):
     def setUp(self):
+        sd.RESTART_ON_STALE = True   # B416: the repair MECHANISM is still tested (production runs with it OFF)
+        self.addCleanup(setattr, sd, "RESTART_ON_STALE", False)
         self.base = tempfile.mkdtemp()
         self.t = [1_800_000_000.0]
         self.doc = sd.Doctor(self.base, now_fn=lambda: self.t[0])
@@ -91,3 +93,16 @@ class DoctorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoRestartOnStale(unittest.TestCase):
+    def test_b416_old_data_is_only_logged(self):
+        assert sd.RESTART_ON_STALE is False
+        base = tempfile.mkdtemp()
+        t = [1_800_000_000.0]
+        d = sd.Doctor(base, now_fn=lambda: t[0])
+        reqs = []
+        d._request = lambda a, n: reqs.append(a) or True
+        t[0] = 1_800_000_000.0 - (1_800_000_000 % 86400) + 5 * 3600 + 3600   # a time inside the session (IST) on a weekday-agnostic basis
+        d.step(True)
+        self.assertEqual([r for r in reqs if r.startswith("restart")], [])

@@ -3040,3 +3040,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 ## B415 (07 Dec 2026) - no 15-minute pause (owner: the market decides, not the clock)
 - `COOLDOWN_S = 0`; the pause gate is gone. New rule: after an exit of a name, the OPPOSITE direction is free at once; the SAME direction needs the money FAVOUR on fresh data (no data = not taken). Stored in `state["last_exit"]` (reset daily).
 - Rule document: docs/BOT_KING_V3_RULES.md.
+
+## B416 (07 Dec 2026) - the doctor no longer restarts the runner/gateway for old data
+- Owner 11:11: the doctor kept restarting the runner (09:29, 09:39, 09:50). A restart never fixed old data (Dhan 429, slow lanes) and its first-cycle burst made it worse. `server_doctor.RESTART_ON_STALE = False`: quotes/boxes/scanner age is only LOGGED ("पुराना — रीस्टार्ट नहीं"). RAM guard (<6% free) and the updater repair (FAILED -> update_now) are unchanged. Order of work: sources fresh first (B414 next steps), then the remaining clock-based entry checks.
