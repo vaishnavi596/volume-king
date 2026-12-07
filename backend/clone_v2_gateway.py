@@ -2201,9 +2201,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         spacing/quota gates. Returns closed positions. Read-only Dhan LTP."""
         opt_inst = paper.open_instruments()
         symbols = [x for x in paper.heartbeat()["open_symbols"] if (x in known and not server_quote_price(x)) or x in opt_inst]
-        _futs = live_fut_targets(opt_inst) if opt_inst else {}   # B414: the futures of the traded + shortlisted names ride in the SAME call
+        _futs = live_fut_targets(opt_inst)   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
         # B352: open OPTION trades are first priority - their price may be fetched even while the shared cooldown runs (shares only when no cooldown)
         _has_opt = any(x in opt_inst for x in symbols)
+        if not symbols and _futs and regular_session_now() and quota_remaining() <= 0:
+            # B423: no trade open - the bot still needs the shortlist's money verdict (futures price + OI) fresh BEFORE it enters, so one futures-only quote call (never raises)
+            try:
+                with market_lock:
+                    wait = 1.05 - (time.monotonic() - last_request[0])
+                    if 0 < wait <= 1.05:
+                        time.sleep(wait)
+                    last_request[0] = time.monotonic()
+                    _fr = provider().batch_quote(list(_futs.values()))
+                live_fut_take(_futs, _fr)
+            except Exception:
+                pass
+            return []
         if not symbols or not regular_session_now() or (quota_remaining() > 0 and not _has_opt):
             return []
         with market_lock:
