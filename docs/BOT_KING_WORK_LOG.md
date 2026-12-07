@@ -3213,3 +3213,7 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 - Evidence (25-day sim data, 5 names, 1m bars): when net/range over 30 min >= ~0.75 the trend continued 15 min later 64-71% (choppy third 54-62%); failed up-breakouts fell further only 23-35% (fade idea not supported). Costs and down-side breakouts not included.
 - Change: trend_gate() in auto_bot.py, blocks CE against a clean down-trend and PE against a clean up-trend. Counter shown in report as trend_block.
 - Status: PENDING CI; verify live tomorrow.
+## B444 — report keeps its scroll; longer wait (07 Dec 19:20, owner: the report jumps back to the top while scrolling)
+- The report was a read-only TextField with its own inner scroll; every Options repaint reset it to the top. Now plain selectable text inside a bordered box - the page scroll keeps its place; Copy is unchanged.
+- The phone waits up to 30 s for the server report (was 10 s): 'PAPER_UNAVAILABLE' at 19:12 while the simulator was running on the 1 GB server. Limit 256 KB.
+- Pushed only after the night simulator finished (any push restarts the runner and cuts the simulator).
