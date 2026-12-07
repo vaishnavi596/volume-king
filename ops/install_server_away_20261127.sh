@@ -116,7 +116,7 @@ for f in auto_bot.py filter_lab.py server_doctor.py; do [ -f "$ROOT/$f" ] && cp 
 for f in filter_lab.py server_doctor.py; do [ -f "$SIG/$f" ] && cp -p "$SIG/$f" "$SIG/$f.rollback-$TS"; install -m 600 "$WORK/$f" "$SIG/$f"; done   # B318 (runner imports)
 [ -f "$ROOT/trade_review.py" ] && cp -p "$ROOT/trade_review.py" "$ROOT/trade_review.py.rollback-$TS"; install -m 640 "$WORK/trade_review.py" "$ROOT/trade_review.py"
 for f in oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_replay.py clone_signal_runner.py box_table.py oi_lock.py history_bank.py trade_review.py scanner_engine.py v3_live_candle_bridge.py v3_equity_session_calendar.py v3_m_forward.py v3_option_oi_flow.py v3_news_cue.py v3_fut_buildup.py v3_heavyweights.py analysis_quality.py historical_session_window.py five_engine.py filter_wiring_audit.py; do
-  [ -f "$SIG/$f" && cp -p "$SIG/$f" "$SIG/$f.rollback-$TS"; install -m 600 "$WORK/$f" "$SIG/$f"
+  [ -f "$SIG/$f" ] && cp -p "$SIG/$f" "$SIG/$f.rollback-$TS"; install -m 600 "$WORK/$f" "$SIG/$f"
 done
 # Install market_flow as an explicit additive module; preserve legacy installer file-list contracts.
 [ -f "$ROOT/market_flow.py" ] && cp -p "$ROOT/market_flow.py" "$ROOT/market_flow.py.rollback-$TS"
@@ -164,8 +164,13 @@ RU
 sudo systemctl daemon-reload || echo "NOTE: daemon-reload skipped"
 sudo systemctl enable "$RUNNER" >/dev/null 2>&1 || true
 sudo systemctl restart "$SERVICE" "$RUNNER"
-sleep 5
-if test "$(systemctl is-active "$SERVICE")" = active && curl -fsS -m 8 -o /dev/null http://127.0.0.1:8002/clone-v2/health; then
+# B429: the gateway needs more than 5 s to come up on this small server (big state files); wait up to 90 s for health instead of rolling back at once
+HEALTH_OK=0
+for _i in $(seq 1 45); do
+  sleep 2
+  if test "$(systemctl is-active "$SERVICE")" = active && curl -fsS -m 5 -o /dev/null http://127.0.0.1:8002/clone-v2/health; then HEALTH_OK=1; break; fi
+done
+if [ "$HEALTH_OK" = 1 ]; then
   echo "SERVER_AWAY_INSTALL_OK gateway=$(systemctl is-active "$SERVICE") runner=$(systemctl is-active "$RUNNER")"
   if [ "$(TZ=Asia/Kolkata date +%H)" -ge 16 ] || [ "$(TZ=Asia/Kolkata date +%u)" -ge 6 ] || [ "$(TZ=Asia/Kolkata date +%H)" -lt 9 ]; then
     sudo systemctl start --no-block botking-replay.service || echo "REPLAY_SKIPPED"
