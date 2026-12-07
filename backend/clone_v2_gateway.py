@@ -1399,7 +1399,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         async def _count_calls(request, call_next):
             resp = await call_next(request)
             try:
-                _cs.record(request.url.path, resp.status_code)
+                _cs.record(request.url.path, resp.status_code, lane=request.headers.get("x-botking-lane", ""))
             except Exception:
                 pass
             return resp

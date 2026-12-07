@@ -211,7 +211,7 @@ class Doctor:
         except OSError:
             return False
 
-    def step(self, market_open):
+    def step(self, market_open, rate_limited=False):
         now = self.now_fn()
         today = datetime.fromtimestamp(now, IST).date().isoformat()
         st = self.state
@@ -228,6 +228,11 @@ class Doctor:
         if market_open:
             for key, fname, limit, first, escalate in CHECKS:
                 age = _age(self.base, fname, now)
+                if (age is None or age > limit) and rate_limited:   # B411: Dhan itself is refusing (429) - a restart cannot fix that and its first-cycle burst makes it worse
+                    if not st["bad"].get("rl_" + key):
+                        st["bad"]["rl_" + key] = int(now)
+                        self._log(now, "ℹ %s पुराना क्योंकि Dhan 429 दे रहा है — रीस्टार्ट से फ़ायदा नहीं, इंतज़ार" % key)
+                    continue
                 if age is None or age > limit:
                     problems.append((key, "%s %s सेकंड पुराना/ग़ायब (सीमा %s)" % (key, age if age is not None else "?", limit), first, escalate))
             for key, fname, limit in INFO_ONLY:
@@ -263,7 +268,10 @@ class Doctor:
                 self._log(now, "ℹ डिस्क %s%% भरी — पुराने लॉग/कैश देखें" % ri["disk_pct"])
         except Exception:
             pass
-        names = {p[0] for p in problems} | {"ram_warn", "disk_warn"}
+        if not rate_limited:
+            for k in [k for k in st["bad"] if k.startswith("rl_")]:
+                st["bad"].pop(k, None)
+        names = {p[0] for p in problems} | {"ram_warn", "disk_warn"} | {k for k in st["bad"] if k.startswith("rl_")}
         for key in [k for k in st["bad"] if k not in names and k not in {i[0] for i in INFO_ONLY}]:
             self._log(now, "✅ %s ठीक हो गया" % key)
             st["bad"].pop(key, None)

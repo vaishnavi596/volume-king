@@ -11,6 +11,7 @@ write endpoint, no credentials printed. Standard library only (Python 3.9).
 import csv
 import hashlib
 import io
+import collections
 import json
 import os
 import sys
@@ -195,7 +196,7 @@ def doctor_loop():
     doc = server_doctor.Doctor(str(OUT_FILE.parent)) if server_doctor else None
     while doc:
         try:
-            doc.step(in_session(time.time()))
+            doc.step(in_session(time.time()), rate_limited())
         except Exception:
             pass
         time.sleep(60)
@@ -252,8 +253,21 @@ def post(path, body, key, timeout=25):
         GATEWAY + path, data=json.dumps(body).encode(), method="POST",
         headers={"X-BotKing-Key": key, "Content-Type": "application/json", "X-BotKing-Lane": "server"})   # B378: marks the runner's own refresh so the gateway never answers it from the table it is refreshing
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(req, timeout=timeout) as resp:
-        return json.loads(resp.read(5_000_000))
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return json.loads(resp.read(5_000_000))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:   # B411: the doctor must know the data is old because Dhan refuses, not because the runner is stuck (a restart only adds a burst)
+            RATE_429.append(time.time())
+        raise
+
+
+RATE_429 = collections.deque(maxlen=400)
+
+
+def rate_limited(now=None, window=300, need=8):
+    now = now or time.time()
+    return sum(1 for t in list(RATE_429) if now - t <= window) >= need
 
 
 def with_integrity(response):

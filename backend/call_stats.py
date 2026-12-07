@@ -10,11 +10,11 @@ LOCK = threading.Lock()
 EVENTS = deque(maxlen=30000)
 
 
-def record(path, status, now=None):
+def record(path, status, now=None, lane=""):
     p = str(path or "")
     p = p.replace("/clone-v2/", "", 1) if p.startswith("/clone-v2/") else p
     with LOCK:
-        EVENTS.append((now or time.time(), p[:48], int(status)))
+        EVENTS.append((now or time.time(), p[:48], int(status), "S" if str(lane or "").lower() == "server" else "P"))
 
 
 def summary_lines(now=None, window=WINDOW_S, top=8):
@@ -24,13 +24,19 @@ def summary_lines(now=None, window=WINDOW_S, top=8):
     if not rows:
         return ["गेटवे कॉल (पिछले %d मिनट): अभी कोई गिनती नहीं (गेटवे अभी चालू हुआ)" % (window // 60)]
     total, c429, c5xx = Counter(), Counter(), Counter()
-    for _, p, st in rows:
+    lanes = Counter()   # B411: who asks - the runner ("S") or the phones/others ("P"); only /market/* calls and their 429s
+    for _, p, st, ln in rows:
+        if p.startswith("market/"):
+            lanes[ln] += 1
+            lanes[ln + "429"] += st == 429
         total[p] += 1
         c429[p] += st == 429
         c5xx[p] += st >= 500
     market = sum(n for p, n in total.items() if p.startswith("market/"))
     out = ["गेटवे कॉल (पिछले %d मिनट): कुल %d • /market/* (फ़ोन से Dhan तक) %d • 429 कुल %d • 5xx कुल %d" % (
         window // 60, len(rows), market, sum(c429.values()), sum(c5xx.values()))]
+    if lanes:
+        out.append("  /market/* किसने माँगा: रनर %d (429: %d) • फ़ोन/बाकी %d (429: %d)" % (lanes["S"], lanes["S429"], lanes["P"], lanes["P429"]))
     for p, n in total.most_common(top):
         out.append("  %s: %d%s%s" % (p, n, (" • 429: %d" % c429[p]) if c429[p] else "", (" • 5xx: %d" % c5xx[p]) if c5xx[p] else ""))
     return out

@@ -3015,3 +3015,8 @@ Review of every place the exit could miss: (1) a single calm row used to wipe th
 
 ## 2026-12-05 00:10 — B410 same-direction limit (owner: "ठीक है, सुधार दे")
 At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE = down) at the same time; a third signal in that direction is refused ("एक ही दिशा के 2 सौदे पहले से खुले") and the name is listed in the report counters. Hand-picked board trades are not limited. Replaces the idea of a rupee cap (owner does not want one). Still open (not changed): neutral-money bleeding has only the far B400 stop; first 6 min of a carried trade use futures only; hand-placed share/futures trades are not watched.
+
+## B411 (07 Dec 2026) - Dhan 429 pressure: doctor stops useless restarts, report splits runner vs phone calls
+- Finding (health 10:02 IST): 472 of 2046 gateway calls in 10 min were 429 (market/candles 320/376, futures/candles 87/90). Index data stale since 09:19; the doctor restarted the runner 3 times (09:29, 09:39, 09:50), each restart adds a first-cycle burst. V1/V2 services stopped for good (bot-king, dhan-monitor, totp-renewal, dhan-renewal).
+- Runner counts its own 429s (`RATE_429`, `rate_limited()` = 8+ in 5 min); the doctor then logs "429, restart useless" instead of restarting quotes/boxes/scanner. RAM guard and updater problems unchanged.
+- Gateway call counter now tags the runner lane (`X-BotKing-Lane: server`); the report adds "/market/* किसने माँगा: रनर N (429) • फ़ोन/बाकी N (429)".
