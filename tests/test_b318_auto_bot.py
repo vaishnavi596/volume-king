@@ -989,7 +989,7 @@ class B362OrderLaneRelief(unittest.TestCase):
         b=os.path.join(os.path.dirname(__file__),"..")
         r=open(os.path.join(b,"backend","clone_signal_runner.py"),encoding="utf-8").read()
         m=open(os.path.join(b,"src","main.py"),encoding="utf-8").read()
-        self.assertIn("ORDER_LANE_EVERY_S = 12",r)
+        self.assertIn("ORDER_LANE_EVERY_S = 45",r)
         self.assertIn("_turn % 4 == 0",r)
         self.assertIn('desk_cache.get("at",-1e9)<15',m)
 

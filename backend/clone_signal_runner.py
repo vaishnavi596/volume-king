@@ -1049,6 +1049,8 @@ def stock_refresh(key, now, today_iso):
     _prio = [n for n in market_flow.due(_open, {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 30, 5)
              + market_flow.due(_pool, {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 90, 6) if n in futures] if market_flow else []
     _prio = list(dict.fromkeys(_prio))
+    _livef = market_flow.read_live(str(OUT_FILE.parent / market_flow.LIVE_FILE_NAME), now) if market_flow else {}   # B417
+    _prio = [n for n in _prio if n not in _livef]
     _prio = [n for n in _prio if n not in SYMBOLS]   # the indices' futures come from the minute cycle itself
     _rot = picked[:max(3, STOCK_FUT_PER_CYCLE - len(_prio))]   # the rotation keeps at least 3 names a cycle; the cursor advances only by what was used
     for name in _prio + [n for n in _rot if n not in _prio]:
@@ -1127,7 +1129,7 @@ PRIORITY_FILE = CHAINS_FILE.parent / "flow-priority.json"   # B406: written by t
 FOCUS_MAX_AGE_S = 25
 
 
-ORDER_LANE_EVERY_S = 12     # B362 (was 3): a 1-minute bar changes once a minute and the open option's PRICE comes from the urgent quote lane, so the order's underlying candles every 12 s are enough - the rest of Dhan's history lane stays free for the 54-name scan
+ORDER_LANE_EVERY_S = 45     # B417 (was 12): a 1-minute candle changes once a minute and the live price/futures come from the quote call, so 12 s only fed Dhan's 429s. B362 (was 3): a 1-minute bar changes once a minute and the open option's PRICE comes from the urgent quote lane, so the order's underlying candles every 12 s are enough - the rest of Dhan's history lane stays free for the 54-name scan
 
 
 def open_order_names(key, names):
@@ -1174,12 +1176,14 @@ def order_lane_loop(key):
                 except urllib.error.HTTPError as exc:
                     if exc.code == 429:
                         time.sleep(OI_BACKOFF_S)
+                        break   # B417: Dhan said wait - the rest of this round is skipped instead of every name retrying into the same wall
                 except Exception:
                     pass
                 time.sleep(0.4)
             try:   # B406: the money verdict of a trade needs its FUTURES fresh too (shares' futures used to be refreshed in a ~8 minute rotation)
                 _fut = load_futures()
-                for name in market_flow.due([n for n in focus if n in _fut], {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, time.time(), 30, 3):
+                _livef = market_flow.read_live(str(OUT_FILE.parent / market_flow.LIVE_FILE_NAME), time.time())   # B417: names with seconds-old live futures need no candle call
+                for name in market_flow.due([n for n in focus if n in _fut and n not in _livef], {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, time.time(), 30, 3):
                     fut_refresh_name(key, name, _fut, lo, today_iso, time.time())
                     time.sleep(0.4)
             except Exception:

@@ -3043,3 +3043,8 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B416 (07 Dec 2026) - the doctor no longer restarts the runner/gateway for old data
 - Owner 11:11: the doctor kept restarting the runner (09:29, 09:39, 09:50). A restart never fixed old data (Dhan 429, slow lanes) and its first-cycle burst made it worse. `server_doctor.RESTART_ON_STALE = False`: quotes/boxes/scanner age is only LOGGED ("पुराना — रीस्टार्ट नहीं"). RAM guard (<6% free) and the updater repair (FAILED -> update_now) are unchanged. Order of work: sources fresh first (B414 next steps), then the remaining clock-based entry checks.
+
+## B417 — सोर्स ताज़ा, स्टेज 2 (फ़ालतू Dhan कॉलें कम)
+- ऑर्डर-लेन की कैंडल हर 12 s → 45 s (1-मिनट कैंडल मिनट में एक बार बदलती है; भाव/फ्यूचर्स quote कॉल से आते हैं)।
+- जिन नामों का लाइव फ्यूचर्स (fut-live.json) 60 s से ताज़ा है, उनकी futures-candle कॉल नहीं (ऑर्डर-लेन और stock_refresh दोनों)।
+- कैंडल पर 429 मिलते ही उस राउंड के बाकी नाम छोड़े जाते हैं (cooldown खत्म होते ही सब एक साथ नहीं टकराते)।
