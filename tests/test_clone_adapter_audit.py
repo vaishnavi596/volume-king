@@ -74,7 +74,7 @@ class CloneAdapterAudit(unittest.TestCase):
         self.assertIn("quota_error(exc)",helper)
         quota=next(n for n in ast.walk(gateway_tree) if isinstance(n,ast.FunctionDef) and n.name=="quota_error")
         body=ast.get_source_segment(GATEWAY,quota)
-        self.assertIn('stage, seconds = "PROVIDER_QUOTA", 30',body)
+        self.assertIn('stage, seconds = "PROVIDER_QUOTA", 12',body)
         self.assertIn('HTTPException(429',body)
         self.assertIn('"Retry-After": str(seconds)',body)
         self.assertIn("HTTPException(\n                424",helper)

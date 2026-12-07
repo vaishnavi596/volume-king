@@ -50,7 +50,7 @@ class IndexFiveBoxJointContract(unittest.TestCase):
         self.assertIn("time.sleep(spacing_remaining)",GATEWAY)
         self.assertIn("last_request[0] = now",GATEWAY)
         self.assertIn("provider_cooldown_until[0] = max(",GATEWAY)
-        self.assertIn('stage, seconds = "PROVIDER_QUOTA", 30',GATEWAY)
+        self.assertIn('stage, seconds = "PROVIDER_QUOTA", 12',GATEWAY)
         self.assertIn('"X-BotKing-429-Stage": stage',GATEWAY)
         self.assertIn('market_cache[selection] = (time.monotonic(), payload)',GATEWAY)
 

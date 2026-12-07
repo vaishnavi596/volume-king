@@ -1486,10 +1486,18 @@ def box_fetch_loop(key):
         today_iso = datetime.fromtimestamp(started, IST).date().isoformat()
         lo = (datetime.fromtimestamp(started, IST).date() - timedelta(days=4)).isoformat()
         _open_now = bool((BOX_STATE.get("last_out") or {}).get("market_open"))
+        _tier_a = set(SYMBOLS)   # B422 tiers: A = indices + names with an open/waiting trade + the bot's shortlist (candles every sweep); B = the other shares (every 6th sweep, only for ranking)
+        if market_flow:
+            try:
+                _to, _tp = market_flow.read_priority(PRIORITY_FILE, started)
+                _tier_a |= set(_to) | set(_tp)
+            except Exception:
+                pass
+        BOX_STATE["tier_a"] = sorted(_tier_a)
         for i, name in enumerate(names):
             now = time.time()
-            if _open_now and sweep % 2 == 0 and name in STOCK_ROSTER:
-                continue   # B325: share candles every 2nd sweep while the market is open (indices every sweep): ~half the Dhan Data-API calls, quotes/orders keep their quota
+            if _open_now and name not in _tier_a and sweep % 6 != 0:
+                continue   # B325 -> B422: shares outside tier A get candles every 6th sweep while the market is open (was every 2nd): fewer Dhan Data-API calls, the names that matter stay fresh
             try:
                 resp = with_integrity(post("/clone-v2/market/candles", {
                     "symbol": name, "interval": 1, "from_date": lo, "to_date": today_iso}, key))

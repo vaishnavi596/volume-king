@@ -2535,7 +2535,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         threading.Thread(target=paper_poll_loop, name="paper-poll", daemon=True).start()
         threading.Thread(target=paper_fast_loop, name="paper-fast", daemon=True).start()
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
-        threading.Thread(target=oi_backtest_loop, name="oi-backtest", daemon=True).start()
+        # B422: the OI-at-9:20 test is switched off - every run answered "Dhan token expired or data access not entitled" (rollingoption) and fed nothing to the bot
         threading.Thread(target=auto_loop, name="auto-bot", daemon=True).start()
         threading.Thread(target=auto_fast_loop, name="auto-fast", daemon=True).start()
     app.state.paper_engine = paper

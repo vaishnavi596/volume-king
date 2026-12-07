@@ -127,10 +127,10 @@ class Safety(unittest.TestCase):
             self.assertNotIn(word, src)
         g = self.rd("backend", "clone_v2_gateway.py")
         self.assertIn("oi_backtest_loop", g)
-        self.assertIn('name="oi-backtest"', g)
+        self.assertNotIn('name="oi-backtest"', g)   # B422: switched off - every run answered "token expired or data access not entitled"
         inst = self.rd("ops", "install_server_away_20261127.sh")
         self.assertIn("oi_backtest.py oi_lock.py history_bank.py; do", inst)
-        self.assertIn("oi-backtest.txt", self.rd("backend", "server_report.py"))
+        self.assertNotIn("oi-backtest.txt", self.rd("backend", "server_report.py"))
 
 
 if __name__ == "__main__":
@@ -222,4 +222,4 @@ class WindowStudyB328(unittest.TestCase):
         gw = open(os.path.join(ROOT, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
         self.assertIn('path_window=os.path.join(base, "oi-window.txt")', gw)
         rep = open(os.path.join(ROOT, "backend", "server_report.py"), encoding="utf-8").read()
-        self.assertIn("oi-window.txt", rep)
+        self.assertNotIn("oi-window.txt", rep)   # B422: the OI test is switched off, its report lines removed

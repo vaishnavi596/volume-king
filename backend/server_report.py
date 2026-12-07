@@ -91,6 +91,19 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         if market_open and isinstance(st_.get("ok"), int) and isinstance(st_.get("fail"), int):   # B309: Dhan 502/429 on every chain call since the runner started
             check("chain_calls", not (st_["ok"] == 0 and st_["fail"] >= 10), "ok=%s fail=%s" % (st_["ok"], st_["fail"]))
 
+    try:   # B422: the newer features in one place - live futures (price+OI inside the quote call) and the fresh-first names (tier A)
+        _pr = _json(base / "flow-priority.json") or {}
+        _po, _pp = list(_pr.get("open") or []), list(_pr.get("pool") or [])
+        _lv = (_json(base / "fut-live.json") or {}).get("names") or {}
+        _fresh = sorted(n for n, v in _lv.items() if isinstance(v, dict) and isinstance(v.get("t"), (int, float)) and 0 <= now - v["t"] <= 60)
+        _oldest = max([int(now - v["t"]) for n, v in _lv.items() if n in _po and isinstance(v, dict) and isinstance(v.get("t"), (int, float))] or [-1])
+        lines.append("नई सुविधाएँ: लाइव फ्यूचर्स %d नाम ताज़ा (≤60 s) • खुले सौदों में सबसे पुराना %s • दर्जा A (ताज़ा-पहले) %d नाम: खुले %d + शॉर्टलिस्ट %d" % (
+            len(_fresh), ("%d s" % _oldest) if _oldest >= 0 else "-", len(set(_po) | set(_pp)), len(_po), len(_pp)))
+        if market_open and _po:
+            check("live_futures", all(n in _fresh for n in _po), "fresh=%d open=%s oldest=%ss" % (len(_fresh), ",".join(_po)[:60], _oldest))
+    except Exception as exc:
+        lines.append("नई सुविधाओं की स्थिति पढ़ नहीं सके (%s)" % type(exc).__name__)
+
     s = _json(base / "scanner-latest.json") or {}
     sa = int(now - s["at"]) if isinstance(s.get("at"), (int, float)) else None
     lines.append("Scanner: %s नाम • फ़िल्टर %s • Super Five %s • %s सेकंड पुराना" % (
@@ -261,7 +274,9 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     if kind in ("health", "market"):   # B305: move study (pullback / swing by time of day)
         try:
             import move_study as _ms
-            lines.extend(_ms.report_lines(_ms.load(str(base / "move-study.json"))))
+            _doc = _ms.load(str(base / "move-study.json")) or {}   # B422: 28 names x 2 long lines were report clutter; the study itself still feeds the bot, the report shows one line
+            _n = len([1 for r in (_doc.get("symbols") or {}).values() if r.get("slots")])
+            lines.append("चाल-अध्ययन (बोट के स्टॉप/टारगेट के काम का): %d नाम तैयार" % _n if _n else "चाल-अध्ययन: अभी नहीं चला (रात में चलेगा)")
         except Exception:
             pass
     if kind in ("health", "market"):   # B401: where did the money go (shadow record)
@@ -303,18 +318,6 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_ot.report_lines(base))
         except Exception:
             pass
-    if kind in ("health", "market"):   # B293: last OI-at-9:20 test (written once a day by the gateway; absent until the first run)
-        try:
-            txt = (base / "oi-backtest.txt").read_text(encoding="utf-8")[:7000]   # B328: BANKNIFTY's table was cut at 4000 characters
-            lines.extend(txt.splitlines()[:75])
-        except OSError:
-            pass
-        try:   # B328: 10/20/30-minute OI-change window study (written by the same daily run)
-            wtxt = (base / "oi-window.txt").read_text(encoding="utf-8")[:4000]
-            lines.extend(wtxt.splitlines()[:45])
-        except OSError:
-            pass
-
-    bad = [c for c in checks if not c["ok"]]
+    bad =[c for c in checks if not c["ok"]]
     lines.append("जाँच: %d में से %d ठीक%s" % (len(checks), len(checks) - len(bad), (" • ध्यान दें: " + ", ".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else " • सब ठीक"))
     return {"text": "\n".join(lines), "checks": checks, "kind": kind, "at": int(now)}
