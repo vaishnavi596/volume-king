@@ -3167,3 +3167,7 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Hidden Scanner tab: its chart / scanner-fetch findings are no longer raised.
 - Report: 'सिम्युलेटर: चल रहा है • HH:MM से' while a run is in progress (or was cut by a restart).
 - 18:40 phone doctor showed SERVER_PAPER_ENGINE not reachable / PAPER_UNAVAILABLE right after the runner restart - check in the next report.
+
+## B445 — server-side daily Dhan token renewal restored (07 Dec 20:20, owner: go back to the V1 way, renewed by the server every 24 h)
+- Found: botking-dhan-renewal.timer was disabled; V3 used the 24 h browser-consent token (no auto renewal) -> expired 07 Dec 20:32.
+- ops/restore_dhan_web_renewal.sh (run once with sudo): hidden prompt for a Dhan Web access token (web.dhan.co -> Access Token), verified against /v2/profile (account + Data API active) before anything is replaced; stores /etc/bot-king/dhan-token + dhan-expiry.json (source dhan_web); installs the stdlib renewal code in /opt/bot-king-renewal; renewal timer every 15 min (RenewToken ~90 min before expiry) with a mirror step; sync timer every 60 s mirrors the token and its expiry (dhan-expiry-view.json for the report) to BOT KING V3. The mirror now always follows the server-renewed token.
