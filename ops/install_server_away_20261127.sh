@@ -87,6 +87,7 @@ curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/market_flow.py" -o "$WORK/market_
 python3 -m py_compile "$WORK/market_flow.py"
 grep -q "def flow(" "$WORK/market_flow.py" && grep -q "def trade_view(" "$WORK/market_flow.py" || { echo "BLOCKED: wrong market-flow candidate"; exit 1; }
 python3 -m py_compile "$WORK/clone_replay.py"
+curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/sim_bot.py" -o "$WORK/sim_bot.py" && python3 -m py_compile "$WORK/sim_bot.py" && grep -q "class World" "$WORK/sim_bot.py" || { echo "BLOCKED: sim_bot.py download/compile failed"; exit 1; }   # B439 nightly simulator
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/botking_autoupdate.sh" -o "$WORK/botking_autoupdate.sh" && bash -n "$WORK/botking_autoupdate.sh" && grep -q "^LIVE_ORDERS_ENABLED\|LIVE_ORDERS_ENABLED = False" "$WORK/botking_autoupdate.sh" && sudo install -m 755 "$WORK/botking_autoupdate.sh" /usr/local/bin/botking-autoupdate.sh || echo "NOTE: updater self-refresh skipped"
 # B254: check GitHub every 30 minutes (the updater itself decides: apply only while the market is closed)
 if sudo systemctl cat botking-autoupdate.timer >/dev/null 2>&1; then
@@ -123,6 +124,7 @@ done
 install -m 640 "$WORK/market_flow.py" "$ROOT/market_flow.py"
 [ -f "$SIG/market_flow.py" ] && cp -p "$SIG/market_flow.py" "$SIG/market_flow.py.rollback-$TS"
 install -m 600 "$WORK/market_flow.py" "$SIG/market_flow.py"
+[ -f "$SIG/sim_bot.py" ] && cp -p "$SIG/sim_bot.py" "$SIG/sim_bot.py.rollback-$TS"; install -m 600 "$WORK/sim_bot.py" "$SIG/sim_bot.py"   # B439
 python3 -m py_compile "$ROOT/market_flow.py"
 # B427: prove the exact module used by AutoBot exists in the runtime and imports before restarting the gateway.
 test -s "$ROOT/market_flow.py" || { echo "BLOCKED: market_flow.py missing after runtime install"; exit 1; }

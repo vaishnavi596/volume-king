@@ -3135,3 +3135,10 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Cause: the app re-reads the server rules every 20 s and wrote them back into the fields while the owner typed, so Save sent 14:30 again (4 saves 15:38-15:54 all kept 14:30; only a quick start edit 09:17 got through). Also "15-50" / "14-20" (dash) were refused, and 15:50 (past 15:15) refused the whole save.
 - Fix (app OTA, owner asked): fields marked "being edited" are not overwritten by the refresh; after Save the fields show what the server saved. Server: dash / dot / space / 4 digits read as HH:MM; a time outside 09:15-15:15 is pulled to the edge instead of refused.
 - Report: when the updater fails, a new line "अपडेट क्यों रुका" shows the installer's own reason (e9dc64c showed FAILED_RETRY_IN_10_MIN with no reason).
+
+## B439 — nightly simulator (07 Dec 16:30, owner: test the bot when the market is closed)
+- `backend/sim_bot.py`: the last 25 trading days (3 indices + 12 shares) replayed minute by minute (4 ticks per candle: open, high/low in candle order, close) through the REAL AutoBot (entry search every 20 s, fast_manage every tick) and the REAL PaperEngine (stop, averaging levels, partial booking, target, carry).
+- Data: 1m candles + 1m futures with OI fetched once a night from the local gateway (5-day chunks, ~240 calls) into sim-data/*.json.gz.
+- Not real (said in the report line 'सिम मॉडल'): option premium = Black-Scholes from the underlying (IV NIFTY 13 / BANKNIFTY 15 / SENSEX 14 / shares 28 %), because Dhan expired-option history is not entitled; no news / option-chain history -> boxes 3 of 4 (live 4 of 6); money guard on futures only; plan = the bot's own stop/target rules (no advisor); data always fresh.
+- Runs from the runner as a separate nice-19 process once a day outside market hours (after 16:15 / before 08:00 / weekends), 4 h timeout, result sim-latest.json -> Reports 'मार्केट': trades, wins/losses, P&L, exits by reason, 3 worst trades, entry blockers.
+- Offline check (synthetic data, 5 names x 4 days): 87 trades; TARGET / STOP_LOSS / BOT_FLOW_EXIT all fire.

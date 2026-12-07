@@ -47,6 +47,26 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("  अपडेट क्यों रुका: %s" % " | ".join(x[:140] for x in _bad))
         except Exception:
             pass
+    try:   # B439: nightly simulator result (the last 25 days through the real bot + paper engine)
+        _sim = _json(base / "sim-latest.json") or {}
+        if _sim.get("failed"):
+            lines.append("सिम्युलेटर: पिछली रात का चलना पूरा नहीं हुआ (अगली रात फिर)")
+        elif _sim.get("at"):
+            lines.append("सिम्युलेटर (%s, %d दिन, %d नाम, %.0f मिनट): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f" % (
+                time.strftime("%d %b %H:%M", time.gmtime(_sim["at"] + 19800)), len(_sim.get("days") or []), len(_sim.get("names") or []),
+                (_sim.get("took_s") or 0) / 60.0, _sim.get("trades", 0), _sim.get("wins", 0), _sim.get("losses", 0), _sim.get("pnl", 0)))
+            _br = _sim.get("by_reason") or {}
+            if _br:
+                lines.append("  सिम निकास-वार: " + " • ".join("%s %d (जीते %d, %.0f)" % (k, v.get("n", 0), v.get("win", 0), v.get("pnl", 0))
+                                                         for k, v in sorted(_br.items(), key=lambda kv: kv[1].get("pnl", 0))))
+            for _t in (_sim.get("worst") or [])[:3]:
+                lines.append("  सिम सबसे बुरा: %s • %s • %s → %s • %.0f • %s" % (time.strftime("%d %b %H:%M", time.gmtime((_t.get("opened") or 0) + 19800)),
+                                                                             _t.get("sym"), _t.get("entry"), _t.get("exit"), _t.get("pnl") or 0, _t.get("reason")))
+            if _sim.get("tape"):
+                lines.append("  सिम एंट्री-रुकावटें: " + " • ".join("%s %d" % kv for kv in sorted(_sim["tape"].items(), key=lambda kv: -kv[1])[:8]))
+            lines.append("  सिम मॉडल: " + str(_sim.get("model", ""))[:170])
+    except Exception:
+        pass
     check("updater", st.get("result") in ("UP_TO_DATE", "UPDATED_OK", "NEW_CODE_WAITING_FOR_MARKET_CLOSE", "NEW_CODE_WAITING_OPEN_TRADE"), st.get("result", "no status"))
 
     try:   # B322: server memory / disk / biggest processes

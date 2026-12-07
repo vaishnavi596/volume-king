@@ -1401,6 +1401,39 @@ def move_study_loop(key):
         time.sleep(1800)
 
 
+SIM_FILE = OUT_FILE.parent / "sim-latest.json"
+
+
+def sim_due(now, last_at):
+    """B439: the simulator runs once a day outside market hours (after 16:15 or before 08:00 IST, weekends too) when the last run is 20 h+ old."""
+    ist = datetime.fromtimestamp(now, IST)
+    hm = ist.hour * 60 + ist.minute
+    quiet = ist.weekday() >= 5 or hm >= 16 * 60 + 15 or hm < 8 * 60
+    return quiet and (now - (last_at or 0)) >= 20 * 3600
+
+
+def sim_loop():
+    """B439: nightly simulator (sim_bot.py): the last 25 days replayed minute by minute through the real auto-bot + paper engine,
+    in a separate low-priority process (paper only; never touches the live paper book)."""
+    import subprocess
+    while True:
+        try:
+            try:
+                last = json.loads(SIM_FILE.read_text(encoding="utf-8")).get("at")
+            except (OSError, ValueError, AttributeError):
+                last = None
+            if sim_due(time.time(), last):
+                here = os.path.dirname(os.path.abspath(__file__))
+                env = dict(os.environ, PYTHONPATH=here)
+                subprocess.run([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25"], env=env, timeout=4 * 3600,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
+                if not SIM_FILE.exists() or (time.time() - (json.loads(SIM_FILE.read_text(encoding="utf-8")).get("at") or 0)) > 3600:
+                    atomic_write(SIM_FILE, json.dumps({"v": 1, "at": int(time.time()), "failed": True}) + "\n")   # never retry in a tight loop
+        except Exception:
+            pass
+        time.sleep(600)
+
+
 TELEGRAM_FILE = Path(os.environ.get("BOTKING_TELEGRAM_CFG", str(OUT_FILE.parent / "telegram.json")))
 TELEGRAM_STATE = {"last_at": 0.0, "last_ev": 0.0, "fails": 0, "last_err": ""}
 
@@ -1796,6 +1829,8 @@ def main():
         threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
         threading.Thread(target=telegram_loop, args=(key,), daemon=True).start()
+        if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim_bot.py")):
+            threading.Thread(target=sim_loop, daemon=True).start()                     # B439
     previous, minute_index = None, 0
     while True:
         now = time.time()
