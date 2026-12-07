@@ -1382,3 +1382,10 @@ class B424TicketKeepsLots(unittest.TestCase):
     def test_autofill_does_not_raise_lots_box(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
         self.assertEqual(src.count("B424: the lots box keeps what the owner set"), 2)
+
+
+class B426PickDialog(unittest.TestCase):
+    def test_pick_dialog_has_now_and_wait_buttons(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
+        for k in ('def pick_open_ticket(r,mode="now")', 'अभी लें (टिकट)', 'रुककर लें (टिकट)', 'pick_open_ticket(r,"wait")', 'tk_limit.value=format(_w,".2f") if _w is not None else ""'):
+            self.assertIn(k, src)

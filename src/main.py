@@ -11338,15 +11338,22 @@ console.log('BOT KING Lightweight Charts ready');
         if not isinstance(b,dict) or not isinstance(b.get("rows"),list) or not b["rows"]:return None
         if time.time()-float(b.get("at") or 0)>240:return None
         return b
-    def pick_open_ticket(r):
-        """Board row -> Options ticket, filled with the board's strike, premium, lots, stop and target (all still editable)."""
+    def pick_open_ticket(r,mode="now"):
+        """Board row -> Options ticket, filled with the board's strike, premium, lots, stop and target (all still editable).
+        B426: mode "now" = buy at the shown premium; mode "wait" = waiting order at the board's pull-back price with the same-% stop / target."""
         try:
             prefs["opt_mode"]="order";save()
             open_stock(r["n"])
             ticket_pick(float(r["strike"]),r["side"],float(r["prem"]))
-            tk_lots.value=str(int(r.get("lots") or 1))
-            tk_sl_price.value=format(float(r["stop"]),".2f");tk_tg_price.value=format(float(r["target"]),".2f")
-            if r.get("st")=="WAIT" and r.get("wait"):tk_limit.value=format(float(r["wait"]),".2f")
+            tk_lots.value="1"   # B426: 1 lot unless the owner changes it
+            _sl=float(r["stop"]);_tg=float(r["target"]);_w=None
+            if mode=="wait" and r.get("wait"):
+                _w=float(r["wait"])
+                if 0<_w<float(r["prem"]):
+                    _k=_w/float(r["prem"]);_sl=round(_sl*_k,2);_tg=round(_tg*_k,2)
+                else:_w=None
+            tk_sl_price.value=format(_sl,".2f");tk_tg_price.value=format(_tg,".2f")
+            tk_limit.value=format(_w,".2f") if _w is not None else ""
             tk_recalc("sl_price")
             tk_note.value="बोर्ड से भरा: %s ATM-%s • %s लॉट • SL %s • टार्गेट %s • सब बदल सकते हैं"%(r["side"],r.get("step"),tk_lots.value,tk_sl_price.value,tk_tg_price.value)
             page.update()
@@ -11364,7 +11371,9 @@ console.log('BOT KING Lightweight Charts ready');
             try:page.close(dlg)
             except Exception:pass
         def to_ticket(e):
-            close();pick_open_ticket(r)
+            close();pick_open_ticket(r,"now")
+        def to_ticket_wait(e):
+            close();pick_open_ticket(r,"wait")
         def to_bot(e):
             close();page.run_task(pick_take_run,r["n"])
         side_txt="CALL (CE)" if r.get("side")=="CE" else "PUT (PE)"
@@ -11387,14 +11396,18 @@ console.log('BOT KING Lightweight Charts ready');
             if wait is not None and wait<prem:
                 k=wait/prem   # same % distances as the board's levels, re-based on the waiting price
                 cols.append(_col("रुककर लें (-%.1f%%)"%(100*(1-k)),wait,round(stop*k,2),round(tgt*k,2),wait_star))
-            lines.append(ft.Row(cols,spacing=6,vertical_alignment=ft.CrossAxisAlignment.START))
+            lines.append(ft.Column([c for c in cols],spacing=6,tight=True))   # B426: stacked, so the 'रुककर लें' box is never pushed out of the narrow dialog
+            _b=[ft.ElevatedButton("अभी लें (टिकट)",on_click=to_ticket,expand=True,height=36)]
+            if wait is not None and wait<prem:_b.append(ft.ElevatedButton("रुककर लें (टिकट)",on_click=to_ticket_wait,expand=True,height=36))
+            lines.append(ft.Row(_b,spacing=6))
             lines.append(txt("रुककर लेने वाले SL/टार्गेट अनुमान हैं (उसी % दूरी पर)",9,MUTED))
         except (TypeError,ValueError,KeyError):
             lines.append(txt("लेने लायक %s%% • %s लॉट • स्टॉप ₹%s • टारगेट ₹%s"%(r.get("pct"),r.get("lots"),r.get("stop"),r.get("target")),12,GOLD))
+            lines.append(ft.Row([ft.ElevatedButton("अभी लें (टिकट)",on_click=to_ticket,expand=True,height=36)]))
         if r.get("st")=="WAIT" and r.get("why"):lines.append(txt("क्यों रुकें: "+str(r.get("why")),10,MUTED))
         lines.append(txt("टिकट: आप खुद देखकर लेते हैं (प्रतीक्षा-भाव भी लगा सकते हैं) • ऑटो-बॉट: 'अभी लें' वाले भाव पर तुरंत लेता है, प्रतीक्षा नहीं करता; फिर स्टॉप संभालता है और खुद निकलता है (पेपर)",10,MUTED))
         dlg=ft.AlertDialog(title=txt("🎯 "+str(r["n"]),15,GOLD,True),content=ft.Column(lines,spacing=4,tight=True),
-                           actions=[ft.TextButton("टिकट में खोलें",on_click=to_ticket),ft.TextButton("ऑटो-बॉट से लें",on_click=to_bot),ft.TextButton("बंद",on_click=close)])
+                           actions=[ft.TextButton("ऑटो-बॉट से लें",on_click=to_bot),ft.TextButton("बंद",on_click=close)])
         page.open(dlg)
     picks_card_cache={"key":None,"ctl":None}
     def picks_card():

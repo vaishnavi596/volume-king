@@ -3084,3 +3084,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 ## B425 (07 Dec 13:50) - updater stuck on WAITING_FOR_CI_STATUS
 - Cause: the unauthenticated GitHub API call for the CI state fails (limit) -> updater never reaches the install; 3a98caa (CI green) was not applied for 20+ min.
 - Fix: workflow job `ci-green` moves branch ci-green to the commit after the whole B3 gate passed; updater falls back to the limit-free Atom feed of ci-green when the API gives no PASS. Needs one manual installer run to bring the new updater onto the server.
+
+## B426 (07 Dec 14:30) - pick dialog: 'now' and 'wait' as two real choices (app, OTA)
+- The two price boxes sat in one Row; in the narrow dialog the 'रुककर लें' box was pushed out of view and there was no way to choose. Now stacked + two buttons: 'अभी लें (टिकट)' (no waiting price) and 'रुककर लें (टिकट)' (waiting price = board pull-back price, SL/target at the same % distance). Lots box = 1.
