@@ -1607,7 +1607,7 @@ class AutoBot:
         return {"at": pk.get("at"), "rows": rows, "now_n": sum(1 for r in rows if r["st"] == "NOW"),
                 "wait_n": sum(1 for r in rows if r["st"] == "WAIT"), "no_n": sum(1 for r in rows if r["st"] == "NO")}
 
-    def take_pick(self, name):
+    def take_pick(self, name, mode=None):
         """One tap on the board: the bot opens this row's trade with ITS sizing / stop / target and then manages and exits it like its own trades (paper only)."""
         now = self.clock()
         with self.lock:
@@ -1626,20 +1626,35 @@ class AutoBot:
                 raise ValueError("एक साथ %d सौदे खुले हैं" % self._max_open())
             lots = int(row["lots"])
             partial = 50.0 if lots >= 2 else None
-            pos = self.deps["open"](name, row["exp"], row["strike"], row["side"], lots, row["stop"], row["target"], partial)
+            # B435 (owner 07 Dec): a WAIT row (or the owner's 'रुककर लें') is a WAITING order at the board's pull-back price, not an instant buy;
+            # 'now' buys at once. No mode = follow the board's own advice.
+            stop_px, target_px, wait_px = row["stop"], row["target"], None
+            _want_wait = (mode == "wait") or (mode is None and row.get("st") == "WAIT")
+            try:
+                _w, _pr = float(row.get("wait") or 0), float(row.get("prem") or 0)
+            except (TypeError, ValueError):
+                _w = _pr = 0.0
+            if _want_wait and mode != "now" and 0 < _w < _pr:
+                _k = _w / _pr
+                wait_px, stop_px, target_px = round(_w, 2), round(float(row["stop"]) * _k, 2), round(float(row["target"]) * _k, 2)
+            if wait_px is not None:
+                pos = self.deps["open"](name, row["exp"], row["strike"], row["side"], lots, stop_px, target_px, partial, limit=wait_px)
+            else:
+                pos = self.deps["open"](name, row["exp"], row["strike"], row["side"], lots, stop_px, target_px, partial)
             self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": row["side"], "strike": row["strike"],
-                                        "exit_by": None, "morning": False, "picked": True})
+                                        "exit_by": None, "morning": False, "picked": True,
+                                        **({"wait": True, "filled": False, "ref": round(_pr, 2)} if wait_px is not None else {})})
             self.state["last_trade"][name] = now
             try:
-                self._jopen(pos, name, row["side"], row["strike"], lots, row["prem"], row["stop"], row["target"], partial,
+                self._jopen(pos, name, row["side"], row["strike"], lots, (wait_px if wait_px is not None else row["prem"]), stop_px, target_px, partial,
                             "हाथ से चुना (बोर्ड)", {"box": row.get("strength"), "filter": row.get("strength"), "cats": row.get("cats"),
                                                   "advisor": row.get("pct"), "notes": ["बोर्ड से एक टैप: %s ITM-%s" % (row["side"], row.get("step"))]}, now)
             except Exception:
                 pass
             self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [बोर्ड से चुना, सलाहकार %s%%]" % (
-                name, row["strike"], row["side"], lots, row["prem"], row["stop"], row["target"], row.get("pct")))
+                name, row["strike"], row["side"], lots, (wait_px if wait_px is not None else row["prem"]), stop_px, target_px, row.get("pct")))
             self._save()
-        return {"ok": True, "name": name, "strike": row["strike"], "side": row["side"], "lots": lots, "stop": row["stop"], "target": row["target"]}
+        return {"ok": True, "name": name, "strike": row["strike"], "side": row["side"], "lots": lots, "stop": stop_px, "target": target_px, "wait": wait_px}
 
     # ---- one cycle ----
     def step(self):

@@ -282,9 +282,9 @@ class CloneV2Gateway:
             return self._paper_call("GET","auto/config")
         return self._paper_call("POST","auto/config",body=config)
 
-    def auto_take(self, name):
+    def auto_take(self, name, mode=None):
         """B346: one tap on the pick board - the server bot opens that row's PAPER trade with its own lots / stop / target and manages the exit."""
-        return self._paper_call("POST","auto/take",body={"name":str(name)})
+        return self._paper_call("POST","auto/take",body=({"name":str(name),"mode":mode} if mode in ("now","wait") else {"name":str(name)}))
 
     def auto_status(self):
         """B318: today's auto-bot trades, per-name reason it is waiting, and its short log."""

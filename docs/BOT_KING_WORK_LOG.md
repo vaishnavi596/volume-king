@@ -3116,3 +3116,8 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 ## B434 (07 Dec 15:40) - full re-check of B417-B433
 - Removed the dead 'Paper square-off time 15:15' field from the manual-bot Advanced settings (no code ever read it; it looked like a clock exit against the carry-forward default).
 - Checked: all backend files compile for Python 3.9; installer candidate guards pass on the current files; lots ceiling, carry default, B433 (advisor off for bot trades) and the ticket/dialog changes are consistent with each other. Open items listed in LIVE_WORK_INDEX.
+
+## B435 (07 Dec 15:20) - board 'ऑटो-बॉट से लें' never waited
+- Cause found: `take_pick` always opened at the live premium (even a WAIT row); the dialog text itself said the bot does not wait. So a waiting order given from the auto board was taken directly.
+- Fix (server): take_pick(name, mode): mode "wait" or (no mode and board row st=WAIT) -> waiting order (limit = board pull-back price, stop/target at the same % distance, state wait/filled False like the bot's own waiting orders); mode "now" -> buy at once. Gateway /auto/take accepts optional `mode`.
+- Fix (app, OTA): the chosen box in the pick dialog is sent as mode. An old app (no mode) already gets the right behaviour from the server (follows the board).

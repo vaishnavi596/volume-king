@@ -1419,3 +1419,33 @@ class B433MarketOnly(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
         self.assertIn("if it and not o.get(\"bot\"):", src)
         self.assertIn("no carry switch on auto-bot trades", src)
+
+
+class B435PickWait(unittest.TestCase):
+    def _bot(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0], agree=80)
+        got = []
+        def do_open(name, expiry, strike, side, lots, stop, target, partial, limit=None, levels=None, target_avg=None):
+            got.append({"stop": stop, "target": target, "limit": limit}); live.add("p1"); return {"id": "p1"}
+        bot.deps["open"] = do_open
+        bot.set_config(True, 4, 5, [])
+        bot.picks_refresh()
+        row = bot.state["picks"]["rows"][0]
+        row.update({"st": "WAIT", "wait": round(row["prem"] * 0.9, 2)})
+        return bot, row, got
+
+    def test_wait_row_places_a_waiting_order_with_scaled_levels(self):
+        bot, row, got = self._bot()
+        res = bot.take_pick(row["n"])                       # no mode: follow the board (WAIT)
+        self.assertEqual(got[0]["limit"], row["wait"])
+        self.assertAlmostEqual(got[0]["stop"], round(row["stop"] * row["wait"] / row["prem"], 2), places=2)
+        t = bot.state["taken"][-1]
+        self.assertTrue(t["wait"] and t["filled"] is False)
+        self.assertEqual(res["wait"], row["wait"])
+
+    def test_now_mode_buys_at_once(self):
+        bot, row, got = self._bot()
+        bot.take_pick(row["n"], "now")
+        self.assertIsNone(got[0]["limit"])
+        self.assertNotIn("wait", bot.state["taken"][-1])

@@ -11358,8 +11358,8 @@ console.log('BOT KING Lightweight Charts ready');
             tk_note.value="बोर्ड से भरा: %s ATM-%s • %s लॉट • SL %s • टार्गेट %s • सब बदल सकते हैं"%(r["side"],r.get("step"),tk_lots.value,tk_sl_price.value,tk_tg_price.value)
             page.update()
         except Exception as exc:log_error("pick_open_ticket",exc)
-    async def pick_take_run(name):
-        try:res=await asyncio.to_thread(clone_v2_gateway.auto_take,name)
+    async def pick_take_run(name,mode=None):
+        try:res=await asyncio.to_thread(clone_v2_gateway.auto_take,name,mode)
         except Exception as exc:res={"ok":False,"reason":type(exc).__name__}
         if isinstance(res,dict) and res.get("ok") and res.get("strike"):
             msg="ऑटो-बॉट ने लिया: %s %g %s • %s लॉट • SL %s • टार्गेट %s • अब बॉट ही संभालेगा और निकलेगा"%(name,res["strike"],res.get("side"),res.get("lots"),res.get("stop"),res.get("target"))
@@ -11375,15 +11375,15 @@ console.log('BOT KING Lightweight Charts ready');
         def to_ticket_wait(e):
             close();pick_open_ticket(r,"wait")
         def to_bot(e):
-            close();page.run_task(pick_take_run,r["n"])
+            close();page.run_task(pick_take_run,r["n"],sel[0])
         side_txt="CALL (CE)" if r.get("side")=="CE" else "PUT (PE)"
         lines=[txt("%s • %s %g (ATM से %s कदम अंदर)"%(r["n"],side_txt,float(r["strike"]),r.get("step")),13,WHITE,True),
                txt("सहमति %s%% • %s वर्ग एक दिशा में • %s लॉट"%(r.get("pct"),r.get("cats","—"),r.get("lots")),11,GOLD)]
-        _paint_after=[None]
+        _paint_after=[None];sel=["now"]   # B435: the chosen box also decides what 'ऑटो-बॉट से लें' does
         try:   # B359: 'buy now' and 'wait' side by side, each with its own SL / target / risk:reward
             prem=float(r["prem"]);stop=float(r["stop"]);tgt=float(r["target"])
             wait=float(r["wait"]) if r.get("wait") else None
-            sel=["now"];boxes={}
+            boxes={}
             def _paint():   # B431: the chosen box turns yellow (border + tint), the other stays white-grey
                 for _k,_c in boxes.items():
                     _on=(_k==sel[0])

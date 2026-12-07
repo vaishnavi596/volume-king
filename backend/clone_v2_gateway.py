@@ -2506,13 +2506,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     class AutoTakeIn(BaseModel):
         name: str
+        mode: Optional[str] = None   # B435: "wait" = waiting order at the board's pull-back price, "now" = buy at once, None = follow the board's advice
     globals()['AutoTakeIn'] = AutoTakeIn
 
     @app.post("/clone-v2/auto/take")
     def auto_take(body: AutoTakeIn, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         try:
-            return paper_json(auto.take_pick(body.name))
+            return paper_json(auto.take_pick(body.name, body.mode if body.mode in ("now", "wait") else None))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         except RuntimeError as exc:
