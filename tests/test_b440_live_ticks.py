@@ -61,3 +61,10 @@ class B440LiveTicks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class B441ScannerTabHidden(unittest.TestCase):
+    def test_scanner_tab_hidden_by_default(self):
+        src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("navbar_buttons[3].visible=False", src)
+        self.assertIn('if current[0]==3 and not prefs.get("show_scanner"):current[0]=0', src)

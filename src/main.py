@@ -12697,7 +12697,7 @@ console.log('BOT KING Lightweight Charts ready');
     body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=12,on_scroll=remember_scroll,on_scroll_interval=750)
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
-    if current[0]==3:current[0]=3   # B315: the Chart tab is gone
+    if current[0]==3 and not prefs.get("show_scanner"):current[0]=0   # B441: the hidden Scanner tab never opens by itself after a restart
     async def restore_scroll(i):
         await asyncio.sleep(.15)
         if current[0]==i:
@@ -12762,6 +12762,10 @@ console.log('BOT KING Lightweight Charts ready');
         if j in NAV_ORDER:navbar_buttons[j]=ft.Container(content=button,expand=1)
         nav_items.append((icon,label))
     for j in NAV_ORDER:navbar.controls.append(navbar_buttons[j])
+    # B441 (owner 07 Dec): the Scanner tab is hidden - the phone no longer builds that heavy page; the bot's scanner runs on the server (unchanged).
+    # prefs["show_scanner"]=True brings the tab back.
+    if not prefs.get("show_scanner"):
+        navbar_buttons[3].visible=False
     first_render=[True]
     # Mounted data sections survive ordinary refreshes. No page-tree replacement.
     delta_hosts={}

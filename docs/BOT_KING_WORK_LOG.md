@@ -3150,3 +3150,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Report: 'लाइव टिक फ़ीड' line (connected / subscribed / fresh / last tick age / reconnects / error) + doctor check ws_feed in market hours.
 - Installer: dhan_ws.py into the gateway runtime; a 2 GB swap file is added once when swap < 1.5 GB (1 GB RAM server).
 - Not yet: 1-minute candles built from ticks (filters still use REST candles, but with quotes off REST the candle lane gets the freed Dhan quota). Next step once the feed is proven live.
+
+## B441 — Scanner tab hidden on the phone (07 Dec 17:40, owner: make the app lighter)
+- The bottom-bar Scanner button is hidden and a restart never reopens that page; the phone no longer builds the heavy scanner page. The server scanner (the bot's 17 filters) is unchanged. prefs show_scanner=True brings it back.
