@@ -84,7 +84,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             _why[k_ + ": " + str(v_)] = _why.get(k_ + ": " + str(v_), 0) + 1
     if _why:
         lines.append("खाली बॉक्स के कारण: %s" % dict(sorted(_why.items(), key=lambda kv: -kv[1])[:6]))
-    check("boxes_complete", b.get("count") == 54 and all(len(miss.get(k, [])) <= 12 for k in ("TCM" if market_open else "TC")), "T/C/M missing=%s" % {k: len(miss.get(k, [])) for k in "TCM"})
+    _m437 = (time.gmtime(now + 19800).tm_hour * 60 + time.gmtime(now + 19800).tm_min)
+    _sw = [x for x in (b.get("sweep_s") or []) if isinstance(x, (int, float))]
+    if _sw:
+        lines.append("कैंडल-सर्वे: आख़िरी %.0f s • पिछले %d में सबसे लंबा %.0f s • 60 s से ऊपर %d" % (_sw[-1], len(_sw), max(_sw), sum(1 for x in _sw if x > 60)))
+    check("boxes_complete", b.get("count") == 54 and all(len(miss.get(k, [])) <= 12 for k in ("TCM" if (market_open and _m437 < 14 * 60 + 30) else "TC")),  # B437: M (30/60 min) is empty by design after 14:30
+          "T/C/M missing=%s" % {k: len(miss.get(k, [])) for k in "TCM"})
     if b.get("oi_stats"):
         lines.append("ऑप्शन चेन कॉल: %s" % b["oi_stats"])
         st_ = b["oi_stats"] if isinstance(b["oi_stats"], dict) else {}

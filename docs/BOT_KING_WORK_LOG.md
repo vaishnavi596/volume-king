@@ -3124,3 +3124,9 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B436 — CI fix (07 Dec)
 - B3 CI red on 186e1b1: `test_b388 FastManage` expected the advisor to raise the bot's stop; B433 turned the advisor off for bot trades (market-only). Test now enables `ADVICE_DRIVES_BOT` for itself. No product code changed.
+
+## B437 — fresh data (07 Dec 15:30, owner: data must be fresh for entries, stops, averaging)
+- 07 Dec tape: 'stale' blocked 1483 decisions (half of all); fast moves 66, bot in 8. Cause found: the candle sweep (box_fetch_loop) slept OI_BACKOFF_S = 31 s after every 429 (gateway cooldown is 12 s since B421) and moved on without retrying, so the tables aged past STALE_S 150 s.
+- Fix: OI_BACKOFF_S 14; sweep fetches tier-A names (indices, open trades, shortlist) first and retries a refused name once; stock_refresh (Dhan futures + Google news timeouts, up to ~80 s) runs in a background thread instead of inside the minute cycle.
+- Report: new line 'कैंडल-सर्वे' (last / longest of 60 sweeps / sweeps over 60 s); doctor no longer calls the empty M box a fault after 14:30 (30/60 min forecast passes the close).
+- Not changed (owner setting): auto-bot entry window end 14:30 is the owner's saved value (app field), not code.

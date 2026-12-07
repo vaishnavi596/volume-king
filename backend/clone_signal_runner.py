@@ -241,7 +241,7 @@ BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
 OI_CALL_GAP_S = 3.3
-OI_BACKOFF_S = 31           # gateway cools down 30 s after any Dhan 429
+OI_BACKOFF_S = 14           # B437: was 31 (gateway cooled 30 s). The gateway cooldown is 12 s since B421 - a 31 s sleep after every 429 stalled the whole candle sweep and the tables went stale (1483 'stale' decisions on 07 Dec)
 OI_STEADY_COUNT = 40
 OI_STEADY_GAP_S = 12        # once most shares have an O lean, refresh slowly and leave Dhan quota to the phones
 STOCK_FUT_PER_CYCLE = 6
@@ -1078,6 +1078,26 @@ def stock_refresh(key, now, today_iso):
     stock_state_save()
 
 
+_BG = {"stock": None}
+
+
+def stock_refresh_bg(key, now, today_iso):
+    """B437: one stock_refresh at a time in its own thread; the cycle goes on with whatever the last run left in STOCK_STATE."""
+    th = _BG.get("stock")
+    if th is not None and th.is_alive():
+        return
+    import threading
+
+    def _run():
+        try:
+            stock_refresh(key, now, today_iso)
+        except Exception:
+            pass
+    th = threading.Thread(target=_run, daemon=True)
+    _BG["stock"] = th
+    th.start()
+
+
 def share_news_row(opener, name, window, now):
     """B281: headline cue row for one share over the given look-back window ("1d"/"3d"); None when the feed fails."""
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
@@ -1494,25 +1514,31 @@ def box_fetch_loop(key):
             except Exception:
                 pass
         BOX_STATE["tier_a"] = sorted(_tier_a)
-        for i, name in enumerate(names):
+        _order = [n for n in names if n in _tier_a] + [n for n in names if n not in _tier_a]   # B437: the names that matter (open/waiting trades, shortlist, indices) are fetched FIRST in every sweep
+        for i, name in enumerate(_order):
             now = time.time()
             if _open_now and name not in _tier_a and sweep % 6 != 0:
                 continue   # B325 -> B422: shares outside tier A get candles every 6th sweep while the market is open (was every 2nd): fewer Dhan Data-API calls, the names that matter stay fresh
-            try:
-                resp = with_integrity(post("/clone-v2/market/candles", {
-                    "symbol": name, "interval": 1, "from_date": lo, "to_date": today_iso}, key))
-                raw = resp.get("bars") or []
-                if raw:
-                    BOX_STATE["rows"][name] = box_table.build_row(raw, now)
-                    BOX_STATE["bars"][name] = [list(b[:6]) for b in raw[-CANDLE_KEEP_BARS:]]
-            except urllib.error.HTTPError as exc:
-                if exc.code == 429:
-                    time.sleep(OI_BACKOFF_S)
-            except Exception:
-                pass   # one name failing never stops the pass
+            for _try in (0, 1):   # B437: a refused name is retried once after the short cooldown (it used to stay old for the rest of the sweep)
+                try:
+                    resp = with_integrity(post("/clone-v2/market/candles", {
+                        "symbol": name, "interval": 1, "from_date": lo, "to_date": today_iso}, key))
+                    raw = resp.get("bars") or []
+                    if raw:
+                        BOX_STATE["rows"][name] = box_table.build_row(raw, now)
+                        BOX_STATE["bars"][name] = [list(b[:6]) for b in raw[-CANDLE_KEEP_BARS:]]
+                    break
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 429:
+                        time.sleep(OI_BACKOFF_S)
+                        continue
+                    break
+                except Exception:
+                    break   # one name failing never stops the pass
             if i % 9 == 8:
                 box_publish(time.time())
         box_publish(time.time())
+        _sw = BOX_STATE.setdefault("sweeps", collections.deque(maxlen=60)); _sw.append(round(time.time() - started, 1))   # B437: how long each sweep took (report)
         candles_save()
         try:
             scanner_publish(time.time())
@@ -1595,7 +1621,8 @@ def box_publish(now):
         except Exception:
             pass
     table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats), "missing": {b: [k for k in rows if not rows[k].get(b)] for b in "TCMFNO"},
-                                                    "news_n_only": [k for k in rows if isinstance(rows[k].get("N"), dict) and "b" not in rows[k]["N"]]})
+                                                    "news_n_only": [k for k in rows if isinstance(rows[k].get("N"), dict) and "b" not in rows[k]["N"]],
+                                                    "sweep_s": (list(BOX_STATE.get("sweeps") or [])[-60:])})
     text = json.dumps(table, separators=(",", ":"))
     if len(text.encode("utf-8")) < 250000:
         atomic_write(BOX_FILE, text + "\n")
@@ -1815,7 +1842,7 @@ def main():
             except Exception:
                 pass  # replay summary is informational only
             try:   # B260: share F/N leans join the output AFTER the ledger step so the index-only ledger stays clean
-                stock_refresh(key, now, datetime.fromtimestamp(now, IST).date().isoformat())
+                stock_refresh_bg(key, now, datetime.fromtimestamp(now, IST).date().isoformat())   # B437: runs beside the cycle (Google news timeouts / Dhan waits no longer hold the minute cycle)
                 for field, state_key in (("fut_lean", "fut"), ("news_cue", "news")):
                     merged = dict(STOCK_STATE[state_key]); merged.update(out.get(field) or {})
                     if merged:

@@ -47,7 +47,7 @@ class OiLane(unittest.TestCase):
         self.assertIn("if exc.code == 429:", src)
         self.assertIn("time.sleep(OI_BACKOFF_S)", src)
         self.assertGreater(runner.OI_BACKOFF_S, runner.OI_CALL_GAP_S)
-        self.assertGreaterEqual(runner.OI_BACKOFF_S, 30)          # gateway quota cooldown
+        self.assertGreaterEqual(runner.OI_BACKOFF_S, 12)          # B437: gateway quota cooldown is 12 s since B421
         self.assertGreater(runner.OI_STEADY_GAP_S, runner.OI_CALL_GAP_S)
 
     def test_table_reports_oi_counters(self):
