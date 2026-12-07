@@ -78,7 +78,7 @@ def test_doctor_auto_fix_is_guarded_and_logged():
         d.approved("update_now" if i == 0 else "restart_gateway", 2000 + i, [], "", auto=True)
     assert "3 बार" in d.auto_allowed("restart_gateway", 5000, True)[1] or not d.auto_allowed("restart_gateway", 5000, True)[0]
     m = rd("src", "main.py")
-    assert "async def doctor_auto_apply" in m and "await doctor_auto_apply()" in m and "asyncio.sleep(120 if doctor_market_open()" in m
+    assert "async def doctor_auto_apply" in m and "await doctor_auto_apply()" in m and "asyncio.sleep(300 if doctor_market_open()" in m   # B443
 
 
 def test_options_page_has_big_native_chart_with_filters_and_oi_levels():

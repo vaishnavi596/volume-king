@@ -59,6 +59,11 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         pass
     try:   # B439: nightly simulator result (the last 25 days through the real bot + paper engine)
         _sim = _json(base / "sim-latest.json") or {}
+        _sr = _json(base / "sim-running.json") or {}
+        if _sr.get("started") and _sr["started"] > (_sim.get("at") or 0):   # B443: started after the last result -> still running (or was cut by a restart)
+            _simage = int(time.time() - _sr["started"])
+            lines.append("सिम्युलेटर: चल रहा है • %s से (%d मिनट)%s" % (time.strftime("%H:%M", time.gmtime(_sr["started"] + 19800)), _simage // 60,
+                                                                   " • शायद रीस्टार्ट से रुका, अगली बारी में फिर चलेगा" if _simage > 3 * 3600 else ""))
         if _sim.get("failed"):
             lines.append("सिम्युलेटर: पिछली रात का चलना पूरा नहीं हुआ (अगली रात फिर)")
         elif _sim.get("at"):

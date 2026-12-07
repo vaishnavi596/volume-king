@@ -1427,6 +1427,7 @@ def sim_loop():
             except (OSError, ValueError, AttributeError):
                 last = None
             if sim_due(time.time(), last):
+                atomic_write(SIM_FILE.with_name("sim-running.json"), json.dumps({"started": int(time.time())}) + "\n")   # B443: the report says it is running
                 here = os.path.dirname(os.path.abspath(__file__))
                 env = dict(os.environ, PYTHONPATH=here)
                 subprocess.run([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25"], env=env, timeout=4 * 3600,

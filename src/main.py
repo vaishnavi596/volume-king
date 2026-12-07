@@ -12046,6 +12046,7 @@ console.log('BOT KING Lightweight Charts ready');
             st=((master or {}).get("server_overview") or {}).get("server_table") or {}
             ctx={"market_open":doctor_market_open(),"server_connected":bool(clone_v2_gateway.connected),
                  "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now")),
+                 "scanner_hidden":not prefs.get("show_scanner"),   # B443: the hidden Scanner/Chart page is not checked
                  "recent_errors":[str(x) for x in list(diagnostics[-10:])]+["पिछला अटका: "+x for x in freeze_prev[-6:]]}
             stamp=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
             result=doctor_sum.build(master,active,checks,ctx,stamp)
@@ -12268,6 +12269,7 @@ console.log('BOT KING Lightweight Charts ready');
         """B310 (owner's standing yes, 01 Dec): after each scan the Doctor itself runs ONE whitelisted, guarded server action for a
         'server:' finding and logs it; what it did not do (and why) is logged too. Paper-only; never orders, keys or code."""
         if not prefs.get("doctor_auto_fix",True) or not clone_v2_gateway.connected or sc_state["busy"]:return
+        if not doctor_market_open():return   # B443: market closed -> nothing urgent; the server's own doctor watches the server (a phone restart killed the night simulator)
         res_=doctor_cache.get("result") or {}
         now=time.time()
         for f in (res_.get("errors",[])+res_.get("warnings",[])):
@@ -12291,7 +12293,7 @@ console.log('BOT KING Lightweight Charts ready');
                     await doctor_auto_apply()
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("doctor_auto_scan_poll",exc)
-            await asyncio.sleep(120 if doctor_market_open() else 600)
+            await asyncio.sleep(300 if doctor_market_open() else 1800)   # B443 (owner 07 Dec): was 120 / 600 s - less RAM, battery and page stalls; the server doctor checks every 1-2 min anyway
     # ---- B282: capital + risk, Home position card, ticket advice captions, live advice on open orders ----
     cap_state={}
     def capital_values():

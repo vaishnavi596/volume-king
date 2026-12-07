@@ -18,7 +18,7 @@ SERVER_CHECK_TEXT = {
     "holiday_calendar": ("छुट्टी सूची", "2027 की NSE छुट्टी सूची अभी नहीं जुड़ी", "NSE की आधिकारिक सूची आते ही जोड़नी है (दिसंबर में)", None),
     "chains": ("सर्वर ऑप्शन चेन", "ऑप्शन चेन के नाम कम हैं", "थोड़ा रुकें; न भरे तो रनर रीस्टार्ट", "server:restart_runner"),
     "candles": ("सर्वर कैंडल", "कैंडल फ़ाइल में नाम कम हैं", "रनर रीस्टार्ट करें", "server:restart_runner"),
-    "daily": ("सर्वर दैनिक इतिहास", "दैनिक कैंडल के नाम कम हैं", "रनर रीस्टार्ट करें (12 घंटे में खुद भरता है)", "server:restart_runner"),
+    "daily": ("सर्वर दैनिक इतिहास", "दैनिक कैंडल के नाम कम हैं", "रनर रीस्टार्ट करें (12 घंटे में खुद भरता है)", None),   # B443: informational only - a runner restart does not refill the nightly daily history (it killed the simulator on 07 Dec 18:34)
     "token": ("Dhan टोकन", "टोकन की बची घड़ियाँ कम हैं", "रिन्यूअल का इंतज़ार करें; न हो तो Dhan से दोबारा लॉगिन", None),
     "chain_calls": ("सर्वर ऑप्शन चेन कॉल", "बाज़ार खुला है और चेन के सारे कॉल फेल (Dhan 502/429)", "गेटवे रीस्टार्ट करें; न सुधरे तो कुछ मिनट रुककर दोबारा जाँचें", "server:restart_gateway"),
     "paper_error": ("सर्वर पेपर इंजन", "पेपर इंजन ने त्रुटि दर्ज की", "गेटवे रीस्टार्ट करें; लॉग देखें", "server:restart_gateway"),
@@ -100,6 +100,8 @@ def phone_findings(master, active, ctx):
         else:
             ok.append("ऑप्शन संदर्भ %s" % on.get("option_context_cache_entries"))
     ch = seg.get("CHART_UI") or {}
+    if ch and (ctx or {}).get("scanner_hidden"):   # B443: the Scanner tab (and its chart) is hidden on the phone -> nothing to check there
+        ch = {}
     if ch:
         if ch.get("chart_exact_timeframe_cache_present") is False:
             out.append(_f("warn", "चार्ट", "चार्ट के लिए चुने टाइमफ़्रेम की कैंडल नहीं", "इस नाम/टाइमफ़्रेम का इतिहास नहीं आया", "Chart पेज पर Refresh", None, "chart_cache"))
@@ -115,7 +117,7 @@ def phone_findings(master, active, ctx):
     if er:
         if er.get("active_display_failure_areas"):
             out.append(_f("error", "स्क्रीन", "ये हिस्से दिखने में फेल: " + ", ".join(map(str, er["active_display_failure_areas"][:5])), "डेटा पेज तक नहीं पहुँचा", "सुधारें दबाएँ", "safe_repair", "disp_fail"))
-        if (er.get("scanner_fetch_failure_count") or 0) > 0:
+        if (er.get("scanner_fetch_failure_count") or 0) > 0 and not (ctx or {}).get("scanner_hidden"):
             out.append(_f("warn", "Scanner", "%s बार डेटा-फ़ेच फेल" % er["scanner_fetch_failure_count"], "स्कैन के दौरान डेटा नहीं मिला", "सुधारें दबाएँ", "safe_repair", "scan_fetch"))
         if (er.get("recent_error_count") or 0) > 3:
             names = [str(x)[:70] for x in (ctx.get("recent_errors") or [])][-3:]

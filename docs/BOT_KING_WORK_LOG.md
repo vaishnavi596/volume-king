@@ -3160,3 +3160,10 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Order lanes are untouched: ticks (1 s), guard / stop / averaging (1 s), entry search (20 s) run beside the batch cycle.
 - Report: 'टोली-चक्र' line (batch no., last cycle, checked / ranked, swaps today, '⚠ टोली-चक्र रुका' when > 5 min in market hours) + 'अगली टोली'; doctor check pool_cycle. Simulator result shows shortlist changes.
 - App (OTA): Watchlist hides the chosen shares (they are on Home) and shows a 'टोलियाँ' card: chosen 8, the 4 batches, which is checked next.
+
+## B443 — quieter phone doctor; simulator not killed (07 Dec 18:45, owner: the doctor runs needlessly, costs RAM/battery/stalls)
+- 18:34 the PHONE doctor auto-ran restart_runner for 'दैनिक कैंडल के नाम कम' (daily history count, refills itself overnight) - that restart killed the night simulator. Now: 'daily' is information only (no fix); the phone doctor never runs a server action while the market is closed (the server doctor watches the server).
+- Phone doctor scan every 5 min in market hours / 30 min closed (was 2 / 10 min).
+- Hidden Scanner tab: its chart / scanner-fetch findings are no longer raised.
+- Report: 'सिम्युलेटर: चल रहा है • HH:MM से' while a run is in progress (or was cut by a restart).
+- 18:40 phone doctor showed SERVER_PAPER_ENGINE not reachable / PAPER_UNAVAILABLE right after the runner restart - check in the next report.
