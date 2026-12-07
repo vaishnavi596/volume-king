@@ -1047,7 +1047,8 @@ def stock_refresh(key, now, today_iso):
     lo = (datetime.fromtimestamp(now, IST).date() - timedelta(days=4)).isoformat()
     _open, _pool = market_flow.read_priority(PRIORITY_FILE, now) if market_flow else ([], [])   # B406: names that matter right now are refreshed first
     _prio = [n for n in market_flow.due(_open, {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 30, 5)
-             + market_flow.due(_pool, {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 90, 6) if n in futures] if market_flow else []
+             + market_flow.due(_pool, {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 90, 6)
+             + market_flow.due(market_flow.read_batch(PRIORITY_FILE, now), {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 300, 4) if n in futures] if market_flow else []   # B442
     _prio = list(dict.fromkeys(_prio))
     _livef = market_flow.read_live(str(OUT_FILE.parent / market_flow.LIVE_FILE_NAME), now) if market_flow else {}   # B417
     _prio = [n for n in _prio if n not in _livef]
@@ -1247,8 +1248,10 @@ def oi_loop(key):
         if not fx and market_flow:   # B406: the open trades' and the shortlist's chains first (refreshed when older than 30 s / 120 s), then the round robin
             try:
                 _po, _pp = market_flow.read_priority(PRIORITY_FILE, now)
+                _pb = market_flow.read_batch(PRIORITY_FILE, now)   # B442
                 _last = {k: (v or {}).get("t") for k, v in BOX_STATE["chains"].items()}
-                _d = market_flow.due([x for x in _po if x in names], _last, now, 30, 1) or market_flow.due([x for x in _pp if x in names], _last, now, 120, 1)
+                _d = (market_flow.due([x for x in _po if x in names], _last, now, 30, 1) or market_flow.due([x for x in _pp if x in names], _last, now, 90, 1)
+                      or market_flow.due([x for x in _pb if x in names], _last, now, 90, 1))
                 if _d:
                     fx = _d[0]
                     BOX_STATE["oi_focus_turn"] = True
@@ -1309,7 +1312,8 @@ def oi_loop(key):
         if BOX_STATE["oi_cursor"] % 8 == 0:
             stock_state_save()
             chains_save()
-        time.sleep(OI_CALL_GAP_S if (_ord or len(BOX_STATE["oi"]) < OI_STEADY_COUNT) else OI_STEADY_GAP_S)   # B317: order mode keeps the fast gap
+        _mo = bool((BOX_STATE.get("last_out") or {}).get("market_open"))
+        time.sleep(OI_CALL_GAP_S if (_ord or _mo or len(BOX_STATE["oi"]) < OI_STEADY_COUNT) else OI_STEADY_GAP_S)   # B317: order mode keeps the fast gap; B442: market hours too (shortlist + batch chains every ~90 s)
 
 
 def candles_save():
@@ -1543,14 +1547,14 @@ def box_fetch_loop(key):
         if market_flow:
             try:
                 _to, _tp = market_flow.read_priority(PRIORITY_FILE, started)
-                _tier_a |= set(_to) | set(_tp)
+                _tier_a |= set(_to) | set(_tp) | set(market_flow.read_batch(PRIORITY_FILE, started))   # B442: + the batch the bot compares next
             except Exception:
                 pass
         BOX_STATE["tier_a"] = sorted(_tier_a)
         _order = [n for n in names if n in _tier_a] + [n for n in names if n not in _tier_a]   # B437: the names that matter (open/waiting trades, shortlist, indices) are fetched FIRST in every sweep
         for i, name in enumerate(_order):
             now = time.time()
-            if _open_now and name not in _tier_a and sweep % 6 != 0:
+            if _open_now and name not in _tier_a and sweep % 12 != 0:   # B442: the batches cover the other shares now; a full sweep only as a safety net
                 continue   # B325 -> B422: shares outside tier A get candles every 6th sweep while the market is open (was every 2nd): fewer Dhan Data-API calls, the names that matter stay fresh
             for _try in (0, 1):   # B437: a refused name is retried once after the short cooldown (it used to stay old for the rest of the sweep)
                 try:

@@ -151,6 +151,9 @@ POOL_EXTRAS = 8
 STOCK_MIN_BOX = 60.0         # B325: pool shares (not the 3 indices) need only this much box confidence ...
 STOCK_MIN_FILTER = 80.0      # ... but more filter agreement
 POOL_MARGIN = 10.0             # a newcomer must out-rank the weakest member by this much to replace it
+POOL_BATCHES = 4               # B442 (owner 07 Dec): the shares outside the shortlist (43 of 51) are split into 4 batches (11/11/11/10) ...
+POOL_CYCLE_S = 90              # ... every 90 s the shortlist and ONE batch are compared (all 43 seen every ~6 min) ...
+POOL_SWAP_MAX = 2              # ... and at most 2 names change per cycle; a name with an open trade never leaves
 POOL_SNAP_KEEP = 400
 POOL_DEFAULT = {"enabled": True, "extras": POOL_EXTRAS, "trade_stocks": True}   # owner 02 Dec 12:02: paper only, so the chosen stocks trade too (1 lot); set False to go back to shadow
 LOTS_SCALE_UP = False   # B424 (owner 07 Dec): 1 lot is the default everywhere; strength tiers no longer add lots above the owner's lots setting (set True to bring B346 back)
@@ -654,17 +657,35 @@ class AutoBot:
         score = 0.5 * conf + 30.0 * consist + min(move, 2.0) * 10.0
         return round(score, 1), (bd if qual else 0), spot
 
+    @staticmethod
+    def pool_batches(universe, chosen, n=POOL_BATCHES):
+        """B442: the shares outside the shortlist, alphabetical, cut into n nearly equal batches (43 -> 11/11/11/10)."""
+        rest = sorted(x for x in universe if x not in NAMES and x not in set(chosen))
+        if not rest:
+            return []
+        size = -(-len(rest) // n)
+        return [rest[k:k + size] for k in range(0, len(rest), size)]
+
     def _pool_step(self, now, minute, mine_open):
         pc = self._pool_cfg()
         uni = self.deps.get("universe")
-        if not pc.get("enabled") or not uni or minute < POOL_FIRST_MIN or minute > 15 * 60 + 30 or now - self._pool_last < POOL_RERANK_S:
+        if not pc.get("enabled") or not uni or minute < POOL_FIRST_MIN or minute > 15 * 60 + 30 or now - self._pool_last < POOL_CYCLE_S:
             return
+        _prev = self._pool_last
         self._pool_last = now
         pool = self.state.setdefault("pool", {})
+        universe = [n for n in uni() if n not in NAMES]
+        cur0 = list(pool.get("extras") or [])
+        batches = self.pool_batches(universe, cur0)
+        first = not cur0
+        if first:
+            check = universe                       # the very first pick ranks every share once
+        else:
+            bi = int(pool.get("bi", -1) + 1) % max(1, len(batches))
+            pool["bi"] = bi
+            check = list(cur0) + (batches[bi] if batches else [])
         ranks = {}
-        for name in uni():
-            if name in NAMES:
-                continue
+        for name in check:
             try:
                 r = self._pool_rank(name, now)
             except Exception:
@@ -674,18 +695,18 @@ class AutoBot:
         order = sorted(ranks, key=lambda n: -ranks[n][0])
         want = int(pc.get("extras", POOL_EXTRAS))
         keep_open = {t["name"] for t in mine_open}
-        cur = list(pool.get("extras") or [])      # B326: sticky - a name missing from ONE re-rank (slow quote lane) is not dropped; unranked names go only at the 30-minute change
-        if cur and now - pool.get("changed", 0) >= POOL_CHANGE_S:
-            cur = [n for n in cur if n in ranks or n in keep_open]
+        cur = list(cur0)                           # B326: sticky - a member missing from one ranking (no fresh data) is not dropped for it
         if not pool.get("extras"):
             cur = order[:want]
             if cur:                                # B324: nothing to pick (no optionable stocks yet) -> try again, no empty "first pick" log
                 pool["picked"] = int(now)
                 pool["changed"] = int(now)
                 self._log("पूल पहली बार चुना: %s" % ", ".join(cur))
-        elif now - pool.get("changed", 0) >= POOL_CHANGE_S:
+        else:   # B442: every cycle, at most POOL_SWAP_MAX changes, a newcomer must beat the weakest member by POOL_MARGIN
             swaps = []
             for n in order:
+                if len(swaps) >= POOL_SWAP_MAX:
+                    break
                 if len(cur) >= want:
                     weakest = min((c for c in cur if c not in keep_open), key=lambda c: ranks.get(c, (0,))[0], default=None)
                     if weakest is None or n in cur or ranks[n][0] < ranks.get(weakest, (0,))[0] + POOL_MARGIN:
@@ -695,9 +716,10 @@ class AutoBot:
                 elif n not in cur:
                     cur.append(n)
                     swaps.append("+" + n)
-            pool["changed"] = int(now)
             if swaps:
-                self._log("पूल बदला: %s" % ", ".join(swaps[:6]))
+                pool["changed"] = int(now)
+                self._log("पूल बदला (टोली %d/%d): %s" % (pool.get("bi", 0) + 1, max(1, len(batches)), ", ".join(swaps[:6])))
+            pool["swaps"] = (pool.get("swaps") or [])[-30:] + ([[int(now), swaps]] if swaps else [])
         if cur and len(cur) < want:               # gaps are filled from the best-ranked names right away (no "first pick" again)
             for n in order:
                 if len(cur) >= want:
@@ -705,7 +727,14 @@ class AutoBot:
                 if n not in cur:
                     cur.append(n)
         pool["extras"] = cur[:want]
-        pool["ranks"] = {n: ranks[n][0] for n in order[:20]}
+        _rk = dict(pool.get("ranks") or {})
+        _rk.update({n: ranks[n][0] for n in order})
+        pool["ranks"] = {n: _rk[n] for n in sorted(_rk, key=lambda x: -_rk[x])[:60]}
+        nb = self.pool_batches(universe, pool["extras"])   # B442: batches of what is NOT chosen now (the watchlist shows these)
+        pool["batches"] = nb
+        pool["next"] = nb[(int(pool.get("bi", -1)) + 1) % len(nb)] if nb else []
+        pool["cycle"] = {"at": int(now), "took_gap": int(now - _prev) if _prev else None, "checked": len(check), "ranked": len(ranks),
+                         "bi": int(pool.get("bi", 0)), "n_batches": len(nb)}
         # selection-quality snapshots: every ranked name with a lean, flagged chosen / not chosen
         snaps = pool.setdefault("snaps", [])
         for n in order:
@@ -818,13 +847,16 @@ class AutoBot:
                 row["rank"] = ranks[n]
             rows.append(row)
         nxt = None
-        if pool.get("changed"):
-            nxt = int(pool["changed"] + POOL_CHANGE_S)
+        _cy = pool.get("cycle") or {}
+        if _cy.get("at"):   # B442: the next comparison of the shortlist with one batch (every POOL_CYCLE_S)
+            nxt = int(_cy["at"] + POOL_CYCLE_S)
             if nxt < now:
-                nxt = int(now) + 60 if datetime.fromtimestamp(now, IST).hour * 60 + datetime.fromtimestamp(now, IST).minute < 15 * 60 + 30 else None
+                nxt = int(now) + 30 if datetime.fromtimestamp(now, IST).hour * 60 + datetime.fromtimestamp(now, IST).minute < 15 * 60 + 30 else None
         ist = lambda ts: datetime.fromtimestamp(ts, IST).strftime("%H:%M") if ts else ""
         return {"at": int(now), "enabled": bool(pc.get("enabled")), "trade_stocks": bool(pc.get("trade_stocks")), "rows": rows,
-                "open_n": len(opened), "next_change": ist(nxt), "picked": ist(pool.get("picked"))}
+                "open_n": len(opened), "next_change": ist(nxt), "picked": ist(pool.get("picked")),
+                "batches": [list(b) for b in (pool.get("batches") or [])], "bi": _cy.get("bi"),   # B442: the other shares in their batches (phone watchlist)
+                "next_batch": list(pool.get("next") or []), "cycle_at": ist(_cy.get("at"))}
 
     def _active_rules(self):
         """Owner rules + (B322) inheritance: one saved rule drives every pool name; best-ranked first."""
@@ -1085,10 +1117,14 @@ class AutoBot:
         try:
             op = sorted({t["name"] for t in mine_open})
             pool = [n for n in (self.state.get("pool") or {}).get("extras") or [] if n not in op] + [n for n in NAMES if n not in op]
-            key = (tuple(op), tuple(pool))
+            batch = [n for n in ((self.state.get("pool") or {}).get("next") or []) if n not in op and n not in pool]   # B442: fetched before the bot ranks it
+            key = (tuple(op), tuple(pool), tuple(batch))
             if key != getattr(self, "_prio_key", None) or now - getattr(self, "_prio_at", 0) >= 60:
                 self._prio_key, self._prio_at = key, now
-                pub(op, pool, now)
+                try:
+                    pub(op, pool, now, batch)
+                except TypeError:
+                    pub(op, pool, now)
         except Exception:
             pass
 
@@ -2108,6 +2144,18 @@ def pool_summary(cfg, state):
         int(pc.get("extras", POOL_EXTRAS)), "11 नामों पर सौदा चालू (चुने स्टॉक 1 लॉट)" if pc.get("trade_stocks") else "शैडो (चुने नामों पर सिर्फ़ निगरानी, सौदा सिर्फ़ NIFTY/BANKNIFTY/SENSEX)", ", ".join(ex) or "अभी नहीं")]
     if pool.get("ranks"):
         out.append("  रैंक (टॉप): " + ", ".join("%s %s" % kv for kv in list(pool["ranks"].items())[:8]))
+    cy = pool.get("cycle") or {}
+    if cy.get("at"):   # B442: the batch cycle (shortlist vs one batch of the other shares every ~90 s)
+        now = time.time()
+        ist = datetime.fromtimestamp(now, IST)
+        live = ist.weekday() < 5 and 9 * 60 + 22 <= ist.hour * 60 + ist.minute <= 15 * 60 + 29
+        age = int(now - cy["at"])
+        nsw = sum(len(x[1]) for x in (pool.get("swaps") or []) if datetime.fromtimestamp(x[0], IST).date() == ist.date())
+        out.append("  टोली-चक्र: टोली %s/%s • हर ~%d s • आख़िरी चक्र %s (%d s पहले, पिछले से %s s) • जाँचे %s, रैंक मिले %s • आज बदले %d नाम%s" % (
+            (cy.get("bi") or 0) + 1, cy.get("n_batches"), POOL_CYCLE_S, datetime.fromtimestamp(cy["at"], IST).strftime("%H:%M:%S"), age,
+            cy.get("took_gap"), cy.get("checked"), cy.get("ranked"), nsw, " • ⚠ टोली-चक्र रुका" if (live and age > 300) else ""))
+        if pool.get("next"):
+            out.append("  अगली टोली: " + ", ".join(pool["next"]))
     for r in (pool.get("reviews") or [])[-1:]:
         s_, n_ = r["sel"], r["non"]
         rs = 100.0 * s_["hit"] / s_["n"] if s_["n"] else 0.0

@@ -2468,8 +2468,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def auto_flow(name):   # B402: the recorded money rows (futures build-up + call/put option money) of one name
         return mflow.recent(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "market-flow.jsonl"), name)
 
-    def auto_priority(open_names, pool_names, now):   # B406: names the data runner should refresh first
-        mflow.write_priority(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "flow-priority.json"), open_names, pool_names, now)
+    def auto_priority(open_names, pool_names, now, batch=None):   # B406: names the data runner should refresh first
+        mflow.write_priority(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "flow-priority.json"), open_names, pool_names, now, batch)
 
     def auto_advice(pos_id):
         """B346: the SAME live opinion the order book shows (advisor.assess) - the bot acts on it too."""

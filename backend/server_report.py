@@ -74,6 +74,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                                                                              _t.get("sym"), _t.get("entry"), _t.get("exit"), _t.get("pnl") or 0, _t.get("reason")))
             if _sim.get("tape"):
                 lines.append("  सिम एंट्री-रुकावटें: " + " • ".join("%s %d" % kv for kv in sorted(_sim["tape"].items(), key=lambda kv: -kv[1])[:8]))
+            if _sim.get("pool_swaps") is not None:
+                lines.append("  सिम पूल: आख़िरी दिन चुनी सूची में %s बदलाव (टोली-चक्र)" % _sim.get("pool_swaps"))
             lines.append("  सिम मॉडल: " + str(_sim.get("model", ""))[:170])
     except Exception:
         pass
@@ -175,7 +177,10 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.append("  %s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s" % (nm, v.get("box", "—"), v.get("filter", "—"), v.get("cats", "—"), v.get("why", "")))
             lines.extend("  " + l for l in (ast.get("log") or [])[-8:])
             try:   # B322: 11-name pool (3 fixed + 8 picked), ranks, selection review
-                lines.extend(_abp.pool_summary(cfg, ast))
+                _pl = _abp.pool_summary(cfg, ast)
+                lines.extend(_pl)
+                if market_open:   # B442: the doctor flags a stalled batch cycle
+                    check("pool_cycle", not any("टोली-चक्र रुका" in x for x in _pl), "batch cycle stalled" if any("टोली-चक्र रुका" in x for x in _pl) else "ok")
             except Exception as exc:
                 lines.append("पूल की स्थिति पढ़ नहीं सके (%s)" % type(exc).__name__)
             try:   # B320: decision tape summary (reasons for waiting + how the market moved after)

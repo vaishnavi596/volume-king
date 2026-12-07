@@ -3384,12 +3384,38 @@ def app_main(page:ft.Page):
             r=server_lean(x)
             out[{"BULLISH":"Bullish","BEARISH":"Bearish"}.get(r[0],"Neutral") if r else "Neutral"]+=1
         return out
+    def watch_pool_board():
+        """B442: the server pool board (3 indices + chosen shares + the other shares in batches); {} until the first server cards arrive."""
+        try:
+            cards=desk_cache.get("cards")
+            bd=cards.get("board") if isinstance(cards,dict) else None
+            return bd if isinstance(bd,dict) else {}
+        except Exception:return {}
+    def watch_pool_names():
+        bd=watch_pool_board()
+        return {r.get("n") for r in (bd.get("rows") or []) if isinstance(r,dict) and not r.get("idx")}
+    def watch_batch_card():
+        """B442 (owner 07 Dec): the chosen shares are on Home; the Watchlist shows the other shares in their batches and which batch is checked next."""
+        bd=watch_pool_board()
+        batches=[b for b in (bd.get("batches") or []) if isinstance(b,list)]
+        if not batches:return note("टोलियाँ: सर्वर से अभी नहीं आईं (बाज़ार खुलने के बाद हर ~90 सेकंड)")
+        chosen=sorted(watch_pool_names())
+        nxt=set(bd.get("next_batch") or [])
+        bi=bd.get("bi")
+        rows=[txt("चुने %d (होम पर): %s"%(len(chosen),", ".join(chosen) or "—"),12,GOLD,True)]
+        for k,b in enumerate(batches):
+            tag=" ◀ अगली जाँच" if nxt and set(b)==nxt else (" • पिछली जाँच" if bi==k else "")
+            rows.append(txt("टोली %d (%d)%s: %s"%(k+1,len(b),tag,", ".join(b)),11,GREEN if tag.startswith(" ◀") else MUTED))
+        rows.append(note("हर ~90 सेकंड चुने नामों की तुलना एक टोली से • ज़्यादा से ज़्यादा 2 नाम बदलते हैं • आख़िरी चक्र "+str(bd.get("cycle_at") or "—")))
+        return ft.Container(content=ft.Column(rows,spacing=2),padding=6,border=ft.border.all(1,BORDER),border_radius=8)
     def fill_watch(_=None):
         watch_row_cells.clear()
         watch_list.controls.clear()
         visible_count=0
+        _chosen=watch_pool_names() if not prefs.get("watch_show_pool") else set()   # B442: chosen shares live on Home, not here
         for sym in sorted(watch_groups[active_watch[0]],key=watch_agree_key):   # B315: strongest agreement first
             if search.value and search.value.upper() not in sym:continue
+            if sym in _chosen:continue
             quote_row=quotes.get(sym) or {}
             quote_source=quote_row.get("source")
             expected_quote_source={"Broker API":"Angel One","Dhan":"Dhan","Yahoo Finance":"Yahoo Finance"}.get(prefs.get("source"),"Dhan")
@@ -4376,6 +4402,7 @@ def app_main(page:ft.Page):
             ft.Row([ft.Container(content=ft.TextButton("List "+str(i+1),on_click=lambda e,k=i:change_watch(k),style=ft.ButtonStyle(color=GOLD if active_watch[0]==i else MUTED,padding=2)),expand=True) for i in range(5)],spacing=0),
             ft.Row([search,ft.IconButton(icon=ft.Icons.CLOSE,tooltip="Clear search",on_click=clear_watch_search)],spacing=2),
             ft.Row([ft.TextButton(text=n+" "+str(watch_chip_counts().get(n,0)),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(GREEN if n=="Bullish" else RED if n=="Bearish" else GOLD) if watch_filter[0]==n else MUTED,padding=4)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2),
+            watch_batch_card(),
             ft.ExpansionTile(title=note("Add symbol / Feed details"),controls=[
                 ft.Row([add_symbol,ft.ElevatedButton("Add",on_click=add_watch,bgcolor=GOLD,color=BG)]),feedback,
                 note("Filters use candle votes; neutral includes unavailable signals."),

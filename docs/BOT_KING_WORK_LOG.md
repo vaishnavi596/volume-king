@@ -3153,3 +3153,10 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B441 — Scanner tab hidden on the phone (07 Dec 17:40, owner: make the app lighter)
 - The bottom-bar Scanner button is hidden and a restart never reopens that page; the phone no longer builds the heavy scanner page. The server scanner (the bot's 17 filters) is unchanged. prefs show_scanner=True brings it back.
+
+## B442 — 54 -> 11 batch cycle (07 Dec 18:00, owner: the shortlist must keep refreshing; the other 43 in batches)
+- Bot: the shares outside the shortlist (51 - 8 = 43) are split alphabetically into 4 batches (11/11/11/10). Every POOL_CYCLE_S = 90 s the 8 chosen + ONE batch are ranked; at most POOL_SWAP_MAX = 2 names change per cycle, a newcomer must beat the weakest member by POOL_MARGIN, a name with an open trade never leaves. All 43 are seen every ~6 min (was: whole list re-ranked every 5 min on stale data, list changed at most once per 30 min).
+- The NEXT batch is written to flow-priority.json ('batch'), so the runner fetches its candles, futures and option chains BEFORE the bot ranks it: candle sweep tier A = indices + open + chosen + next batch (other shares only every 12th sweep as a safety net); chains: open 30 s, chosen 90 s, batch 90 s; chain gap 3.3 s in market hours (was 12 s steady).
+- Order lanes are untouched: ticks (1 s), guard / stop / averaging (1 s), entry search (20 s) run beside the batch cycle.
+- Report: 'टोली-चक्र' line (batch no., last cycle, checked / ranked, swaps today, '⚠ टोली-चक्र रुका' when > 5 min in market hours) + 'अगली टोली'; doctor check pool_cycle. Simulator result shows shortlist changes.
+- App (OTA): Watchlist hides the chosen shares (they are on Home) and shows a 'टोलियाँ' card: chosen 8, the 4 batches, which is checked next.

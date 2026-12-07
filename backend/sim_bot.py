@@ -477,6 +477,7 @@ def summarize(world, days, started):
             "pnl": round(sum(t["pnl"] for t in trades), 2), "by_reason": by_reason, "by_day": by_day,
             "worst": sorted(trades, key=lambda t: t["pnl"])[:5], "best": sorted(trades, key=lambda t: -t["pnl"])[:3],
             "still_open": len(world.open_ids()), "tape": tape,
+            "pool_swaps": sum(len(x[1]) for x in ((world.bot.state.get("pool") or {}).get("swaps") or [])),   # B442: shortlist changes (last day)
             "journal": world.bot.journal_lines(limit=6) if hasattr(world.bot, "journal_lines") else [],
             "model": "premium=Black-Scholes(IV %s, shares %.0f%%); boxes %d of 4 (no news/chain history); money guard = futures only; plan = bot rules (no advisor); data always fresh"
                      % ({k: "%.0f%%" % (v * 100) for k, v in IV.items()}, IV_SHARE * 100, SIM_MIN_BOXES)}

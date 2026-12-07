@@ -315,12 +315,24 @@ def due(names, last, now, age, limit):
     return [n for _t, n in cand[:limit]]
 
 
-def write_priority(path, open_names, pool_names, now):
-    """The bot tells the data runner which names matter right now: names with an open / waiting trade ('open') and the chosen shortlist ('pool')."""
+def write_priority(path, open_names, pool_names, now, batch=None):
+    """The bot tells the data runner which names matter right now: names with an open / waiting trade ('open') and the chosen shortlist ('pool').
+    B442: 'batch' = the next group of the other shares the bot will compare against the shortlist (fetched before it is ranked)."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"at": int(now), "open": list(open_names), "pool": list(pool_names)}), encoding="utf-8")
+    tmp.write_text(json.dumps({"at": int(now), "open": list(open_names), "pool": list(pool_names), "batch": list(batch or [])}), encoding="utf-8")
     tmp.replace(path)
+
+
+def read_batch(path, now, max_age=900):
+    """B442: the batch of other shares the bot compares next ([] when none / old file)."""
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        if 0 <= now - d["at"] <= max_age:
+            return list(d.get("batch") or [])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return []
 
 
 def read_priority(path, now, max_age=900):
