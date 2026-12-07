@@ -12,8 +12,11 @@ RUNNER="botking-clone-signal-runner.service"
 test "$(id -un)" = "opc" || { echo "BLOCKED: run as opc"; exit 1; }
 sudo systemctl cat "$SERVICE" >/dev/null 2>&1 || { echo "BLOCKED: gateway unit missing or unreadable"; exit 1; }
 # B428: this installer may be invoked by an older updater; enforce the B3 gate here too.
-GATE_JSON="$(curl -fsSL -m 25 "https://api.github.com/repos/vaishnavi596/volume-king/actions/runs?head_sha=$SRC&event=push&per_page=100" 2>/dev/null)" || { echo "BLOCKED: B3 workflow status unavailable"; exit 1; }
+GATE_JSON="$(curl -fsSL -m 25 "https://api.github.com/repos/vaishnavi596/volume-king/actions/runs?head_sha=$SRC&event=push&per_page=100" 2>/dev/null)" || GATE_JSON='{"workflow_runs":[]}'   # B428: a failed/limited API call falls through to the ci-green feed below
 GATE_STATE="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); rs=[r for r in d.get("workflow_runs",[]) if r.get("name")=="BOT KING CLONE B3 Full Regression Gate (No APK)"]; r=max(rs,key=lambda x:x.get("created_at","")) if rs else None; print("WAITING_FOR_CI" if not r or r.get("status")!="completed" else ("CI_PASS" if r.get("conclusion")=="success" else "CI_FAILED"))' <<< "$GATE_JSON" 2>/dev/null)"
+if [ "$GATE_STATE" != "CI_PASS" ]; then   # B428: ci-green is moved by the B3 workflow only after the whole gate passed; its Atom feed (recent commits of that branch) has no rate limit
+  curl -fsSL -m 25 "https://github.com/vaishnavi596/volume-king/commits/ci-green.atom" 2>/dev/null | grep -q "Commit/$SRC" && GATE_STATE="CI_PASS"
+fi
 [ "$GATE_STATE" = "CI_PASS" ] || { echo "BLOCKED: B3 regression gate state=$GATE_STATE"; exit 1; }
 TS="$(date +%Y%m%d%H%M%S)"
 WORK="$(mktemp -d "$ROOT/.upd.XXXXXXXX")"; trap 'rm -rf "$WORK"' EXIT

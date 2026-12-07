@@ -3090,3 +3090,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B427 (07 Dec 14:35) - installer rejected every update since B421
 - Root cause of the failed/rolled-back updates from 13:16: install_server_away_20261127.sh required `HISTORY_MIN_INTERVAL_SECONDS = 0.35` (B421 changed it to 0.7) -> 'BLOCKED: wrong dhan_feed candidate'. Guard now accepts any number. All 23 other candidate guards checked against the current backend files: OK.
+
+## B428 (07 Dec 14:40) - installer gate also falls back to ci-green
+- The server's GitHub API call is limited/failing ('B3 workflow status unavailable'); the installer now also accepts a commit listed in the ci-green Atom feed (limit-free).
