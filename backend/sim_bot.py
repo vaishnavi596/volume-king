@@ -418,6 +418,8 @@ class World:
         d0 = datetime(day.year, day.month, day.day, tzinfo=IST).timestamp()
         steps = 0
         for minute in range(9 * 60 + 15, 15 * 60 + 30):
+            if minute % 10 == 0 and market_window():
+                raise StopSim()
             t0 = d0 + minute * 60
             self.minute_t0 = int(t0)
             bars = {}
@@ -445,6 +447,17 @@ class World:
                     except Exception as exc:
                         print("SIM_STEP_ERROR", day, minute, type(exc).__name__, exc)
         return steps
+
+
+class StopSim(Exception):
+    """B448: the market is about to open (or is open): the simulator stops at once so the server is free for the live data."""
+
+
+def market_window(now=None):
+    """B448: weekdays 08:45-16:15 IST - the simulator never runs inside it."""
+    ist = datetime.fromtimestamp(time.time() if now is None else now, IST)
+    hm = ist.hour * 60 + ist.minute
+    return ist.weekday() < 5 and 8 * 60 + 45 <= hm < 16 * 60 + 15
 
 
 def summarize(world, days, started):
@@ -527,8 +540,16 @@ def main(argv=None):
     except (OSError, ValueError):
         cfg = None
     world = World(data, _lots(), cfg)
+    stopped = False
+    done = 0
     for d in days:
-        world.run_day(d)
+        try:
+            world.run_day(d)
+        except StopSim:
+            stopped = True
+            print("SIM_STOPPED_FOR_MARKET", d.isoformat(), flush=True)
+            break
+        done += 1
         print("SIM_DAY", d.isoformat(), "trades_so_far", sum(1 for p in world.paper.positions if p.get("status") == "CLOSED"), flush=True)
         try:   # B447: progress after every day, so the report shows the simulator's orders while it runs
             pr = summarize(world, days, started)
@@ -539,6 +560,10 @@ def main(argv=None):
         except Exception as exc:
             print("SIM_PROGRESS_ERROR", type(exc).__name__, exc, flush=True)
     res = summarize(world, days, started)
+    if stopped:
+        res["partial"] = True
+        res["done_days"] = done
+        res["total_days"] = len(days)
     out = Path(os.environ.get("BOTKING_SIM_OUT", str(OUT)))
     tmp = out.with_name(out.name + ".tmp")
     tmp.write_text(json.dumps(res, separators=(",", ":")), encoding="utf-8")

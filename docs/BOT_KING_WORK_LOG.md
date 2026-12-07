@@ -3177,3 +3177,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B447 (07 Dec night) — simulator progress visible while it runs
 - sim_bot writes sim-progress.json after every simulated day (trades, wins, pnl, exits, per-day); the report shows "सिम प्रगति: दिन X/Y ..." so the orders can be read before the whole run ends.
+
+## B448 (08 Dec 00:10, owner: stop the simulator before 9 so the server is free for the live data)
+- sim_bot checks the clock every 10 simulated minutes: on a weekday between 08:45 and 16:15 IST it stops at once, writes the partial result (partial=true, done_days) and exits; the report says "सिम अधूरा". The runner already starts it only outside that window (after 16:15 / before 08:00 / weekends).
