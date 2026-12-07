@@ -64,6 +64,19 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             _simage = int(time.time() - _sr["started"])
             lines.append("सिम्युलेटर: चल रहा है • %s से (%d मिनट)%s" % (time.strftime("%H:%M", time.gmtime(_sr["started"] + 19800)), _simage // 60,
                                                                    " • शायद रीस्टार्ट से रुका, अगली बारी में फिर चलेगा" if _simage > 3 * 3600 else ""))
+        _pg = _json(base / "sim-progress.json") or {}
+        if _sr.get("started") and _pg.get("at", 0) >= _sr["started"] and _pg.get("at", 0) > (_sim.get("at") or 0):   # B447: partial result while running
+            lines.append("सिम प्रगति: दिन %s/%s (आख़िरी %s) • %s सौदे • जीते %s हारे %s • लाभ-हानि %.0f • अभी खुले %s" % (
+                _pg.get("done_days"), _pg.get("total_days"), _pg.get("last_day"), _pg.get("trades", 0), _pg.get("wins", 0), _pg.get("losses", 0),
+                _pg.get("pnl", 0), _pg.get("still_open", 0)))
+            _pbr = _pg.get("by_reason") or {}
+            if _pbr:
+                lines.append("  सिम प्रगति निकास-वार: " + " • ".join("%s %d (जीते %d, %.0f)" % (k, v.get("n", 0), v.get("win", 0), v.get("pnl", 0))
+                                                              for k, v in sorted(_pbr.items(), key=lambda kv: kv[1].get("pnl", 0))))
+            for _d, _v in sorted((_pg.get("by_day") or {}).items())[-5:]:
+                lines.append("  सिम दिन %s: %s सौदे • जीते %s • %.0f" % (_d, _v.get("n"), _v.get("win"), _v.get("pnl", 0)))
+            if _pg.get("tape"):
+                lines.append("  सिम प्रगति रुकावटें: " + " • ".join("%s %d" % kv for kv in sorted(_pg["tape"].items(), key=lambda kv: -kv[1])[:8]))
         if _sim.get("failed"):
             lines.append("सिम्युलेटर: पिछली रात का चलना पूरा नहीं हुआ (अगली रात फिर)")
         elif _sim.get("at"):

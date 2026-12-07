@@ -530,6 +530,14 @@ def main(argv=None):
     for d in days:
         world.run_day(d)
         print("SIM_DAY", d.isoformat(), "trades_so_far", sum(1 for p in world.paper.positions if p.get("status") == "CLOSED"), flush=True)
+        try:   # B447: progress after every day, so the report shows the simulator's orders while it runs
+            pr = summarize(world, days, started)
+            pr.update({"done_days": days.index(d) + 1, "total_days": len(days), "last_day": d.isoformat()})
+            pt = Path(os.environ.get("BOTKING_SIM_OUT", str(OUT))).with_name("sim-progress.json")
+            pt.with_name(pt.name + ".tmp").write_text(json.dumps(pr, separators=(",", ":")), encoding="utf-8")
+            pt.with_name(pt.name + ".tmp").replace(pt)
+        except Exception as exc:
+            print("SIM_PROGRESS_ERROR", type(exc).__name__, exc, flush=True)
     res = summarize(world, days, started)
     out = Path(os.environ.get("BOTKING_SIM_OUT", str(OUT)))
     tmp = out.with_name(out.name + ".tmp")

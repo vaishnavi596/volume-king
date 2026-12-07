@@ -3174,3 +3174,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B446 (07 Dec night) — doctor does not restart the runner for low RAM while the simulator runs
 - 20:32 the RAM guard (free <6%) restarted the runner and cut the first nightly simulator run. Now, while sim-running.json is newer than sim-latest.json (and <3 h old), the guard only acts below 2.5% free.
+
+## B447 (07 Dec night) — simulator progress visible while it runs
+- sim_bot writes sim-progress.json after every simulated day (trades, wins, pnl, exits, per-day); the report shows "सिम प्रगति: दिन X/Y ..." so the orders can be read before the whole run ends.
