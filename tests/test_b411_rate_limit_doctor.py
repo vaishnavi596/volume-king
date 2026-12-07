@@ -1,5 +1,4 @@
 import os, sys, tempfile, time, json, unittest
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 import call_stats as cs
 import server_doctor as sd
 
