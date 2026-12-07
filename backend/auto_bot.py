@@ -127,6 +127,8 @@ POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in para
 TIME_STOP_S = 25 * 60   # B400 (owner 04 Dec 17:48): the time-stop is OFF by default (cfg["time_stop"]=True turns it on) - no trade is cut because of the clock; the owner cuts by hand
 TIME_STOP_SHARE_S = 90 * 60   # B399 (owner 04 Dec): a share can sit flat for a long time and then move - wait 90 min (was 40, B326); the stop still protects the downside
 TRAIL_PCT = 8.0
+LOCK_START_PCT = 6.0     # B412 (owner 07 Dec): a trade that cannot book half (1 lot) never trailed - GRASIM went +8% and came back to cost (0). From +6% the stop now locks LOCK_SHARE of the peak gain
+LOCK_SHARE = 0.5         # ... but only while the money is NOT with us (FAVOUR = let it run, as before)
 MIN_STOP_PCT = 10.0
 LOG_KEEP = 40
 STABLE_S = 180            # B320: the direction must have held this long (no flip) before an entry
@@ -1293,6 +1295,17 @@ class AutoBot:
                         pass
                 if self._advice_step(t, p, px, now, fav):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
                     continue
+                t["peak"] = max(t.get("peak", px), px)
+                if not p.get("booked") and not fav and t["peak"] >= first * (1 + LOCK_START_PCT / 100.0):   # B412
+                    try:
+                        _ns = round(first + (t["peak"] - first) * LOCK_SHARE, 2)
+                        _cur = p.get("stop")
+                        if isinstance(_cur, (int, float)) and _cur < _ns < px:
+                            self.deps["edit_stop"](t["id"], _ns)
+                            self._log("%s: शिखर %.2f → स्टॉप मुनाफ़े का आधा बचाने %.2f पर" % (t["name"], t["peak"], _ns))
+                            self._jev(t["id"], "बोट ने शिखर %.2f पर मुनाफ़े का आधा बचाया: स्टॉप ऊपर → %.2f (पैसा साथ नहीं)" % (t["peak"], _ns))
+                    except Exception:
+                        pass
                 if p.get("booked"):
                     if not t.get("be"):
                         self.deps["edit_stop"](t["id"], round(first * 0.99, 2))

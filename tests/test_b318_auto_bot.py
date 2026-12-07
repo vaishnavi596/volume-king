@@ -248,6 +248,25 @@ class Tests(unittest.TestCase):
         bot.cfg["time_stop"] = True; t[0] += 20; bot.step()
         self.assertEqual(calls[-1][0], "close")
 
+    def test_b412_one_lot_trade_locks_half_of_peak_gain(self):
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0])
+        state = {"p": {"id": "p1", "entry": 100.0, "fills": [{"price": 100.0}], "booked": False, "stop": 80.0}, "px": 100.0}
+        calls = []
+        bot.deps["position"] = lambda i: (dict(state["p"]) if i in live else None, state["px"])
+        bot.deps["edit_stop"] = lambda i, v: (calls.append(("stop", i, v)), state["p"].update(stop=v))
+        bot.deps["close"] = lambda i, px: (calls.append(("close", i, px)), live.discard(i))
+        bot.set_config(True, 4, 2, [self.rule()])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(len(opened), 1)
+        state["px"] = 105.0; t[0] += 20; bot.step()          # +5%: below LOCK_START_PCT, nothing moves
+        self.assertEqual(calls, [])
+        state["px"] = 108.0; t[0] += 20; bot.step()          # +8%: stop locks half of the gain -> 104
+        self.assertEqual(calls[-1], ("stop", "p1", 104.0))
+        state["px"] = 106.0; t[0] += 20; bot.step()          # a lower price never lowers the stop
+        self.assertEqual(calls[-1], ("stop", "p1", 104.0))
+        self.assertEqual(len(calls), 1)
+
     def test_takes_trade_after_two_confirmations_with_clamped_levels(self):
         t = [ts(9, 30)]
         bot, opened, _ = make(lambda: t[0])

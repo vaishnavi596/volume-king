@@ -3020,3 +3020,7 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Finding (health 10:02 IST): 472 of 2046 gateway calls in 10 min were 429 (market/candles 320/376, futures/candles 87/90). Index data stale since 09:19; the doctor restarted the runner 3 times (09:29, 09:39, 09:50), each restart adds a first-cycle burst. V1/V2 services stopped for good (bot-king, dhan-monitor, totp-renewal, dhan-renewal).
 - Runner counts its own 429s (`RATE_429`, `rate_limited()` = 8+ in 5 min); the doctor then logs "429, restart useless" instead of restarting quotes/boxes/scanner. RAM guard and updater problems unchanged.
 - Gateway call counter now tags the runner lane (`X-BotKing-Lane: server`); the report adds "/market/* किसने माँगा: रनर N (429) • फ़ोन/बाकी N (429)".
+
+## B412 (07 Dec 2026) - 1-lot trades lock half of the peak gain
+- Owner 10:15: "stop does not move, trade is cut in loss". Check: averaging levels are far by design (B400, 90% pullback) and dropped on ADVERSE money (B402); the stop moved only to cost at +10% or on advisor RAISE_STOP, and the trail (8% from peak) ran ONLY after half was booked - a 1-lot trade can never book half, so it never trailed (GRASIM peaked +8%, came back, exit at cost).
+- `LOCK_START_PCT = 6`, `LOCK_SHARE = 0.5`: from +6% peak the stop rises to entry + half of the peak gain, only while the money is not FAVOUR (FAVOUR = let it run). The stop only ever rises.
