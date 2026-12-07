@@ -1,6 +1,5 @@
-import sys, unittest
+import unittest
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend")); sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 SRC = (Path(__file__).resolve().parents[1] / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")
 REP = (Path(__file__).resolve().parents[1] / "backend" / "server_report.py").read_text(encoding="utf-8")
 
