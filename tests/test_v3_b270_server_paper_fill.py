@@ -34,7 +34,7 @@ class Wiring(unittest.TestCase):
         block = GW[GW.index("def paper_fast_once"):GW.index("def paper_fast_loop")]
         self.assertNotIn("batch_quote", block)
         self.assertNotIn("provider()", block)
-        self.assertIn("time.sleep(3)", GW[GW.index("def paper_fast_loop"):GW.index("def paper_poll_once")])
+        self.assertIn("time.sleep(1 if ws_feed[\"obj\"] is not None else 3)", GW[GW.index("def paper_fast_loop"):GW.index("def paper_poll_once")])   # B440: 1 s with live ticks
         self.assertIn('target=paper_fast_loop', GW)
 
     def test_slow_dhan_poll_skips_names_the_server_prices(self):

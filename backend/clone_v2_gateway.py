@@ -701,6 +701,25 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 or sum(s not in indices for s in symbols) > 70):
             raise HTTPException(422, "Invalid or duplicate clone selection")
         selection = tuple(sorted(symbols))
+        try:   # B440: every asked name has a live tick (<=3 s) -> answered from the feed, no Dhan call (the runner's quote lane too)
+            if regular_session_now() and ws_feed["obj"] is not None:
+                _qs = {}
+                for _s in symbols:
+                    _seg, _sid = known[_s]
+                    _px = ws_px(_seg, _sid, 3.0)
+                    if not _px:
+                        _qs = None
+                        break
+                    _q = {"symbol": _s, "ltp": float(_px), "source": "dhan", "freshness": "unverified"}
+                    _pc = (ws_feed["obj"].row(str(_seg), str(_sid)) or {}).get("pc")
+                    if _pc:
+                        _q["change_pct"] = round((_px / _pc - 1) * 100, 2)
+                    _qs[_s] = _q
+                if _qs:
+                    return JSONResponse({"source": "dhan", "quotes": _qs, "unavailable": [], "freshness": "unverified",
+                                         "live_orders_enabled": False, "feed": "ws"}, headers={"Cache-Control": "no-store"})
+        except Exception:
+            pass   # any doubt -> the normal paths below
         # B378: the phone's own quote polling (45 of 139 calls were Dhan 429s in 10 min, each one starting a 30 s cooldown for EVERY lane) is answered from the
         # server's own quote table when that table is <=4 s old and has every asked name - no extra Dhan call, same ltp / change / trade-time fields.
         try:
@@ -1512,6 +1531,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def quote_one(seg, sid):
         """One read-only LTP for the entry fill (shared spacing/quota gates)."""
+        _tick = ws_px(seg, sid, 3.0)   # B440: a live tick (<=3 s) is the fill price - no Dhan call
+        if _tick:
+            opt_px_seen[(seg, str(sid))] = (_tick, time.monotonic())
+            return _tick
         left = quota_remaining()
         if 0 < left <= 8.0:     # B326: the tail of a 30 s cooldown is waited out (the phone waits 10 s) instead of refusing the order
             time.sleep(left + 0.2)
@@ -1836,6 +1859,45 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         from . import market_flow as mflow
     except ImportError:
         import market_flow as mflow
+    # ---- B440: Dhan live tick feed (WebSocket). Prices / OI pushed by Dhan; every reader falls back to the old REST path when it has nothing fresh ----
+    ws_feed = {"obj": None}
+    try:
+        try:
+            from . import dhan_ws
+        except ImportError:
+            import dhan_ws
+
+        def _ws_creds():
+            client = os.environ.get("DHAN_CLIENT_ID", "").strip()
+            location = os.environ.get("BOTKING_CLONE_DHAN_TOKEN_FILE", "")
+            if not client or not location.startswith("/home/opc/"):
+                raise RuntimeError("no Dhan credentials")
+            return client, Path(location).read_text(encoding="utf-8").strip()
+
+        def _ws_wants():
+            pairs = [v for k, v in known.items() if isinstance(v, tuple) and len(v) == 2]
+            for n in list(known):
+                try:
+                    c = future_contract(n)
+                except Exception:
+                    c = None
+                if c:
+                    pairs.append((c["seg"], c["sid"]))
+            try:
+                pairs.extend(paper.open_instruments().values())
+            except Exception:
+                pass
+            return list(dict.fromkeys((str(a), str(b)) for a, b in pairs))
+
+        if os.environ.get("BOTKING_PAPER_POLL") == "1" and market_feed_factory is None:
+            ws_feed["obj"] = dhan_ws.LiveFeed(_ws_creds, _ws_wants, off_file=os.path.join(
+                os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "ws-off"))
+    except Exception:
+        ws_feed["obj"] = None
+
+    def ws_px(seg, sid, max_age=5.0):
+        f = ws_feed["obj"]
+        return f.fresh(str(seg), str(sid), max_age) if f is not None else None
     # ---- B286: memory bank (records trades, advice and outcomes; never touches an order) ----
     brain = None
     if os.environ.get("BOTKING_PAPER_POLL") == "1" or os.environ.get("BOTKING_BRAIN_FILE"):
@@ -2127,6 +2189,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def server_quote_price(symbol, max_age=10):
         """B270: (price, table time) from the server quote lane when the market is open and the table is fresh, else None."""
+        if symbol in known:   # B440: a live tick first
+            _t = ws_px(known[symbol][0], known[symbol][1], min(5.0, max_age))
+            if _t:
+                return _t, time.time()
         path = os.environ.get("BOTKING_QUOTES_FILE", "/home/opc/botking-clone-v2-private/quotes-latest.json")
         try:
             mt = os.stat(path).st_mtime
@@ -2143,22 +2209,67 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return ltp, at
 
     def paper_fast_once():
-        """B270: stop-loss / target check from the server quote lane (about every 3 s), no extra Dhan call."""
-        symbols = [x for x in paper.heartbeat()["open_symbols"] if x in known]
+        """B270: stop-loss / target check from the server quote lane (about every 3 s), no extra Dhan call.
+        B440: with the live tick feed every second, options too (their tick price), and the live futures (money flow) from ticks."""
+        opt_inst = {}
+        try:
+            opt_inst = paper.open_instruments()
+        except Exception:
+            pass
+        symbols = [x for x in paper.heartbeat()["open_symbols"] if x in known or x in opt_inst]
         prices = {}
         for sym in symbols:
+            if sym in opt_inst:
+                _t = ws_px(opt_inst[sym][0], opt_inst[sym][1], 5.0)
+                if _t:
+                    prices[sym] = _t
+                    opt_px_seen[(opt_inst[sym][0], str(opt_inst[sym][1]))] = (_t, time.monotonic())
+                continue
             hit = server_quote_price(sym)
             if hit:
                 prices[sym] = hit[0]
+        try:
+            f = ws_feed["obj"]
+            if f is not None:
+                now = time.time()
+                _added = False
+                for n, (seg, sid) in live_fut_targets(opt_inst).items():
+                    r = f.row(str(seg), str(sid))
+                    if r and r.get("ltp") and r.get("oi") and now - r.get("t", 0) <= 10:
+                        if live_fut["obj"] is None:
+                            live_fut["obj"] = mflow.LiveFut(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), mflow.LIVE_FILE_NAME))
+                        live_fut["obj"].add(n, now, r["ltp"], r["oi"])
+                        _added = True
+                if _added:
+                    live_fut["obj"].flush(now)
+        except Exception:
+            pass
         return paper.observe(prices) if prices else []
 
+    def ws_status_write():
+        f = ws_feed["obj"]
+        if f is None:
+            return
+        try:
+            p = os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "ws-status.json")
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(dict(f.status(), at=time.time()), fh)
+            os.replace(tmp, p)
+        except Exception:
+            pass
+
     def paper_fast_loop():
+        k = 0
         while True:
-            time.sleep(3)
+            time.sleep(1 if ws_feed["obj"] is not None else 3)   # B440: every second when ticks arrive (no Dhan call in this loop)
+            k += 1
             try:
                 paper_fast_once()
             except Exception as exc:
                 paper.last_error = type(exc).__name__
+            if k % 10 == 0:
+                ws_status_write()
 
     live_fut = {"obj": None}
     live_fut_off = [0.0]
@@ -2200,8 +2311,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         """Quote only the symbols of OPEN paper positions, inside the shared
         spacing/quota gates. Returns closed positions. Read-only Dhan LTP."""
         opt_inst = paper.open_instruments()
-        symbols = [x for x in paper.heartbeat()["open_symbols"] if (x in known and not server_quote_price(x)) or x in opt_inst]
+        symbols = [x for x in paper.heartbeat()["open_symbols"] if (x in known and not server_quote_price(x)) or (x in opt_inst and not ws_px(opt_inst[x][0], opt_inst[x][1], 5.0))]   # B440: ticks -> no REST call
         _futs = live_fut_targets(opt_inst)   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
+        _wsf = ws_feed["obj"]
+        if _wsf is not None:   # B440: futures already live from ticks (price + OI) are not asked again
+            _futs = {n: p for n, p in _futs.items() if not ((_wsf.row(str(p[0]), str(p[1])) or {}).get("oi") and ws_px(p[0], p[1], 10.0))}   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
         # B352: open OPTION trades are first priority - their price may be fetched even while the shared cooldown runs (shares only when no cooldown)
         _has_opt = any(x in opt_inst for x in symbols)
         if not symbols and _futs and regular_session_now() and quota_remaining() <= 0:
@@ -2537,9 +2651,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 pass
 
     def auto_fast_loop():
-        """B391: the bot's management of its OPEN trades runs every 3 s (the full cycle with entry search stays at 20 s)."""
+        """B391: the bot's management of its OPEN trades runs every 3 s (the full cycle with entry search stays at 20 s).
+        B440: every second while the live tick feed is on (stop / averaging / lock / booking act on the newest tick)."""
         while True:
-            time.sleep(3)
+            time.sleep(1 if ws_feed["obj"] is not None else 3)
             try:
                 auto.fast_manage()
             except Exception:
@@ -2548,6 +2663,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     if os.environ.get("BOTKING_PAPER_POLL") == "1":
         threading.Thread(target=paper_poll_loop, name="paper-poll", daemon=True).start()
         threading.Thread(target=paper_fast_loop, name="paper-fast", daemon=True).start()
+        if ws_feed["obj"] is not None:
+            ws_feed["obj"].start()   # B440
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
         # B422: the OI-at-9:20 test is switched off - every run answered "Dhan token expired or data access not entitled" (rollingoption) and fed nothing to the bot
         threading.Thread(target=auto_loop, name="auto-bot", daemon=True).start()

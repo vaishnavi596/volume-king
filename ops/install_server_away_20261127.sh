@@ -87,6 +87,7 @@ curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/market_flow.py" -o "$WORK/market_
 python3 -m py_compile "$WORK/market_flow.py"
 grep -q "def flow(" "$WORK/market_flow.py" && grep -q "def trade_view(" "$WORK/market_flow.py" || { echo "BLOCKED: wrong market-flow candidate"; exit 1; }
 python3 -m py_compile "$WORK/clone_replay.py"
+curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/dhan_ws.py" -o "$WORK/dhan_ws.py" && python3 -m py_compile "$WORK/dhan_ws.py" && grep -q "class LiveFeed" "$WORK/dhan_ws.py" || { echo "BLOCKED: dhan_ws.py download/compile failed"; exit 1; }   # B440 live tick feed
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/sim_bot.py" -o "$WORK/sim_bot.py" && python3 -m py_compile "$WORK/sim_bot.py" && grep -q "class World" "$WORK/sim_bot.py" || { echo "BLOCKED: sim_bot.py download/compile failed"; exit 1; }   # B439 nightly simulator
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/botking_autoupdate.sh" -o "$WORK/botking_autoupdate.sh" && bash -n "$WORK/botking_autoupdate.sh" && grep -q "^LIVE_ORDERS_ENABLED\|LIVE_ORDERS_ENABLED = False" "$WORK/botking_autoupdate.sh" && sudo install -m 755 "$WORK/botking_autoupdate.sh" /usr/local/bin/botking-autoupdate.sh || echo "NOTE: updater self-refresh skipped"
 # B254: check GitHub every 30 minutes (the updater itself decides: apply only while the market is closed)
@@ -124,6 +125,7 @@ done
 install -m 640 "$WORK/market_flow.py" "$ROOT/market_flow.py"
 [ -f "$SIG/market_flow.py" ] && cp -p "$SIG/market_flow.py" "$SIG/market_flow.py.rollback-$TS"
 install -m 600 "$WORK/market_flow.py" "$SIG/market_flow.py"
+[ -f "$ROOT/dhan_ws.py" ] && cp -p "$ROOT/dhan_ws.py" "$ROOT/dhan_ws.py.rollback-$TS"; install -m 640 "$WORK/dhan_ws.py" "$ROOT/dhan_ws.py"   # B440 (gateway imports it)
 [ -f "$SIG/sim_bot.py" ] && cp -p "$SIG/sim_bot.py" "$SIG/sim_bot.py.rollback-$TS"; install -m 600 "$WORK/sim_bot.py" "$SIG/sim_bot.py"   # B439
 python3 -m py_compile "$ROOT/market_flow.py"
 # B427: prove the exact module used by AutoBot exists in the runtime and imports before restarting the gateway.
@@ -165,6 +167,10 @@ Nice=10
 RU
 sudo systemctl daemon-reload || echo "NOTE: daemon-reload skipped"
 sudo systemctl enable "$RUNNER" >/dev/null 2>&1 || true
+# B440: 1 GB RAM - make sure there is a 2 GB swap file (once; never fails the install)
+if [ "$(awk '/SwapTotal/ {print $2}' /proc/meminfo)" -lt 1500000 ] && [ ! -f /swapfile-botking ] && [ "$(df -Pk / | awk 'NR==2 {print $4}')" -gt 6000000 ]; then
+  { sudo fallocate -l 2G /swapfile-botking || sudo dd if=/dev/zero of=/swapfile-botking bs=1M count=2048 status=none; } && sudo chmod 600 /swapfile-botking && sudo mkswap /swapfile-botking >/dev/null && sudo swapon /swapfile-botking && { grep -q swapfile-botking /etc/fstab || echo "/swapfile-botking none swap sw 0 0" | sudo tee -a /etc/fstab >/dev/null; } && echo "NOTE: 2 GB swap added" || echo "NOTE: swap add skipped"
+fi
 sudo systemctl restart "$SERVICE" "$RUNNER"
 # B429: the gateway needs more than 5 s to come up on this small server (big state files); wait up to 90 s for health instead of rolling back at once
 HEALTH_OK=0

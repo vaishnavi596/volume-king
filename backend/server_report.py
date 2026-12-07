@@ -47,6 +47,16 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("  अपडेट क्यों रुका: %s" % " | ".join(x[:140] for x in _bad))
         except Exception:
             pass
+    try:   # B440: Dhan live tick feed (WebSocket)
+        _ws = _json(base / "ws-status.json") or {}
+        if _ws.get("at"):
+            lines.append("लाइव टिक फ़ीड: %s • सदस्य %s • ताज़ा (≤5 s) %s • आख़िरी टिक %s s पहले • कनेक्ट %s बार • त्रुटि %s%s" % (
+                "जुड़ा" if _ws.get("connected") else "नहीं जुड़ा", _ws.get("subs"), _ws.get("fresh5"), _ws.get("age"), _ws.get("connects"),
+                _ws.get("errors"), (" • " + str(_ws.get("error"))[:90]) if _ws.get("error") else ""))
+            if market_open:
+                check("ws_feed", bool(_ws.get("connected")) and (_ws.get("age") or 99) <= 30, "connected=%s age=%s" % (_ws.get("connected"), _ws.get("age")))
+    except Exception:
+        pass
     try:   # B439: nightly simulator result (the last 25 days through the real bot + paper engine)
         _sim = _json(base / "sim-latest.json") or {}
         if _sim.get("failed"):

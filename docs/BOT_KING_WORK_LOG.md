@@ -3142,3 +3142,11 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Not real (said in the report line 'सिम मॉडल'): option premium = Black-Scholes from the underlying (IV NIFTY 13 / BANKNIFTY 15 / SENSEX 14 / shares 28 %), because Dhan expired-option history is not entitled; no news / option-chain history -> boxes 3 of 4 (live 4 of 6); money guard on futures only; plan = the bot's own stop/target rules (no advisor); data always fresh.
 - Runs from the runner as a separate nice-19 process once a day outside market hours (after 16:15 / before 08:00 / weekends), 4 h timeout, result sim-latest.json -> Reports 'मार्केट': trades, wins/losses, P&L, exits by reason, 3 worst trades, entry blockers.
 - Offline check (synthetic data, 5 names x 4 days): 87 trades; TARGET / STOP_LOSS / BOT_FLOW_EXIT all fire.
+
+## B440 — live tick feed (Dhan WebSocket) + tick-speed management + swap (07 Dec 17:00, owner: data as fresh as the filters and the guard need)
+- `backend/dhan_ws.py`: stdlib WebSocket client for Dhan Live Market Feed v2 (wss://api-feed.dhan.co, ticker for indices, full packet = price + OI + volume for shares / futures / options). One connection in market hours, re-subscribes every 5 s from the gateway's list: all 54 underlyings, their futures, every open/waiting paper option. Reconnects with back-off; file ws-off in the private dir switches it off.
+- Gateway reads ticks FIRST and falls back to the old REST path when nothing fresh: entry fill price (<=3 s), bot spot (<=5 s), quote lane incl. the runner's (<=3 s, change % from previous close), paper stop/target/averaging loop (now every 1 s, options too), live futures money flow (price + OI) from ticks, REST poller skips what ticks already cover.
+- Bot management (fast_manage) every 1 s while ticks arrive (was 3 s).
+- Report: 'लाइव टिक फ़ीड' line (connected / subscribed / fresh / last tick age / reconnects / error) + doctor check ws_feed in market hours.
+- Installer: dhan_ws.py into the gateway runtime; a 2 GB swap file is added once when swap < 1.5 GB (1 GB RAM server).
+- Not yet: 1-minute candles built from ticks (filters still use REST candles, but with quotes off REST the candle lane gets the freed Dhan quota). Next step once the feed is proven live.
