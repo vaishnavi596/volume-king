@@ -2160,11 +2160,48 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             except Exception as exc:
                 paper.last_error = type(exc).__name__
 
+    live_fut = {"obj": None}
+    live_fut_off = [0.0]
+
+    def live_fut_targets(opt_inst):
+        """B414: name -> (segment, security id) of the futures of every name with an open/waiting option trade plus the bot's shortlist."""
+        if time.monotonic() < live_fut_off[0]:
+            return {}
+        try:
+            base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+            names = [str(s).split()[0] for s in opt_inst]
+            _o, _p = mflow.read_priority(os.path.join(base, "flow-priority.json"), time.time())
+            out = {}
+            for n in list(dict.fromkeys(names + list(_o) + list(_p)))[:24]:
+                c = future_contract(n)
+                if c:
+                    out[n] = (c["seg"], c["sid"])
+            return out
+        except Exception:
+            return {}
+
+    def live_fut_take(futs, result):
+        """Read price + OI of those futures out of the quote answer and publish their build-up state (never raises, never touches option prices)."""
+        if not futs or not isinstance(result, dict) or not isinstance(result.get("data"), dict):
+            return
+        try:
+            if live_fut["obj"] is None:
+                live_fut["obj"] = mflow.LiveFut(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), mflow.LIVE_FILE_NAME))
+            now = time.time()
+            for n, (seg, sid) in futs.items():
+                row = (result["data"].get(seg) or {}).get(str(sid))
+                if isinstance(row, dict):
+                    live_fut["obj"].add(n, now, row.get("last_price"), row.get("oi"))
+            live_fut["obj"].flush(now)
+        except Exception:
+            pass
+
     def paper_poll_once():
         """Quote only the symbols of OPEN paper positions, inside the shared
         spacing/quota gates. Returns closed positions. Read-only Dhan LTP."""
         opt_inst = paper.open_instruments()
         symbols = [x for x in paper.heartbeat()["open_symbols"] if (x in known and not server_quote_price(x)) or x in opt_inst]
+        _futs = live_fut_targets(opt_inst) if opt_inst else {}   # B414: the futures of the traded + shortlisted names ride in the SAME call
         # B352: open OPTION trades are first priority - their price may be fetched even while the shared cooldown runs (shares only when no cooldown)
         _has_opt = any(x in opt_inst for x in symbols)
         if not symbols or not regular_session_now() or (quota_remaining() > 0 and not _has_opt):
@@ -2177,8 +2214,17 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             feed = provider()
             reader = getattr(feed, "urgent_quote", None) if _has_opt else None   # B367: always for open OPTION trades (the feed's own cooldown can run while the gateway's quota clock is 0 -> DhanCooldownError, the doctor's red 'paper_error')
             reader = reader or getattr(feed, "batch_quote", None)
-            result = (reader if callable(reader) else feed.batch_ltp)(
-                [(known[x] if x in known else opt_inst[x]) for x in symbols])
+            _pairs = [(known[x] if x in known else opt_inst[x]) for x in symbols]
+            _extra = [p for p in _futs.values() if p not in _pairs]
+            try:
+                result = (reader if callable(reader) else feed.batch_ltp)(_pairs + _extra)
+            except Exception:
+                if not _extra:
+                    raise
+                live_fut_off[0] = time.monotonic() + 600   # the extra futures made the call fail: option prices come first, futures pause for 10 minutes
+                result = (reader if callable(reader) else feed.batch_ltp)(_pairs)
+                _futs = {}
+        live_fut_take(_futs, result)
         prices = {}
         if isinstance(result, dict) and isinstance(result.get("data"), dict):
             for sym in symbols:
@@ -2196,7 +2242,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 _hot = bool(paper.open_instruments())
             except Exception:
                 _hot = False
-            time.sleep(2 if _hot else 5)   # B310: option contracts of OPEN trades are not in the server quote file; one paced batch call (idle: every 5 s)
+            time.sleep(4 if _hot else 5)   # B414: 4 s while an option trade is open (was 2 s = 30 Dhan calls a minute, B390); B310: option contracts of OPEN trades are not in the server quote file; one paced batch call (idle: every 5 s)
             try:
                 paper_poll_once()
                 paper.last_error = None if paper.last_error in ("DhanRateLimitError", "DhanCooldownError") else paper.last_error   # B369: a good poll clears an old transient 429 (only these transient names; real file errors stay) so the doctor reflects NOW

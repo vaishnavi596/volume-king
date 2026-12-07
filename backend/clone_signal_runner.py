@@ -1571,9 +1571,15 @@ def box_publish(now):
         rows[name] = row
     if market_open and market_flow is not None:   # B401: "where did the money go" recorder (shadow; never trades)
         try:
+            _lv = market_flow.read_live(str(OUT_FILE.parent / market_flow.LIVE_FILE_NAME), now)   # B414: futures price+OI from the gateway's own quote call (seconds old)
+            def _fut_of(n):
+                s = _lv.get(n)
+                if s and s.get("buildup"):
+                    return {"buildup": s["buildup"], "oi_change_pct": s.get("fo"), "t": s["t"]}
+                return futs.get(n)
             FLOW_REC.tick(now, list(SYMBOLS) + list(STOCK_ROSTER),
                           lambda n: float((BOX_STATE["bars"].get(n) or [[0, 0, 0, 0, 0]])[-1][4] or 0),
-                          lambda n: futs.get(n), lambda n: BOX_STATE["chains"].get(n))
+                          _fut_of, lambda n: BOX_STATE["chains"].get(n))
         except Exception:
             pass
     table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats), "missing": {b: [k for k in rows if not rows[k].get(b)] for b in "TCMFNO"},

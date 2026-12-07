@@ -331,3 +331,80 @@ def read_priority(path, now, max_age=900):
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return [], []
+
+
+# ---- B414: live futures (price + OI) taken from the gateway's own batch quote call - no extra Dhan call while a trade is open ----
+LIVE_FILE_NAME = "fut-live.json"
+LIVE_KEEP_S = 1500
+LIVE_BASE_MIN_S, LIVE_BASE_MAX_S, LIVE_BASE_BEST_S = 360, 1200, 600
+LIVE_MIN_PRICE_FRAC, LIVE_MIN_OI_FRAC = 0.0005, 0.001   # same thresholds as the candle build-up (v3_fut_buildup)
+
+
+def live_state(samples, now):
+    """samples = [(t, price, oi)...] oldest first. -> {"t","px","oi"} plus "buildup","fo" when a baseline 6-20 min old exists and both moved enough."""
+    if not samples:
+        return None
+    t1, p1, o1 = samples[-1]
+    out = {"t": int(t1), "px": p1, "oi": o1}
+    cand = [s for s in samples if LIVE_BASE_MIN_S <= t1 - s[0] <= LIVE_BASE_MAX_S]
+    if not cand or not (p1 and o1):
+        return out
+    t0, p0, o0 = min(cand, key=lambda s: abs((t1 - s[0]) - LIVE_BASE_BEST_S))
+    if not (p0 and o0 and p0 > 0 and o0 > 0):
+        return out
+    dp, do = (p1 - p0) / p0, (o1 - o0) / o0
+    if abs(dp) < LIVE_MIN_PRICE_FRAC or abs(do) < LIVE_MIN_OI_FRAC:
+        return out
+    out["buildup"] = ("LONG_BUILDUP" if do > 0 else "SHORT_COVERING") if dp > 0 else ("SHORT_BUILDUP" if do > 0 else "LONG_UNWINDING")
+    out["fo"] = round(100 * do, 2)
+    return out
+
+
+class LiveFut:
+    """Keeps a short ring of (time, futures price, OI) per name and publishes the current state of every name to fut-live.json (at most every 5 s)."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.rings = {}
+        self.last_write = 0.0
+
+    def add(self, name, now, px, oi):
+        try:
+            px, oi = float(px), float(oi)
+        except (TypeError, ValueError):
+            return
+        if not (px > 0 and oi > 0):
+            return
+        r = self.rings.setdefault(name, [])
+        if r and now - r[-1][0] < 10:
+            r[-1] = (now, px, oi)
+        else:
+            r.append((now, px, oi))
+        while r and now - r[0][0] > LIVE_KEEP_S:
+            r.pop(0)
+
+    def flush(self, now):
+        if now - self.last_write < 5:
+            return False
+        self.last_write = now
+        out = {}
+        for n, r in self.rings.items():
+            st = live_state(r, now)
+            if st:
+                out[n] = st
+        try:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps({"at": int(now), "names": out}), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            return False
+        return True
+
+
+def read_live(path, now, max_age=60):
+    """name -> live state, only for names whose last sample is younger than max_age seconds."""
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        return {n: s for n, s in (d.get("names") or {}).items() if isinstance(s, dict) and type(s.get("t")) in (int, float) and 0 <= now - s["t"] <= max_age}
+    except (OSError, ValueError, AttributeError):
+        return {}
