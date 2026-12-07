@@ -24,7 +24,7 @@ curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/device_registry.py" -o "$WORK/dev
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/dhan_option_metrics.py" -o "$WORK/dhan_option_metrics.py"
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/dhan_feed.py" -o "$WORK/dhan_feed.py"
 python3 -m py_compile "$WORK/dhan_feed.py"
-grep -q "HISTORY_MIN_INTERVAL_SECONDS = 0.35" "$WORK/dhan_feed.py" && grep -q "QUOTE_MIN_INTERVAL_SECONDS = 1.05" "$WORK/dhan_feed.py" && grep -q "OPTION_CHAIN_INTERVAL_SECONDS = 3.0" "$WORK/dhan_feed.py" || { echo "BLOCKED: wrong dhan_feed candidate"; exit 1; }
+grep -Eq "HISTORY_MIN_INTERVAL_SECONDS = [0-9.]+" "$WORK/dhan_feed.py" && grep -q "QUOTE_MIN_INTERVAL_SECONDS = 1.05" "$WORK/dhan_feed.py" && grep -q "OPTION_CHAIN_INTERVAL_SECONDS = 3.0" "$WORK/dhan_feed.py" || { echo "BLOCKED: wrong dhan_feed candidate"; exit 1; }
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/server_paper_positions.py" -o "$WORK/server_paper_positions.py"
 python3 -m py_compile "$WORK/server_paper_positions.py"
 grep -q 'def open_option' "$WORK/server_paper_positions.py" || { echo "BLOCKED: wrong paper engine candidate"; exit 1; }

@@ -3087,3 +3087,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B426 (07 Dec 14:30) - pick dialog: 'now' and 'wait' as two real choices (app, OTA)
 - The two price boxes sat in one Row; in the narrow dialog the 'रुककर लें' box was pushed out of view and there was no way to choose. Now stacked + two buttons: 'अभी लें (टिकट)' (no waiting price) and 'रुककर लें (टिकट)' (waiting price = board pull-back price, SL/target at the same % distance). Lots box = 1.
+
+## B427 (07 Dec 14:35) - installer rejected every update since B421
+- Root cause of the failed/rolled-back updates from 13:16: install_server_away_20261127.sh required `HISTORY_MIN_INTERVAL_SECONDS = 0.35` (B421 changed it to 0.7) -> 'BLOCKED: wrong dhan_feed candidate'. Guard now accepts any number. All 23 other candidate guards checked against the current backend files: OK.
