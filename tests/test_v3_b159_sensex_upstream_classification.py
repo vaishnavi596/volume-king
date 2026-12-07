@@ -51,7 +51,7 @@ class UpstreamClassTests(unittest.TestCase):
             json={"symbol":"RELIANCE","interval":1,
                   "from_date":"2026-11-19","to_date":"2026-11-19"})
         self.assertEqual(reply.status_code,429)
-        self.assertEqual(reply.headers.get("Retry-After"),"30")
+        self.assertEqual(reply.headers.get("Retry-After"),"12")
         self.assertEqual(reply.headers.get("X-BotKing-429-Stage"),"PROVIDER_QUOTA")
         self.assertNotIn("SECRET_UPSTREAM_REQUEST",reply.text)
 

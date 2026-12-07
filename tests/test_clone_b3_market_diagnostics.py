@@ -117,7 +117,7 @@ class CloneMarketDiagnosticsTests(unittest.TestCase):
                 json={"symbols": ["NIFTY"]})
         self.assertEqual(res.status_code, 429)
         self.assertEqual(res.headers["X-BotKing-429-Stage"], "PROVIDER_QUOTA")
-        self.assertEqual(res.headers["Retry-After"], "30")
+        self.assertEqual(res.headers["Retry-After"], "12")
 
     def test_empty_dhan_segments_are_paced_and_never_marked_live(self):
         class Provider:

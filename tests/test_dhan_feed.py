@@ -92,7 +92,7 @@ class DhanFeedTests(unittest.TestCase):
             with self.assertRaisesRegex(DhanRateLimitError, "cooldown"):
                 second.ltp("IDX_I", 13)
         self.assertEqual(len(calls), 1, "Cooldown must prevent a second upstream call")
-        self.assertGreaterEqual(DhanFeed._retry_after, 130.0)
+        self.assertGreaterEqual(DhanFeed._retry_after, 100.0 + DhanFeed.RATE_LIMIT_COOLDOWN_SECONDS)
 
     def test_rate_limit_cooldown_expires_without_live_network(self):
         calls = []

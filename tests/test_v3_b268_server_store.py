@@ -102,7 +102,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("post(", block)
 
     def test_history_floor_follows_data_api_limit(self):
-        self.assertEqual(DhanFeed.HISTORY_MIN_INTERVAL_SECONDS, 0.35)   # Data APIs: 5 requests/s
+        self.assertEqual(DhanFeed.HISTORY_MIN_INTERVAL_SECONDS, 0.7)   # Data APIs: 5 requests/s
         self.assertEqual(DhanFeed.QUOTE_MIN_INTERVAL_SECONDS, 1.05)     # Quote API stays at 1/s
         self.assertEqual(DhanFeed.OPTION_CHAIN_INTERVAL_SECONDS, 3.0)   # option chain stays at 1 per 3 s
 

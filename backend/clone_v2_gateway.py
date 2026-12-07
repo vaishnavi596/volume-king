@@ -216,8 +216,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         elif isinstance(exc, DhanCooldownError):
             stage, seconds = "PROVIDER_COOLDOWN", exc.retry_seconds
         else:
-            quota_start(30, getattr(exc, "lane", None))
-            stage, seconds = "PROVIDER_QUOTA", 30
+            quota_start(12, getattr(exc, "lane", None))
+            stage, seconds = "PROVIDER_QUOTA", 12
         raise HTTPException(429, "Clone Dhan request deferred",
             headers={"Retry-After": str(seconds),
                      "X-BotKing-429-Stage": stage}) from None
@@ -943,10 +943,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 raise
             except Exception as exc:
                 if getattr(exc, "lane", None) is None and type(exc).__name__ == "DhanRateLimitError":
-                    quota_start(30, "candles")   # B325: only the candle lane waits
+                    quota_start(12, "candles")   # B325: only the candle lane waits
                     market_diagnostic("candles", body.symbol, "provider", "rate_limited")
                     raise HTTPException(429, "Clone Dhan request deferred",
-                        headers={"Retry-After": "30", "X-BotKing-429-Stage": "PROVIDER_QUOTA"}) from None
+                        headers={"Retry-After": "12", "X-BotKing-429-Stage": "PROVIDER_QUOTA"}) from None
                 try:
                     from .dhan_feed import DhanRateLimitError, DhanFeedError
                 except ImportError:

@@ -98,13 +98,13 @@ class DhanFeed:
     _history_next_allowed = 0.0
     # B268: Dhan's published limit for Data APIs is 5 requests/second (support page, Nov 2026); the old 1.1 s floor was
     # for the 1/s Quote API. 0.35 s (about 3/s) keeps a wide margin; any 429 still starts the 30 s cooldown.
-    HISTORY_MIN_INTERVAL_SECONDS = 0.35
+    HISTORY_MIN_INTERVAL_SECONDS = 0.7   # B421 (was 0.35): the Data APIs share ONE 5/s window with quotes and chain; bursts above it made real 429s
     _retry_after = 0.0
     _history_retry_after = 0.0   # B353: a 429 on the candle lane must not freeze the price (quote) lane - they are separate Dhan limits
     _chain_retry_after = 0.0   # B309: a 429 on the option-chain lane (1 call / 3 s) must not freeze index/stock quotes and candles
     _option_next_allowed = 0.0
     OPTION_CHAIN_INTERVAL_SECONDS = 3.0
-    RATE_LIMIT_COOLDOWN_SECONDS = 30
+    RATE_LIMIT_COOLDOWN_SECONDS = 12   # B421 (was 30): the 12:36 report showed 20 real Dhan 429 in 10 min = 20 x 30 s = the whole window blocked (229 of 249 refusals were our own wait)
     ROOT = "https://api.dhan.co/v2"
 
     def __init__(self, client_id, access_token, opener=None):
