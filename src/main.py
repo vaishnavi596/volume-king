@@ -12420,7 +12420,7 @@ console.log('BOT KING Lightweight Charts ready');
             col.extend(home_trade_detail(o))   # B359: entry -> now side by side, time held, SL/target bar with rupee outcomes
             if o.get("booked") and o.get("booked_pnl") is not None:col.append(txt("बुक हुआ मुनाफ़ा ₹"+format(o["booked_pnl"],",.0f")+" ऊपर के आँकड़े में जुड़ा है",11,GREEN))
             it=adv.get(o.get("id"))
-            if it:
+            if it and not o.get("bot"):   # B433 (owner 07 Dec): the auto-bot decides by the market position itself - no 'exit / hold' advice box on its trades
                 head,why,c2=desk.advice_line(it)
                 # B320 (owner 02 Dec): the advice (HOLD / book / exit) is big and boxed in its colour, with the reason under it
                 _ac=DESK_COLORS.get(c2,MUTED)
@@ -12450,8 +12450,8 @@ console.log('BOT KING Lightweight Charts ready');
                 await paper_server_refresh();request_desk_refresh(True)
             col.append(ft.Row(([] if o.get("bot") else [ft.OutlinedButton("सुधारें",on_click=_home_edit,height=34),
                                                        ft.OutlinedButton(("👁 निगरानी बंद" if _goff else "👁 पैसे की निगरानी"),on_click=lambda e,f=_toggle_guard:page.run_task(f),height=34)])
-                              +[ft.OutlinedButton(("✂ 15:15 पर कटेगा" if _cut else "🌙 कल तक रखेंगे"),on_click=lambda e,f=_toggle_carry:page.run_task(f),height=34),
-                                ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8,wrap=True))   # B348: auto trades fix themselves - no edit button; B397: carry / cut-at-15:15 toggle
+                              +([] if o.get("bot") else [ft.OutlinedButton(("✂ 15:15 पर कटेगा" if _cut else "🌙 कल तक रखेंगे"),on_click=lambda e,f=_toggle_carry:page.run_task(f),height=34)])   # B433: no carry switch on auto-bot trades
+                              +[ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8,wrap=True))   # B348: auto trades fix themselves - no edit button; B397: carry / cut-at-15:15 toggle
             rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8))
         if sp_["closed"]:rows.extend(day_rows()[2:])   # B320: closed trades of today stay under the open ones
         if _reconnecting:rows.append(note("⚠ सर्वर से दोबारा जुड़ रहा है — ये आँकड़े आख़िरी बार के हैं"))

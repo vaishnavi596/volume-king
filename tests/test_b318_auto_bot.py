@@ -801,6 +801,13 @@ class B346Tiers(unittest.TestCase):
 
 
 class B346AdviceExit(unittest.TestCase):
+    def setUp(self):
+        self._old = ab.ADVICE_DRIVES_BOT
+        ab.ADVICE_DRIVES_BOT = True   # B433: the old advisor-driven path is still there behind the switch
+
+    def tearDown(self):
+        ab.ADVICE_DRIVES_BOT = self._old
+
     def test_bot_follows_order_book_advice(self):
         t = [ts(10, 0)]
         bot, opened, live = make(lambda: t[0], agree=80)
@@ -1389,3 +1396,26 @@ class B426PickDialog(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
         for k in ('def pick_open_ticket(r,mode="now")', 'चुने हुए से टिकट खोलें', 'pick_open_ticket(r,sel[0])', 'B431: the chosen box turns yellow', 'tk_limit.value=format(_w,".2f") if _w is not None else ""'):
             self.assertIn(k, src)
+
+
+class B433MarketOnly(unittest.TestCase):
+    def test_default_advisor_does_not_touch_bot_trades(self):
+        self.assertFalse(ab.ADVICE_DRIVES_BOT)
+        t = [ts(10, 0)]
+        bot, opened, live = make(lambda: t[0], agree=80)
+        closed, edits = [], []
+        bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0, "booked": False}, 101.0)
+        bot.deps["close"] = lambda i, px, reason="MANUAL": (closed.append((i, reason)), live.discard(i))
+        bot.deps["edit_stop"] = lambda i, s: edits.append(s)
+        bot.deps["advice"] = lambda i: {"action": "EXIT", "level": "act", "title": "x"}
+        bot.set_config(True, 4, 2, [])
+        bot.state["taken"] = [{"id": "x1", "name": "NIFTY", "t": t[0] - 600, "side": "CE", "strike": 1}]
+        live.add("x1")
+        mine = [bot.state["taken"][0]]
+        bot._manage(mine, t[0]); bot._manage(mine, t[0] + 200)
+        self.assertEqual((closed, edits), ([], []))
+
+    def test_app_hides_advice_box_and_carry_switch_on_bot_trades(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
+        self.assertIn("if it and not o.get(\"bot\"):", src)
+        self.assertIn("no carry switch on auto-bot trades", src)

@@ -3106,3 +3106,9 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 ## B432 (07 Dec 15:15) - the market decides the exit, not the advisor's vote
 - Owner: no blocking, no forcing; a losing trade with life left in futures/option money should be held, averaged, kept with the stop as floor, carried. Today 4 trades (BAJFINANCE, ULTRACEMCO, RELIANCE, ADANIPORTS; money NEUTRAL) were cut by BOT_ADVICE_EXIT.
 - auto_bot: the advisor's EXIT / averaging-drop now acts only when the money verdict is ADVERSE or no fresh money data exists (ADVICE_NEEDS_ADVERSE_MONEY=True). Money ADVERSE keeps its own exit (B402), the stop stays the floor, carry stays default.
+
+## B433 (07 Dec 15:25) - auto-bot is market-only; no advisor exit / carry switch on its trades
+- Owner: in the auto-bot the 'exit / carry' options mean nothing; everything is automatic from the market position (manual button stays for the owner, but no option on bot trades).
+- Server: ADVICE_DRIVES_BOT=False - the advisor's EXIT, stop-raise and averaging-drop no longer touch bot trades. They end by: stop, target, trail, money-flow ADVERSE (B402), or the owner's manual close. Carry is never clock-based (default carried).
+- App (OTA): bot trades no longer show the advice box (exit/hold) nor the carry switch; the 'बंद करें' button remains.
+- Replaces the B432 constant. Old path is kept behind ADVICE_DRIVES_BOT=True (tests cover both).
