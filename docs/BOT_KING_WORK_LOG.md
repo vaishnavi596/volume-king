@@ -3080,3 +3080,7 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - app (OTA needed): manual ticket auto-fill no longer overwrites the lots box with 3-6; it keeps the owner's value (default 1); averaging lots = min(lots box, caps).
 - Carry-forward: already the default (server square_off False, trade carry None, auto-bot cfg carry True, time-stop off). Nothing changed.
 - Capital math checked (invested = fills value - sold value; now/day peak/all peak) - arithmetic correct.
+
+## B425 (07 Dec 13:50) - updater stuck on WAITING_FOR_CI_STATUS
+- Cause: the unauthenticated GitHub API call for the CI state fails (limit) -> updater never reaches the install; 3a98caa (CI green) was not applied for 20+ min.
+- Fix: workflow job `ci-green` moves branch ci-green to the commit after the whole B3 gate passed; updater falls back to the limit-free Atom feed of ci-green when the API gives no PASS. Needs one manual installer run to bring the new updater onto the server.

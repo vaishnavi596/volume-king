@@ -262,6 +262,21 @@ jobs:
 
 # ML5-CACHE C1: exact-head regression after skipped implementation commits; journal-only changes do not trigger this gate.
 
+  # B425: limit-free CI verdict for the server updater - branch ci-green points at the last commit whose whole gate passed
+  ci-green:
+    needs: clone-full-regression
+    if: github.ref == 'refs/heads/pilot/v1-pure-original-clone-phone-20261120'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Move ci-green to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/ci-green" -f sha="$GITHUB_SHA" -F force=true \
+            || gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/ci-green" -f sha="$GITHUB_SHA"
+
   # B326: only when the whole gate above is green, publish this commit's src/*.py as release "ota-latest"
   # (manifest.json + bundle.zip) for the in-app code updater. Not an APK.
   ota-publish:
