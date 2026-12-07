@@ -10,7 +10,7 @@ stop 15-20% below, target 24-32% above (half is booked at the half-way point, so
 smaller stop/target and half the lots. After the half is booked the stop moves to cost (loss is covered), the rest trails
 (exit when it falls 8% from its peak); a trade that has not moved in 25 minutes is closed (time decay). The paper engine
 does stop, target, partial profit, 15:15 square-off and the daily loss limit.
-Limits: max trades per day, max open at once, one open trade per name, cooldown after a trade.
+Limits: max trades per day, max open at once, one open trade per name; after an exit the same direction needs the money with it (no clock pause, B415).
 Nothing here can place a live order: it only calls the paper-engine open function it is given.
 """
 import json
@@ -101,7 +101,7 @@ def day_regime(bars, now):
     return out
 
 
-COOLDOWN_S = 900    # B392 (owner 04 Dec 09:52): 15-minute pause on a name after its exit (GRASIM was stopped at 09:22 and bought again at 09:41, stopped again). B376 had set 0.
+COOLDOWN_S = 0      # B415 (owner 07 Dec): NO clock pause - the market decides (see the same-direction re-entry rule). Was 900 (B392): (owner 04 Dec 09:52): 15-minute pause on a name after its exit (GRASIM was stopped at 09:22 and bought again at 09:41, stopped again). B376 had set 0.
 AVG_ON = True              # B377 (owner 03 Dec 14:01): an open bot trade gets ONE automatic averaging level instead of a second trade on the same name
 STUDY_ON = True            # B382 (owner 03 Dec 15:59): stop / target / two averaging levels come from the name's own 26-day move study when it exists
 STUDY_TARGET_REACH = 0.60  # target = the swing size that 6 of 10 swings reach (haircut below, entry is mid-swing)
@@ -1654,7 +1654,7 @@ class AutoBot:
                             carried.append(t)
                 except Exception:
                     carried = []
-                self.state.update({"day": today, "taken": carried, "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "pool": {}})
+                self.state.update({"day": today, "taken": carried, "seen": {}, "last_trade": {}, "last_exit": {}, "status": {}, "flips": {}, "pool": {}})
                 self.pool_hist, self._pool_open, self._pool_last = {}, {}, 0.0
             try:
                 if ist.weekday() < 5:
@@ -1679,6 +1679,7 @@ class AutoBot:
                 elif t.get("seen_open") and not t.get("exit_seen"):
                     t["exit_seen"] = True
                     self.state["last_trade"][t["name"]] = now
+                    self.state.setdefault("last_exit", {})[t["name"]] = {"side": t.get("side"), "t": now}   # B415
             for t in self.state["taken"]:   # B388: a trade the bot had written off (wait order 'cancelled') that is in fact OPEN is taken back under management
                 if t.get("closed_by_bot") and t["id"] in open_ids and self.deps.get("position"):
                     try:
@@ -1773,10 +1774,6 @@ class AutoBot:
         if any(t["name"] == name for t in mine_open):
             st["why"] = "इस नाम का सौदा पहले से खुला"
             return
-        gap = now - self.state["last_trade"].get(name, 0)
-        if gap < COOLDOWN_S:
-            st["why"] = "ठहराव: %d मिनट बाकी" % ((COOLDOWN_S - gap) // 60 + 1)
-            return
         _rg = self._regime(now)
         if int(_rg.get("level") or 0) >= 2:      # B394: a wild NIFTY day - the safe zone: no new trade until the market is calm again
             st["why"] = "सुरक्षित क्षेत्र: आज NIFTY की बड़ी चाल (सबसे बड़ा स्विंग %.2f%%, दिन की चाल %.1f%%) — नया सौदा नहीं" % (_rg.get("max_swing", 0), _rg.get("range_pct", 0))
@@ -1862,6 +1859,12 @@ class AutoBot:
         if _fv0 is not None and _fv0["state"] == "ADVERSE":
             st["why"] = "पैसा उलटी दिशा में (फ्यूचर्स %s) — सौदा नहीं" % (_fv0["ev"].get("fut_state") or "-")
             self._fstat("entry_block", name)
+            self.state["seen"].pop(name, None)
+            return
+        _lx = (self.state.get("last_exit") or {}).get(name)   # B415 (owner 07 Dec): no 15-minute clock. The same name in the OPPOSITE direction is free at once (stopped on a call, the market turns to puts -> take the put);
+        if _lx and _lx.get("side") == side and (_fv0 is None or _fv0["state"] != "FAVOUR"):   # the SAME direction again only while the money is with it (fresh data, FAVOUR)
+            st["why"] = "इसी दिशा का सौदा अभी निकला था — पैसा साथ (FAVOUR) दिखे तभी दोबारा"
+            self._fstat("reentry_block", name)
             self.state["seen"].pop(name, None)
             return
         _flow_now = False

@@ -241,6 +241,7 @@ class Tests(unittest.TestCase):
         t[0] += 20; bot.step()                               # exit noticed; the 15-minute pause now counts from here
         # time stop: a fresh trade that never moves
         calls.clear(); state["p"]["booked"] = False; state["px"] = 101.0
+        bot.state["last_exit"] = {}   # B415: the time-stop part needs a fresh trade; the same-direction re-entry rule has its own test
         t[0] += 1000; bot.step(); t[0] += 20; bot.step()
         self.assertEqual(len(opened), 2)
         t[0] += 26 * 60; bot.step()
@@ -333,10 +334,8 @@ class Tests(unittest.TestCase):
         t[0] += 1800; bot.step()            # still open 30 min later: seen open
         live.clear()                         # closed (e.g. time-stop)
         t[0] += 60; bot.step(); t[0] += 20; bot.step()
-        self.assertEqual(len(opened), 1)     # B392 (owner 04 Dec): 15-minute pause on the name after its exit (B376 had removed it)
-        self.assertIn("ठहराव", bot.status()["names"]["NIFTY"]["why"])
-        t[0] += 900; bot.step(); t[0] += 20; bot.step()
-        self.assertEqual(len(opened), 2)     # after the 15 minutes the rules decide again
+        self.assertEqual(len(opened), 1)     # B415 (owner 07 Dec): no clock pause; the same direction again needs the money with it (no money data here -> not taken)
+        self.assertIn("इसी दिशा", bot.status()["names"]["NIFTY"]["why"])
 
     def test_config_validation_and_paper_only(self):
         bot, _, _ = make(lambda: ts(10, 0))

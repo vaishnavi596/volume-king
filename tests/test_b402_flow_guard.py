@@ -172,6 +172,22 @@ class EntryGate(unittest.TestCase):
         self.assertTrue(opened)
         self.assertFalse(any(x.get("wait") for x in bot.state["taken"]))
 
+    def test_b415_no_clock_pause_same_direction_needs_money(self):
+        now = ts(10, 30)
+        bot, t, opened = self._bot(rows(now - 20, "LONG_BUILDUP", put_side=1), "NOW")          # money UP = with a CE
+        bot.state["last_exit"] = {"NIFTY": {"side": "CE", "t": int(now) - 5}}                  # a CE trade of this name exited 5 seconds ago
+        self.run_cycles(bot, t)
+        self.assertTrue(opened)                                                                # no 15-minute wait: the money is with it -> taken at once
+        bot2, t2, opened2 = self._bot([], "NOW")                                               # no fresh money data
+        bot2.state["last_exit"] = {"NIFTY": {"side": "CE", "t": int(now) - 5}}
+        self.run_cycles(bot2, t2)
+        self.assertEqual(opened2, [])                                                          # same direction again without the money = no
+        self.assertIn("इसी दिशा", bot2.state["status"]["NIFTY"]["why"])
+        bot3, t3, opened3 = self._bot([], "NOW")
+        bot3.state["last_exit"] = {"NIFTY": {"side": "PE", "t": int(now) - 5}}                 # the market turned: the OPPOSITE direction is free at once
+        self.run_cycles(bot3, t3)
+        self.assertTrue(opened3)
+
     def test_no_data_keeps_old_behaviour(self):
         bot, t, opened = self._bot([], "NOW")
         self.run_cycles(bot, t)

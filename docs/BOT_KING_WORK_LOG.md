@@ -3036,3 +3036,7 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - `paper_poll_once` now adds the FUTURES of the traded names + shortlist (max 24) to the SAME batch quote call (no extra call); `live_fut_take` reads last_price + oi, `market_flow.LiveFut` keeps a 25-min ring and writes `fut-live.json`; build-up = price/OI change vs a 6-20 min old sample (same thresholds as v3_fut_buildup). The recorder prefers this live state (<=60 s old) over the 8-minute candle-based one. If the extra instruments ever make the call fail, futures pause for 10 min and option prices go on alone.
 - Open-trade poll 4 s (was 2 s): 15 calls/min instead of 30.
 - Decision map (what each decision reads): ENTRY = box row + 17 filters (1m candles), direction stability, VIX, option chain/premium plan, money verdict, data age <=150 s. STOP = live option price (<=5 s), advisor agreement (1m candles, last DONE bar), money verdict. AVERAGE = live option price vs level, advisor agreement incl. 15m, money ADVERSE drops levels. PROFIT = live option price vs target/progress, advisor RAISE_STOP, B412 lock, trail.
+
+## B415 (07 Dec 2026) - no 15-minute pause (owner: the market decides, not the clock)
+- `COOLDOWN_S = 0`; the pause gate is gone. New rule: after an exit of a name, the OPPOSITE direction is free at once; the SAME direction needs the money FAVOUR on fresh data (no data = not taken). Stored in `state["last_exit"]` (reset daily).
+- Rule document: docs/BOT_KING_V3_RULES.md.

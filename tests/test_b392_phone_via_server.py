@@ -25,7 +25,7 @@ class PhoneViaServer(unittest.TestCase):
         self.assertIn("float(_qd[\"at\"]) <= 45", GW)   # B396
 
     def test_fifteen_minute_pause(self):
-        self.assertIn("COOLDOWN_S = 900", BOT)
+        self.assertIn("COOLDOWN_S = 0", BOT)   # B415: no clock pause any more
 
 
 if __name__ == "__main__":
