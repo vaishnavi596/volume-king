@@ -11902,7 +11902,9 @@ console.log('BOT KING Lightweight Charts ready');
         body.append(note("सलाह = गणना की राय • ऑर्डर अपने आप नहीं बदलता • गारंटी नहीं"))
         return ft.Column(body,spacing=2)
     # B283: the separate 'ask before order' tile is gone; the ticket captions answer the same question under each field
-    desk_report_box=ft.TextField(multiline=True,read_only=True,min_lines=4,max_lines=14,text_size=11,color=WHITE,border_color=BORDER,value="")
+    # B444 (owner 07 Dec): the report was a read-only text box with its OWN scroll; every repaint reset that scroll to the top.
+    # Now it is plain selectable text: the page itself scrolls and keeps its place.
+    desk_report_box=ft.Text(value="",size=11,color=WHITE,selectable=True)
     async def desk_report_run(kind):
         desk_report_box.value="रिपोर्ट बन रही है…";page.update()
         res=await desk_fetch("server_report",kind)
@@ -11919,7 +11921,7 @@ console.log('BOT KING Lightweight Charts ready');
                     ft.ElevatedButton("मार्केट जाँच",on_click=lambda e:page.run_task(desk_report_run,"market")),
                     ft.ElevatedButton("ऑर्डर",on_click=lambda e:page.run_task(desk_report_run,"orders")),
                     ft.OutlinedButton("कॉपी करें",on_click=desk_copy)],wrap=True,spacing=6),
-            desk_report_box,note("रिपोर्ट में कोई चाबी या टोकन नहीं होता • इसे सीधे भेज सकते हैं")],spacing=4))
+            ft.Container(content=desk_report_box,padding=6,border=ft.border.all(1,BORDER),border_radius=6),note("रिपोर्ट में कोई चाबी या टोकन नहीं होता • इसे सीधे भेज सकते हैं")],spacing=4))
     def desk_alert_card():
         msgs=desk_cache.get("alerts") or []
         if not msgs:return note("सूचनाएँ: कोई नई सूचना नहीं")

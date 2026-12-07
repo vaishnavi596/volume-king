@@ -3167,3 +3167,8 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Hidden Scanner tab: its chart / scanner-fetch findings are no longer raised.
 - Report: 'सिम्युलेटर: चल रहा है • HH:MM से' while a run is in progress (or was cut by a restart).
 - 18:40 phone doctor showed SERVER_PAPER_ENGINE not reachable / PAPER_UNAVAILABLE right after the runner restart - check in the next report.
+
+## B444 — report keeps its scroll; longer wait (07 Dec 19:20, owner: the report jumps back to the top while scrolling)
+- The report was a read-only TextField with its own inner scroll; every Options repaint reset it to the top. Now plain selectable text inside a bordered box - the page scroll keeps its place; Copy is unchanged.
+- The phone waits up to 30 s for the server report (was 10 s): 'PAPER_UNAVAILABLE' at 19:12 while the simulator was running on the 1 GB server. Limit 256 KB.
+- Pushed only after the night simulator finished (any push restarts the runner and cuts the simulator).

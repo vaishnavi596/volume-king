@@ -104,7 +104,7 @@ class CloneV2Gateway:
     _READ_ONLY_EXTRA=("snapshot/oi-lock","snapshot/scanner","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result","review")
     _ACTIONS=("status","update_now","restart_runner","restart_gateway","restart_all","log_runner","log_gateway","log_updater","replay_now")
 
-    def _paper_call(self, method, path, body=None, params=None, limit=65536):
+    def _paper_call(self, method, path, body=None, params=None, limit=65536, timeout=10):
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
@@ -125,7 +125,7 @@ class CloneV2Gateway:
         if data is not None:headers["Content-Type"]="application/json"
         request=Request(url,data=data,method=method,headers=headers)
         try:
-            with (self._opener or direct_https_opener()).open(request,timeout=10) as response:
+            with (self._opener or direct_https_opener()).open(request,timeout=timeout) as response:
                 if (response.status!=200 or response.geturl()!=url
                         or response.headers.get_content_type()!="application/json"):
                     raise ValueError("Untrusted paper response")
@@ -337,7 +337,7 @@ class CloneV2Gateway:
 
     def server_report(self, kind="health"):
         """Plain-text server report for the copy button (never contains a key or token)."""
-        return self._paper_call("GET","server-report",params={"kind":kind},limit=131072)
+        return self._paper_call("GET","server-report",params={"kind":kind},limit=262144,timeout=30)   # B444: a busy 1 GB server needs more than 10 s for the full report
 
     def paper_open_option(self, underlying, expiry, strike, side, lots, stop, target, levels=None, target_avg=None, stop_avg=None, limit=None, partial_pct=None):
         """B249: server paper BUY of one option contract; the server uses its OWN live premium as entry."""
