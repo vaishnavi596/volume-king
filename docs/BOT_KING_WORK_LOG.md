@@ -3112,3 +3112,7 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Server: ADVICE_DRIVES_BOT=False - the advisor's EXIT, stop-raise and averaging-drop no longer touch bot trades. They end by: stop, target, trail, money-flow ADVERSE (B402), or the owner's manual close. Carry is never clock-based (default carried).
 - App (OTA): bot trades no longer show the advice box (exit/hold) nor the carry switch; the 'बंद करें' button remains.
 - Replaces the B432 constant. Old path is kept behind ADVICE_DRIVES_BOT=True (tests cover both).
+
+## B434 (07 Dec 15:40) - full re-check of B417-B433
+- Removed the dead 'Paper square-off time 15:15' field from the manual-bot Advanced settings (no code ever read it; it looked like a clock exit against the carry-forward default).
+- Checked: all backend files compile for Python 3.9; installer candidate guards pass on the current files; lots ceiling, carry default, B433 (advisor off for bot trades) and the ticket/dialog changes are consistent with each other. Open items listed in LIVE_WORK_INDEX.

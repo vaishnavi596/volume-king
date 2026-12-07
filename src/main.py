@@ -7429,7 +7429,7 @@ def app_main(page:ft.Page):
                 ],spacing=4)),
             ft.ExpansionTile(title=note("Advanced paper risk / profit controls"),
                  controls=[bot_trailing,partial_profit,buy_dip,
-                           max_total_lots,cooldown,squareoff,
+                           max_total_lots,cooldown,
                            emergency_stop,auto_entry,auto_reentry,
                            paper_break_even,paper_break_even_trigger,paper_break_even_fees,
                            cash_max_quantity,paper_max_additions,paper_add_units,
