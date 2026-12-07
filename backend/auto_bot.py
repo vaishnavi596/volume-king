@@ -1296,7 +1296,7 @@ class AutoBot:
                 if self._advice_step(t, p, px, now, fav):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
                     continue
                 t["peak"] = max(t.get("peak", px), px)
-                if not p.get("booked") and not fav and t["peak"] >= first * (1 + LOCK_START_PCT / 100.0):   # B412
+                if not p.get("booked") and not fav and not t.get("rg_be") and t["peak"] >= first * (1 + LOCK_START_PCT / 100.0):   # B412 (a wild day has its own cost-lock rule, B394)
                     try:
                         _ns = round(first + (t["peak"] - first) * LOCK_SHARE, 2)
                         _cur = p.get("stop")
