@@ -43,7 +43,7 @@ class V3JointFoundationGate(unittest.TestCase):
         self.assertIn("spacing_remaining=1.05-(now-last_request[0])",SERVER)
         self.assertIn("time.sleep(spacing_remaining)",SERVER)
         self.assertNotIn('"X-BotKing-429-Stage": "GATEWAY_PACING"',SERVER)
-        self.assertIn('stage, seconds = "PROVIDER_QUOTA", 30',SERVER)
+        self.assertIn('stage, seconds = "PROVIDER_QUOTA", 12',SERVER)
         self.assertIn('stage, seconds = "LOCAL_PACING", exc.retry_seconds',SERVER)
         self.assertIn('stage, seconds = "PROVIDER_COOLDOWN", exc.retry_seconds',SERVER)
         self.assertIn('"X-BotKing-429-Stage": stage',SERVER)
