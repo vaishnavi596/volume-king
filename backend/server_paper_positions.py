@@ -406,6 +406,7 @@ class PaperEngine:
             p["entry"] = fill
             p["fills"] = [{"price": fill, "qty": p["qty"], "lots": p["lots"], "t": now}]
             p["triggered_at"] = now
+            p["fill_wait_s"] = round(now - (p.get("opened_at") or now), 1); p["fill_px"] = float(px)   # B420: how long a waiting order really waited (0-3 s = the wait price was already reached when placed)
             p["window"] = entry_window(now)
             self._level_dirty = True
 
@@ -737,7 +738,8 @@ class PaperEngine:
                     continue
                 row = {"id": p["id"], "symbol": p["symbol"], "side": p["side"], "qty": p.get("qty"), "mode": p.get("mode", "PAPER"),
                        "entry": p.get("entry"), "stop": p.get("stop"), "target": p.get("target"), "status": p.get("status"),
-                       "opened_at": p.get("opened_at"), "entry_source": p.get("entry_source")}
+                       "opened_at": p.get("opened_at"), "entry_source": p.get("entry_source"),
+                       "limit": p.get("limit"), "fill_wait_s": p.get("fill_wait_s")}
                 if p.get("status") in ("CLOSED", "CANCELLED"):
                     row.update(reason=p.get("reason"), exit=p.get("exit"), pnl=p.get("pnl"), closed_at=p.get("closed_at"),
                                costs=p.get("costs"), net_pnl=p.get("net_pnl"))

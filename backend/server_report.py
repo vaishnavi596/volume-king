@@ -236,7 +236,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("  %s %s %s • %s • %s • %s खुला %s • स्रोत %s • भाव %s" % (
                 o.get("symbol"), o.get("side"), o.get("qty"), o.get("reason") or o.get("status"),
                 o.get("pnl") if o.get("pnl") is not None else o.get("floating_pnl"), o.get("mode") or "PAPER", when,
-                o.get("entry_source") or "-", o.get("ltp") if o.get("ltp") is not None else "नहीं मिला"))
+                o.get("entry_source") or "-", o.get("ltp") if o.get("ltp") is not None else "नहीं मिला") + (
+                (" • रुकने का भाव %s, भरा %s सेकंड बाद" % (o.get("limit"), o.get("fill_wait_s"))) if o.get("fill_wait_s") is not None else ""))   # B420
     if kind in ("orders", "market", "health") and guard:   # B408: the money guard, point by point (bot trades, hand-placed trades, recorder health)
         lines.append("पैसे की निगरानी (हर खुले सौदे पर):")
         lines.extend(guard)
