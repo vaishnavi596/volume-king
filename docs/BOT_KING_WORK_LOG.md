@@ -3096,3 +3096,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B429 (07 Dec 14:45) - installer rolled back after 5 s
 - 14:34 manual install: files installed, gateway not yet listening after `sleep 5` -> rolled back. Journal of the 30 min window has no Traceback/Error: it is a slow start, not a crash. Installer now polls health up to 90 s. Also fixed the old `[ -f ... && cp` typo (line 119).
+
+## B430 (07 Dec 14:55) - trade review wording
+- 'क्यों नुकसान में रहा' no longer says the bot exits by time-stop; it names stop, advisor exit or money-flow exit (time-stop only if turned on).
