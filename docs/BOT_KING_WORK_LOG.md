@@ -3099,3 +3099,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B430 (07 Dec 14:55) - trade review wording
 - 'क्यों नुकसान में रहा' no longer says the bot exits by time-stop; it names stop, advisor exit or money-flow exit (time-stop only if turned on).
+
+## B431 (07 Dec 15:05) - pick dialog boxes are real choices (app, OTA)
+- Owner: pressing 'रुककर लें' did not highlight. The two boxes were static. Now each box is clickable; the chosen one gets a yellow border + tint (advised one starts selected); one button 'चुने हुए से टिकट खोलें' opens the ticket in that mode (wait -> waiting price + same-% SL/target, 1 lot).

@@ -1387,5 +1387,5 @@ class B424TicketKeepsLots(unittest.TestCase):
 class B426PickDialog(unittest.TestCase):
     def test_pick_dialog_has_now_and_wait_buttons(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
-        for k in ('def pick_open_ticket(r,mode="now")', 'अभी लें (टिकट)', 'रुककर लें (टिकट)', 'pick_open_ticket(r,"wait")', 'tk_limit.value=format(_w,".2f") if _w is not None else ""'):
+        for k in ('def pick_open_ticket(r,mode="now")', 'चुने हुए से टिकट खोलें', 'pick_open_ticket(r,sel[0])', 'B431: the chosen box turns yellow', 'tk_limit.value=format(_w,".2f") if _w is not None else ""'):
             self.assertIn(k, src)

@@ -11379,27 +11379,43 @@ console.log('BOT KING Lightweight Charts ready');
         side_txt="CALL (CE)" if r.get("side")=="CE" else "PUT (PE)"
         lines=[txt("%s • %s %g (ATM से %s कदम अंदर)"%(r["n"],side_txt,float(r["strike"]),r.get("step")),13,WHITE,True),
                txt("सहमति %s%% • %s वर्ग एक दिशा में • %s लॉट"%(r.get("pct"),r.get("cats","—"),r.get("lots")),11,GOLD)]
+        _paint_after=[None]
         try:   # B359: 'buy now' and 'wait' side by side, each with its own SL / target / risk:reward
             prem=float(r["prem"]);stop=float(r["stop"]);tgt=float(r["target"])
             wait=float(r["wait"]) if r.get("wait") else None
-            def _col(title,px,sl,tg,star):
+            sel=["now"];boxes={}
+            def _paint():   # B431: the chosen box turns yellow (border + tint), the other stays white-grey
+                for _k,_c in boxes.items():
+                    _on=(_k==sel[0])
+                    _c.border=ft.border.all(2 if _on else 1,GOLD if _on else MUTED)
+                    _c.bgcolor=ft.Colors.with_opacity(0.14,GOLD) if _on else None
+                try:dlg.update()
+                except Exception:pass
+            def _pick(key):
+                def _h(e):
+                    sel[0]=key;_paint()
+                return _h
+            def _col(key,title,px,sl,tg,star):
                 risk=px-sl;gain=tg-px
                 rr=("1 : %.1f"%(gain/risk)) if risk>0 else "—"
-                return ft.Container(expand=True,padding=6,border_radius=6,border=ft.border.all(1,GOLD if star else MUTED),content=ft.Column([
+                c=ft.Container(expand=True,padding=6,border_radius=6,border=ft.border.all(1,MUTED),on_click=_pick(key),content=ft.Column([
                     txt(title+(" ⭐ सलाह" if star else ""),11,GOLD if star else WHITE,True),
                     txt("₹%s"%format(px,",.2f"),15,WHITE,True),
                     txt("SL ₹%s (%+.0f%%)"%(format(sl,",.2f"),100*(sl-px)/px),10,RED),
                     txt("टार्गेट ₹%s (%+.0f%%)"%(format(tg,",.2f"),100*(tg-px)/px),10,GREEN),
                     txt("जोखिम:लाभ "+rr,10,MUTED)],spacing=1,tight=True))
+                boxes[key]=c
+                return c
             wait_star=r.get("st")=="WAIT" and wait is not None
-            cols=[_col("अभी लें",prem,stop,tgt,not wait_star)]
+            cols=[_col("now","अभी लें",prem,stop,tgt,not wait_star)]
             if wait is not None and wait<prem:
                 k=wait/prem   # same % distances as the board's levels, re-based on the waiting price
-                cols.append(_col("रुककर लें (-%.1f%%)"%(100*(1-k)),wait,round(stop*k,2),round(tgt*k,2),wait_star))
+                cols.append(_col("wait","रुककर लें (-%.1f%%)"%(100*(1-k)),wait,round(stop*k,2),round(tgt*k,2),wait_star))
+                if wait_star:sel[0]="wait"
+            lines.append(txt("किसी डिब्बे को दबाइए: चुना हुआ पीला हो जाता है",9,MUTED))
             lines.append(ft.Column([c for c in cols],spacing=6,tight=True))   # B426: stacked, so the 'रुककर लें' box is never pushed out of the narrow dialog
-            _b=[ft.ElevatedButton("अभी लें (टिकट)",on_click=to_ticket,expand=True,height=36)]
-            if wait is not None and wait<prem:_b.append(ft.ElevatedButton("रुककर लें (टिकट)",on_click=to_ticket_wait,expand=True,height=36))
-            lines.append(ft.Row(_b,spacing=6))
+            lines.append(ft.Row([ft.ElevatedButton("चुने हुए से टिकट खोलें",on_click=lambda e:(close(),pick_open_ticket(r,sel[0])),expand=True,height=38)],spacing=6))
+            _paint_after[0]=_paint
             lines.append(txt("रुककर लेने वाले SL/टार्गेट अनुमान हैं (उसी % दूरी पर)",9,MUTED))
         except (TypeError,ValueError,KeyError):
             lines.append(txt("लेने लायक %s%% • %s लॉट • स्टॉप ₹%s • टारगेट ₹%s"%(r.get("pct"),r.get("lots"),r.get("stop"),r.get("target")),12,GOLD))
@@ -11408,6 +11424,9 @@ console.log('BOT KING Lightweight Charts ready');
         lines.append(txt("टिकट: आप खुद देखकर लेते हैं (प्रतीक्षा-भाव भी लगा सकते हैं) • ऑटो-बॉट: 'अभी लें' वाले भाव पर तुरंत लेता है, प्रतीक्षा नहीं करता; फिर स्टॉप संभालता है और खुद निकलता है (पेपर)",10,MUTED))
         dlg=ft.AlertDialog(title=txt("🎯 "+str(r["n"]),15,GOLD,True),content=ft.Column(lines,spacing=4,tight=True),
                            actions=[ft.TextButton("ऑटो-बॉट से लें",on_click=to_bot),ft.TextButton("बंद",on_click=close)])
+        try:
+            if _paint_after[0]:_paint_after[0]()   # B431: the advised box starts yellow
+        except Exception:pass
         page.open(dlg)
     picks_card_cache={"key":None,"ctl":None}
     def picks_card():
