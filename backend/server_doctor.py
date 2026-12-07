@@ -257,7 +257,14 @@ class Doctor:
             pass
         try:   # B322: memory guard - below 6% free the runner is restarted (once per 10 min, 3 a day like every other problem)
             ri = ram_info()
-            if ri.get("total_mb") and ri["avail_pct"] < 6.0:
+            _simrun = False
+            try:   # B446: the nightly simulator is running -> a RAM restart would kill it; only warn (unless almost nothing is left)
+                _sr = _read(os.path.join(self.base, "sim-running.json")) or {}
+                _sl = _read(os.path.join(self.base, "sim-latest.json")) or {}
+                _simrun = bool(_sr.get("started")) and _sr["started"] > (_sl.get("at") or 0) and now - _sr["started"] < 3 * 3600
+            except Exception:
+                _simrun = False
+            if ri.get("total_mb") and ri["avail_pct"] < (2.5 if _simrun else 6.0):
                 problems.append(("ram", "RAM लगभग भरी: खाली %s%% (%s MB)" % (ri["avail_pct"], ri["avail_mb"]), "restart_runner", "restart_all"))
             elif ri.get("total_mb") and ri["avail_pct"] < 12.0 and not st["bad"].get("ram_warn"):
                 st["bad"]["ram_warn"] = int(now)
