@@ -127,6 +127,7 @@ POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in para
 TIME_STOP_S = 25 * 60   # B400 (owner 04 Dec 17:48): the time-stop is OFF by default (cfg["time_stop"]=True turns it on) - no trade is cut because of the clock; the owner cuts by hand
 TIME_STOP_SHARE_S = 90 * 60   # B399 (owner 04 Dec): a share can sit flat for a long time and then move - wait 90 min (was 40, B326); the stop still protects the downside
 TRAIL_PCT = 8.0
+ADVICE_NEEDS_ADVERSE_MONEY = True   # B432: False = old rule (advisor may exit while money is neutral)
 FAV_MAX_DD_PCT = 8.0     # B413: 'money is with us' stops counting once the premium is this far below the entry - the price is the proof, the old exit rules take over again
 LOCK_START_PCT = 6.0     # B412 (owner 07 Dec): a trade that cannot book half (1 lot) never trailed - GRASIM went +8% and came back to cost (0). From +6% the stop now locks LOCK_SHARE of the peak gain
 LOCK_SHARE = 0.5         # ... but only while the money is NOT with us (FAVOUR = let it run, as before)
@@ -1301,7 +1302,8 @@ class AutoBot:
                         self._regime_guard(t, p, px, first)
                     except Exception:
                         pass
-                if self._advice_step(t, p, px, now, fav):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
+                _hold = fv is not None and fv["state"] != "ADVERSE"   # B432 (owner 07 Dec): the market decides - the advisor's filter-vote EXIT / averaging-drop only acts when the money has turned ADVERSE or there is no fresh money data; the stop is the floor
+                if self._advice_step(t, p, px, now, (_hold if ADVICE_NEEDS_ADVERSE_MONEY else fav)):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
                     continue
                 t["peak"] = max(t.get("peak", px), px)
                 if not p.get("booked") and not fav and not t.get("rg_be") and t["peak"] >= first * (1 + LOCK_START_PCT / 100.0):   # B412 (a wild day has its own cost-lock rule, B394)

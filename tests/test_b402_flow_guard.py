@@ -265,3 +265,21 @@ class SameDirection(unittest.TestCase):
         for _ in range(4):
             bot.step(); t[0] += 20
         self.assertTrue(opened)
+
+
+class B432HoldUnlessAdverse(unittest.TestCase):
+    def test_neutral_money_advisor_exit_does_not_close_and_keeps_averaging(self):
+        g = Guard()
+        now = ts(11, 0)
+        bot, t, closed, dropped, stops = g.setup(rows(now - 20, "NEUTRAL"))
+        bot.deps["advice"] = lambda i: {"action": "EXIT", "level": "act", "title": "x"}
+        bot.fast_manage(); t[0] += 200; bot.state_rows = rows(t[0] - 20, "NEUTRAL"); bot.fast_manage()
+        self.assertEqual(closed, [])
+        self.assertEqual(dropped, [])
+
+    def test_adverse_money_still_exits(self):
+        g = Guard()
+        now = ts(11, 0)
+        bot, t, closed, dropped, stops = g.setup(rows(now - 20, "SHORT_BUILDUP", call_side=-1, put_side=1))
+        bot.fast_manage(); t[0] += 200; bot.state_rows = rows(t[0] - 20, "SHORT_BUILDUP", call_side=-1, put_side=1); bot.fast_manage()
+        self.assertTrue(closed)

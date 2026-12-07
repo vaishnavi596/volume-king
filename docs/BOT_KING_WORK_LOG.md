@@ -3102,3 +3102,7 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B431 (07 Dec 15:05) - pick dialog boxes are real choices (app, OTA)
 - Owner: pressing 'रुककर लें' did not highlight. The two boxes were static. Now each box is clickable; the chosen one gets a yellow border + tint (advised one starts selected); one button 'चुने हुए से टिकट खोलें' opens the ticket in that mode (wait -> waiting price + same-% SL/target, 1 lot).
+
+## B432 (07 Dec 15:15) - the market decides the exit, not the advisor's vote
+- Owner: no blocking, no forcing; a losing trade with life left in futures/option money should be held, averaged, kept with the stop as floor, carried. Today 4 trades (BAJFINANCE, ULTRACEMCO, RELIANCE, ADANIPORTS; money NEUTRAL) were cut by BOT_ADVICE_EXIT.
+- auto_bot: the advisor's EXIT / averaging-drop now acts only when the money verdict is ADVERSE or no fresh money data exists (ADVICE_NEEDS_ADVERSE_MONEY=True). Money ADVERSE keeps its own exit (B402), the stop stays the floor, carry stays default.
