@@ -159,7 +159,12 @@ MORNING_DEFAULT = {"enabled": True, "start": "09:16", "last_entry": "09:25", "ex
 
 def _hhmm(text, default):
     try:
-        h, m = str(text).split(":")
+        t = str(text).strip()
+        for sep in ("-", ".", " ", "：", ";"):   # B438 (owner 07 Dec): "15-15", "15.15", "15 15" were refused - the time field never saved
+            t = t.replace(sep, ":")
+        if ":" not in t and t.isdigit() and len(t) in (3, 4):
+            t = t[:-2] + ":" + t[-2:]
+        h, m = [x for x in t.split(":") if x != ""][:2]
         h, m = int(h), int(m)
         if 0 <= h <= 23 and 0 <= m <= 59:
             return h * 60 + m
@@ -185,8 +190,9 @@ def clean_rule(raw):
     start, end = _hhmm(raw.get("start"), None), _hhmm(raw.get("end"), None)
     if start is None or end is None:
         raise ValueError("शुरू / अंत का समय HH:MM में भरें")
-    if not (9 * 60 + 15 <= start < end <= 15 * 60 + 15):
-        raise ValueError("समय 09:15 से 15:15 के बीच और शुरू < अंत हो")
+    start, end = max(start, 9 * 60 + 15), min(end, 15 * 60 + 15)   # B438: a time outside the session is pulled to 09:15 / 15:15 instead of refusing the whole save
+    if not start < end:
+        raise ValueError("शुरू का समय अंत से पहले हो (09:15 से 15:15)")
     out["start"], out["end"] = "%02d:%02d" % divmod(start, 60), "%02d:%02d" % divmod(end, 60)
     return out
 

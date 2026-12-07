@@ -3130,3 +3130,8 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Fix: OI_BACKOFF_S 14; sweep fetches tier-A names (indices, open trades, shortlist) first and retries a refused name once; stock_refresh (Dhan futures + Google news timeouts, up to ~80 s) runs in a background thread instead of inside the minute cycle.
 - Report: new line 'कैंडल-सर्वे' (last / longest of 60 sweeps / sweeps over 60 s); doctor no longer calls the empty M box a fault after 14:30 (30/60 min forecast passes the close).
 - Not changed (owner setting): auto-bot entry window end 14:30 is the owner's saved value (app field), not code.
+
+## B438 — auto-bot time field would not save (07 Dec 15:57, owner)
+- Cause: the app re-reads the server rules every 20 s and wrote them back into the fields while the owner typed, so Save sent 14:30 again (4 saves 15:38-15:54 all kept 14:30; only a quick start edit 09:17 got through). Also "15-50" / "14-20" (dash) were refused, and 15:50 (past 15:15) refused the whole save.
+- Fix (app OTA, owner asked): fields marked "being edited" are not overwritten by the refresh; after Save the fields show what the server saved. Server: dash / dot / space / 4 digits read as HH:MM; a time outside 09:15-15:15 is pulled to the edge instead of refused.
+- Report: when the updater fails, a new line "अपडेट क्यों रुका" shows the installer's own reason (e9dc64c showed FAILED_RETRY_IN_10_MIN with no reason).

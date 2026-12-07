@@ -339,10 +339,12 @@ class Tests(unittest.TestCase):
 
     def test_config_validation_and_paper_only(self):
         bot, _, _ = make(lambda: ts(10, 0))
-        for bad in (self.rule(name="FINNIFTY"), self.rule(min_box=10), self.rule(lots=0), self.rule(start="08:00"), self.rule(end="15:25"),
+        for bad in (self.rule(name="FINNIFTY"), self.rule(min_box=10), self.rule(lots=0), self.rule(start="ab:cd"),
                     self.rule(start="12:00", end="11:00")):
             with self.assertRaises(ValueError):
                 bot.set_config(True, 4, 2, [bad])
+        cfg = bot.set_config(True, 4, 2, [self.rule(start="08:00", end="15:25")])   # B438: pulled inside the session, not refused
+        self.assertEqual((cfg["rules"][0]["start"], cfg["rules"][0]["end"]), ("09:15", "15:15"))
         with self.assertRaises(ValueError):
             bot.set_config(True, 201, 2, [])   # B380: ceiling is 200
         self.assertTrue(bot.status()["paper_only"])

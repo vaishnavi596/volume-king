@@ -40,6 +40,13 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     lines.append("BOT KING सर्वर रिपोर्ट (%s) • %s IST • बाज़ार %s" % (kind, _hm(now), "खुला" if market_open else "बंद"))
     st = _json(base / "autoupdate-status.json") or {}
     lines.append("अपडेट: %s • sha %s • लगा %s • जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
+    if str(st.get("result", "")).startswith("FAILED") and st.get("sha"):   # B438: say WHY the update failed (the installer log was only on the server)
+        try:
+            _lg = [x.strip() for x in (base / ("autoupdate-install-%s.log" % st["sha"])).read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+            _bad = [x for x in _lg if "BLOCKED" in x or "rror" in x or "rolled" in x.lower() or "fail" in x.lower()][-3:] or _lg[-3:]
+            lines.append("  अपडेट क्यों रुका: %s" % " | ".join(x[:140] for x in _bad))
+        except Exception:
+            pass
     check("updater", st.get("result") in ("UP_TO_DATE", "UPDATED_OK", "NEW_CODE_WAITING_FOR_MARKET_CLOSE", "NEW_CODE_WAITING_OPEN_TRADE"), st.get("result", "no status"))
 
     try:   # B322: server memory / disk / biggest processes

@@ -6475,7 +6475,10 @@ def app_main(page:ft.Page):
     ab_flt=ft.TextField(label="फ़िल्टर ≥ %",value="70",dense=True,width=100,keyboard_type=ft.KeyboardType.NUMBER)
     ab_lots=ft.TextField(label="लॉट",value="1",dense=True,width=70,keyboard_type=ft.KeyboardType.NUMBER)
     ab_start=ft.TextField(label="शुरू HH:MM",value="09:20",dense=True,width=105)
-    ab_end=ft.TextField(label="अंत HH:MM",value="14:30",dense=True,width=105)
+    ab_end=ft.TextField(label="अंत HH:MM (≤15:15)",value="14:30",dense=True,width=105)
+    ab_dirty=[False]   # B438: the 20-second server refresh overwrote the fields while the owner was typing (time never changed)
+    def ab_mark_dirty(e=None):
+        ab_dirty[0]=True
     ab_day=ft.Dropdown(label="दिन में",value="4",dense=True,width=95,options=[ft.dropdown.Option(str(i)) for i in (1,2,3,4,6,8,10,15,20,25,30,50,100,150,200)])   # B380: up to 200 (paper only)
     ab_open=ft.Dropdown(label="एक साथ",value="5",dense=True,width=95,options=[ft.dropdown.Option(str(i)) for i in (1,2,3,4,5,6,8,10)])
     ab_msg=ft.Text("",size=12,color=MUTED)
@@ -6503,13 +6506,15 @@ def app_main(page:ft.Page):
         ab_paint_status(await asyncio.to_thread(clone_v2_gateway.auto_status))
         try:page.update()
         except Exception as exc:log_error("auto_bot_paint",exc)
-    def ab_fill(name):
+    def ab_fill(name,force=False):
+        if ab_dirty[0] and not force:return   # B438: never overwrite what the owner is typing; Save (or a name change) refreshes
         r=ab_rules.get(name)
         if r:
             ab_box.value=str(int(r["min_box"]));ab_flt.value=str(int(r["min_filter"]));ab_lots.value=str(r["lots"]);ab_start.value=r["start"];ab_end.value=r["end"]
     def ab_name_changed(e):
-        ab_fill(ab_name.value);page.update()
+        ab_dirty[0]=False;ab_fill(ab_name.value,True);page.update()
     ab_name.on_change=ab_name_changed
+    for _f in (ab_box,ab_flt,ab_lots,ab_start,ab_end):_f.on_change=ab_mark_dirty
     async def ab_save(e=None):
         try:
             rule={"name":ab_name.value,"min_box":float(ab_box.value),"min_filter":float(ab_flt.value),"lots":int(float(ab_lots.value)),"start":ab_start.value.strip(),"end":ab_end.value.strip()}
@@ -6518,6 +6523,11 @@ def app_main(page:ft.Page):
         ab_rules[rule["name"]]=rule
         cfg={"enabled":bool(ab_on.value),"max_day":int(ab_day.value),"max_open":int(ab_open.value),"rules":list(ab_rules.values())}
         res=await asyncio.to_thread(clone_v2_gateway.auto_config,cfg)
+        if "rules" in res:
+            ab_dirty[0]=False
+            for _r in res.get("rules") or []:
+                if isinstance(_r,dict) and _r.get("name"):ab_rules[_r["name"]]=_r
+            ab_fill(ab_name.value,True)   # show what the server actually saved (e.g. 15-50 -> 15:15)
         ab_msg.value=("सेव हुआ • %s नियम • %s"%(len(res.get("rules",[])),"चालू" if res.get("enabled") else "बंद")) if "rules" in res else "सेव नहीं हुआ: "+str(res.get("reason") or res.get("detail") or res)[:140]
         ab_paint_status(await asyncio.to_thread(clone_v2_gateway.auto_status))
         try:page.update()
