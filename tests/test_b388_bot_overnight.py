@@ -66,6 +66,8 @@ if __name__ == "__main__":
 
 class FastManage(unittest.TestCase):
     def test_fast_manage_acts_on_open_trades_only_and_does_not_open_new_ones(self):
+        ab.ADVICE_DRIVES_BOT = True                               # B433: advisor off by default; this test needs it on
+        self.addCleanup(setattr, ab, "ADVICE_DRIVES_BOT", False)
         t = [ts(10, 0, day=(2026, 12, 3))]
         bot, opened, live = make(lambda: t[0])
         edits = []

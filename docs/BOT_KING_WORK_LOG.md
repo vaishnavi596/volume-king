@@ -3121,3 +3121,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 - Cause found: `take_pick` always opened at the live premium (even a WAIT row); the dialog text itself said the bot does not wait. So a waiting order given from the auto board was taken directly.
 - Fix (server): take_pick(name, mode): mode "wait" or (no mode and board row st=WAIT) -> waiting order (limit = board pull-back price, stop/target at the same % distance, state wait/filled False like the bot's own waiting orders); mode "now" -> buy at once. Gateway /auto/take accepts optional `mode`.
 - Fix (app, OTA): the chosen box in the pick dialog is sent as mode. An old app (no mode) already gets the right behaviour from the server (follows the board).
+
+## B436 — CI fix (07 Dec)
+- B3 CI red on 186e1b1: `test_b388 FastManage` expected the advisor to raise the bot's stop; B433 turned the advisor off for bot trades (market-only). Test now enables `ADVICE_DRIVES_BOT` for itself. No product code changed.
