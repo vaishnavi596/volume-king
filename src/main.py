@@ -5155,6 +5155,9 @@ def app_main(page:ft.Page):
                 if not fb:return False
                 wait=fb.get("wait");a1,a2,sl,tg=fb["avg1"],fb["avg2"],fb["sl"],fb["tg"];n0=None;n1,n2=fb["lots1"],fb["lots2"];kind="pct";basis=fb["basis"]   # B309: waiting price is filled in the fallback too
             tk_limit.value=format(wait,".2f") if wait is not None else ""
+            try:_L=max(1,int(float(tk_lots.value or 1)))
+            except (TypeError,ValueError):_L=1
+            n0=None;n1=min(_L,n1 or _L);n2=min(_L,n2 or _L)   # B424: the lots box keeps what the owner set (default 1); the auto-fill no longer raises it to 3-6
             tk_lv1_price.value=format(a1,".2f");tk_lv1_lots.value=str(n1)
             tk_lv2_price.value=format(a2,".2f");tk_lv2_lots.value=str(n2)
             if n0 is not None:tk_lots.value=str(n0)
@@ -5199,6 +5202,9 @@ def app_main(page:ft.Page):
                 a1,a2,sl,tg=fb["avg1"],fb["avg2"],fb["sl"],fb["tg"];n0=None;n1,n2=fb["lots1"],fb["lots2"]
             a1=min(a1,wait);a2=min(a2,a1);sl=min(sl,a2)
             tg=min(tg,round(wait*1.40,2))
+            try:_L=max(1,int(float(tk_lots.value or 1)))
+            except (TypeError,ValueError):_L=1
+            n0=None;n1=min(_L,n1 or _L);n2=min(_L,n2 or _L)   # B424: the lots box keeps what the owner set (default 1); the auto-fill no longer raises it to 3-6
             tk_lv1_price.value=format(a1,".2f");tk_lv1_lots.value=str(n1)
             tk_lv2_price.value=format(a2,".2f");tk_lv2_lots.value=str(n2)
             if n0 is not None:tk_lots.value=str(n0)

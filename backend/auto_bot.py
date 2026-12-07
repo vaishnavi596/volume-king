@@ -152,6 +152,7 @@ STOCK_MIN_FILTER = 80.0      # ... but more filter agreement
 POOL_MARGIN = 10.0             # a newcomer must out-rank the weakest member by this much to replace it
 POOL_SNAP_KEEP = 400
 POOL_DEFAULT = {"enabled": True, "extras": POOL_EXTRAS, "trade_stocks": True}   # owner 02 Dec 12:02: paper only, so the chosen stocks trade too (1 lot); set False to go back to shadow
+LOTS_SCALE_UP = False   # B424 (owner 07 Dec): 1 lot is the default everywhere; strength tiers no longer add lots above the owner's lots setting (set True to bring B346 back)
 MORNING_DEFAULT = {"enabled": True, "start": "09:16", "last_entry": "09:25", "exit": "09:30", "min_box": 80.0, "min_filter": 80.0}
 
 
@@ -1551,7 +1552,7 @@ class AutoBot:
         vix_get = self.deps.get("vix")
         skip, vfactor, _vn = vix_rule(vix_get() if vix_get else None, bd)
         tier = lot_tier(strength, pct, ncat, name not in NAMES)
-        lots = max(1, int(round(min(tier, 3) * factor * vfactor)))
+        lots = max(1, int(round((min(tier, 3) if LOTS_SCALE_UP else 1) * factor * vfactor)))
         if lots < 2:
             target = min(target, round(prem * 1.15, 2))
         wait = None
@@ -1910,7 +1911,7 @@ class AutoBot:
             notes.append("सुबह की खिड़की: आधे लॉट, %s पर निकास" % morn.get("exit", "09:30"))
         tier = lot_tier(strength, plan.get("agree_pct") or 0, ncat, is_stock)
         notes.append("बाज़ार की ताक़त %.0f%% → %d लॉट-स्तर" % (strength, tier))
-        lots = max(1, int(round(min(rule["lots"] * tier, max(3, rule["lots"])) * factor * vfactor * sfactor * mfactor)))
+        lots = max(1, int(round(min(rule["lots"] * tier, (max(3, rule["lots"]) if LOTS_SCALE_UP else rule["lots"])) * factor * vfactor * sfactor * mfactor)))
         _rg_lvl = int(self._regime(now).get("level") or 0)
         if _rg_lvl >= 1:                      # B394: caution day - half size, and no averaging below
             if lots > 1:

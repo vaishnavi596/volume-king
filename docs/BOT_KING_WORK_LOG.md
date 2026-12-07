@@ -3074,3 +3074,9 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 ## B423 — लाइव फ्यूचर्स तब भी जब कोई सौदा खुला न हो
 - कमी मिली: लाइव फ्यूचर्स सिर्फ़ तभी आते थे जब कोई ऑप्शन-सौदा खुला/रुका हो। एंट्री से पहले शॉर्टलिस्ट का "पैसा" ताज़ा नहीं मिलता था → 12:31 की तीन एंट्री तटस्थ पैसे पर।
 - अब: कोई सौदा न खुला हो तब भी (बाज़ार चालू, कोटा रुका न हो) शॉर्टलिस्ट के फ्यूचर्स की एक अकेली quote कॉल हर ~5 s; कभी raise नहीं करती।
+
+## B424 (07 Dec 13:25) - 1 lot default, owner's lots setting is the ceiling
+- auto_bot: LOTS_SCALE_UP=False - strength tiers no longer add lots above the owner's lots setting (default 1; owner sets 2 -> 2). Shares 1 lot.
+- app (OTA needed): manual ticket auto-fill no longer overwrites the lots box with 3-6; it keeps the owner's value (default 1); averaging lots = min(lots box, caps).
+- Carry-forward: already the default (server square_off False, trade carry None, auto-bot cfg carry True, time-stop off). Nothing changed.
+- Capital math checked (invested = fills value - sold value; now/day peak/all peak) - arithmetic correct.

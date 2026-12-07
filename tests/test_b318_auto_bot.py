@@ -219,7 +219,7 @@ class Tests(unittest.TestCase):
         bot.deps["vix"] = lambda: {"ltp": 16.0, "chg": 1.0}
         bot.set_config(True, 4, 2, [self.rule(lots=2)])
         bot.step(); t[0] += 20; bot.step()
-        self.assertEqual(opened[0][3], 2)                      # B346: strong tier 3 (cap 3) x VIX 0.5 = 1.5 -> 2
+        self.assertEqual(opened[0][3], 1)                      # B424: setting 2 x VIX 0.5 = 1
 
     def test_manage_breakeven_trail_and_time_stop(self):
         t = [ts(10, 0)]
@@ -278,7 +278,7 @@ class Tests(unittest.TestCase):
         bot.step()
         self.assertEqual(len(opened), 1)
         name, strike, side, lots, stop, target, partial = opened[0]
-        self.assertEqual((name, strike, side, lots, stop, target, partial), ("NIFTY", 24500.0, "CE", 3, 80.0, 132.0, 50.0))   # B346: rule 2 lots x strong tier 3, capped at 3
+        self.assertEqual((name, strike, side, lots, stop, target, partial), ("NIFTY", 24500.0, "CE", 2, 80.0, 132.0, 50.0))   # B424: never above the owner's lots setting (2)
 
     def test_bearish_buys_pe_and_disagreement_blocks(self):
         t = [ts(10, 0)]
@@ -1350,7 +1350,7 @@ class B393LotCap(unittest.TestCase):
         def do_open(name, expiry, strike, side, lots, stop, target, partial, limit=None, levels=None, target_avg=None):
             got.append((lots, levels)); live.add("p1"); return {"id": "p1"}
         bot.deps["open"] = do_open
-        bot.deps["vix"] = lambda: {"ltp": 15.8, "chg": 1.0}
+        bot.deps["vix"] = lambda: {"ltp": 13.0, "chg": 0}
         bot.set_config(True, 30, 2, [dict(name="NIFTY", min_box=70, min_filter=70, start="09:20", end="14:30", lots=2)])
         bot.step(); t[0] += 20; bot.step()
         self.assertTrue(got)
@@ -1366,3 +1366,19 @@ class B393LotCap(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "..", "backend", "auto_bot.py"), encoding="utf-8").read()
         self.assertIn("_cap = max([int(r.get(\"lots\") or 1) for r in (self.cfg.get(\"rules\") or [])]", src)
         self.assertIn("max(0, _cap - lots)", src)
+
+
+class B424OneLotDefault(unittest.TestCase):
+    def test_strength_tiers_do_not_add_lots(self):
+        self.assertFalse(ab.LOTS_SCALE_UP)
+        t = [ts(9, 30)]
+        bot, opened, _ = make(lambda: t[0])
+        bot.set_config(True, 4, 2, [dict(name="NIFTY", min_box=70, min_filter=70, start="09:20", end="14:30", lots=1)])
+        bot.step(); t[0] += 20; bot.step()
+        self.assertEqual(opened[0][3], 1)
+
+
+class B424TicketKeepsLots(unittest.TestCase):
+    def test_autofill_does_not_raise_lots_box(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
+        self.assertEqual(src.count("B424: the lots box keeps what the owner set"), 2)
