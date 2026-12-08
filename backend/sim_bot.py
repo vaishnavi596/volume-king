@@ -228,6 +228,12 @@ class World:
         self.paper = PaperEngine(None, clock=lambda: self.now)
         self.flow_rows = {}
         self._daily_cache = {}
+        self.real_n = self.bs_n = 0   # B461: premiums taken from the recorded live window vs Black-Scholes
+        try:
+            self.arch = market_flow.load_archive(os.environ.get("BOTKING_FLOW_ARCHIVE", str(PRIV / "flow-archive")))
+        except Exception:
+            self.arch = {}
+        self._arch_t = {d: {n: [r.get("t", 0) for r in rows] for n, rows in names.items()} for d, names in self.arch.items()}
         self._ctx_cache = {}
         deps = {
             "signals": self.signals, "strikes": self.strikes, "spot": self.spot, "spot_loose": self.spot, "last_px": self.spot,
@@ -326,8 +332,21 @@ class World:
                 bull = round(50 + tilt / 2)
         return {"bullish": bull, "bearish": 100 - bull, "buildup": (bu or {}).get("state"), "day": None}
 
+    def _arch_rows(self, n):
+        day = _day_of(self.now).isoformat()
+        rows = (self.arch.get(day) or {}).get(n)
+        if not rows:
+            return None, None
+        ts = self._arch_t[day][n]
+        return rows, ts
+
     def flow(self, n):
-        """Recorder-style money rows (futures only): one per minute of the last 20 minutes."""
+        """Recorder-style money rows. With a recorded live day: the REAL rows (futures build-up + call/put option money); else futures only."""
+        rows, ts = self._arch_rows(n)
+        if rows:
+            hi = bisect.bisect_right(ts, self.now)
+            lo = bisect.bisect_left(ts, self.now - 1800)
+            return rows[lo:hi]
         fb, oi = self._fut_upto(n)
         rows = []
         if not fb or not oi or not futures_buildup:
@@ -338,6 +357,20 @@ class World:
             rows.append({"t": t, "n": n, "px": fb[k - 1][4], "bu": (bu or {}).get("state"), "fo": (bu or {}).get("oi_change_pct"), "ft": t})
         return rows
 
+    def real_premium(self, n, strike, call):
+        """The recorded live option price (ATM+-5 window, <= 3 minutes old) or None."""
+        rows, ts = self._arch_rows(n)
+        if not rows:
+            return None
+        i = bisect.bisect_right(ts, self.now) - 1
+        if i < 0 or self.now - ts[i] > 180:
+            return None
+        for r in rows[i].get("w") or []:
+            if abs(float(r[0]) - float(strike)) < 1e-6:
+                v = r[2] if call else r[4]
+                return float(v) if isinstance(v, (int, float)) and v > 0 else None
+        return None
+
     # -- options --
     def _years(self, exp):
         end = datetime(exp.year, exp.month, exp.day, 15, 30, tzinfo=IST).timestamp()
@@ -345,7 +378,13 @@ class World:
 
     def premium(self, label):
         n, k, call, exp = self.labels[label]
+        real = self.real_premium(n, k, call)
+        if real:
+            self.real_n += 1
+            return real
         s = self.spot_now.get(n)
+        if s:
+            self.bs_n += 1
         return bs_premium(s, k, self._years(exp), IV.get(n, IV_SHARE), call) if s else None
 
     def strikes(self, n):
@@ -406,7 +445,7 @@ class World:
         exp = date.fromisoformat(expiry_iso)
         call = side == "CE"
         iv = IV.get(n, IV_SHARE)
-        prem = bs_premium(s, strike, self._years(exp), iv, call)
+        prem = self.real_premium(n, strike, call) or bs_premium(s, strike, self._years(exp), iv, call)
         if prem < 1:
             return {"ok": False, "reason": "premium too small"}
         lot = self.lots.get(n) or LOT_DEFAULT.get(n, 1)
@@ -549,7 +588,9 @@ def summarize(world, days, started):
             "still_open": len(world.open_ids()), "tape": tape,
             "pool_swaps": sum(len(x[1]) for x in ((world.bot.state.get("pool") or {}).get("swaps") or [])),   # B442: shortlist changes (last day)
             "journal": world.bot.journal_lines(limit=6) if hasattr(world.bot, "journal_lines") else [],
-            "model": "premium=Black-Scholes(IV %s, shares %.0f%%); boxes %d of 4 (no news/chain history); money guard = futures only; plan = bot rules (no advisor); data always fresh"
+            "real_days": sorted(d for d in getattr(world, "arch", {}) if d in {x.isoformat() for x in days}),
+            "real_prem": getattr(world, "real_n", 0), "bs_prem": getattr(world, "bs_n", 0),
+            "model": "premium=recorded live price on days in flow-archive else Black-Scholes(IV %s, shares %.0f%%); boxes %d of 4 (no news); money guard = recorded futures+option money on archive days else futures only; plan = real trade_advisor; data always fresh"
                      % ({k: "%.0f%%" % (v * 100) for k, v in IV.items()}, IV_SHARE * 100, SIM_MIN_BOXES)}
 
 

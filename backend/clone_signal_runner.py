@@ -103,6 +103,7 @@ except ImportError:
     market_flow = None
 FLOW_FILE = Path(os.environ.get("BOTKING_FLOW_OUT", str(OUT_FILE.parent / "market-flow.jsonl")))
 FLOW_REC = market_flow.Recorder(FLOW_FILE) if market_flow else None
+ARCHIVE_STATE = {"t": 0.0}
 BOX_STATE = {"rows": {}, "cursor": 0, "oi": {}, "oi_cursor": 0, "chains": {}, "bars": {}, "last_out": {}}
 CHAINS_FILE = Path(os.environ.get("BOTKING_CHAINS_OUT", str(OUT_FILE.parent / "chains-latest.json")))
 try:   # B294: OI lock (display only, never a vote); the runner keeps working without it
@@ -1699,6 +1700,12 @@ def box_publish(now):
             FLOW_REC.tick(now, list(SYMBOLS) + list(STOCK_ROSTER),
                           lambda n: float((BOX_STATE["bars"].get(n) or [[0, 0, 0, 0, 0]])[-1][4] or 0),
                           _fut_of, lambda n: BOX_STATE["chains"].get(n))
+        except Exception:
+            pass
+    if (not market_open) and market_flow is not None and now - ARCHIVE_STATE["t"] > 600:   # B461: keep every finished day's recorder rows for the simulator
+        ARCHIVE_STATE["t"] = now
+        try:
+            market_flow.archive_days(str(FLOW_FILE), str(OUT_FILE.parent / "flow-archive"), now)
         except Exception:
             pass
     table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats), "missing": {b: [k for k in rows if not rows[k].get(b)] for b in "TCMFNO"},

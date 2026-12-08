@@ -119,6 +119,83 @@ def append(path, rows, now):
             pass
 
 
+# ---- B461: a permanent day-by-day copy of the recorder rows (real spot, futures build-up, call/put money and the ATM+-5 strike window with REAL option prices + OI) ----
+ARCHIVE_KEEP_DAYS = 90
+
+
+def archive_days(path, arch_dir, now):
+    """Copy the recorder rows of every FINISHED day (before today, or today after 15:31 IST) into arch_dir/YYYY-MM-DD.jsonl.gz, once. Old files beyond ARCHIVE_KEEP_DAYS are removed.
+    Returns the list of day names written."""
+    import gzip
+    from datetime import datetime, timezone, timedelta
+    ist = timezone(timedelta(hours=5, minutes=30))
+    cur = datetime.fromtimestamp(now, ist)
+    today = cur.date()
+    done_today = cur.hour * 60 + cur.minute >= 15 * 60 + 31
+    out_dir = Path(arch_dir)
+    by = {}
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    r = json.loads(ln)
+                    d = datetime.fromtimestamp(int(r["t"]), ist).date()
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if d < today or (d == today and done_today):
+                    by.setdefault(d, []).append(ln.rstrip("\n"))
+    except OSError:
+        return []
+    wrote = []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for d, lines in sorted(by.items()):
+        if d.weekday() >= 5 or len(lines) < 200:
+            continue
+        f = out_dir / ("%s.jsonl.gz" % d.isoformat())
+        if f.exists():
+            try:
+                with gzip.open(f, "rt", encoding="utf-8") as fh:
+                    if sum(1 for _ in fh) >= len(lines):
+                        continue
+            except (OSError, EOFError):
+                pass
+        tmp = f.with_name(f.name + ".tmp")
+        with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        tmp.replace(f)
+        wrote.append(d.isoformat())
+    try:
+        for f in sorted(out_dir.glob("*.jsonl.gz"))[:-ARCHIVE_KEEP_DAYS]:
+            f.unlink()
+    except OSError:
+        pass
+    return wrote
+
+
+def load_archive(arch_dir):
+    """{day 'YYYY-MM-DD': {name: [rows oldest first]}} from the archive files (empty when there are none)."""
+    import gzip
+    out = {}
+    for f in sorted(Path(arch_dir).glob("*.jsonl.gz")) if Path(arch_dir).exists() else []:
+        day = f.name[:10]
+        names = {}
+        try:
+            with gzip.open(f, "rt", encoding="utf-8") as fh:
+                for ln in fh:
+                    try:
+                        r = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict) and r.get("n"):
+                        names.setdefault(r["n"], []).append(r)
+        except (OSError, EOFError):
+            continue
+        for rows in names.values():
+            rows.sort(key=lambda x: x.get("t", 0))
+        out[day] = names
+    return out
+
+
 def load(path):
     out = {}
     try:

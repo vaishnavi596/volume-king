@@ -3230,3 +3230,8 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 ## B460 (08 Dec 2026): simulator runs again as soon as the bot code changes
 - sim_due: besides the 20 h rule, a new code fingerprint (sim_bot/auto_bot/trade_advisor/box_table/scanner_engine/market_flow/server_paper_positions) makes it due after market hours with >= 30 min since the last run; a run cut short by the market (partial) is repeated. Result file carries "ver". The report's existing "सिम प्रगति" lines show the running progress per day, so a report one hour later already shows results.
 - Status: PENDING CI.
+
+## B461 (08 Dec 2026): permanent day archive of the live recorder + simulator replays recorded prices/money
+- The live recorder (market-flow.jsonl, every 60 s per name: spot, futures build-up, call/put money, ATM+-5 strike window with REAL option prices + OI) was trimmed to ~2 days. Now every finished day is copied once to flow-archive/YYYY-MM-DD.jsonl.gz (90 days kept). Simulator: on days with an archive it uses the recorded option price (<= 3 min old, strike in window) instead of Black-Scholes and the real recorded money rows (futures + option window) for the money guard; otherwise it falls back as before. Report line "सिम का डेटा: असली रिकॉर्ड-किए दिन ..." shows how many days / prices were real.
+- Limit: history starts with the first archived day (07/08 Dec rows still in the file are archived on the first run after deploy); more days = more real replay. News and chain-wide OI still missing.
+- Status: PENDING CI.

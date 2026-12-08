@@ -98,6 +98,9 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("सिम्युलेटर (%s, %d दिन, %d नाम, %.0f मिनट): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f" % (
                 time.strftime("%d %b %H:%M", time.gmtime(_sim["at"] + 19800)), len(_sim.get("days") or []), len(_sim.get("names") or []),
                 (_sim.get("took_s") or 0) / 60.0, _sim.get("trades", 0), _sim.get("wins", 0), _sim.get("losses", 0), _sim.get("pnl", 0)))
+            _rd = _sim.get("real_days") or []
+            lines.append("  सिम का डेटा: असली रिकॉर्ड-किए दिन %d (%s) • असली भाव %s बार, गणित वाले %s बार" % (
+                len(_rd), ", ".join(x[5:] for x in _rd[-6:]) or "अभी कोई नहीं", _sim.get("real_prem", 0), _sim.get("bs_prem", 0)))
             if _sim.get("partial"):
                 lines.append("  सिम अधूरा: बाज़ार खुलने से पहले रोका गया (%s/%s दिन पूरे) • अगली रात फिर" % (_sim.get("done_days"), _sim.get("total_days")))
             _br = _sim.get("by_reason") or {}
