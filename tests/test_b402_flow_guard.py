@@ -9,6 +9,7 @@ sys.path.append(os.path.join(ROOT, "tests"))
 import auto_bot as ab  # noqa: E402,F401
 import market_flow as mf  # noqa: E402
 from test_b318_auto_bot import make, ts  # noqa: E402
+ab.FLOW_CE_STRONG_ONLY = False   # B450 rule is tested separately; the older guard tests use CE trades
 
 
 def rows(t_last, bu, call_side=0, put_side=0, n=3):
@@ -283,3 +284,9 @@ class B432HoldUnlessAdverse(unittest.TestCase):
         bot, t, closed, dropped, stops = g.setup(rows(now - 20, "SHORT_BUILDUP", call_side=-1, put_side=1))
         bot.fast_manage(); t[0] += 200; bot.state_rows = rows(t[0] - 20, "SHORT_BUILDUP", call_side=-1, put_side=1); bot.fast_manage()
         self.assertTrue(closed)
+
+
+class B450CeStrongOnly(unittest.TestCase):
+    def test_default_on(self):
+        src = open(os.path.join(ROOT, "backend", "auto_bot.py"), encoding="utf-8").read()
+        self.assertIn("FLOW_CE_STRONG_ONLY = True", src)

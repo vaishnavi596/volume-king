@@ -7,7 +7,8 @@ DEFAULT_FILTERS = ["Supertrend", "EMA 9/21", "RSI 14", "MACD", "VWAP",
 OPTION_FILTERS = ["OI Support", "OI Resistance", "OI Profile", "Dhan Max Pain"]
 ALL_FILTERS = DEFAULT_FILTERS + OPTION_FILTERS + ["SMA 5/20", "Volume", "ATR 14", "News Headlines"]
 
-OWNER_FILTERS = ALL_FILTERS[:17]   # B261: the owner's 17-of-18 selection (all but News Headlines); 13 candle filters vote, 4 OI are context only
+TEST_OFF = ("RSI 14", "SMC Structure")   # B450 (owner 08 Dec): filter-lab 38% right (coin-flip or worse) -> stop voting for today's live test
+OWNER_FILTERS = [f for f in ALL_FILTERS[:17] if f not in TEST_OFF]   # B261: the owner's 17-of-18 selection (all but News Headlines); 13 candle filters vote, 4 OI are context only
 
 
 def server_filters(path=None):

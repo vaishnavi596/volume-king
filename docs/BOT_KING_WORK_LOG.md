@@ -3183,3 +3183,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B449 (08 Dec 2026): simulator A/B — money-flow exit off
 Sim 25 days showed BOT_FLOW_EXIT −1.87 lakh (55/268 wins). After the nightly run (outside 08:45–16:15) the runner now replays the same days with `BOTKING_SIM_NOFLOW=1` (flow dep returns None) into `sim-noflow.json`; report line "सिम A/B". Caveat: sim flow is futures-only; change the live bot only if the gain is robust.
+
+## B450 (08 Dec 2026): live test — weak filters off, CE flow exit only when strong
+Owner: stop what loses / does not work, test today. Filter-lab: RSI 14 and SMC Structure 38% right -> removed from OWNER_FILTERS (15 vote). Money-flow "down" right only 25% (up 87%) -> a CE trade exits on flow only when strong (futures AND options against); PE unchanged. Revert: TEST_OFF=() / FLOW_CE_STRONG_ONLY=False. Judge by the 08 Dec evening report vs 07 Dec (-15857) and the sim A/B.

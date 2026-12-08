@@ -117,6 +117,7 @@ AVG_LOTS_X = 1.0           # lots added at the level = this x the first lots (ow
 WAIT_MIN_PCT = 70          # B365: a waiting (pullback) order needs the same advisor agreement as an immediate one
 WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at once
 WAIT_MAX_DIP_PCT = 1.0     # B381: today 6 of 6 pullback orders never filled (they waited for a 2%+ dip while the signal was already in the trade's favour): the limit sits at most this % under the live premium
+FLOW_CE_STRONG_ONLY = True  # B450: CE trades leave on money-flow only when futures AND options are both clearly against
 FLOW_CONFIRM_S = 120       # B405: the money must stay against the trade this long (recorder rows every 60 s) before the bot exits; both futures and options against (score -3) exits at once
 SAME_DIR_MAX = 2          # B410: open + waiting bot trades allowed in one direction (CE = up, PE = down) at the same time
 FLOW_CLEAR_S = 60         # B409: how long the money must stay non-adverse before the "against us" clock restarts
@@ -1300,6 +1301,8 @@ class AutoBot:
                     pass
         strong = fv["s"] <= -3                       # futures AND options both against: no second look needed
         held = fv["t"] - t["fadv_t0"]                # how long (by recorder rows) the picture has stayed against us
+        if FLOW_CE_STRONG_ONLY and t.get("side") == "CE" and not strong:   # B450: "money down" was right only 25% (PE-side money-up 87%) -> a CE trade leaves on flow only when futures AND options both clearly against
+            return False
         if (strong or held >= FLOW_CONFIRM_S) and now - t["t"] >= FLOW_MIN_AGE_S:
             self._close_with(t["id"], px, "BOT_FLOW_EXIT")
             self._fstat("exit")
