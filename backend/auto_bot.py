@@ -1359,6 +1359,7 @@ class AutoBot:
                         _cur = p.get("stop")
                         if isinstance(_cur, (int, float)) and _cur < _ns < px:
                             self.deps["edit_stop"](t["id"], _ns)
+                            t["lock_stop"] = _ns
                             self._log("%s: शिखर %.2f → स्टॉप मुनाफ़े का आधा बचाने %.2f पर" % (t["name"], t["peak"], _ns))
                             self._jev(t["id"], "बोट ने शिखर %.2f पर मुनाफ़े का आधा बचाया: स्टॉप ऊपर → %.2f (पैसा साथ नहीं)" % (t["peak"], _ns))
                     except Exception:
@@ -1374,7 +1375,8 @@ class AutoBot:
                         self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
                         self._jev(t["id"], "बोट ने ट्रेल से निकाला @ %.2f (शिखर %.2f से -%d%%)" % (px, t["peak"], TRAIL_PCT))
                 elif not fav and not t.get("be") and px >= first * (1 + BE_AT_PCT / 100.0):
-                    self.deps["edit_stop"](t["id"], round(first * 0.99, 2))
+                    if round(first * 0.99, 2) > max(t.get("lock_stop") or 0, p.get("stop") or 0):   # B453: never lower a stop the +4% lock has just raised
+                        self.deps["edit_stop"](t["id"], round(first * 0.99, 2))
                     t["be"] = True
                     self._log("%s: +%d%% पहुँचा → स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], BE_AT_PCT, first * 0.99))
                     self._jev(t["id"], "बोट ने +%d%% पर स्टॉप खरीद-भाव पर किया" % BE_AT_PCT)
