@@ -43,7 +43,7 @@ class B439Simulator(unittest.TestCase):
             json.dump({"name": "NIFTY", "bars": bars, "fut": fut, "oi": oi}, fh)
         w = sb.World(sb.load(d, ["NIFTY"]), {"NIFTY": 65}, None, workdir=d)
         from unittest import mock   # B450: the B448 self-stop must not depend on the clock the CI runs at
-        with mock.patch.object(sb, "market_window", lambda now=None: False):
+        with mock.patch.object(sb, "market_window", lambda now=None: False), mock.patch.dict(os.environ, {"BOTKING_SIM_OLDPLAN": "1"}):   # B459: this test is about the replay machinery, the fixed old plan keeps it deterministic
             w.run_day(date(2026, 12, 3))
         res = sb.summarize(w, [date(2026, 12, 3)], 0)
         self.assertIn("by_reason", res)
@@ -62,3 +62,31 @@ class B439Simulator(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class B459RealAdvisorPlan(unittest.TestCase):
+    def test_plan_comes_from_the_real_advisor(self):
+        sb = _load()
+        d = tempfile.mkdtemp()
+        random.seed(5)
+        bars, p = [], 26000.0
+        day = date(2026, 11, 20)
+        while day <= date(2026, 12, 3):
+            if day.weekday() < 5:
+                t0 = datetime(day.year, day.month, day.day, 9, 15, tzinfo=IST).timestamp()
+                for m in range(375):
+                    o = p; p *= 1 + random.gauss(0.00002, 0.0004)
+                    bars.append([int(t0 + 60 * m), o, max(o, p) * 1.0002, min(o, p) * 0.9998, p, 1000.0])
+            day += timedelta(days=1)
+        with gzip.open(os.path.join(d, "NIFTY.json.gz"), "wt") as fh:
+            json.dump({"name": "NIFTY", "bars": bars, "fut": [], "oi": []}, fh)
+        w = sb.World(sb.load(d, ["NIFTY"]), {"NIFTY": 65}, None, workdir=d)
+        t = datetime(2026, 12, 3, 11, 0, tzinfo=IST).timestamp()
+        w.now, w.minute_t0 = t, int(t)
+        w.spot_now["NIFTY"] = float(w.data["NIFTY"]["bars"][w._upto("NIFTY", t) - 1][4])
+        plan = w.plan("NIFTY", "2026-12-08", round(w.spot_now["NIFTY"] / 50) * 50, "CE")
+        self.assertTrue(plan.get("ok"), plan)
+        self.assertIn(plan["plan"], ("NOW", "WAIT", "AVOID"))
+        self.assertIn("agree_pct", plan)
+        self.assertEqual(plan["lot_size"], 65)
+        self.assertNotEqual(plan.get("text"), "SIM")

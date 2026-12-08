@@ -3221,3 +3221,8 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 ## B458 (08 Dec 2026): gateway memory profiler (leak hunt, no commands needed)
 - tracemalloc (1 frame) in the real gateway; every 10 min writes mem-profile.json (RSS, traced MB, 5 biggest growing file:line sites); server report prints one line "गेटवे मेमोरी". Off with BOTKING_MEMPROF=0.
 - Status: PENDING CI. Next: read the line in tomorrow's reports, fix the named site.
+
+## B459 (08 Dec 2026): simulator uses the REAL trade_advisor plan + advice
+- Gap found: sim plan was fixed (always NOW, stop -20%, target +25%, agree 80%); live uses advisor.option_entry/assess. Now sim builds the same context (candles, daily from 1m, real box row, scanner row) and calls the same advisor; BOTKING_SIM_OLDPLAN=1 keeps the old plan for A/B. Fetch +8 warm-up days.
+- First offline run (5 names, 25 days, BS premiums): old plan 160 trades 70 wins +6,953; advisor plan 53 trades 29 wins +24,718 (first ~5 days no trades: daily history warm-up, fixed by +8 days). Sim stays optimistic (BS premium, no spread, futures-only money, no news / option-chain OI).
+- Status: PENDING CI. Remaining sim gaps: real option premiums/OI, chain, news, option-window money, daily live-data recorder.

@@ -10,8 +10,8 @@ Data (fetched once per night from the local gateway, after the close):
 What is NOT real (said in the report):
   * option premiums: Dhan's expired-option history is not entitled on this account, so a premium is
     Black-Scholes from the underlying (fixed IV per name, nearest weekly/monthly expiry)
-  * option-chain money (call/put OI), news and the advisor plan: not available historically -
-    the money guard runs on futures only, the plan is the bot's own stop/target rules
+  * option-chain money (call/put OI) and news: not available historically - the money guard runs on futures only
+  * (B459) the PLAN and the order-book advice now come from the REAL trade_advisor (same context as the live gateway)
   * the data is always 'fresh' (this tests the trading logic, not the feed)
 
 Run:  python3 sim_bot.py [--days 25] [--names NIFTY,BANKNIFTY,...] [--offline DIR]
@@ -32,6 +32,7 @@ if os.path.dirname(os.path.abspath(__file__)) not in sys.path:   # (tests alread
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.environ.get("BOTKING_GATEWAY_ROOT", "/home/opc/botking-clone-v2-runtime"))   # auto_bot / paper engine live in the gateway runtime
 import box_table  # noqa: E402
+import trade_advisor as advisor  # noqa: E402
 import market_flow  # noqa: E402
 import auto_bot as ab  # noqa: E402
 from auto_bot import AutoBot  # noqa: E402
@@ -56,6 +57,7 @@ LOT_DEFAULT = {"NIFTY": 65, "BANKNIFTY": 30, "SENSEX": 20}
 SCANNER_BARS = 300
 WARM_DAYS = 4
 SIM_RAW_BARS = 800
+SIM_WARM_EXTRA = 8
 SIM_MIN_BOXES = 3   # live needs 4 of 6 boxes; the sim has only 4 (T, C, M, F - no news / option-chain history), so 3 of 4
 
 
@@ -225,6 +227,8 @@ class World:
         self.workdir = workdir or tempfile.mkdtemp(prefix="botking-sim-")
         self.paper = PaperEngine(None, clock=lambda: self.now)
         self.flow_rows = {}
+        self._daily_cache = {}
+        self._ctx_cache = {}
         deps = {
             "signals": self.signals, "strikes": self.strikes, "spot": self.spot, "spot_loose": self.spot, "last_px": self.spot,
             "plan": self.plan, "open": self.open, "open_ids": self.open_ids, "position": self.position, "vix": lambda: None,
@@ -234,7 +238,7 @@ class World:
             "chain_rows": lambda n: None, "cancel_pending": self.paper.cancel_pending, "flow": (lambda n: None) if os.environ.get("BOTKING_SIM_NOFLOW") else self.flow,
             "priority": lambda *a: None, "advice": lambda i: None, "close": lambda i, px, reason="MANUAL": self.paper.close(i, px, reason),
             "today_net": self.paper._today_net, "result": self.result, "closed_info": self.closed_info,
-            "age": lambda n: 5.0, "universe": lambda: list(self.names), "day_bars": self.day_bars,
+            "advice": self.advice, "age": lambda n: 5.0, "universe": lambda: list(self.names), "day_bars": self.day_bars,
         }
         self.bot = AutoBot(os.path.join(self.workdir, "sim.auto.json"), deps, clock=lambda: self.now)
         for _m in ("_tape_save", "_scout_save", "_save"):   # no disk writes every step (the live bot saves its files; the sim keeps them in memory)
@@ -352,6 +356,49 @@ class World:
         atm = round(s / st) * st
         return expiry_for(n, _day_of(self.now)).isoformat(), [atm + st * i for i in range(-10, 11)]
 
+    def _daily(self, n):
+        """Completed daily candles of the name from its 1-minute history (what the live advisor reads from daily-latest.json)."""
+        day = _day_of(self.now)
+        c = self._daily_cache.get(n)
+        if c and c[0] == day:
+            return c[1]
+        by = {}
+        for b in self.data[n]["bars"]:
+            d = _day_of(b[0])
+            if d >= day:
+                break
+            r = by.get(d)
+            if r is None:
+                by[d] = [b[0], b[1], b[2], b[3], b[4], b[5]]
+            else:
+                r[2] = max(r[2], b[2]); r[3] = min(r[3], b[3]); r[4] = b[4]; r[5] += b[5]
+        out = [by[k] for k in sorted(by)]
+        self._daily_cache[n] = (day, out)
+        return out
+
+    def ctx(self, n):
+        """The advisor's context of one name, built exactly like the live gateway (candles + daily + the real box row + scanner row)."""
+        key = (n, self.minute_t0)
+        if key in self._ctx_cache:
+            return self._ctx_cache[key]
+        box, scan = self.signals(n)
+        hi = self._upto(n, self.now)
+        bars = [list(b) for b in self.data[n]["bars"][max(0, hi - SIM_RAW_BARS):hi]]
+        c = advisor.build_context(bars, self._daily(n), box, scan, None, self.now) if bars else None
+        if len(self._ctx_cache) > 400:
+            self._ctx_cache.clear()
+        self._ctx_cache[key] = c
+        return c
+
+    def advice(self, pid):
+        """The same live opinion (advisor.assess) the order book shows - the bot acts on it too."""
+        p = next((dict(x) for x in self.paper.open_positions() if x["id"] == pid), None)
+        if not p:
+            return None
+        n = str(p["symbol"]).split()[0]
+        c = self.ctx(n) if n in self.data else None
+        return advisor.assess(p, c, self.now, self.paper.last_price.get(p["symbol"])) if c else None
+
     def plan(self, n, expiry_iso, strike, side):
         s = self.spot_now.get(n)
         if not s:
@@ -362,9 +409,19 @@ class World:
         prem = bs_premium(s, strike, self._years(exp), iv, call)
         if prem < 1:
             return {"ok": False, "reason": "premium too small"}
-        return {"ok": True, "plan": "NOW", "premium": prem, "stop_premium": round(prem * 0.8, 2), "target_premium": round(prem * 1.25, 2),
-                "agree_pct": 80, "lot_size": self.lots.get(n) or LOT_DEFAULT.get(n, 1), "iv": iv * 100,
-                "delta": round(bs_delta(s, strike, self._years(exp), iv, call), 2), "rr_now": 1.25, "text": "SIM"}
+        lot = self.lots.get(n) or LOT_DEFAULT.get(n, 1)
+        if os.environ.get("BOTKING_SIM_OLDPLAN"):   # the old fixed plan (A/B only)
+            return {"ok": True, "plan": "NOW", "premium": prem, "stop_premium": round(prem * 0.8, 2), "target_premium": round(prem * 1.25, 2),
+                    "agree_pct": 80, "lot_size": lot, "iv": iv * 100,
+                    "delta": round(bs_delta(s, strike, self._years(exp), iv, call), 2), "rr_now": 1.25, "text": "SIM"}
+        c = self.ctx(n)
+        if not c:
+            return {"ok": False, "reason": "no candle history"}
+        exp_ts = datetime(exp.year, exp.month, exp.day, 15, 30, tzinfo=IST).timestamp()
+        plan = advisor.option_entry(call, s, strike, exp_ts, prem, c, self.now)   # the SAME advisor the live gateway uses
+        if isinstance(plan, dict):
+            plan["lot_size"] = lot
+        return plan
 
     def open(self, n, expiry_iso, strike, side, lots, stop, target, partial, limit=None, levels=None, target_avg=None):
         exp = date.fromisoformat(expiry_iso)
@@ -526,7 +583,7 @@ def main(argv=None):
     if "--offline" not in argv:
         from clone_signal_runner import SSK_FILE
         key = SSK_FILE.read_bytes().strip().decode("ascii")
-        fetch(key, names, days_n, datetime.now(IST).date())
+        fetch(key, names, days_n + SIM_WARM_EXTRA, datetime.now(IST).date())   # B459: extra days only warm the advisor's daily profile (it needs >= 5 completed days)
     data = load(data_dir, names)
     if not data:
         print("SIM_NO_DATA")
