@@ -3226,3 +3226,7 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 - Gap found: sim plan was fixed (always NOW, stop -20%, target +25%, agree 80%); live uses advisor.option_entry/assess. Now sim builds the same context (candles, daily from 1m, real box row, scanner row) and calls the same advisor; BOTKING_SIM_OLDPLAN=1 keeps the old plan for A/B. Fetch +8 warm-up days.
 - First offline run (5 names, 25 days, BS premiums): old plan 160 trades 70 wins +6,953; advisor plan 53 trades 29 wins +24,718 (first ~5 days no trades: daily history warm-up, fixed by +8 days). Sim stays optimistic (BS premium, no spread, futures-only money, no news / option-chain OI).
 - Status: PENDING CI. Remaining sim gaps: real option premiums/OI, chain, news, option-window money, daily live-data recorder.
+
+## B460 (08 Dec 2026): simulator runs again as soon as the bot code changes
+- sim_due: besides the 20 h rule, a new code fingerprint (sim_bot/auto_bot/trade_advisor/box_table/scanner_engine/market_flow/server_paper_positions) makes it due after market hours with >= 30 min since the last run; a run cut short by the market (partial) is repeated. Result file carries "ver". The report's existing "सिम प्रगति" lines show the running progress per day, so a report one hour later already shows results.
+- Status: PENDING CI.

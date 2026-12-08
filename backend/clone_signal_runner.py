@@ -1408,12 +1408,33 @@ def move_study_loop(key):
 SIM_FILE = OUT_FILE.parent / "sim-latest.json"
 
 
-def sim_due(now, last_at):
-    """B439: the simulator runs once a day outside market hours (after 16:15 or before 08:00 IST, weekends too) when the last run is 20 h+ old."""
+SIM_CODE_FILES = ("sim_bot.py", "auto_bot.py", "trade_advisor.py", "box_table.py", "scanner_engine.py", "market_flow.py", "server_paper_positions.py")
+
+
+def sim_code_ver():
+    """B460: fingerprint of the code the simulator replays - a new deployed bot version makes the simulator due again at once (no waiting for tomorrow)."""
+    import hashlib
+    here = os.path.dirname(os.path.abspath(__file__))
+    h = hashlib.sha1()
+    for f in SIM_CODE_FILES:
+        try:
+            h.update(open(os.path.join(here, f), "rb").read())
+        except OSError:
+            pass
+    return h.hexdigest()[:10]
+
+
+def sim_due(now, last_at, last_ver=None, ver=None):
+    """B439/B460: the simulator runs outside market hours (after 16:15 or before 08:00 IST, weekends too) when the last run is 20 h+ old,
+    OR when the bot code changed since the last run (then at least 30 minutes after the previous run)."""
     ist = datetime.fromtimestamp(now, IST)
     hm = ist.hour * 60 + ist.minute
     quiet = ist.weekday() >= 5 or hm >= 16 * 60 + 15 or hm < 8 * 60
-    return quiet and (now - (last_at or 0)) >= 20 * 3600
+    if not quiet:
+        return False
+    if (now - (last_at or 0)) >= 20 * 3600:
+        return True
+    return bool(ver and last_ver != ver and (now - (last_at or 0)) >= 30 * 60)
 
 
 def _in_market_hours():
@@ -1428,13 +1449,15 @@ def sim_loop():
     while True:
         try:
             try:
-                last = json.loads(SIM_FILE.read_text(encoding="utf-8")).get("at")
+                _doc = json.loads(SIM_FILE.read_text(encoding="utf-8"))
+                last, last_ver = _doc.get("at"), (None if _doc.get("partial") else _doc.get("ver"))   # a run cut short by the market is run again
             except (OSError, ValueError, AttributeError):
-                last = None
-            if sim_due(time.time(), last):
+                last, last_ver = None, None
+            _ver = sim_code_ver()
+            if sim_due(time.time(), last, last_ver, _ver):
                 atomic_write(SIM_FILE.with_name("sim-running.json"), json.dumps({"started": int(time.time())}) + "\n")   # B443: the report says it is running
                 here = os.path.dirname(os.path.abspath(__file__))
-                env = dict(os.environ, PYTHONPATH=here)
+                env = dict(os.environ, PYTHONPATH=here, BOTKING_SIM_VER=_ver)
                 subprocess.run([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25"], env=env, timeout=4 * 3600,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
                 try:   # B449: A/B — same 25 days with the money-flow exit switched off, own result file (never touches sim-latest.json)

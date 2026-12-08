@@ -617,6 +617,7 @@ def main(argv=None):
         except Exception as exc:
             print("SIM_PROGRESS_ERROR", type(exc).__name__, exc, flush=True)
     res = summarize(world, days, started)
+    res["ver"] = os.environ.get("BOTKING_SIM_VER")   # B460: which bot code this result belongs to
     if stopped:
         res["partial"] = True
         res["done_days"] = done
