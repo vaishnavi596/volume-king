@@ -53,6 +53,28 @@ REG_CALM_PCT = 0.15          # last 15 minutes narrower than this (~40 NIFTY poi
 REG_CALM_BARS = 15
 
 
+TREND_GATE_W = 30            # B457: minutes of NIFTY 1m bars looked at
+TREND_GATE_EFF = 0.75        # net move / range of those minutes; >= this = a clean trend (25-day study: such a trend kept going 64-71% of the time)
+
+
+def trend_gate(bars, side):
+    """B457 (owner 08 Dec): never trade against a clean trend. Pure. bars = 1-minute [ts, o, h, l, c, v]. Returns a Hindi reason string when blocked, else None."""
+    try:
+        rows = [b for b in (bars or []) if len(b) >= 5][-(TREND_GATE_W + 1):]
+        if len(rows) < TREND_GATE_W + 1:
+            return None
+        hi, lo = max(b[2] for b in rows), min(b[3] for b in rows)
+        net = rows[-1][4] - rows[0][4]
+        if hi <= lo or abs(net) / (hi - lo) < TREND_GATE_EFF:
+            return None
+        up = net > 0
+        if (side == "PE" and up) or (side == "CE" and not up):
+            return "बाज़ार %d मिनट से साफ़ %s चल रहा है — उलटी दिशा (%s) का सौदा नहीं" % (TREND_GATE_W, "ऊपर" if up else "नीचे", side)
+    except Exception:
+        return None
+    return None
+
+
 def day_regime(bars, now):
     """Pure. bars = 1-minute [ts, o, h, l, c, v]. Level 0 normal / 1 caution (no averaging, half lots, open profits locked to cost) / 2 safe zone (no new trades)."""
     out = {"level": 0, "max_swing": 0.0, "range_pct": 0.0, "n_big": 0, "calm": False, "n": 0, "swings": []}
@@ -1897,6 +1919,17 @@ class AutoBot:
         if seen["n"] < CONFIRM_CYCLES:
             st["why"] = "शर्त पूरी, पुष्टि %d/%d" % (seen["n"], CONFIRM_CYCLES)
             return
+        _gb = self.deps.get("day_bars")   # B457: no trade against a clean 30-minute NIFTY trend
+        if _gb:
+            try:
+                _tg = trend_gate(_gb("NIFTY"), "CE" if bd > 0 else "PE")
+            except Exception:
+                _tg = None
+            if _tg:
+                st["why"] = _tg
+                self._fstat("trend_block", name)
+                self.state["seen"].pop(name, None)
+                return
         side = "CE" if bd > 0 else "PE"
         pick = self.deps["strikes"](name)
         spot = self.deps["spot"](name)

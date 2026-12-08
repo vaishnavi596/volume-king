@@ -3208,3 +3208,8 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 - Owner: a pause after losses is wrong; read the market regime instead. Flow exits: live 11/11 lost (-14,100), sim 55/268 wins.
 - Change: LOSS_PAUSE removed; FLOW_EXIT_ON=False (flow still blocks entries and stops averaging; manual-trade flow guard only warns unless BOTKING_MANUAL_FLOW_EXIT=1). Stop, lock, break-even exits unchanged.
 - Status: PENDING CI. Next: false-breakout / regime detector measured on 08 Dec tape before any rule.
+
+## B457 (08 Dec 2026): no entry against a clean 30-minute NIFTY trend
+- Evidence (25-day sim data, 5 names, 1m bars): when net/range over 30 min >= ~0.75 the trend continued 15 min later 64-71% (choppy third 54-62%); failed up-breakouts fell further only 23-35% (fade idea not supported). Costs and down-side breakouts not included.
+- Change: trend_gate() in auto_bot.py, blocks CE against a clean down-trend and PE against a clean up-trend. Counter shown in report as trend_block.
+- Status: PENDING CI; verify live tomorrow.
