@@ -3264,3 +3264,7 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 ## B468 - [COMMAND/ORACLE] set the mobile + PIN on the server directly (08 Dec 21:45 IST)
 - EVIDENCE (owner gateway log 21:36-21:38 IST): only GET pin/sessions 200 reached the server; no POST pin/set; phone showed "पिन नहीं बना: सर्वर नहीं मिला" (generic fallback of v3_pin_ui.why). 4G AI login returned 403 every time because no PIN was ever set for the mobile.
 - ACTION: ops/set_pin_on_server.sh (hidden prompts; SSK read from the private file, sent only to 127.0.0.1:8002). Phone-side cause of the unsent pin/set call still UNKNOWN (OPEN).
+
+## B469 - [COMMAND/ORACLE] simulator: write why it stopped (08 Dec 22:50 IST)
+- EVIDENCE (report 22:33 IST): Dhan token OK (expiry 09 Dec 13:30 UTC), option chain ok 179, gateway 109 MB; simulator NOT running and sim-latest.json says "failed" -> a run ended early but its stderr went to /dev/null.
+- ACTION: `_run_sim` writes stderr + exit code + KILLED_LOW_MEMORY/TIMEOUT to sim-stderr.log (capped); server report prints its last lines. Cause of the early stop UNKNOWN until the report shows it. CI: PENDING.

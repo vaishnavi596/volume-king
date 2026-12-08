@@ -1457,17 +1457,38 @@ SIM_MIN_FREE_MB = 150   # B465: below this the simulator is stopped so the gatew
 
 
 def _run_sim(cmd, env, timeout):
-    """B465: run one simulator process at nice 19 and kill it if free memory falls under SIM_MIN_FREE_MB."""
+    """B465/B469: run one simulator process at nice 19; kill it if free memory falls under SIM_MIN_FREE_MB. Why it ended is written to sim-stderr.log."""
     import subprocess
-    p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
+    log = SIM_FILE.with_name("sim-stderr.log")
+    try:
+        fh = open(str(log), "ab")
+    except OSError:
+        fh = subprocess.DEVNULL
+    tag = ("noflow" if env.get("BOTKING_SIM_NOFLOW") else "evgate" if env.get("BOTKING_SIM_EVGATE") else "main")
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=fh, preexec_fn=lambda: os.nice(19))
     t0 = time.time()
+    why = None
     while p.poll() is None:
         time.sleep(5)
-        if _mem_avail_mb() < SIM_MIN_FREE_MB or time.time() - t0 > timeout:
+        if _mem_avail_mb() < SIM_MIN_FREE_MB:
+            why = "KILLED_LOW_MEMORY (%d MB free)" % _mem_avail_mb()
+        elif time.time() - t0 > timeout:
+            why = "KILLED_TIMEOUT"
+        if why:
             p.kill()
             p.wait()
-            return False
-    return True
+            break
+    try:
+        if fh is not subprocess.DEVNULL:
+            fh.write(("\n[%s] %s run: exit=%s after %d s%s\n" % (time.strftime("%d %b %H:%M:%S", time.gmtime(time.time() + 19800)), tag, p.returncode,
+                                                               time.time() - t0, (" " + why) if why else "")).encode("utf-8"))
+            fh.close()
+            if log.stat().st_size > 60000:   # keep only the end
+                data = log.read_bytes()[-30000:]
+                log.write_bytes(data)
+    except OSError:
+        pass
+    return why is None and p.returncode == 0
 
 
 def sim_loop():

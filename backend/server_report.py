@@ -92,6 +92,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("सिम A/B (सिर्फ़ अपेक्षित कमाई ≥0 वाले, %s): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f (असली सिम: %.0f)%s" % (
                 time.strftime("%d %b %H:%M", time.gmtime(_ev["at"] + 19800)), _ev.get("trades", 0), _ev.get("wins", 0), _ev.get("losses", 0),
                 _ev.get("pnl", 0), _sim.get("pnl", 0), " • अधूरा" if _ev.get("partial") else ""))
+        try:   # B469: why the simulator stopped (its error text + exit lines)
+            _se = (base / "sim-stderr.log").read_bytes()[-700:].decode("utf-8", "ignore").strip().splitlines()
+            if _se:
+                lines.append("  सिम की आख़िरी लाइनें: " + " | ".join(x.strip()[:140] for x in _se[-4:]))
+        except OSError:
+            pass
         if _sim.get("failed"):
             lines.append("सिम्युलेटर: पिछली रात का चलना पूरा नहीं हुआ (अगली रात फिर)")
         elif _sim.get("at"):
