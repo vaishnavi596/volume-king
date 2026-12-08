@@ -161,7 +161,7 @@ def _start_rss_guard():
         while True:
             time.sleep(60)
             try:
-                if time.time() - started > 600 and _rss_mb() > GATEWAY_MAX_RSS_MB:
+                if time.time() - started > 120 and _rss_mb() > GATEWAY_MAX_RSS_MB:
                     os._exit(3)   # non-zero exit -> systemd restarts only the gateway (a few seconds)
             except Exception:
                 pass
@@ -170,7 +170,7 @@ def _start_rss_guard():
 
 def _start_mem_profile():
     """B458 (owner 08 Dec): find the gateway memory leak without commands - every 10 min write the 5 biggest GROWING allocation sites (file:line) next to the RSS; the server report prints them."""
-    if os.environ.get("BOTKING_MEMPROF", "1") == "0":
+    if os.environ.get("BOTKING_MEMPROF", "0") != "1":   # B466: OFF by default - tracemalloc + snapshots ate ~500 MB on the 945 MB server (HTTP 504)
         return
     import json as _j
     import tracemalloc

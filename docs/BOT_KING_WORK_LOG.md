@@ -3252,3 +3252,7 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 - WHY: owner's server report returned HTTP_504 at 20:00 while the simulator was due (945 MB machine). Cause not proven; simulator is the likeliest.
 - ACTION: sim processes now run through `_run_sim`, killed if MemAvailable < 150 MB; simulator not started if free < 250 MB. Runner restart on deploy also stops any running sim.
 - TEST: tests/test_b465_sim_memguard.py. CI: PENDING. OPEN: whether 504 clears after deploy.
+
+## B466 - [COMMAND/ORACLE] gateway memory profiler OFF by default (08 Dec 20:30 IST)
+- EVIDENCE (owner `ps`): gateway RSS 568 MB seven minutes after restart, RAM 900/945 MB, swap 965 MB; sim_bot not running. HTTP 504 on the report.
+- ACTION: B458 tracemalloc profiler now opt-in (`BOTKING_MEMPROF=1`); RSS guard active after 120 s instead of 600 s. CI: PENDING.
