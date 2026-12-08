@@ -3235,3 +3235,8 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 - The live recorder (market-flow.jsonl, every 60 s per name: spot, futures build-up, call/put money, ATM+-5 strike window with REAL option prices + OI) was trimmed to ~2 days. Now every finished day is copied once to flow-archive/YYYY-MM-DD.jsonl.gz (90 days kept). Simulator: on days with an archive it uses the recorded option price (<= 3 min old, strike in window) instead of Black-Scholes and the real recorded money rows (futures + option window) for the money guard; otherwise it falls back as before. Report line "सिम का डेटा: असली रिकॉर्ड-किए दिन ..." shows how many days / prices were real.
 - Limit: history starts with the first archived day (07/08 Dec rows still in the file are archived on the first run after deploy); more days = more real replay. News and chain-wide OI still missing.
 - Status: PENDING CI.
+
+## B462 (08 Dec 2026): simulator pays the spread (buy at ask, exit at bid)
+- Assumed half-spread: NIFTY 0.4%, BANKNIFTY 0.5%, SENSEX 0.6%, shares 1.0% (BOTKING_SIM_SPREAD multiplies it). No bid/ask is recorded yet - assumption, not data.
+- Sensitivity (5 names, 25 days, advisor plan): spread x0: 53 trades +24,718 | x1: 50 trades 25 wins +17,157 | x2: 44 trades 19 wins +11,654 | x4: 51 trades 22 wins +17,494. Still profitable at 4x -> spread does NOT explain live (25-32% wins, losing 4-8 Dec).
+- Open: the sim-vs-live gap needs a same-day comparison on archived days (07/08 Dec) - first possible after the archive runs; suspects: smooth Black-Scholes path, no data lag/stale feed, money-flow/news/chain not real, shares-only live day.

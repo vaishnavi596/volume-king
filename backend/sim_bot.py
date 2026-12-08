@@ -58,6 +58,12 @@ SCANNER_BARS = 300
 WARM_DAYS = 4
 SIM_RAW_BARS = 800
 SIM_WARM_EXTRA = 8
+SPREAD = {"NIFTY": 0.004, "BANKNIFTY": 0.005, "SENSEX": 0.006}   # B462: half-spread of an option in % of its price (buy above / sell below the mid) - an assumption, no bid/ask is recorded yet
+SPREAD_SHARE = 0.010
+
+
+def half_spread(n):
+    return float(os.environ.get("BOTKING_SIM_SPREAD", "1")) * SPREAD.get(n, SPREAD_SHARE)
 SIM_MIN_BOXES = 3   # live needs 4 of 6 boxes; the sim has only 4 (T, C, M, F - no news / option-chain history), so 3 of 4
 
 
@@ -466,7 +472,7 @@ class World:
         exp = date.fromisoformat(expiry_iso)
         label = "%s %g %s %s" % (n, strike, side, exp.strftime("%d%b%y"))
         self.labels[label] = (n, float(strike), side == "CE", exp)
-        entry = self.premium(label)
+        entry = self.premium(label) * (1 + half_spread(n))   # B462: you pay the ask
         pending = limit is not None
         if pending:
             if not (0 < float(limit) < entry):
@@ -507,7 +513,7 @@ class World:
         for label in list(self.labels):
             v = self.premium(label)
             if v:
-                prices[label] = v
+                prices[label] = v * (1 - half_spread(self.labels[label][0]))   # B462: stops / targets / exits trade at the bid
         self.paper.observe(prices)
 
     def run_day(self, day):
