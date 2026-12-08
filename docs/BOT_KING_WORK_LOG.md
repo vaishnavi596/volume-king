@@ -3268,3 +3268,7 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 ## B469 - [COMMAND/ORACLE] simulator: write why it stopped (08 Dec 22:50 IST)
 - EVIDENCE (report 22:33 IST): Dhan token OK (expiry 09 Dec 13:30 UTC), option chain ok 179, gateway 109 MB; simulator NOT running and sim-latest.json says "failed" -> a run ended early but its stderr went to /dev/null.
 - ACTION: `_run_sim` writes stderr + exit code + KILLED_LOW_MEMORY/TIMEOUT to sim-stderr.log (capped); server report prints its last lines. Cause of the early stop UNKNOWN until the report shows it. CI: PENDING.
+
+## B470 - [DOCS] automatic code map for the 4G AI (08 Dec 23:20 IST)
+- WHY: owner wants the 4G AI to understand BOT KING by reading its real code. A map (module -> function -> what it says -> who calls it, 161 files / 2304 functions) is rebuilt by CI on each push of the pilot branch and published to the separate branch `codemap` (CODE_MAP.md / CODE_MAP.json / CODE_MAP_INFO.json). Reads source only; never runs it; no server effect (own branch, other workflows are branch-filtered).
+- OPEN: first CI run result; 4G AI 2.3.1 reads the map to pick files.

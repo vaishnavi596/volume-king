@@ -1,0 +1,41 @@
+name: BOT KING Code Map (publish only, no tests, no server effect)
+
+on:
+  push:
+    branches: [pilot/v1-pure-original-clone-phone-20261120]
+    paths:
+      - 'backend/**'
+      - 'src/**'
+      - 'ops/**'
+      - '.github/workflows/code-map.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: code-map
+  cancel-in-progress: true
+
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build the code map (reads source only, never runs it)
+        run: python3 ops/make_code_map.py . "$RUNNER_TEMP/map"
+      - name: Publish to branch codemap (own branch: starts no build, touches no server)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/map"
+          printf '{"sha":"%s","at":"%s"}\n' "${GITHUB_SHA::7}" "$(date -u +%FT%TZ)" > CODE_MAP_INFO.json
+          git init -q
+          git config user.name "botking-codemap"
+          git config user.email "codemap@users.noreply.github.com"
+          git checkout -q -b codemap
+          git add -A
+          git commit -q -m "code map for ${GITHUB_SHA::7}"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" codemap
