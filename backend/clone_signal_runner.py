@@ -1445,6 +1445,13 @@ def sim_loop():
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
                 except Exception:
                     pass
+                try:   # B453: third run - skip trades whose own expected value (after cost) is negative
+                    if not _in_market_hours():
+                        subprocess.run([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25", "--offline", str(SIM_FILE.parent / "sim-data")],
+                                       env=dict(env, BOTKING_SIM_EVGATE="1", BOTKING_SIM_OUT=str(SIM_FILE.with_name("sim-evgate.json"))), timeout=3 * 3600,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
+                except Exception:
+                    pass
                 if not SIM_FILE.exists() or (time.time() - (json.loads(SIM_FILE.read_text(encoding="utf-8")).get("at") or 0)) > 3600:
                     atomic_write(SIM_FILE, json.dumps({"v": 1, "at": int(time.time()), "failed": True}) + "\n")   # never retry in a tight loop
         except Exception:

@@ -82,6 +82,11 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("सिम A/B (बिना पैसे-वाले निकास, %s): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f (असली सिम: %.0f)%s" % (
                 time.strftime("%d %b %H:%M", time.gmtime(_nf["at"] + 19800)), _nf.get("trades", 0), _nf.get("wins", 0), _nf.get("losses", 0),
                 _nf.get("pnl", 0), _sim.get("pnl", 0), " • अधूरा" if _nf.get("partial") else ""))
+        _ev = _json(base / "sim-evgate.json") or {}
+        if _ev.get("at") and not _ev.get("failed"):   # B453: A/B - only trades with expected value >= 0
+            lines.append("सिम A/B (सिर्फ़ अपेक्षित कमाई ≥0 वाले, %s): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f (असली सिम: %.0f)%s" % (
+                time.strftime("%d %b %H:%M", time.gmtime(_ev["at"] + 19800)), _ev.get("trades", 0), _ev.get("wins", 0), _ev.get("losses", 0),
+                _ev.get("pnl", 0), _sim.get("pnl", 0), " • अधूरा" if _ev.get("partial") else ""))
         if _sim.get("failed"):
             lines.append("सिम्युलेटर: पिछली रात का चलना पूरा नहीं हुआ (अगली रात फिर)")
         elif _sim.get("at"):

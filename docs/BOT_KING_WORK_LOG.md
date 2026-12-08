@@ -3192,3 +3192,6 @@ Owner 10:46: when the underlying is stretched the advisor says "रुककर 
 
 ## B452 (08 Dec 2026): looser entry blockers + report gives memory back
 Tape 08 Dec: blocked signals were right 15 min later: low_conf 90% (109), confirming 89%, same-direction cap 82% (173). SAME_DIR_MAX 2->3; STOCK_MIN_BOX 60->55, STOCK_MIN_FILTER 80->75 (indices unchanged 70/70). Direction-only evidence (no costs) — judge by tonight's report. Gateway grew 206->262 MB in 50 s while reports were built: gc.collect + malloc_trim after each server-report.
+
+## B453 (08 Dec 2026): earlier profit protection + EV-gate A/B in the simulator
+Owner 12:00. Own entry notes show expected value per trade negative (stop -16..-22% vs target +8..+9%, cost ~0.9%); BEL peaked +5.4% and exited -15.6%. LOCK_START_PCT 6->4, BE_AT_PCT 10->7 (live). Time-stop stays OFF (owner decision B400). Averaging stays off. Simulator third run `sim-evgate.json` (BOTKING_SIM_EVGATE=1: skip trades with EV<0) — report line "सिम A/B (सिर्फ़ अपेक्षित कमाई ≥0 वाले ...)". Not applied live until the evidence is in.

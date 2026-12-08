@@ -260,7 +260,7 @@ class Tests(unittest.TestCase):
         bot.set_config(True, 4, 2, [self.rule()])
         bot.step(); t[0] += 20; bot.step()
         self.assertEqual(len(opened), 1)
-        state["px"] = 105.0; t[0] += 20; bot.step()          # +5%: below LOCK_START_PCT, nothing moves
+        state["px"] = 103.0; t[0] += 20; bot.step()          # +3%: below LOCK_START_PCT (4), nothing moves
         self.assertEqual(calls, [])
         state["px"] = 108.0; t[0] += 20; bot.step()          # +8%: stop locks half of the gain -> 104
         self.assertEqual(calls[-1], ("stop", "p1", 104.0))

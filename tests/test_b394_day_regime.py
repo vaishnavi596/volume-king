@@ -102,6 +102,8 @@ class BotUnderRegime(unittest.TestCase):
         t = [ts(10, 0)]
         bot, opened, live = make(lambda: t[0])
         calls = {"drop": [], "stop": []}
+        self.addCleanup(setattr, ab, "BE_AT_PCT", ab.BE_AT_PCT)
+        ab.BE_AT_PCT = 10.0   # B453: the plain +7% cost-lock would add a second identical stop edit; this test is about the wild-day rule
         bars = bars_from(CAUTION)
         bot.deps.update({"day_bars": lambda n: bars, "drop_levels": lambda i: calls["drop"].append(i),
                          "edit_stop": lambda i, s: calls["stop"].append((i, s)),

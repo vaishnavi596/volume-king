@@ -40,7 +40,7 @@ MORNING_FROM = 9 * 60 + 16   # B346 (owner 03 Dec): the bot is active from 09:16
 PICK_EVERY_S = 60        # B346: the 11-name 'what is worth buying now' board is recomputed this often
 PICK_FRESH_S = 150       # a tap on the board only trades a row at most this old
 ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the bot closes on it
-BE_AT_PCT = 10.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
+BE_AT_PCT = 7.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
 # B394 (owner 04 Dec 10:52): "आज की चाल" - a wild NIFTY day (250-point swing, 150-point recovery, repeated) must change how the bot behaves. Levels from NIFTY's own 1-minute bars
 # of today (zig-zag of closes); the limits come from the 27-day swing study (NIFTY avg swing 66 pts, 90% <=120, only 1% >205 = 0.8%).
@@ -132,7 +132,7 @@ TIME_STOP_SHARE_S = 90 * 60   # B399 (owner 04 Dec): a share can sit flat for a 
 TRAIL_PCT = 8.0
 ADVICE_DRIVES_BOT = False   # B433 (owner 07 Dec): the auto-bot trades by the market position only (stop, money flow, target, trail) - the advisor's exit / stop-raise / averaging-drop opinion no longer touches its trades (True = old behaviour)
 FAV_MAX_DD_PCT = 8.0     # B413: 'money is with us' stops counting once the premium is this far below the entry - the price is the proof, the old exit rules take over again
-LOCK_START_PCT = 6.0     # B412 (owner 07 Dec): a trade that cannot book half (1 lot) never trailed - GRASIM went +8% and came back to cost (0). From +6% the stop now locks LOCK_SHARE of the peak gain
+LOCK_START_PCT = 4.0     # B412 (owner 07 Dec): a trade that cannot book half (1 lot) never trailed - GRASIM went +8% and came back to cost (0). From +6% the stop now locks LOCK_SHARE of the peak gain
 LOCK_SHARE = 0.5         # ... but only while the money is NOT with us (FAVOUR = let it run, as before)
 MIN_STOP_PCT = 10.0
 LOG_KEEP = 40
@@ -2004,6 +2004,9 @@ class AutoBot:
                         _g, _l = 100.0 * (target / _e0 - 1.0), 100.0 * (1.0 - stop / _e0)
                         _ev = STUDY_TARGET_REACH * (_g - _c) - (1.0 - STUDY_TARGET_REACH) * (_l + _c)
                         notes.append("ख़र्च ≈ %.1f%% • अपेक्षित कमाई %+.1f%% प्रति सौदा (टारगेट +%.0f%%, स्टॉप -%.0f%%, 60%% संभावना मानकर)" % (_c, _ev, _g, _l))
+                        if _ev < 0 and os.environ.get("BOTKING_SIM_EVGATE"):   # B453: simulator-only A/B - skip trades whose own expected value is negative
+                            st["why"] = "अपेक्षित कमाई %+.1f%% < 0 (सिम A/B)" % _ev
+                            return
                         if _ev < 0 and lots > 1 and not STUDY_WIDE:   # B400: with far stops and averaging this 60%-reach formula is always negative - it no longer halves the lots
                             lots = max(1, lots // 2)
                             notes.append("अपेक्षित कमाई कमज़ोर → आधे लॉट (%d)" % lots)
