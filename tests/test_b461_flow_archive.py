@@ -63,3 +63,28 @@ class B461(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class B463(unittest.TestCase):
+    def test_row_carries_the_o_box_and_sim_rebuilds_it(self):
+        import market_flow as mf
+        r = mf.make_row("NIFTY", 1000, 26000, None, None, {"b": 62, "s": 38, "pcr": 1.1, "expiry": "2026-12-08"})
+        self.assertEqual(r["ob"], [62, 38, 1.1, "2026-12-08"])
+        self.assertNotIn("ob", mf.make_row("NIFTY", 1000, 26000, None, None, None))
+        import sim_bot as sb
+        d = tempfile.mkdtemp()
+        bars = [[int(datetime(2026, 12, 3, 9, 15, tzinfo=IST).timestamp()) + 60 * m, 26000, 26002, 25998, 26000, 1000.0] for m in range(375)]
+        with gzip.open(os.path.join(d, "NIFTY.json.gz"), "wt") as fh:
+            json.dump({"name": "NIFTY", "bars": bars, "fut": [], "oi": []}, fh)
+        arch = os.path.join(d, "arch"); os.makedirs(arch)
+        with gzip.open(os.path.join(arch, "2026-12-03.jsonl.gz"), "wt") as fh:
+            fh.write(json.dumps({"t": bars[60][0], "n": "NIFTY", "px": 26000, "ob": [62, 38, 1.1, "2026-12-08"]}) + "\n")
+        os.environ["BOTKING_FLOW_ARCHIVE"] = arch
+        try:
+            w = sb.World(sb.load(d, ["NIFTY"]), {"NIFTY": 65}, None, workdir=d)
+        finally:
+            del os.environ["BOTKING_FLOW_ARCHIVE"]
+        w.now = bars[60][0] + 120
+        self.assertEqual(w.recorded_obox("NIFTY")["bullish"], 62)
+        w.now = bars[60][0] + 900
+        self.assertIsNone(w.recorded_obox("NIFTY"))

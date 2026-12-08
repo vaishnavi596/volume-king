@@ -45,8 +45,10 @@ def window_money(metrics):
     return cm, pm, co, po
 
 
-def make_row(name, now, px, fut, chain):
+def make_row(name, now, px, fut, chain, obox=None):
     row = {"t": int(now), "n": name, "px": px}
+    if isinstance(obox, dict) and type(obox.get("b")) in (int, float) and type(obox.get("s")) in (int, float):   # B463: the live option-chain (O) box, so the simulator can rebuild the same box
+        row["ob"] = [obox["b"], obox["s"], obox.get("pcr"), obox.get("expiry")]
     if isinstance(fut, dict):
         row["bu"] = fut.get("buildup"); row["fo"] = fut.get("oi_change_pct")
         if type(fut.get("t")) in (int, float):
@@ -368,7 +370,7 @@ class Recorder:
         self.path = Path(path)
         self.last = 0.0
 
-    def tick(self, now, names, price_of, fut_of, chain_of):
+    def tick(self, now, names, price_of, fut_of, chain_of, obox_of=None):
         if now - self.last < EVERY_S:
             return 0
         self.last = now
@@ -378,7 +380,7 @@ class Recorder:
                 px = price_of(n)
                 if not px:
                     continue
-                rows.append(make_row(n, now, px, fut_of(n), chain_of(n)))
+                rows.append(make_row(n, now, px, fut_of(n), chain_of(n), obox_of(n) if obox_of else None))
             except Exception:
                 continue
         append(self.path, rows, now)

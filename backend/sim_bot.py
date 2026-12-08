@@ -293,7 +293,7 @@ class World:
         if len(raw) < 30:
             self.cache[key] = (None, None)
             return None, None
-        box = box_table.build_row(raw, self.now, fut=self.fut_lean(n))
+        box = box_table.build_row(raw, self.now, fut=self.fut_lean(n), oi=self.recorded_obox(n))
         done = raw
         one = done[-SCANNER_BARS:]
         scan = {}
@@ -362,6 +362,19 @@ class World:
             t = int(fb[k - 1][0]) + 60
             rows.append({"t": t, "n": n, "px": fb[k - 1][4], "bu": (bu or {}).get("state"), "fo": (bu or {}).get("oi_change_pct"), "ft": t})
         return rows
+
+    def recorded_obox(self, n):
+        """B463: the option-chain (O) box as the live bot saw it (recorded, <= 10 minutes old) or None."""
+        rows, ts = self._arch_rows(n)
+        if not rows:
+            return None
+        i = bisect.bisect_right(ts, self.now) - 1
+        while i >= 0 and self.now - ts[i] <= 600:
+            ob = rows[i].get("ob")
+            if ob:
+                return {"bullish": ob[0], "bearish": ob[1], "pcr": ob[2], "expiry": ob[3]}
+            i -= 1
+        return None
 
     def real_premium(self, n, strike, call):
         """The recorded live option price (ATM+-5 window, <= 3 minutes old) or None."""
@@ -517,6 +530,8 @@ class World:
         self.paper.observe(prices)
 
     def run_day(self, day):
+        has_o = any(r.get("ob") for rows in (self.arch.get(day.isoformat()) or {}).values() for r in rows[:300])
+        ab.MIN_BOXES = max(ab.MIN_BOXES, 4) if has_o else min(ab.MIN_BOXES, SIM_MIN_BOXES)   # B463: with the recorded O box the sim has the live bot's own 4 boxes
         d0 = datetime(day.year, day.month, day.day, tzinfo=IST).timestamp()
         steps = 0
         for minute in range(9 * 60 + 15, 15 * 60 + 30):

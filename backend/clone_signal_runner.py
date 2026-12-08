@@ -1699,7 +1699,7 @@ def box_publish(now):
                 return futs.get(n)
             FLOW_REC.tick(now, list(SYMBOLS) + list(STOCK_ROSTER),
                           lambda n: float((BOX_STATE["bars"].get(n) or [[0, 0, 0, 0, 0]])[-1][4] or 0),
-                          _fut_of, lambda n: BOX_STATE["chains"].get(n))
+                          _fut_of, lambda n: BOX_STATE["chains"].get(n), lambda n: (BOX_STATE["rows"].get(n) or {}).get("O"))
         except Exception:
             pass
     if (not market_open) and market_flow is not None and now - ARCHIVE_STATE["t"] > 600:   # B461: keep every finished day's recorder rows for the simulator

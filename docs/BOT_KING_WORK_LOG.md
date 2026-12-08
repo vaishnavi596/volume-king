@@ -3240,3 +3240,7 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 - Assumed half-spread: NIFTY 0.4%, BANKNIFTY 0.5%, SENSEX 0.6%, shares 1.0% (BOTKING_SIM_SPREAD multiplies it). No bid/ask is recorded yet - assumption, not data.
 - Sensitivity (5 names, 25 days, advisor plan): spread x0: 53 trades +24,718 | x1: 50 trades 25 wins +17,157 | x2: 44 trades 19 wins +11,654 | x4: 51 trades 22 wins +17,494. Still profitable at 4x -> spread does NOT explain live (25-32% wins, losing 4-8 Dec).
 - Open: the sim-vs-live gap needs a same-day comparison on archived days (07/08 Dec) - first possible after the archive runs; suspects: smooth Black-Scholes path, no data lag/stale feed, money-flow/news/chain not real, shares-only live day.
+
+## B463 (08 Dec 2026): option-chain (O) box recorded and rebuilt in the simulator
+- Owner: skip news; fill the chain OI if needed. The live O box (chain call/put OI picture: bullish/bearish/PCR/expiry) is now written into every recorder row ("ob") - tiny, per name per minute, and archived with the day (B461). The simulator rebuilds the box row with it on recorded days and then uses the live bot's own 4 of 6 boxes (MIN_BOXES 4) there; other days stay at 3. News stays out.
+- Status: PENDING CI. Effect starts with the next recorded day (the 07/08 Dec rows have no "ob").
