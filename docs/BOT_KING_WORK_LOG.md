@@ -3244,3 +3244,6 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 ## B463 (08 Dec 2026): option-chain (O) box recorded and rebuilt in the simulator
 - Owner: skip news; fill the chain OI if needed. The live O box (chain call/put OI picture: bullish/bearish/PCR/expiry) is now written into every recorder row ("ob") - tiny, per name per minute, and archived with the day (B461). The simulator rebuilds the box row with it on recorded days and then uses the live bot's own 4 of 6 boxes (MIN_BOXES 4) there; other days stay at 3. News stays out.
 - Status: PENDING CI. Effect starts with the next recorded day (the 07/08 Dec rows have no "ob").
+
+## B464 (08 Dec 2026): ops/oci_arm_retry.py - keeps asking Oracle for the free ARM machine
+- Owner's Create keeps returning "Out of capacity" (Mumbai has one AD, FD-1 also full). Script (not wired into the bot, nothing runs until the owner starts it on the always-on server): launches VM.Standard.A1.Flex (max 2 OCPU / 12 GB, free-tier safe, public subnet, newest Oracle Linux 9 aarch64 image) every 180 s until it succeeds, writes ~/arm-created.json. Needs an OCI API key + `pip install --user oci`. Untested against the real API (no keys here).
