@@ -1443,6 +1443,33 @@ def _in_market_hours():
     return n.weekday() < 5 and 8 * 60 + 45 <= n.hour * 60 + n.minute < 16 * 60 + 15
 
 
+def _mem_avail_mb():
+    try:
+        for ln in open("/proc/meminfo"):
+            if ln.startswith("MemAvailable:"):
+                return int(ln.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 9999
+
+
+SIM_MIN_FREE_MB = 150   # B465: below this the simulator is stopped so the gateway / report never hang (HTTP 504)
+
+
+def _run_sim(cmd, env, timeout):
+    """B465: run one simulator process at nice 19 and kill it if free memory falls under SIM_MIN_FREE_MB."""
+    import subprocess
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
+    t0 = time.time()
+    while p.poll() is None:
+        time.sleep(5)
+        if _mem_avail_mb() < SIM_MIN_FREE_MB or time.time() - t0 > timeout:
+            p.kill()
+            p.wait()
+            return False
+    return True
+
+
 def sim_loop():
     """B439: nightly simulator (sim_bot.py): the last 25 days replayed minute by minute through the real auto-bot + paper engine,
     in a separate low-priority process (paper only; never touches the live paper book)."""
@@ -1455,25 +1482,22 @@ def sim_loop():
             except (OSError, ValueError, AttributeError):
                 last, last_ver = None, None
             _ver = sim_code_ver()
-            if sim_due(time.time(), last, last_ver, _ver):
+            if _mem_avail_mb() >= SIM_MIN_FREE_MB + 100 and sim_due(time.time(), last, last_ver, _ver):
                 atomic_write(SIM_FILE.with_name("sim-running.json"), json.dumps({"started": int(time.time())}) + "\n")   # B443: the report says it is running
                 here = os.path.dirname(os.path.abspath(__file__))
                 env = dict(os.environ, PYTHONPATH=here, BOTKING_SIM_VER=_ver)
-                subprocess.run([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25"], env=env, timeout=4 * 3600,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
+                _run_sim([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25"], env, 4 * 3600)
                 try:   # B449: A/B — same 25 days with the money-flow exit switched off, own result file (never touches sim-latest.json)
                     ab = SIM_FILE.with_name("sim-noflow.json")
                     if not _in_market_hours():
-                        subprocess.run([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25", "--offline", str(SIM_FILE.parent / "sim-data")],
-                                       env=dict(env, BOTKING_SIM_NOFLOW="1", BOTKING_SIM_OUT=str(ab)), timeout=3 * 3600,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
+                        _run_sim([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25", "--offline", str(SIM_FILE.parent / "sim-data")],
+                                 dict(env, BOTKING_SIM_NOFLOW="1", BOTKING_SIM_OUT=str(ab)), 3 * 3600)
                 except Exception:
                     pass
                 try:   # B453: third run - skip trades whose own expected value (after cost) is negative
                     if not _in_market_hours():
-                        subprocess.run([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25", "--offline", str(SIM_FILE.parent / "sim-data")],
-                                       env=dict(env, BOTKING_SIM_EVGATE="1", BOTKING_SIM_OUT=str(SIM_FILE.with_name("sim-evgate.json"))), timeout=3 * 3600,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
+                        _run_sim([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25", "--offline", str(SIM_FILE.parent / "sim-data")],
+                                 dict(env, BOTKING_SIM_EVGATE="1", BOTKING_SIM_OUT=str(SIM_FILE.with_name("sim-evgate.json"))), 3 * 3600)
                 except Exception:
                     pass
                 if not SIM_FILE.exists() or (time.time() - (json.loads(SIM_FILE.read_text(encoding="utf-8")).get("at") or 0)) > 3600:

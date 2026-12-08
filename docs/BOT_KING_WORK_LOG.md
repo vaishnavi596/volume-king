@@ -3247,3 +3247,8 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 
 ## B464 (08 Dec 2026): ops/oci_arm_retry.py - keeps asking Oracle for the free ARM machine
 - Owner's Create keeps returning "Out of capacity" (Mumbai has one AD, FD-1 also full). Script (not wired into the bot, nothing runs until the owner starts it on the always-on server): launches VM.Standard.A1.Flex (max 2 OCPU / 12 GB, free-tier safe, public subnet, newest Oracle Linux 9 aarch64 image) every 180 s until it succeeds, writes ~/arm-created.json. Needs an OCI API key + `pip install --user oci`. Untested against the real API (no keys here).
+
+## B465 - [COMMAND/ORACLE] simulator memory guard (08 Dec 20:05 IST)
+- WHY: owner's server report returned HTTP_504 at 20:00 while the simulator was due (945 MB machine). Cause not proven; simulator is the likeliest.
+- ACTION: sim processes now run through `_run_sim`, killed if MemAvailable < 150 MB; simulator not started if free < 250 MB. Runner restart on deploy also stops any running sim.
+- TEST: tests/test_b465_sim_memguard.py. CI: PENDING. OPEN: whether 504 clears after deploy.
