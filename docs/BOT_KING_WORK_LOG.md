@@ -3203,3 +3203,8 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 - Why: 08 Dec lost -7,027 net; loosened blockers (B452) and trend NOW rule (B451) were tuned on a trending-morning sample only; afternoon was directionless. 23 afternoon trades, 3 wins.
 - Change: SAME_DIR_MAX 3->2, STOCK_MIN_BOX/FILTER 55/75->60/80, WAIT_TREND_NOW_PCT 80->101 (rule off); new LOSS_PAUSE_N=6 / LOSS_PAUSE_MIN=30 (6 closed losses in a row -> no new entries for 30 min since last exit).
 - Status: PENDING CI. Verify tomorrow in market hours.
+
+## B456 (08 Dec 2026): loss-pause removed, money-flow exit switched off
+- Owner: a pause after losses is wrong; read the market regime instead. Flow exits: live 11/11 lost (-14,100), sim 55/268 wins.
+- Change: LOSS_PAUSE removed; FLOW_EXIT_ON=False (flow still blocks entries and stops averaging; manual-trade flow guard only warns unless BOTKING_MANUAL_FLOW_EXIT=1). Stop, lock, break-even exits unchanged.
+- Status: PENDING CI. Next: false-breakout / regime detector measured on 08 Dec tape before any rule.

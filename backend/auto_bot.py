@@ -152,8 +152,7 @@ POOL_CHANGE_S = 1800           # but the shortlist itself may change at most onc
 POOL_REVIEW_S = 1800           # selection review (chosen vs not chosen) every 30 minutes and at the close
 POOL_EXTRAS = 8
 STOCK_MIN_BOX = 60.0         # B325: pool shares (not the 3 indices) need only this much box confidence ...
-LOSS_PAUSE_N = 6            # B455 (owner 08 Dec): this many closed losses in a row -> no new entries for LOSS_PAUSE_MIN minutes
-LOSS_PAUSE_MIN = 30
+FLOW_EXIT_ON = False        # B456 (owner 08 Dec): money flow no longer CLOSES trades (11/11 live flow exits lost; sim 55/268 wins). It still blocks entries and stops averaging.
 STOCK_MIN_FILTER = 80.0      # ... but more filter agreement
 POOL_MARGIN = 10.0             # a newcomer must out-rank the weakest member by this much to replace it
 POOL_BATCHES = 4               # B442 (owner 07 Dec): the shares outside the shortlist (43 of 51) are split into 4 batches (11/11/11/10) ...
@@ -1307,7 +1306,7 @@ class AutoBot:
         held = fv["t"] - t["fadv_t0"]                # how long (by recorder rows) the picture has stayed against us
         if FLOW_CE_STRONG_ONLY and t.get("side") == "CE" and not strong:   # B450: "money down" was right only 25% (PE-side money-up 87%) -> a CE trade leaves on flow only when futures AND options both clearly against
             return False
-        if (strong or held >= FLOW_CONFIRM_S) and now - t["t"] >= FLOW_MIN_AGE_S:
+        if FLOW_EXIT_ON and (strong or held >= FLOW_CONFIRM_S) and now - t["t"] >= FLOW_MIN_AGE_S:
             self._close_with(t["id"], px, "BOT_FLOW_EXIT")
             self._fstat("exit")
             t["closed_by_bot"] = True
@@ -1843,13 +1842,6 @@ class AutoBot:
         if any(t["name"] == name for t in mine_open):
             st["why"] = "इस नाम का सौदा पहले से खुला"
             return
-        _streak0 = self.loss_streak()   # B455: loss-streak pause (08 Dec lost 23 trades in the afternoon while the bot kept entering)
-        if _streak0 >= LOSS_PAUSE_N:
-            _lt = max([float((v or {}).get("t") or 0) for v in (self.state.get("last_exit") or {}).values()] or [0.0])
-            if _lt and now - _lt < LOSS_PAUSE_MIN * 60:
-                st["why"] = "लगातार %d हार — %d मिनट विराम (अभी %d मिनट बीते)" % (_streak0, LOSS_PAUSE_MIN, (now - _lt) // 60)
-                self.state["seen"].pop(name, None)
-                return
         _rg = self._regime(now)
         if int(_rg.get("level") or 0) >= 2:      # B394: a wild NIFTY day - the safe zone: no new trade until the market is calm again
             st["why"] = "सुरक्षित क्षेत्र: आज NIFTY की बड़ी चाल (सबसे बड़ा स्विंग %.2f%%, दिन की चाल %.1f%%) — नया सौदा नहीं" % (_rg.get("max_swing", 0), _rg.get("range_pct", 0))

@@ -10,6 +10,7 @@ import auto_bot as ab  # noqa: E402,F401
 import market_flow as mf  # noqa: E402
 from test_b318_auto_bot import make, ts  # noqa: E402
 ab.FLOW_CE_STRONG_ONLY = False   # B450 rule is tested separately; the older guard tests use CE trades
+ab.FLOW_EXIT_ON = True   # B456: the exit logic itself is still tested
 
 
 def rows(t_last, bu, call_side=0, put_side=0, n=3):

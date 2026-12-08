@@ -2012,7 +2012,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                             _g["t"] = _fv["t"]
                             _g["n"] = min(3, _g["n"] + (2 if _fv["s"] <= -3 else 1))
                             _why = "फ्यूचर्स %s • कॉल %s • पुट %s" % (_ev.get("fut_state") or "-", _ev.get("cl") or "-", _ev.get("pl") or "-")
-                            if _g["n"] >= 3:
+                            if _g["n"] >= 3 and os.environ.get("BOTKING_MANUAL_FLOW_EXIT") == "1":   # B456: warning only by default
                                 _px = paper.last_price.get(pos["symbol"])
                                 if isinstance(_px, (int, float)) and _px > 0:
                                     paper.close(pos["id"], _px, "FLOW_EXIT")
