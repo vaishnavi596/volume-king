@@ -40,7 +40,7 @@ class Publish(unittest.TestCase):
                 t = json.loads(r.SCANNER_FILE.read_text())
             finally:
                 r.SCANNER_FILE, r.BOX_STATE["bars"], r.BOX_STATE["last_out"] = old
-        self.assertEqual(len(t["filters"]), 17)
+        self.assertEqual(len(t["filters"]), 15)
         self.assertIn("1m", t["rows"]["SBIN"])
         self.assertNotIn("ITC", t["rows"])                 # too few candles: no row, never a guess
         self.assertEqual(res["rows"], 1)

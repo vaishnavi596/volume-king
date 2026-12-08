@@ -42,7 +42,9 @@ class B439Simulator(unittest.TestCase):
         with gzip.open(os.path.join(d, "NIFTY.json.gz"), "wt") as fh:
             json.dump({"name": "NIFTY", "bars": bars, "fut": fut, "oi": oi}, fh)
         w = sb.World(sb.load(d, ["NIFTY"]), {"NIFTY": 65}, None, workdir=d)
-        w.run_day(date(2026, 12, 3))
+        from unittest import mock   # B450: the B448 self-stop must not depend on the clock the CI runs at
+        with mock.patch.object(sb, "market_window", lambda now=None: False):
+            w.run_day(date(2026, 12, 3))
         res = sb.summarize(w, [date(2026, 12, 3)], 0)
         self.assertIn("by_reason", res)
         self.assertGreaterEqual(res["trades"], 1)
