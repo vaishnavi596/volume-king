@@ -3195,3 +3195,6 @@ Tape 08 Dec: blocked signals were right 15 min later: low_conf 90% (109), confir
 
 ## B453 (08 Dec 2026): earlier profit protection + EV-gate A/B in the simulator
 Owner 12:00. Own entry notes show expected value per trade negative (stop -16..-22% vs target +8..+9%, cost ~0.9%); BEL peaked +5.4% and exited -15.6%. LOCK_START_PCT 6->4, BE_AT_PCT 10->7 (live). Time-stop stays OFF (owner decision B400). Averaging stays off. Simulator third run `sim-evgate.json` (BOTKING_SIM_EVGATE=1: skip trades with EV<0) — report line "सिम A/B (सिर्फ़ अपेक्षित कमाई ≥0 वाले ...)". Not applied live until the evidence is in.
+
+## B454 (08 Dec 2026): gateway restarts itself when it grows past 380 MB
+Report did not arrive at 13:29 while the owner was away from the laptop; gateway had grown 138->262 MB in minutes on the 945 MB server. A guard thread (checks every 60 s, not in the first 10 min) exits with code 3 above 380 MB; clone-v2 unit has Restart=on-failure. If reports still fail, look at journalctl -u botking-clone-v2.

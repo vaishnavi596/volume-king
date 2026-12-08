@@ -141,11 +141,39 @@ def option_levels_expiry(now=None):
     return cur.replace(hour=15, minute=30, second=0, microsecond=0).timestamp()
 
 
+GATEWAY_MAX_RSS_MB = 380   # B454: the 945 MB server grew the gateway past 260 MB within minutes; systemd (Restart=on-failure) brings it back clean
+
+
+def _rss_mb():
+    try:
+        with open("/proc/self/status", encoding="utf-8") as f:
+            for ln in f:
+                if ln.startswith("VmRSS:"):
+                    return int(ln.split()[1]) / 1024.0
+    except Exception:
+        pass
+    return 0.0
+
+
+def _start_rss_guard():
+    def _loop():
+        started = time.time()
+        while True:
+            time.sleep(60)
+            try:
+                if time.time() - started > 600 and _rss_mb() > GATEWAY_MAX_RSS_MB:
+                    os._exit(3)   # non-zero exit -> systemd restarts only the gateway (a few seconds)
+            except Exception:
+                pass
+    threading.Thread(target=_loop, name="rss-guard", daemon=True).start()
+
+
 def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None,
                consent_config_factory=None, futures_master_factory=None):
     """Fail closed at startup if owner has not provisioned a protected key."""
     if key_bytes is None:
         key_bytes = private_ssk(os.environ.get(KEY_ENV))
+        _start_rss_guard()   # B454: only the real server (key from the environment), never in tests
     if (type(key_bytes) is not bytes or not 32 <= len(key_bytes) <= 512
             or any(c < 33 or c > 126 for c in key_bytes)):
         raise ValueError("Approved Clone V2 SSK required")
