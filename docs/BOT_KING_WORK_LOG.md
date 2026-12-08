@@ -3180,3 +3180,6 @@ At most SAME_DIR_MAX = 2 open + waiting BOT trades in one direction (CE = up, PE
 
 ## B448 (08 Dec 00:10, owner: stop the simulator before 9 so the server is free for the live data)
 - sim_bot checks the clock every 10 simulated minutes: on a weekday between 08:45 and 16:15 IST it stops at once, writes the partial result (partial=true, done_days) and exits; the report says "सिम अधूरा". The runner already starts it only outside that window (after 16:15 / before 08:00 / weekends).
+
+## B449 (08 Dec 2026): simulator A/B — money-flow exit off
+Sim 25 days showed BOT_FLOW_EXIT −1.87 lakh (55/268 wins). After the nightly run (outside 08:45–16:15) the runner now replays the same days with `BOTKING_SIM_NOFLOW=1` (flow dep returns None) into `sim-noflow.json`; report line "सिम A/B". Caveat: sim flow is futures-only; change the live bot only if the gain is robust.

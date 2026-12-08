@@ -1416,6 +1416,11 @@ def sim_due(now, last_at):
     return quiet and (now - (last_at or 0)) >= 20 * 3600
 
 
+def _in_market_hours():
+    n = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    return n.weekday() < 5 and 8 * 60 + 45 <= n.hour * 60 + n.minute < 16 * 60 + 15
+
+
 def sim_loop():
     """B439: nightly simulator (sim_bot.py): the last 25 days replayed minute by minute through the real auto-bot + paper engine,
     in a separate low-priority process (paper only; never touches the live paper book)."""
@@ -1432,6 +1437,14 @@ def sim_loop():
                 env = dict(os.environ, PYTHONPATH=here)
                 subprocess.run([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25"], env=env, timeout=4 * 3600,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
+                try:   # B449: A/B — same 25 days with the money-flow exit switched off, own result file (never touches sim-latest.json)
+                    ab = SIM_FILE.with_name("sim-noflow.json")
+                    if not _in_market_hours():
+                        subprocess.run([sys.executable, os.path.join(here, "sim_bot.py"), "--days", "25", "--offline", str(SIM_FILE.parent / "sim-data")],
+                                       env=dict(env, BOTKING_SIM_NOFLOW="1", BOTKING_SIM_OUT=str(ab)), timeout=3 * 3600,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.nice(19))
+                except Exception:
+                    pass
                 if not SIM_FILE.exists() or (time.time() - (json.loads(SIM_FILE.read_text(encoding="utf-8")).get("at") or 0)) > 3600:
                     atomic_write(SIM_FILE, json.dumps({"v": 1, "at": int(time.time()), "failed": True}) + "\n")   # never retry in a tight loop
         except Exception:

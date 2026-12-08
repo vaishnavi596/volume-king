@@ -77,6 +77,11 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.append("  सिम दिन %s: %s सौदे • जीते %s • %.0f" % (_d, _v.get("n"), _v.get("win"), _v.get("pnl", 0)))
             if _pg.get("tape"):
                 lines.append("  सिम प्रगति रुकावटें: " + " • ".join("%s %d" % kv for kv in sorted(_pg["tape"].items(), key=lambda kv: -kv[1])[:8]))
+        _nf = _json(base / "sim-noflow.json") or {}
+        if _nf.get("at") and not _nf.get("failed"):   # B449: A/B with the money-flow exit switched off
+            lines.append("सिम A/B (बिना पैसे-वाले निकास, %s): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f (असली सिम: %.0f)%s" % (
+                time.strftime("%d %b %H:%M", time.gmtime(_nf["at"] + 19800)), _nf.get("trades", 0), _nf.get("wins", 0), _nf.get("losses", 0),
+                _nf.get("pnl", 0), _sim.get("pnl", 0), " • अधूरा" if _nf.get("partial") else ""))
         if _sim.get("failed"):
             lines.append("सिम्युलेटर: पिछली रात का चलना पूरा नहीं हुआ (अगली रात फिर)")
         elif _sim.get("at"):

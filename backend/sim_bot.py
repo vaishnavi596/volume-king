@@ -231,7 +231,7 @@ class World:
             "edit_stop": lambda i, s: self.paper.edit_levels(i, {"stop": s}),
             "drop_levels": lambda i: self.paper.edit_levels(i, {"levels": []}),
             "study": lambda n: None, "pending": self.pending, "reprice": lambda i, lim: self.paper.set_limit(i, lim),
-            "chain_rows": lambda n: None, "cancel_pending": self.paper.cancel_pending, "flow": self.flow,
+            "chain_rows": lambda n: None, "cancel_pending": self.paper.cancel_pending, "flow": (lambda n: None) if os.environ.get("BOTKING_SIM_NOFLOW") else self.flow,
             "priority": lambda *a: None, "advice": lambda i: None, "close": lambda i, px, reason="MANUAL": self.paper.close(i, px, reason),
             "today_net": self.paper._today_net, "result": self.result, "closed_info": self.closed_info,
             "age": lambda n: 5.0, "universe": lambda: list(self.names), "day_bars": self.day_bars,
