@@ -173,7 +173,9 @@ def fetch(key, names, days, today, sleep_s=0.8, log=print):
         log("SIM_FETCH %s bars=%d fut=%d oi=%s" % (n, len(doc["bars"]), len(doc["fut"]), bool(oi)))
 
 
-def load(data_dir, names):
+def load(data_dir, names, keep_days=None):
+    """B471: keep_days trims each series to the recent window (lean memory: the 1 GB server was killing the sim)."""
+    import gc
     out = {}
     for n in names:
         p = Path(data_dir) / ("%s.json.gz" % n)
@@ -182,8 +184,12 @@ def load(data_dir, names):
                 d = json.load(fh)
         except (OSError, ValueError):
             continue
+        if keep_days and d.get("bars"):
+            cut = d["bars"][-1][0] - keep_days * 86400 * 1.5
+            d["bars"] = [b for b in d["bars"] if b[0] >= cut]
         if d.get("bars"):
             out[n] = d
+        gc.collect()
     return out
 
 
@@ -646,7 +652,7 @@ def main(argv=None):
         from clone_signal_runner import SSK_FILE
         key = SSK_FILE.read_bytes().strip().decode("ascii")
         fetch(key, names, days_n + SIM_WARM_EXTRA, datetime.now(IST).date())   # B459: extra days only warm the advisor's daily profile (it needs >= 5 completed days)
-    data = load(data_dir, names)
+    data = load(data_dir, names, days_n + SIM_WARM_EXTRA + 2)
     if not data:
         print("SIM_NO_DATA")
         return 1

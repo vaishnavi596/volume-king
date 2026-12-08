@@ -3272,3 +3272,6 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 ## B470 - [DOCS] automatic code map for the 4G AI (08 Dec 23:20 IST)
 - WHY: owner wants the 4G AI to understand BOT KING by reading its real code. A map (module -> function -> what it says -> who calls it, 161 files / 2304 functions) is rebuilt by CI on each push of the pilot branch and published to the separate branch `codemap` (CODE_MAP.md / CODE_MAP.json / CODE_MAP_INFO.json). Reads source only; never runs it; no server effect (own branch, other workflows are branch-filtered).
 - OPEN: first CI run result; 4G AI 2.3.1 reads the map to pick files.
+
+## B471
+सिम की मेमोरी घटाई: load() अब सिर्फ़ हाल की (days+warm) अवधि रखता है + gc, ताकि 1 GB सर्वर पर मेमोरी-गार्ड सिम को न मारे।
