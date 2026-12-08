@@ -2097,8 +2097,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
         orders = paper.orders() if kind in ("orders", "market") else None
         rep = paper.report(5) if kind in ("orders", "market") else None
-        return paper_json(srep.build(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind,
-                                      memory=(brain.summary() if brain is not None else None), guard=guard_report_lines(base)))
+        out = paper_json(srep.build(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind,
+                                     memory=(brain.summary() if brain is not None else None), guard=guard_report_lines(base)))
+        try:   # B452: the report reads big files; give that memory back to the OS (the 945 MB server was growing ~50 MB per report)
+            import gc
+            import ctypes
+            gc.collect()
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
+        return out
 
     def guard_report_lines(base):
         """B408: for the server report - recorder health, the bot's trades, and every hand-placed option trade with its warning count."""

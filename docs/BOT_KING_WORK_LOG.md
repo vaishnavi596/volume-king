@@ -3189,3 +3189,6 @@ Owner: stop what loses / does not work, test today. Filter-lab: RSI 14 and SMC S
 
 ## B451 (08 Dec 2026): strong trend — no waiting for a pullback that never comes
 Owner 10:46: when the underlying is stretched the advisor says "रुककर लगाइए" and the bot stops buying in a rising market. Now WAIT becomes NOW when agreement >= 80%, money is FAVOUR and the stretch <= 3 ATR beyond VWAP (advisor now returns "ext"). Revert: WAIT_TREND_NOW_PCT = 101. Judge: fstat entry_now count and those trades' result in the evening report.
+
+## B452 (08 Dec 2026): looser entry blockers + report gives memory back
+Tape 08 Dec: blocked signals were right 15 min later: low_conf 90% (109), confirming 89%, same-direction cap 82% (173). SAME_DIR_MAX 2->3; STOCK_MIN_BOX 60->55, STOCK_MIN_FILTER 80->75 (indices unchanged 70/70). Direction-only evidence (no costs) — judge by tonight's report. Gateway grew 206->262 MB in 50 s while reports were built: gc.collect + malloc_trim after each server-report.

@@ -119,7 +119,7 @@ WAIT_MAX_PENDING = 2       # B365: at most this many pullback orders waiting at 
 WAIT_MAX_DIP_PCT = 1.0     # B381: today 6 of 6 pullback orders never filled (they waited for a 2%+ dip while the signal was already in the trade's favour): the limit sits at most this % under the live premium
 FLOW_CE_STRONG_ONLY = True  # B450: CE trades leave on money-flow only when futures AND options are both clearly against
 FLOW_CONFIRM_S = 120       # B405: the money must stay against the trade this long (recorder rows every 60 s) before the bot exits; both futures and options against (score -3) exits at once
-SAME_DIR_MAX = 2          # B410: open + waiting bot trades allowed in one direction (CE = up, PE = down) at the same time
+SAME_DIR_MAX = 3          # B410: open + waiting bot trades allowed in one direction (CE = up, PE = down) at the same time
 FLOW_CLEAR_S = 60         # B409: how long the money must stay non-adverse before the "against us" clock restarts
 FLOW_MIN_AGE_S = 180       # B402: a trade younger than this is not judged yet
 WAIT_TREND_NOW_PCT = 80    # B451: advisor agreement at/above this + money FAVOUR + underlying not too stretched -> take it now, do not wait for a pullback
@@ -151,8 +151,8 @@ POOL_RERANK_S = 300            # re-rank every 5 minutes (in memory, no API cost
 POOL_CHANGE_S = 1800           # but the shortlist itself may change at most once per 30 minutes
 POOL_REVIEW_S = 1800           # selection review (chosen vs not chosen) every 30 minutes and at the close
 POOL_EXTRAS = 8
-STOCK_MIN_BOX = 60.0         # B325: pool shares (not the 3 indices) need only this much box confidence ...
-STOCK_MIN_FILTER = 80.0      # ... but more filter agreement
+STOCK_MIN_BOX = 55.0         # B325: pool shares (not the 3 indices) need only this much box confidence ...
+STOCK_MIN_FILTER = 75.0      # ... but more filter agreement
 POOL_MARGIN = 10.0             # a newcomer must out-rank the weakest member by this much to replace it
 POOL_BATCHES = 4               # B442 (owner 07 Dec): the shares outside the shortlist (43 of 51) are split into 4 batches (11/11/11/10) ...
 POOL_CYCLE_S = 90              # ... every 90 s the shortlist and ONE batch are compared (all 43 seen every ~6 min) ...

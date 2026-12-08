@@ -246,12 +246,13 @@ class SameDirection(unittest.TestCase):
         bot.set_config(True, 6, 5, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}])
         bot.state["day"] = "2026-12-02"
         bot.state["taken"] = [{"id": "a", "name": "TCS", "t": int(t[0]) - 900, "side": "CE", "strike": 1, "exit_by": None, "filled": True},
-                              {"id": "b", "name": "INFY", "t": int(t[0]) - 900, "side": "CE", "strike": 1, "exit_by": None, "filled": True}]
-        live.update({"a", "b"})
+                              {"id": "b", "name": "INFY", "t": int(t[0]) - 900, "side": "CE", "strike": 1, "exit_by": None, "filled": True},
+                              {"id": "c", "name": "WIPRO", "t": int(t[0]) - 900, "side": "CE", "strike": 1, "exit_by": None, "filled": True}]   # B452: cap is 3 now
+        live.update({"a", "b", "c"})
         bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 80.0}, 101.0)
         for _ in range(4):
             bot.step(); t[0] += 20
-        self.assertEqual(opened, [])                       # NIFTY signal is bullish (CE): already 2 CE open
+        self.assertEqual(opened, [])                       # NIFTY signal is bullish (CE): already 3 CE open
         self.assertIn("एक ही दिशा", bot.state["status"]["NIFTY"]["why"])
 
     def test_opposite_direction_is_not_blocked_by_the_limit(self):
