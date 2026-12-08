@@ -72,8 +72,21 @@ def main(argv=None):
         print("Renewal completed and profile verified")
         return 0
     except (OSError, ValueError, urllib.error.URLError, json.JSONDecodeError, RecursionError) as exc:
-        print("Renewal blocked or failed:", type(exc).__name__, "(no secrets logged)")
+        print("Renewal blocked or failed:", type(exc).__name__, "(no secrets logged)", _http_detail(exc))
         return 1
+
+
+def _http_detail(exc):
+    """B467: HTTP status + Dhan's short error text (long token-like strings removed) so a refused renewal can be diagnosed."""
+    if not isinstance(exc, urllib.error.HTTPError):
+        return ""
+    import re
+    try:
+        body = exc.read(400).decode("utf-8", "ignore")
+    except Exception:
+        body = ""
+    body = re.sub(r"[A-Za-z0-9_\-\.]{30,}", "<hidden>", body)[:160]
+    return "HTTP %s %s" % (getattr(exc, "code", "?"), body)
 
 
 if __name__ == "__main__":

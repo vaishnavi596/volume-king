@@ -3256,3 +3256,7 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 ## B466 - [COMMAND/ORACLE] gateway memory profiler OFF by default (08 Dec 20:30 IST)
 - EVIDENCE (owner `ps`): gateway RSS 568 MB seven minutes after restart, RAM 900/945 MB, swap 965 MB; sim_bot not running. HTTP 504 on the report.
 - ACTION: B458 tracemalloc profiler now opt-in (`BOTKING_MEMPROF=1`); RSS guard active after 120 s instead of 600 s. CI: PENDING.
+
+## B467 - [COMMAND/ORACLE] Dhan renewal: log the HTTP status (08 Dec 20:55 IST)
+- EVIDENCE (owner journal): botking-dhan-renewal tried every 15 min from 13:30 UTC; each time Dhan answered "HTTPError" (code hidden) -> token expired 14:50 UTC (20:20 IST); owner pasted a new web token at 20:44 IST (RESTORE_OK, valid till 09 Dec 13:30 UTC).
+- ACTION: scheduler prints HTTP code + short Dhan error text (token-like strings removed). Code lives in /opt/bot-king-renewal (not auto-updated): owner re-downloads the file with curl. Root cause of the refusal still UNKNOWN until the next renewal attempt shows the code.
