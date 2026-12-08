@@ -27,7 +27,7 @@ jobs:
           python-version: '3.11'
       - name: Build the code map (reads source only, never runs it)
         run: python3 ops/make_code_map.py . "$RUNNER_TEMP/map"
-      - name: Publish to branch codemap (own branch: starts no build, touches no server)
+      - name: Publish to branch codemap - own branch, starts no build, touches no server
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/map"
