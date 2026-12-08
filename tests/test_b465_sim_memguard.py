@@ -1,5 +1,9 @@
 import os, sys, unittest
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+for p in (str(ROOT / "src"), str(ROOT / "backend")):
+    if p not in sys.path:
+        sys.path.append(p)
 import clone_signal_runner as r
 
 
