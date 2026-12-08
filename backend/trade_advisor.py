@@ -307,7 +307,7 @@ def option_entry(call, spot, strike, expiry_ts, premium, ctx, now):
     else:
         plan = "AVOID" if pct < 55 else "WAIT"
         text = "सावधान: जोखिम:लाभ अभी कमज़ोर है, %.2f से नीचे का भाव मिले तभी लगाइए" % max_pay
-    return {"ok": True, "plan": plan, "text": text, "premium": round(premium, 2), "iv": round(iv, 3), "delta": round(delta, 3),
+    return {"ok": True, "plan": plan, "ext": round(ext, 2), "text": text, "premium": round(premium, 2), "iv": round(iv, 3), "delta": round(delta, 3),
             "stop_premium": round(stop_p, 2), "target_premium": round(target_p, 2), "rr_now": round(rr_now, 2),
             "max_pay": round(max_pay, 2), "wait": wait, "agree_pct": pct, "verdict": base["verdict"], "yes": base["yes"], "no": base["no"],
             "underlying_stop": base["stop"], "underlying_target": base["target"], "days_to_expiry": round(days, 2), "notes": notes}

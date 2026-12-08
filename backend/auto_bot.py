@@ -122,6 +122,8 @@ FLOW_CONFIRM_S = 120       # B405: the money must stay against the trade this lo
 SAME_DIR_MAX = 2          # B410: open + waiting bot trades allowed in one direction (CE = up, PE = down) at the same time
 FLOW_CLEAR_S = 60         # B409: how long the money must stay non-adverse before the "against us" clock restarts
 FLOW_MIN_AGE_S = 180       # B402: a trade younger than this is not judged yet
+WAIT_TREND_NOW_PCT = 80    # B451: advisor agreement at/above this + money FAVOUR + underlying not too stretched -> take it now, do not wait for a pullback
+WAIT_TREND_MAX_EXT = 3.0   # B451: ... "stretched" = ATRs beyond VWAP (the advisor waits from 1.5)
 FLOW_CHASE_MAX_PCT = 10.0  # B402: strong money with us -> a waiting order is taken at the market if the premium is within this % of where it was placed
 WAIT_PENDING_S = 12 * 60   # B383: was 20 min; the ladder below (5 min: follow the dip, 10 min: take it or drop it) runs inside this   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
@@ -1932,6 +1934,11 @@ class AutoBot:
             return
         _flow_now = False
         if plan.get("plan") == "WAIT" and _fv0 is not None and _fv0["s"] >= 3 and (plan.get("agree_pct") or 0) >= WAIT_MIN_PCT:
+            plan = dict(plan, plan="NOW")
+            _flow_now = True
+            self._fstat("entry_now")
+        if (not _flow_now and plan.get("plan") == "WAIT" and _fv0 is not None and _fv0["state"] == "FAVOUR"   # B451 (owner 08 Dec 10:46): a strong trend never pulls back -> waiting orders missed it
+                and (plan.get("agree_pct") or 0) >= WAIT_TREND_NOW_PCT and (plan.get("ext") or 0) <= WAIT_TREND_MAX_EXT):
             plan = dict(plan, plan="NOW")
             _flow_now = True
             self._fstat("entry_now")

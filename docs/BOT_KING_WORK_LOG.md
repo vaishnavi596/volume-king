@@ -3186,3 +3186,6 @@ Sim 25 days showed BOT_FLOW_EXIT −1.87 lakh (55/268 wins). After the nightly r
 
 ## B450 (08 Dec 2026): live test — weak filters off, CE flow exit only when strong
 Owner: stop what loses / does not work, test today. Filter-lab: RSI 14 and SMC Structure 38% right -> removed from OWNER_FILTERS (15 vote). Money-flow "down" right only 25% (up 87%) -> a CE trade exits on flow only when strong (futures AND options against); PE unchanged. Revert: TEST_OFF=() / FLOW_CE_STRONG_ONLY=False. Judge by the 08 Dec evening report vs 07 Dec (-15857) and the sim A/B.
+
+## B451 (08 Dec 2026): strong trend — no waiting for a pullback that never comes
+Owner 10:46: when the underlying is stretched the advisor says "रुककर लगाइए" and the bot stops buying in a rising market. Now WAIT becomes NOW when agreement >= 80%, money is FAVOUR and the stretch <= 3 ATR beyond VWAP (advisor now returns "ext"). Revert: WAIT_TREND_NOW_PCT = 101. Judge: fstat entry_now count and those trades' result in the evening report.
