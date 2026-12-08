@@ -3217,3 +3217,7 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 - The report was a read-only TextField with its own inner scroll; every Options repaint reset it to the top. Now plain selectable text inside a bordered box - the page scroll keeps its place; Copy is unchanged.
 - The phone waits up to 30 s for the server report (was 10 s): 'PAPER_UNAVAILABLE' at 19:12 while the simulator was running on the 1 GB server. Limit 256 KB.
 - Pushed only after the night simulator finished (any push restarts the runner and cuts the simulator).
+
+## B458 (08 Dec 2026): gateway memory profiler (leak hunt, no commands needed)
+- tracemalloc (1 frame) in the real gateway; every 10 min writes mem-profile.json (RSS, traced MB, 5 biggest growing file:line sites); server report prints one line "गेटवे मेमोरी". Off with BOTKING_MEMPROF=0.
+- Status: PENDING CI. Next: read the line in tomorrow's reports, fix the named site.

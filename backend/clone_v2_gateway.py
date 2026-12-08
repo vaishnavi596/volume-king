@@ -168,12 +168,40 @@ def _start_rss_guard():
     threading.Thread(target=_loop, name="rss-guard", daemon=True).start()
 
 
+def _start_mem_profile():
+    """B458 (owner 08 Dec): find the gateway memory leak without commands - every 10 min write the 5 biggest GROWING allocation sites (file:line) next to the RSS; the server report prints them."""
+    if os.environ.get("BOTKING_MEMPROF", "1") == "0":
+        return
+    import json as _j
+    import tracemalloc
+
+    def _loop():
+        tracemalloc.start(1)
+        prev = None
+        path = os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "mem-profile.json")
+        while True:
+            time.sleep(600)
+            try:
+                snap = tracemalloc.take_snapshot().filter_traces((tracemalloc.Filter(False, tracemalloc.__file__),))
+                cur, _peak = tracemalloc.get_traced_memory()
+                top = snap.compare_to(prev, "lineno")[:5] if prev is not None else snap.statistics("lineno")[:5]
+                rows = [{"at": str(st.traceback[0].filename).split("/")[-1] + ":" + str(st.traceback[0].lineno), "kb": round(st.size / 1024.0),
+                         "grow_kb": round(getattr(st, "size_diff", st.size) / 1024.0), "n": st.count} for st in top]
+                with open(path, "w", encoding="utf-8") as f:
+                    _j.dump({"at": int(time.time()), "rss_mb": round(_rss_mb()), "traced_mb": round(cur / 1048576.0, 1), "top": rows}, f)
+                prev = snap
+            except Exception:
+                pass
+    threading.Thread(target=_loop, name="mem-profile", daemon=True).start()
+
+
 def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None,
                consent_config_factory=None, futures_master_factory=None):
     """Fail closed at startup if owner has not provisioned a protected key."""
     if key_bytes is None:
         key_bytes = private_ssk(os.environ.get(KEY_ENV))
         _start_rss_guard()   # B454: only the real server (key from the environment), never in tests
+        _start_mem_profile()   # B458
     if (type(key_bytes) is not bytes or not 32 <= len(key_bytes) <= 512
             or any(c < 33 or c > 126 for c in key_bytes)):
         raise ValueError("Approved Clone V2 SSK required")
