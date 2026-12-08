@@ -3198,3 +3198,8 @@ Owner 12:00. Own entry notes show expected value per trade negative (stop -16..-
 
 ## B454 (08 Dec 2026): gateway restarts itself when it grows past 380 MB
 Report did not arrive at 13:29 while the owner was away from the laptop; gateway had grown 138->262 MB in minutes on the 945 MB server. A guard thread (checks every 60 s, not in the first 10 min) exits with code 3 above 380 MB; clone-v2 unit has Restart=on-failure. If reports still fail, look at journalctl -u botking-clone-v2.
+
+## B455 (08 Dec 2026): B451/B452 reverted, loss-streak pause added
+- Why: 08 Dec lost -7,027 net; loosened blockers (B452) and trend NOW rule (B451) were tuned on a trending-morning sample only; afternoon was directionless. 23 afternoon trades, 3 wins.
+- Change: SAME_DIR_MAX 3->2, STOCK_MIN_BOX/FILTER 55/75->60/80, WAIT_TREND_NOW_PCT 80->101 (rule off); new LOSS_PAUSE_N=6 / LOSS_PAUSE_MIN=30 (6 closed losses in a row -> no new entries for 30 min since last exit).
+- Status: PENDING CI. Verify tomorrow in market hours.
