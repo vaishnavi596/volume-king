@@ -3325,3 +3325,7 @@ Tests: tests/test_b485_night_mode.py. (First version as a separate module nightl
 - B488: per-name move history (daily digest, incremental, 20 days) in night mode + report + entry note.
 - B489: install script now also downloads/installs journal_stats.py (report 'सौदा-आँकड़े' failed with ModuleNotFoundError).
 - B490 (owner 09 Dec night): Telegram loop removed (BOTKING_TELEGRAM=1 would bring it back; report says "हटा दिया"); doctor: renewal-health reads the mirrored expiry file by default (no more UNVERIFIED), scanner_ok accepts >=15 filters (was ==17, warned daily); runner: failed option-expiry lookups are not retried for 5 min (were ~79 calls per 10 min, 28 of them our own 429 pacing).
+
+## B491 (09 Dec night)
+- Off-server backup: ops/install_journal_backup_20261209.sh (nightly 23:40 IST -> private repo 4g-ai-memory/server-backup; token typed at hidden prompt).
+- Report: closed orders now show entry -> exit, gross, costs, net (the journal/day report use NET - this was the 'P&L mismatch'); old simulator lines are no longer printed while the simulator is off.

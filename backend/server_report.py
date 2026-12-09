@@ -58,12 +58,15 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 check("ws_feed", bool(_ws.get("connected")) and (_ws.get("age") or 99) <= 30, "connected=%s age=%s" % (_ws.get("connected"), _ws.get("age")))
     except Exception:
         pass
+    _sim_off = False
     try:   # B439: nightly simulator result (the last 25 days through the real bot + paper engine)
         _sim = _json(base / "sim-latest.json") or {}
         _sr = _json(base / "sim-running.json") or {}
+        _sim_off = os.environ.get("BOTKING_SIM_ON") != "1" and not os.path.exists("/proc/%s" % (_sr.get("pid") or 0))
         if os.environ.get("BOTKING_SIM_ON") != "1" and not os.path.exists("/proc/%s" % (_sr.get("pid") or 0)) and _sr.get("started"):
             lines.append("सिम्युलेटर: बंद है (लाइव बाज़ार में ही जाँच; नीचे की सिम-लाइनें पुरानी फ़ाइल की हैं)")
             _sr = {}   # B482: a stale 'running' note must not say चल रहा है
+            _sim_off = True   # B491: with the simulator off, its old files are not printed any more
         if _sr.get("started") and _sr["started"] > (_sim.get("at") or 0):   # B443: started after the last result -> still running (or was cut by a restart)
             _simage = int(time.time() - _sr["started"])
             lines.append("सिम्युलेटर: चल रहा है • %s से (%d मिनट)%s" % (time.strftime("%H:%M", time.gmtime(_sr["started"] + 19800)), _simage // 60,
@@ -87,22 +90,26 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 time.strftime("%H:%M", time.gmtime(_mp["at"] + 19800)), _mp.get("rss_mb"), _mp.get("traced_mb"),
                 " | ".join("%s %+d KB (%d)" % (r.get("at"), r.get("grow_kb", 0), r.get("n", 0)) for r in (_mp.get("top") or []))))
         _nf = _json(base / "sim-noflow.json") or {}
-        if _nf.get("at") and not _nf.get("failed"):   # B449: A/B with the money-flow exit switched off
+        if _nf.get("at") and not _nf.get("failed") and not _sim_off:   # B449: A/B with the money-flow exit switched off
             lines.append("सिम A/B (बिना पैसे-वाले निकास, %s): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f (असली सिम: %.0f)%s" % (
                 time.strftime("%d %b %H:%M", time.gmtime(_nf["at"] + 19800)), _nf.get("trades", 0), _nf.get("wins", 0), _nf.get("losses", 0),
                 _nf.get("pnl", 0), _sim.get("pnl", 0), " • अधूरा" if _nf.get("partial") else ""))
         _ev = _json(base / "sim-evgate.json") or {}
-        if _ev.get("at") and not _ev.get("failed"):   # B453: A/B - only trades with expected value >= 0
+        if _ev.get("at") and not _ev.get("failed") and not _sim_off:   # B453: A/B - only trades with expected value >= 0
             lines.append("सिम A/B (सिर्फ़ अपेक्षित कमाई ≥0 वाले, %s): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f (असली सिम: %.0f)%s" % (
                 time.strftime("%d %b %H:%M", time.gmtime(_ev["at"] + 19800)), _ev.get("trades", 0), _ev.get("wins", 0), _ev.get("losses", 0),
                 _ev.get("pnl", 0), _sim.get("pnl", 0), " • अधूरा" if _ev.get("partial") else ""))
         try:   # B469: why the simulator stopped (its error text + exit lines)
+            if _sim_off:
+                raise OSError("sim off")
             _se = (base / "sim-stderr.log").read_bytes()[-700:].decode("utf-8", "ignore").strip().splitlines()
             if _se:
                 lines.append("  सिम की आख़िरी लाइनें: " + " | ".join(x.strip()[:140] for x in _se[-4:]))
         except OSError:
             pass
-        if _sim.get("failed"):
+        if _sim_off:
+            pass
+        elif _sim.get("failed"):
             lines.append("सिम्युलेटर: पिछली रात का चलना पूरा नहीं हुआ (अगली रात फिर)")
         elif _sim.get("at"):
             lines.append("सिम्युलेटर (%s, %d दिन, %d नाम, %.0f मिनट): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f" % (
@@ -375,6 +382,14 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 when = _dt.fromtimestamp(oa, _tz(_td(hours=5, minutes=30))).strftime("%d-%m %H:%M") if isinstance(oa, (int, float)) and oa > 0 else "-"
             except (OverflowError, OSError, ValueError):
                 when = "-"
+            if o.get("exit") is not None and o.get("pnl") is not None:   # B491: a closed order shows entry -> exit and gross / costs / net (the journal and the day report use NET: this explains the old "mismatch")
+                _c = o.get("costs")
+                _n = o.get("net_pnl")
+                lines.append("  %s %s %s • %s • एंट्री %s → निकास %s • कुल %s • ख़र्च %s • ख़र्च के बाद %s • %s खुला %s" % (
+                    o.get("symbol"), o.get("side"), o.get("qty"), o.get("reason") or o.get("status"), o.get("entry"), o.get("exit"),
+                    o.get("pnl"), _c if _c is not None else "-", _n if _n is not None else "-", o.get("mode") or "PAPER", when) + (
+                    (" • रुकने का भाव %s, भरा %s सेकंड बाद" % (o.get("limit"), o.get("fill_wait_s"))) if o.get("fill_wait_s") is not None else ""))
+                continue
             lines.append("  %s %s %s • %s • %s • %s खुला %s • स्रोत %s • भाव %s" % (
                 o.get("symbol"), o.get("side"), o.get("qty"), o.get("reason") or o.get("status"),
                 o.get("pnl") if o.get("pnl") is not None else o.get("floating_pnl"), o.get("mode") or "PAPER", when,
