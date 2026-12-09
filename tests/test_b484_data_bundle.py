@@ -4,7 +4,7 @@ import sys
 import time
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "backend"))
 import auto_bot as ab          # noqa: E402
 import journal_stats as js     # noqa: E402
 import server_report as sr     # noqa: E402
