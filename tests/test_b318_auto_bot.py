@@ -1451,3 +1451,24 @@ class B435PickWait(unittest.TestCase):
         bot.take_pick(row["n"], "now")
         self.assertIsNone(got[0]["limit"])
         self.assertNotIn("wait", bot.state["taken"][-1])
+
+
+class B483StopCap(unittest.TestCase):
+    SL = B382StudyLevels.SL
+
+    def test_stop_is_capped_to_the_reward(self):
+        old = ab.STOP_CAP_R
+        try:
+            ab.STOP_CAP_R = 0.0
+            wide = ab.study_levels(self.SL, 14 * 60, 200.0, 8000.0, 0.45)
+            ab.STOP_CAP_R = 1.25
+            cap = ab.study_levels(self.SL, 14 * 60, 200.0, 8000.0, 0.45)
+        finally:
+            ab.STOP_CAP_R = old
+        risk_w, risk_c = 200.0 - wide["stop"], 200.0 - cap["stop"]
+        reward = cap["target"] - 200.0
+        self.assertLess(risk_c, risk_w)
+        self.assertLessEqual(risk_c, max(1.25 * reward, 0.08 * 200.0) + 0.02)
+        self.assertGreaterEqual(risk_c, 0.08 * 200.0 - 0.02)
+        a1, a2 = cap["levels"]
+        self.assertTrue(cap["stop"] < a2 < a1 < 200.0 < cap["target"])

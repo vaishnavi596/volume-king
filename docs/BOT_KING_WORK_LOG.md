@@ -3305,3 +3305,6 @@ Cause: the page paints the SERVER's cards (plain text) while they are fresh (<18
 
 ## B481 (09 Dec) — gateway restarts / 504 on report
 Server log: botking-clone-v2 restarted 12:13 and 12:21 IST ("Scheduled restart job" = RSS guard os._exit(3) at 380 MB). B478/B479 re-read the large auto-bot state file a second time inside the report; now the already-loaded copy is shared. Still to confirm from the next logs whether restarts stop (dmesg OOM lines were asked).
+
+## B483 (09 Dec) — stop/target geometry
+Report 09 Dec: every entry showed negative expectancy (target +6-7%, stop -15..-19%), day -18.6k, 4 wins / 12 losses. After a STOP_LOSS exit the underlying did NOT turn back (15 min: 4/22 returned, avg -0.06%), so stops were right and the entries/geometry were wrong. study_levels now caps risk at STOP_CAP_R (1.25) x reward, floor 8% of premium; averaging levels re-fitted under the new stop. env BOTKING_STOP_CAP_R=0 restores the old behaviour. Open: stop fills arrive 4-6 min late when option prices are missing (429 pacing).

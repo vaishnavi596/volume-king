@@ -128,6 +128,8 @@ AVG_ON = True              # B377 (owner 03 Dec 14:01): an open bot trade gets O
 STUDY_ON = True            # B382 (owner 03 Dec 15:59): stop / target / two averaging levels come from the name's own 26-day move study when it exists
 STUDY_TARGET_REACH = 0.60  # target = the swing size that 6 of 10 swings reach (haircut below, entry is mid-swing)
 STUDY_TARGET_HAIRCUT = 0.8
+STOP_CAP_R = float(os.environ.get("BOTKING_STOP_CAP_R", "1.25"))   # B483: stop distance <= 1.25 x target distance (0 = old behaviour)
+STOP_FLOOR_PCT = 8.0   # but never tighter than 8% of the premium (option noise)
 STUDY_AVG1_X, STUDY_AVG2_X, STUDY_STOP_X = 1.0, 2.0, 3.0   # B400 (owner 04 Dec 17:48): averaging FAR - level 1 at the 90% pullback, level 2 at twice it, stop at three times it (NIFTY: about 50 / 100 / 150 points); was 50% / 75% / beyond 90%
 STUDY_WIDE = True
 WAIT_FOLLOW_S = 5 * 60     # B383: a waiting order that has not filled in 5 min moves up to the lowest premium actually seen
@@ -432,6 +434,12 @@ def study_levels(slots, minute, premium, spot, delta, pricer=None, fav=1):
     if not (0 < a1 < a2 < sd):
         return None
     tgt = min(max(tgt, 0.05 * premium), 0.30 * premium)
+    if STOP_CAP_R > 0 and sd > STOP_CAP_R * tgt:   # B483 (owner 09 Dec): the stop (3x the 90% pullback, -15..-19%) was 2.5-3x the target (+6%): at 60% reach every entry had a NEGATIVE expectancy. Cap the risk at STOP_CAP_R x the reward.
+        sd = max(STOP_CAP_R * tgt, STOP_FLOOR_PCT / 100.0 * premium)
+        a2 = min(a2, sd - 0.03 * premium)
+        a1 = min(a1, a2 - 0.02 * premium)
+        if not (0 < a1 < a2 < sd):
+            a1, a2 = 0.35 * sd, 0.65 * sd
     return {"stop": round(premium - sd, 2), "target": round(premium + tgt, 2),
             "levels": [round(premium - a1, 2), round(premium - a2, 2)],
             "note": "चाल-अध्ययन (%s): टारगेट +%.0f%% (10 में 6 स्विंग यहाँ तक), एवरेज %.0f%% / %.0f%% नीचे, स्टॉप -%.0f%% (बड़े पुलबैक के पार)" % (
