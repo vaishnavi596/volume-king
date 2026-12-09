@@ -55,3 +55,33 @@ Journal P&L total -105.6k (daily paper report totals are smaller: Dec4 -51.4k vs
 18. Premium floor / nearer-to-money strikes (80+ premium only?) - verify moneyness first.
 19. Cap capital per trade (e.g. 40k).
 20. 3-5 minute red check: below entry at 3-5 min -> exit (needs exact sim).
+
+## CONFLICTS with owner's earlier rules (owner must decide; data vs rule)
+A. 09 Dec 09:51 "do not block early-morning entries" vs data: 107 trades before 14:00 = 27% wins, about -108k; every day bad. Option: keep morning trading but as SHADOW first, or strict bar (strong-only) + smaller size; owner decides.
+B. 04/07 Dec "no clock-based cuts, rules from market position/price not waiting minutes" vs 15-minute no-progress exit and 14:00 window. Option: price-based "red check" (below entry by X% at 3-5 min -> exit) instead of a clock cut; time windows only as shadow experiments until owner agrees.
+C. 07 Dec 14:49 "do not block any trade, hold a loser while money supports it" vs data: stops 54 trades -71.9k; holds 15-60 min lose; post-stop return only 18%. Option: keep hold-while-supported, but exit at -8% stop (B483) and on red-check.
+D. 08 Dec "money flow decides" vs report: money-flow 15/30-min accuracy 49-54%; filter-lab best only Volume 61%, ADX<20 61%; RSI/SMC 38%. Option: demote money-flow from entry decider to a risk/veto input; drop RSI/SMC (they are below coin-flip).
+
+## New suggestions (assistant, 09 Dec)
+21. Day-type gate: NIFTY quiet/range day ("careful" state, swing <0.6%) -> fewer/lower-size trades; event days (expiry, results, RBI/Fed) flagged.
+22. Quote-freshness gate: no entry/exit decision on price older than N s (missing option prices caused late stop fills 4-6 min).
+23. Liquidity/spread gate: skip strikes with wide bid-ask or low volume (cost 0.8-0.9% per round trip seen).
+24. Breakeven-move check at entry: required underlying move to cover cost+theta vs the name's typical 15-30 min range.
+25. DTE/strike choice: prefer nearer-to-money strikes (80+ premium bucket 49% wins vs 24%); check moneyness first.
+26. Kill-switches: daily-loss limit (currently 0 = off), max open risk, stop new entries when RAM guard/429 storm/stale feed.
+27. Honest paper fills: fill at ask+slippage; reconcile journal P&L vs report P&L (item 13).
+28. Security: SSK rotation script; no secrets in repo/chat; GitHub token expiry 9 Mar 2027; live orders stay OFF with a written approval gate; nightly backup of brain-memory.sqlite3 + journal off-server (single-server risk, ARM move).
+29. Time frames to study: pre-open gap, first 15 min, 09:30-11:00, lunch lull 12:00-13:30, last hour; 1m vs 5m confirmation; expiry-day behaviour.
+
+## Nightly 54-name research (from 23:00, one name at a time, low RAM) - what it should output
+Per name: ATR%/typical 15-30 min range, gap behaviour, trend of last 5-20 days, option spread/liquidity/price-availability, cost-to-move ratio, our signal hit-rate by name x time window x CE/PE (last 8+ days, with sample size), correlation with NIFTY, event calendar (results/ex-date), next-day bias with confidence. Output: A list (8-15), B list (slow lane 5-min), out; plus a nightly "what happened / what should have happened" for all 54. Back-test first: does day D ranking predict D+1?
+
+## Older open items to carry forward (from V3_PENDING_FIXES.md, ~51 marked pending - to be sorted after this list)
+- Dhan 429 crowding: open-trade option price first priority; fewer /market/* calls (candles 430 per 10 min today).
+- Stale scanner/candle files stop the bot ("data incomplete").
+- 18->12 filter cut by per-filter hit rate (filter-lab now has data: RSI 38%, SMC 38%, ORB 46% weak; Volume 61%).
+- Advisor feedback learning from the memory bank (>= 30 trades needed; there are 160 now).
+- "Can I place an order now" dashboard calc; daily-loss-limit warning/block; risk-over-limit warning.
+- Memory bank deeper (index move, OI, VIX per trade); evening review of every trade.
+- Hindi label leftovers in app bundle; waiting orders on Home with cancel; OTA path for BOT KING phone app (B473/B480).
+- ARM server move (waiting for capacity); SSK rotation; Telegram HTTPError.
