@@ -60,6 +60,8 @@ def main():
     if a.mem > 2 * a.ocpus:
         sizes.append((a.ocpus, max(2 * a.ocpus, a.mem / 2.0)))   # a smaller memory ask is easier to place
     n = 0
+    if a.once and len(sizes) > 1:   # B476: one request per pass (two in a row drew HTTP 429); the passes alternate between the sizes
+        sizes = [sizes[(int(time.time()) // max(60, a.every)) % len(sizes)]]
     while True:
         for ocpus, mem in sizes:
             n += 1
