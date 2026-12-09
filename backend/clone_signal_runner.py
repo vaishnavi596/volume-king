@@ -1929,7 +1929,7 @@ def main():
         threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
         threading.Thread(target=telegram_loop, args=(key,), daemon=True).start()
-        if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim_bot.py")):
+        if os.environ.get("BOTKING_SIM_ON") == "1" and os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim_bot.py")):   # B474 (owner 09 Dec): the simulator is OFF (it does not fit in 945 MB); live paper is the test
             threading.Thread(target=sim_loop, daemon=True).start()                     # B439
     previous, minute_index = None, 0
     while True:

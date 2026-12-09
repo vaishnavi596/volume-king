@@ -1,0 +1,56 @@
+"""B474: the first target is a review (profit locked, target extended), not an exit; the extended target or the locked stop ends the trade."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone, timedelta
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.join(ROOT, "backend"))
+import server_paper_positions as sp  # noqa: E402
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+class Clock:
+    def __init__(self): self.t = datetime(2026, 12, 9, 10, 0, tzinfo=IST).timestamp()
+    def __call__(self): return self.t
+
+
+class TargetReview(unittest.TestCase):
+    def setUp(self):
+        os.environ["BOTKING_TARGET_REVIEW"] = "1"
+        self.addCleanup(os.environ.__setitem__, "BOTKING_TARGET_REVIEW", "0")
+        os.environ.pop("BOTKING_PAPER_SQUAREOFF", None)
+        self.e = sp.PaperEngine(os.path.join(tempfile.mkdtemp(), "p.json"), clock=Clock())
+        self.e.open("SBIN", "BUY", 100, 100.0, 85.0, 120.0)
+
+    def pos(self):
+        return self.e.open_positions()[0]
+
+    def test_target_does_not_close_and_locks_profit(self):
+        self.assertEqual(self.e.observe({"SBIN": 120.5}), [])
+        p = self.pos()
+        self.assertTrue(p["target_reviewed"])
+        self.assertAlmostEqual(p["stop"], 114.0)      # 100 + 70% of the 20 gain
+        self.assertAlmostEqual(p["target"], 140.0)    # one more equal step
+
+    def test_locked_stop_ends_trade_with_profit(self):
+        self.e.observe({"SBIN": 121.0})
+        closed = self.e.observe({"SBIN": 113.0})
+        self.assertEqual(len(closed), 1)
+        self.assertGreater(closed[0]["exit"], 100.0)
+
+    def test_extended_target_closes(self):
+        self.e.observe({"SBIN": 121.0})
+        closed = self.e.observe({"SBIN": 141.0})
+        self.assertEqual(closed[0]["reason"], "TARGET")
+
+    def test_review_happens_only_once(self):
+        self.e.observe({"SBIN": 121.0})
+        self.e.observe({"SBIN": 130.0})
+        self.assertAlmostEqual(self.pos()["target"], 140.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

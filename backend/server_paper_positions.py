@@ -5,7 +5,8 @@ kind. It keeps simulated positions in a small JSON file and closes them when a
 supplied last price crosses the stop-loss or target. A live adapter would be a
 separate, fail-closed module and does not exist.
 """
-import json, math, os, threading, time, uuid
+import json
+import os, math, os, threading, time, uuid
 
 MAX_OPEN = 100   # B272: the owner places many paper orders in a day
 MAX_QTY = 100000
@@ -540,6 +541,9 @@ class PaperEngine:
                 if p.get("averaged") and p.get("target_if_averaged"):
                     tgt = p["target_if_averaged"]
                 if tgt is not None and ((px >= tgt) if buy else (px <= tgt)):
+                    if self._review_target(p, tgt, buy):   # B474: the first target is a REVIEW, not an exit: profit is locked and the winner runs one more step
+                        self._level_dirty = True
+                        continue
                     self._close(p, tgt, "TARGET")
                 else:
                     continue
@@ -553,6 +557,26 @@ class PaperEngine:
         return closed
 
     _level_dirty = False
+    TARGET_LOCK_PCT = 70.0   # B474: at the first target the stop jumps to lock this share of the gain
+
+    def _review_target(self, p, tgt, buy):
+        """B474 (owner 09 Dec, from the exit research): reaching the target does not sell. The stop is raised to lock 70% of the gain, the target moves one more
+        equal step up, and the (flow-exit) guard keeps watching. Hitting the extended target, or the locked stop, ends the trade. True = handled (do not close now)."""
+        try:
+            if os.environ.get("BOTKING_TARGET_REVIEW", "1") == "0" or not buy or p.get("target_reviewed") or p.get("entry") is None or tgt <= p["entry"]:
+                return False
+            entry = float(p["entry"]);gain = float(tgt) - entry
+            lock = round(entry + gain * self.TARGET_LOCK_PCT / 100.0, 2)
+            for k in ("stop", "stop_if_averaged"):
+                if p.get(k) is not None and lock > p[k]:p[k] = lock
+            if p.get("stop") is None:p["stop"] = lock
+            p["target"] = round(float(p["target"]) + gain, 2) if p.get("target") is not None else round(float(tgt) + gain, 2)
+            if p.get("target_if_averaged"):p["target_if_averaged"] = round(float(p["target_if_averaged"]) + gain, 2)
+            p["target_reviewed"] = True
+            p["locked_profit"] = True
+            return True
+        except (TypeError, ValueError):
+            return False
 
     def _square_off_due(self):
         return bool(self.get_settings()["square_off"]) and self._square_off_window()
