@@ -158,6 +158,8 @@ jobs:
         timeout-minutes: 12
         env:
           PYTHONPATH: src:tests:backend
+          BOTKING_STOP_CAP_R: "0"
+          BOTKING_TARGET_REVIEW: "0"
         run: |
           python -u -c 'import faulthandler, unittest; faulthandler.dump_traceback_later(360, repeat=True); unittest.main(module=None, argv=["unittest","discover","-s","tests","-v"])'
 
