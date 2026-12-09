@@ -3,6 +3,7 @@
 The owner copies the text and sends it, instead of running shell commands. Every line is a fact read from the private files;
 `checks` marks what looks wrong so the reader knows where to look first."""
 import gzip
+import os
 import json
 import time
 from pathlib import Path
@@ -60,6 +61,9 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     try:   # B439: nightly simulator result (the last 25 days through the real bot + paper engine)
         _sim = _json(base / "sim-latest.json") or {}
         _sr = _json(base / "sim-running.json") or {}
+        if os.environ.get("BOTKING_SIM_ON") != "1" and not os.path.exists("/proc/%s" % (_sr.get("pid") or 0)) and _sr.get("started"):
+            lines.append("सिम्युलेटर: बंद है (लाइव बाज़ार में ही जाँच; नीचे की सिम-लाइनें पुरानी फ़ाइल की हैं)")
+            _sr = {}   # B482: a stale 'running' note must not say चल रहा है
         if _sr.get("started") and _sr["started"] > (_sim.get("at") or 0):   # B443: started after the last result -> still running (or was cut by a restart)
             _simage = int(time.time() - _sr["started"])
             lines.append("सिम्युलेटर: चल रहा है • %s से (%d मिनट)%s" % (time.strftime("%H:%M", time.gmtime(_sr["started"] + 19800)), _simage // 60,
