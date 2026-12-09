@@ -317,13 +317,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         lines.append("सौदा-आँकड़े नहीं बन सके (%s)" % type(exc).__name__)
     dl = _json(base / "daily-latest.json") or {}
     lines.append("दैनिक कैंडल: %s नाम" % len(dl.get("bars") or {}))
-    try:   # B485: nightly research over the 54 names (cached 3 h in nightly-research.json; also checks the previous A list against what the next day really did)
+    try:   # B485: the pool engine's night ranking (kept in the auto-bot state; no separate file or module)
         try:
-            from . import nightly_research as _nr
+            from . import auto_bot as _ab3
         except ImportError:
-            import nightly_research as _nr
-        _jr = (((_st.get("state") or {}).get("journal")) or []) if isinstance(_st, dict) else []
-        lines.extend(_nr.lines(_nr.run(str(base), dl.get("bars") or {}, bars, _jr)))
+            import auto_bot as _ab3
+        lines.extend(_ab3.night_lines(((_st.get("state") or {}).get("night")) if isinstance(_st, dict) else None))
     except Exception as exc:
         lines.append("रात का शोध नहीं बन सका (%s)" % type(exc).__name__)
     check("daily", len(dl.get("bars") or {}) >= 40, "names=%s" % len(dl.get("bars") or {}))

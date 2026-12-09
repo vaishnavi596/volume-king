@@ -454,6 +454,167 @@ def study_levels(slots, minute, premium, spot, delta, pricer=None, fav=1):
                 how, 100 * tgt / premium, 100 * a1 / premium, 100 * a2 / premium, 100 * sd / premium)}
 
 
+# ---- B485: the pool engine's NIGHT mode (same engine as the day pool; owner 09 Dec: no separate small module) ----
+NIGHT_FROM_MIN = 15 * 60 + 40   # after the close the pool engine ranks all 54 names on the settled data
+NIGHT_REFRESH_S = 3 * 3600
+POOL_PRIOR_W = float(os.environ.get("BOTKING_POOL_PRIOR_W", "8"))   # the night score nudges the day rank by at most +-this many points (the live rank spans ~0-100)
+A_SIZE = 12
+B_SIZE = 20
+
+
+def _n_day(ts):
+    return datetime.fromtimestamp(ts, IST).strftime("%Y-%m-%d")
+
+
+def _n_rank(values):
+    """value -> 0..1 rank (ties share the mean rank)."""
+    items = sorted(values.items(), key=lambda kv: kv[1])
+    n = len(items)
+    out = {}
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and items[j + 1][1] == items[i][1]:
+            j += 1
+        r = ((i + j) / 2.0) / max(1, n - 1)
+        for k in range(i, j + 1):
+            out[items[k][0]] = r
+        i = j + 1
+    return out
+
+
+def _n_move15(bars):
+    """mean absolute 15-minute close change in percent from 1-minute bars (only pairs 15 minutes apart inside a session)."""
+    if not bars or len(bars) < 40:
+        return None
+    tot = n = 0
+    for i in range(len(bars) - 15):
+        dt = bars[i + 15][0] - bars[i][0]
+        if 840 <= dt <= 960 and bars[i][4]:
+            tot += abs(bars[i + 15][4] / bars[i][4] - 1.0)
+            n += 1
+    return (100.0 * tot / n) if n else None
+
+
+def _n_trades_by_name(journal):
+    out = {}
+    for j in journal or []:
+        try:
+            e = j.get("exit")
+            if not e or e.get("pnl") is None:
+                continue
+            r = out.setdefault(str(j.get("name")), [0, 0, 0.0])
+            r[0] += 1
+            r[1] += 1 if e["pnl"] > 0 else 0
+            r[2] += float(e["pnl"])
+        except Exception:
+            continue
+    return out
+
+
+def night_scores(daily, minute, journal, now=None):
+    now = now or time.time()
+    jt = _n_trades_by_name(journal)
+    rows = {}
+    for name, d in (daily or {}).items():
+        try:
+            d = [b for b in d if b and len(b) >= 5 and b[4]]
+            if len(d) < 6:
+                continue
+            last = d[-10:]
+            atr = 100.0 * sum((b[2] - b[3]) / b[4] for b in last) / len(last)
+            gaps = [abs(last[i][1] / last[i - 1][4] - 1.0) for i in range(1, len(last)) if last[i - 1][4]]
+            gap = 100.0 * sum(gaps) / len(gaps) if gaps else 0.0
+            tr5 = 100.0 * (d[-1][4] / d[-6][4] - 1.0)
+            tr20 = 100.0 * (d[-1][4] / d[-21][4] - 1.0) if len(d) >= 21 else None
+            m15 = _n_move15((minute or {}).get(name))
+            n, w, net = jt.get(name, [0, 0, 0.0])
+            shrunk = (net / n) * (n / (n + 4.0)) if n else 0.0
+            rows[name] = {"atr": round(atr, 2), "gap": round(gap, 2), "tr5": round(tr5, 2), "tr20": None if tr20 is None else round(tr20, 2),
+                          "m15": None if m15 is None else round(m15, 3), "n": n, "w": w, "net": round(net), "exp": round(shrunk, 1),
+                          "last_day": _n_day(d[-1][0])}
+        except Exception:
+            continue
+    if not rows:
+        return {"day": _n_day(now), "rows": {}, "A": [], "B": [], "rest": []}
+    rm = _n_rank({k: (v["m15"] if v["m15"] is not None else v["atr"] / 4.0) for k, v in rows.items()})
+    ra = _n_rank({k: v["atr"] for k, v in rows.items()})
+    re_ = _n_rank({k: v["exp"] for k, v in rows.items()})
+    for k, v in rows.items():
+        v["score"] = round(100.0 * (0.5 * rm[k] + 0.3 * ra[k] + 0.2 * re_[k]), 1)
+    order = sorted(rows, key=lambda k: -rows[k]["score"])
+    return {"day": max(v["last_day"] for v in rows.values()), "at": int(now), "rows": rows, "A": order[:A_SIZE], "B": order[A_SIZE:A_SIZE + B_SIZE], "rest": order[A_SIZE + B_SIZE:]}
+
+
+def night_eval(prev, daily, journal):
+    """How did the previous A list do on the day after it was made? (range of that day and the bot's own P&L that day)"""
+    if not prev or not prev.get("A"):
+        return None
+    pday = prev.get("day")
+    nxt = None
+    rng = {}
+    for name, d in (daily or {}).items():
+        for b in d or []:
+            try:
+                if _n_day(b[0]) > pday and b[4]:
+                    nd = _n_day(b[0])
+                    nxt = nd if nxt is None else min(nxt, nd)
+            except Exception:
+                continue
+    if nxt is None:
+        return None
+    for name, d in (daily or {}).items():
+        for b in d or []:
+            try:
+                if _n_day(b[0]) == nxt and b[4]:
+                    rng[name] = 100.0 * (b[2] - b[3]) / b[4]
+            except Exception:
+                continue
+    A = set(prev["A"])
+    ra = [v for k, v in rng.items() if k in A]
+    rr = [v for k, v in rng.items() if k not in A]
+    net_a = net_r = n_a = n_r = 0
+    for j in journal or []:
+        try:
+            e = j.get("exit")
+            if not e or e.get("pnl") is None or _n_day(j["t"]) != nxt:
+                continue
+            if j.get("name") in A:
+                net_a += e["pnl"]; n_a += 1
+            else:
+                net_r += e["pnl"]; n_r += 1
+        except Exception:
+            continue
+    if not ra or not rr:
+        return None
+    return {"day": nxt, "A_range": round(sum(ra) / len(ra), 2), "rest_range": round(sum(rr) / len(rr), 2),
+            "A_net": round(net_a), "A_n": n_a, "rest_net": round(net_r), "rest_n": n_r}
+
+
+
+
+def night_lines(doc):
+    """Report lines for the night ranking kept in the pool engine's own state (state["night"])."""
+    if not doc or not doc.get("rows"):
+        return ["रात का शोध (पूल-इंजन का रात-रूप): अभी डेटा नहीं (दैनिक कैंडल चाहिए)"]
+    r = doc["rows"]
+
+    def fmt(k):
+        v = r[k]
+        return "%s(दायरा %.1f%%, 15मि चाल %s, अपने सौदे %d/%d %+d)" % (k, v["atr"], ("%.2f%%" % v["m15"]) if v["m15"] is not None else "—", v["w"], v["n"], v["net"])
+    out = ["रात का शोध — पूल-इंजन का रात-रूप (डेटा %s तक, 54 नाम; सुबह का पूल-स्कोर इसी से हल्का झुकता है, सौदे सीधे इससे नहीं):" % doc.get("day")]
+    out.append("  A-सूची (पूरा ध्यान): " + " • ".join(fmt(k) for k in doc["A"]))
+    out.append("  B-सूची (धीमी लेन): " + ", ".join(doc["B"]))
+    weak = list(reversed(doc["rest"]))[:8]
+    if weak:
+        out.append("  सबसे पीछे: " + ", ".join("%s(%.1f%%)" % (k, r[k]["atr"]) for k in weak))
+    for h in (doc.get("history") or [])[-3:]:
+        out.append("  कसौटी %s: पिछली A-सूची का दिन-दायरा %.2f%% बनाम बाकी %.2f%% • हमारे सौदे A %d (%+d) बनाम बाकी %d (%+d)" % (
+            h["day"], h["A_range"], h["rest_range"], h["A_n"], h["A_net"], h["rest_n"], h["rest_net"]))
+    return out
+
+
+
 class AutoBot:
     def __init__(self, path, deps, clock=time.time):
         """deps: signals(name)->(box_row, scan_row), spot(name)->float|None, strikes(name)->(expiry_iso, [strikes]) | None,
@@ -721,7 +882,36 @@ class AutoBot:
         consist = (same / float(len(h))) if qual else 0.0
         move = abs(100.0 * (spot - self._pool_open[name]) / self._pool_open[name])
         score = 0.5 * conf + 30.0 * consist + min(move, 2.0) * 10.0
+        _ns = ((self.state.get("night") or {}).get("scores") or {}).get(name)   # B485: last night's ranking of this name nudges the live rank (+-POOL_PRIOR_W)
+        if isinstance(_ns, (int, float)) and POOL_PRIOR_W:
+            score += POOL_PRIOR_W * (float(_ns) - 50.0) / 50.0
         return round(score, 1), (bd if qual else 0), spot
+
+    def _night_step(self, now, minute):
+        """B485: the pool engine's night mode. After the close (and before the next open) the SAME engine ranks all 54 names on the settled data
+        (typical range, 15-minute move, own-trade expectancy) and keeps the result in state["night"] (survives the day change). The next morning's
+        _pool_rank adds it as a small prior; every new day the previous A list is checked against what the next day really did."""
+        fn = self.deps.get("night_inputs")
+        if not fn or not (minute >= NIGHT_FROM_MIN or minute < POOL_FIRST_MIN - 5):
+            return
+        nt = self.state.get("night") or {}
+        if nt.get("scores") and now - float(nt.get("at") or 0) < NIGHT_REFRESH_S:
+            return
+        daily, mbars = fn()
+        journal = self.state.get("journal") or []
+        doc = night_scores(daily, mbars, journal, now)
+        if not doc.get("rows"):
+            return
+        hist = list(nt.get("history") or [])
+        if nt.get("day") and nt.get("day") != doc["day"]:
+            ev = night_eval({"day": nt.get("day"), "A": nt.get("A")}, daily, journal)
+            if ev and not any(h.get("day") == ev["day"] for h in hist):
+                hist.append(ev)
+        doc["history"] = hist[-20:]
+        doc["scores"] = {k: v["score"] for k, v in doc["rows"].items()}
+        self.state["night"] = doc
+        self._log("रात का शोध: A-सूची %s" % ", ".join(doc["A"]))
+        self._save()
 
     @staticmethod
     def pool_batches(universe, chosen, n=POOL_BATCHES):
@@ -1840,6 +2030,10 @@ class AutoBot:
                     carried = []
                 self.state.update({"day": today, "taken": carried, "seen": {}, "last_trade": {}, "last_exit": {}, "status": {}, "flips": {}, "pool": {}})
                 self.pool_hist, self._pool_open, self._pool_last = {}, {}, 0.0
+            try:
+                self._night_step(now, ist.hour * 60 + ist.minute)   # B485: night mode of the pool engine (also at weekends: the data is the same)
+            except Exception:
+                pass
             try:
                 if ist.weekday() < 5:
                     self._scout_step(now, ist.hour * 60 + ist.minute)   # data collection runs even when the bot itself is switched off
