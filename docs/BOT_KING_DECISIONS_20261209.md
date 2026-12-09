@@ -41,3 +41,17 @@ Journal P&L total -105.6k (daily paper report totals are smaller: Dec4 -51.4k vs
 - Hold: <=15 min 38 trades -11k; >15 min 92 trades -92.8k.
 - CE 69 trades -69.3k; PE 62 trades -36.3k.
 - Caveat: afternoon trades are cut short by the day end (also limits long-hold losses), 8 days only, one regime.
+
+## Journal back-test #2 (same 131 trades)
+- Fixed stop replay: -6% -> -90.4k, -8% -> -87.4k (best, +18k vs -105.6k; B483 is about this), -10% -> -90.3k, -12% -> -97.6k.
+- Early cut: "5 min: down 3% -> exit" -87.5k (+18k); "8 min: down 5%" -111k (worse).
+- Price 3 min after entry: below -3%: 27 trades, 2 won, -58.7k | -3..0%: 45 trades, 10 won, -55.0k | 0..+3%: 37 trades, 14 won, -11.0k | above +3%: 15 trades, 13 won, +14.1k. => red at 3 min = 83% lose.
+- Entry label: all lose. "strong waiting" 29 trades -31.4k; "hand-picked board" 31 trades -29.2k; "strong" 45 trades -21.8k; "normal waiting" 5 trades -17.1k. Waiting labels together 38 trades, 12 won, -49k.
+- Premium size: <10: 23 trades 5 won -13.5k | 10-30: 25 trades 6 won -24.0k | 30-80: 38 trades 10 won -52.5k | 80+: 45 trades 22 won -15.6k. => cheap options lose more (21 wins in 86).
+- Capital per trade ranged 27k-106k; 5 biggest losses = -33.7k (DIVISLAB 106k capital -10.6k, TECHM 53k -8.0k, TECHM 40k -6.1k, AXISBANK 33k -4.7k, SHRIRAMFIN 27k -4.3k) = 32% of total loss.
+- Before 14:00 every day is bad: wins/trades Dec3 7/14, Dec4 6/28, Dec7 4/18, Dec8 6/26, Dec9 6/21.
+
+## New candidates
+18. Premium floor / nearer-to-money strikes (80+ premium only?) - verify moneyness first.
+19. Cap capital per trade (e.g. 40k).
+20. 3-5 minute red check: below entry at 3-5 min -> exit (needs exact sim).
