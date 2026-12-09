@@ -54,3 +54,16 @@ class TargetReview(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NameGate(unittest.TestCase):
+    def test_bad_name_record_blocks(self):
+        sys.path.append(os.path.join(ROOT, "tests"))
+        from test_b318_auto_bot import make, ts
+        import auto_bot as ab
+        bot = make(lambda: ts(9, 50))[0] if isinstance(make(lambda: ts(9, 50)), tuple) else make(lambda: ts(9, 50))
+        now = ts(9, 50)
+        bot.scout = [{"t": int(now) - 600 - i, "top": [["HDFCLIFE", 1, 70.0, 70.0, 70.0, 3, 600.0, {"o15": -0.2}]]} for i in range(6)]
+        self.assertEqual(bot._name_today_bad("HDFCLIFE", "CE", now)[0], True)
+        self.assertEqual(bot._name_today_bad("HDFCLIFE", "PE", now)[0], False)
+        self.assertEqual(bot._name_today_bad("SBIN", "CE", now)[0], False)

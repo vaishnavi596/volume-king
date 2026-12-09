@@ -547,6 +547,30 @@ class AutoBot:
         self._scout_resolve(now)
         self._scout_save(now)
 
+    def _name_today_bad(self, name, side, now):
+        """B475: (bad, resolved, right). Today's scout rows (lean checked 15 minutes later) for this name and direction; bad = at least 5 resolved and under 40% right.
+        Rows of one name are minutes apart (not independent), so the bar is 5 and 40% - it only stops a name that keeps going the other way."""
+        if os.environ.get("BOTKING_NAME_GATE", "1") == "0":
+            return False, 0, 0
+        try:
+            t = datetime.fromtimestamp(now, IST)
+            day0 = now - (t.hour * 3600 + t.minute * 60 + t.second)
+            a = b = 0
+            for r in self.scout:
+                if r.get("t", 0) < day0:
+                    continue
+                for c in r.get("top") or []:
+                    if c[0] != name or len(c) <= 7 or (c[1] > 0) != (side == "CE"):
+                        continue
+                    o = c[7].get("o15")
+                    if o is None or abs(o) < 0.03:
+                        continue
+                    a += 1
+                    b += 1 if (o > 0) == (c[1] > 0) else 0
+            return (a >= 5 and b / float(a) < 0.40), a, b
+        except Exception:
+            return False, 0, 0
+
     def _scout_resolve(self, now):
         for row in self.scout[-60:]:
             age = now - row["t"]
@@ -1949,6 +1973,11 @@ class AutoBot:
         plan = self.deps["plan"](name, expiry, strike, side)
         if not plan or not plan.get("ok"):
             st["why"] = "प्लान नहीं मिला: %s" % ((plan or {}).get("reason") or "अज्ञात")
+            return
+        _bad, _bn, _bk = self._name_today_bad(name, side, now)
+        if _bad:   # B475 (owner 09 Dec): a name whose lean was wrong again and again TODAY (HDFCLIFE 0 of 6) is not bought in that direction
+            st["why"] = "आज इस नाम की दिशा %d में से सिर्फ़ %d सही रही — सौदा नहीं" % (_bn, _bk)
+            self._fstat("entry_block", name)
             return
         _open_ids = {m.get("id") for m in mine_open}
         _same = sum(1 for tk in self.state["taken"] if tk.get("id") in _open_ids and tk.get("side") == side)
