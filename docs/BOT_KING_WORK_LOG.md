@@ -3299,3 +3299,6 @@ ops/oci_arm_retry.py --once: हर दौड़ में एक ही आक�
 
 ## B479 (09 Dec) — backfill fix
 `postexit_backfill` was fed `state["journal"]` from the top level of paper_state.json.auto.json; the journal lives in `["state"]["journal"]`, so it always saw an empty list. Fixed in server_report.py.
+
+## B480 (09 Dec) — highlight flicker on Options page
+Cause: the page paints the SERVER's cards (plain text) while they are fresh (<180 s) and the local layout (B473 highlight) when stale/absent, so the bold name + CE/PE chip came and went (worse while the server returned 504). Fix: server_cards_view now also renders any line that starts with "SYMBOL strike CE/PE" through trade_title. 504 on the server report: diagnosis pending (server logs asked).

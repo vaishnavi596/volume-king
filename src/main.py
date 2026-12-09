@@ -11853,6 +11853,12 @@ console.log('BOT KING Lightweight Charts ready');
             for ln in (card.get("lines") or [])[:60]:
                 if not isinstance(ln,dict):continue
                 t=txt(str(ln.get("t",""))[:220],int(ln.get("s") or 12) if str(ln.get("s") or 12).isdigit() else 12,DESK_COLORS.get(ln.get("c"),WHITE),bool(ln.get("b")))
+                try:   # B480 (owner 09 Dec): the highlighted name + CE/PE chip must show for the SERVER's cards too, not only in the local layout (it flickered between the two)
+                    import re as _rs
+                    _m=_rs.match(r"^((?:[🤖✋⏳⏰]\s*)*)([A-Z][A-Z0-9&\-]*\s+\d+(?:\.\d+)?\s+(?:CE|PE))\b(.*)$",str(ln.get("t","")).strip())
+                    if _m:
+                        t=ft.Column([trade_title(_m.group(2),16,_m.group(1).strip()),txt(_m.group(3).strip()[:200],12,DESK_COLORS.get(ln.get("c"),WHITE))],spacing=1)
+                except Exception:pass
                 b=ln.get("btn")
                 if isinstance(b,dict) and b.get("action") in ("close","cancel") and b.get("arg"):
                     out.append(ft.Row([ft.Container(t,expand=True),ft.TextButton(str(b.get("label") or "बंद")[:12],
