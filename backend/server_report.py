@@ -323,6 +323,9 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         except ImportError:
             import auto_bot as _ab3
         lines.extend(_ab3.night_lines(((_st.get("state") or {}).get("night")) if isinstance(_st, dict) else None))
+        _stt = (_st.get("state") or {}) if isinstance(_st, dict) else {}
+        if _stt.get("mhist"):
+            lines.extend(_ab3.move_lines(_stt["mhist"], list(((_stt.get("night") or {}).get("A")) or [])))
     except Exception as exc:
         lines.append("रात का शोध नहीं बन सका (%s)" % type(exc).__name__)
     check("daily", len(dl.get("bars") or {}) >= 40, "names=%s" % len(dl.get("bars") or {}))

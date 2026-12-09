@@ -553,6 +553,92 @@ def night_scores(daily, minute, journal, now=None):
     return {"day": max(v["last_day"] for v in rows.values()), "at": int(now), "rows": rows, "total": len(daily or {}), "skipped": sorted(k for k in (daily or {}) if k not in rows), "no_m15": sorted(k for k, v in rows.items() if v["m15"] is None), "A": order[:A_SIZE], "B": order[A_SIZE:A_SIZE + B_SIZE], "rest": order[A_SIZE + B_SIZE:]}
 
 
+# ---- B488: per-name MOVE HISTORY (numbers only, one digest per name per day, built incrementally in the night mode) ----
+MH_KEEP = 20
+
+
+def move_digest(bars):
+    """one day's behaviour of one name from its 1-minute bars [t,o,h,l,c,...]: range / up / down / return in %, mean 1- and 5-minute move,
+    direction flips of the 5-minute closes, deepest pullback after a high (pb) and deepest bounce after a low (bn), all in % of the open."""
+    b = [x for x in bars if x and len(x) >= 5 and x[1] and x[4]]
+    if len(b) < 30:
+        return None
+    o = b[0][1]
+    hi = max(x[2] for x in b)
+    lo = min(x[3] for x in b)
+    cl = [x[4] for x in b]
+    m1 = 100.0 * sum(abs(cl[i] / cl[i - 1] - 1.0) for i in range(1, len(cl))) / (len(cl) - 1)
+    c5 = cl[4::5]
+    d5 = [c5[i] / c5[i - 1] - 1.0 for i in range(1, len(c5))]
+    m5 = 100.0 * sum(abs(v) for v in d5) / len(d5) if d5 else 0.0
+    flips = sum(1 for i in range(1, len(d5)) if d5[i] * d5[i - 1] < 0)
+    run_hi = run_lo = cl[0]
+    pb = bn = 0.0
+    for x in b:
+        run_hi = max(run_hi, x[2]); run_lo = min(run_lo, x[3])
+        pb = max(pb, (run_hi - x[3]) / run_hi)
+        bn = max(bn, (x[2] - run_lo) / run_lo)
+    return {"rng": round(100.0 * (hi - lo) / o, 2), "up": round(100.0 * (hi - o) / o, 2), "dn": round(100.0 * (o - lo) / o, 2),
+            "ret": round(100.0 * (cl[-1] / o - 1.0), 2), "m1": round(m1, 3), "m5": round(m5, 3), "flips": flips,
+            "pb": round(100.0 * pb, 2), "bn": round(100.0 * bn, 2), "src": "m"}
+
+
+def move_hist_update(hist, minute, daily):
+    """adds only the days not yet stored (minute bars first, the daily bar as a thinner fallback); keeps the last MH_KEEP days per name."""
+    hist = hist if isinstance(hist, dict) else {}
+    names = set(minute or {}) | set(daily or {})
+    for name in names:
+        h = hist.setdefault(name, {})
+        by_day = {}
+        for x in (minute or {}).get(name) or []:
+            try:
+                by_day.setdefault(_n_day(x[0]), []).append(x)
+            except Exception:
+                continue
+        for day, bs in by_day.items():
+            if day not in h or h[day].get("src") != "m":
+                dg = move_digest(bs)
+                if dg:
+                    h[day] = dg
+        for x in (daily or {}).get(name) or []:
+            try:
+                day = _n_day(x[0])
+                if day in h or not x[1] or not x[4]:
+                    continue
+                h[day] = {"rng": round(100.0 * (x[2] - x[3]) / x[1], 2), "up": round(100.0 * (x[2] - x[1]) / x[1], 2),
+                          "dn": round(100.0 * (x[1] - x[3]) / x[1], 2), "ret": round(100.0 * (x[4] / x[1] - 1.0), 2), "src": "d"}
+            except Exception:
+                continue
+        for day in sorted(h)[:-MH_KEEP]:
+            del h[day]
+    return hist
+
+
+def move_profile(hist_name, last_n=7):
+    """average behaviour over the last last_n stored days (2 / 7 / 8 ...) with the day count so thin data is visible."""
+    days = sorted(hist_name or {})[-last_n:]
+    if not days:
+        return None
+    rows = [hist_name[d] for d in days]
+
+    def avg(k):
+        v = [r[k] for r in rows if r.get(k) is not None]
+        return round(sum(v) / len(v), 2) if v else None
+    return {"n": len(rows), "rng": avg("rng"), "up": avg("up"), "dn": avg("dn"), "pb": avg("pb"), "bn": avg("bn"), "m5": avg("m5"), "flips": avg("flips")}
+
+
+def move_lines(hist, names):
+    out = ["चाल का इतिहास (हर नाम का रोज़ का सार, रात में बढ़ता है): %d नाम • दिन-संख्या: %s" % (
+        len(hist or {}), ", ".join("%d दिन×%d नाम" % (n, c) for n, c in sorted(
+            {n: sum(1 for k in hist if len(hist[k]) == n) for n in {len(v) for v in hist.values()}}.items())) or "अभी कुछ नहीं")]
+    for k in names:
+        p2, p7 = move_profile(hist.get(k), 2), move_profile(hist.get(k), 7)
+        if p7:
+            out.append("  %s: 2 दिन दायरा %s%% | %d दिन दायरा %s%% ऊपर %s%% नीचे %s%% पुलबैक %s%% पलटे %s%s" % (
+                k, p2["rng"] if p2 else "—", p7["n"], p7["rng"], p7["up"], p7["dn"], p7["pb"], p7["flips"], " ⚠कम दिन" if p7["n"] < 5 else ""))
+    return out
+
+
 def night_eval(prev, daily, journal):
     """How did the previous A list do on the day after it was made? (range of that day and the bot's own P&L that day)"""
     if not prev or not prev.get("A"):
@@ -916,6 +1002,10 @@ class AutoBot:
             if ev and not any(h.get("day") == ev["day"] for h in hist):
                 hist.append(ev)
         doc["history"] = hist[-20:]
+        try:   # B488: the per-name move history grows by the days it has not stored yet (never recomputed from scratch)
+            self.state["mhist"] = move_hist_update(self.state.get("mhist"), mbars, daily)
+        except Exception:
+            pass
         doc["scores"] = {k: v["score"] for k, v in doc["rows"].items()}
         self.state["night"] = doc
         self._log("रात का शोध: A-सूची %s" % ", ".join(doc["A"]))
@@ -2320,6 +2410,12 @@ class AutoBot:
             notes.append("सुबह की खिड़की: आधे लॉट, %s पर निकास" % morn.get("exit", "09:30"))
         tier = lot_tier(strength, plan.get("agree_pct") or 0, ncat, is_stock)
         notes.append("बाज़ार की ताक़त %.0f%% → %d लॉट-स्तर" % (strength, tier))
+        try:   # B488: the name's own recent habit goes into the entry note (read-only for now; the owner's audit decides if it may veto)
+            _mp = move_profile((self.state.get("mhist") or {}).get(name), 7)
+            if _mp:
+                notes.append("इतिहास %d दिन: दायरा %s%%, पुलबैक %s%%, पलटे %s%s" % (_mp["n"], _mp["rng"], _mp["pb"], _mp["flips"], " (कम दिन)" if _mp["n"] < 5 else ""))
+        except Exception:
+            pass
         lots = max(1, int(round(min(rule["lots"] * tier, (max(3, rule["lots"]) if LOTS_SCALE_UP else rule["lots"])) * factor * vfactor * sfactor * mfactor)))
         _rg_lvl = int(self._regime(now).get("level") or 0)
         if _rg_lvl >= 1:                      # B394: caution day - half size, and no averaging below
