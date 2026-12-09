@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - pilot/v1-pure-original-clone-phone-20261120
+      - 'self/**'
     paths:
       - .github/workflows/clone-b3-full-regression.yml
       - ops/install_server_away_20261127.sh
