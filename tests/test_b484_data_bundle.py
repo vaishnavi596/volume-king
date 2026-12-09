@@ -130,3 +130,14 @@ class ExitRules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class B486VoteDrop(unittest.TestCase):
+    def test_dropped_votes(self):
+        import auto_bot as ab
+        v = [["RSI 14", 1], ["SMC Structure", 1], ["MACD", -1]]
+        out = ab.bot_votes(v)
+        if ab.B484:
+            self.assertEqual(out, [["MACD", -1]])
+        else:
+            self.assertEqual(out, v)

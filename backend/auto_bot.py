@@ -254,11 +254,18 @@ def box_confidence(row):
     return 0, 50.0, len(bulls)
 
 
+VOTE_DROP = set(x.strip() for x in os.environ.get("BOTKING_VOTE_DROP", "RSI 14,SMC Structure").split(",") if x.strip()) if B484 else set()   # B486: filter-lab accuracy 38% each -> the bot ignores these two votes (the lab/report still shows them)
+
+
+def bot_votes(votes):
+    return [v for v in (votes or []) if not (isinstance(v, (list, tuple)) and len(v) == 2 and v[0] in VOTE_DROP)]
+
+
 def filter_confidence(scan_row):
     """(direction, % of directional votes on the leading side, votes counted) from the 5m frame, counting only the
     categorised filters (SMA, Order Block, FVG, Pivot are info-only after the B318 audit)."""
     votes = [v for v in (((scan_row or {}).get("5m") or {}).get("votes") or [])
-             if isinstance(v, (list, tuple)) and len(v) == 2 and v[0] in CATEGORY]
+             if isinstance(v, (list, tuple)) and len(v) == 2 and v[0] in CATEGORY and v[0] not in VOTE_DROP]
     bull = sum(1 for v in votes if v[1] == 1)
     bear = sum(1 for v in votes if v[1] == -1)
     total = bull + bear
@@ -709,7 +716,7 @@ class AutoBot:
                 total += 1
                 if not bd or bd != fd:
                     continue
-                cd, ncat, _ = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
+                cd, ncat, _ = category_agreement(bot_votes(((scan_row or {}).get("5m") or {}).get("votes")))
                 if cd != bd:
                     continue
                 spot = self.deps["spot"](name)
@@ -872,7 +879,7 @@ class AutoBot:
         if not isinstance(spot, (int, float)) or spot <= 0:
             return None
         self._pool_open.setdefault(name, spot)
-        cd, _n, _ = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
+        cd, _n, _ = category_agreement(bot_votes(((scan_row or {}).get("5m") or {}).get("votes")))
         qual = bool(bd) and bd == fd and cd == bd
         conf = min(bp, fp) if qual else 0.0
         h = self.pool_hist.setdefault(name, [])
@@ -1051,7 +1058,7 @@ class AutoBot:
                 box_row, scan_row = self.deps["signals"](n)
                 bd, bp, _bn = box_confidence(box_row)
                 fd, fp, _fn = filter_confidence(scan_row)
-                cd, ncat, _s = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
+                cd, ncat, _s = category_agreement(bot_votes(((scan_row or {}).get("5m") or {}).get("votes")))
                 last = status.get(n) or {}
                 if (not bd or not fd) and isinstance(last.get("at"), (int, float)) and now - last["at"] < 36 * 3600 \
                         and (last.get("box_dir") or last.get("filter_dir") or last.get("box") or last.get("filter")):
@@ -2179,7 +2186,7 @@ class AutoBot:
             st["why"] = "बॉक्स और फ़िल्टर उल्टी दिशा में"
             self.state["seen"].pop(name, None)
             return
-        cd, ncat, _sign = category_agreement(((scan_row or {}).get("5m") or {}).get("votes") or [])
+        cd, ncat, _sign = category_agreement(bot_votes(((scan_row or {}).get("5m") or {}).get("votes")))
         st["cats"] = ncat
         if cd != bd:
             st["why"] = "4 में से केवल %d वर्ग एक दिशा में (चाहिए 3)" % ncat

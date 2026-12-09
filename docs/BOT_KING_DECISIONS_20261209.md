@@ -96,3 +96,10 @@ DONE: nightly research as the NIGHT MODE of the existing pool engine (auto_bot._
 Item 13 (journal vs report P&L): journal pnl = net_pnl (after costs); the report groups by CLOSE day while my back-test grouped by ENTRY day (carried trades) - report now prints the journal totals by close day to reconcile; remaining gap to be checked on the next report.
 Daily-loss limit exists as an owner setting in the app (daily_loss, 0 = off) - owner to choose a value.
 STILL OPEN: option-quote freshness gate, RSI/SMC vote removal (affects phone app too), money-flow demotion, EV gate, off-server backups, SSK rotation script.
+
+## B486 (09 Dec evening) - remaining items applied
+- RSI 14 + SMC Structure votes ignored by the bot (env BOTKING_VOTE_DROP, off with BOTKING_B484=0); filter-lab still shows them.
+- Telegram failure now stores the HTTP code (e.g. HTTPError 401/400/429), never the URL.
+- Quote freshness: entry premium is read live at plan time and spot quote max age is 10 s, so no extra gate was added.
+- Not applied by owner's order: SSK rotation script, daily-loss limit (app Settings `daily_loss`, owner picks value).
+- Still open: off-server backup destination, late stop fills (429 pacing), 4G AI agentic reading, ARM server.

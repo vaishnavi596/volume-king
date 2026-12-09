@@ -102,7 +102,8 @@ def send(cfg, text, opener=None):
             ok = json.loads(resp.read(100000)).get("ok") is True
         return ok, "" if ok else "telegram ने मना किया"
     except Exception as exc:   # no token, no network, 429 ... : say the exception name only (the URL holds the token)
-        return False, type(exc).__name__
+        _c = getattr(exc, "code", None)   # B486: the HTTP status number only (401 token, 400 chat id, 429 rate) - never the URL
+        return False, type(exc).__name__ + (" %s" % _c if isinstance(_c, int) else "")
 
 
 def summary_line(cfg_path):
