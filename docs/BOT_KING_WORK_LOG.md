@@ -3296,3 +3296,6 @@ ops/oci_arm_retry.py --once: हर दौड़ में एक ही आक�
 
 ## B478
 सर्वर रिपोर्ट: बीते हारे निकासों पर (स्टोर किए 1-मिनट कैंडल से) — निकास के बाद 15/30/60 मिनट में अंडरलाइंग हमारी दिशा में कितना लौटा; स्टॉप-लॉस और गार्ड/अन्य निकास अलग-अलग।
+
+## B479 (09 Dec) — backfill fix
+`postexit_backfill` was fed `state["journal"]` from the top level of paper_state.json.auto.json; the journal lives in `["state"]["journal"]`, so it always saw an empty list. Fixed in server_report.py.

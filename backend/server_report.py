@@ -298,7 +298,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         except ImportError:
             import auto_bot as _ab2
         _st = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json") or {}
-        lines.extend(_ab2.postexit_backfill(_st.get("journal") or [], bars))
+        lines.extend(_ab2.postexit_backfill(((_st.get("state") or {}).get("journal")) or [], bars))
     except Exception as exc:
         lines.append("बीते हारे निकास (कैंडल से) पढ़ नहीं सके (%s)" % type(exc).__name__)
     dl = _json(base / "daily-latest.json") or {}
