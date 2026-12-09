@@ -596,6 +596,8 @@ def move_hist_update(hist, minute, daily):
             except Exception:
                 continue
         for day, bs in by_day.items():
+            if len(bs) < 340:   # the rolling minute file starts mid-day: a cut-off day would store a false small range, so only full sessions count
+                continue
             if day not in h or h[day].get("src") != "m":
                 dg = move_digest(bs)
                 if dg:

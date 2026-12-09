@@ -4,7 +4,7 @@ import auto_bot as ab
 from datetime import datetime, timedelta
 
 
-def day_bars(d, base, n=120, step=0.1):
+def day_bars(d, base, n=375, step=0.1):
     t0 = datetime(2026, 12, d, 9, 15, tzinfo=ab.IST)
     out, p = [], base
     for i in range(n):
@@ -29,6 +29,10 @@ class MoveHistory(unittest.TestCase):
         self.assertEqual(p["n"], 2)
         self.assertGreater(p["rng"], 0)
         self.assertTrue(ab.move_lines(h, ["AAA"]))
+
+    def test_partial_day_skipped(self):
+        h = ab.move_hist_update({}, {"CCC": day_bars(7, 100, n=200)}, {})
+        self.assertEqual(h["CCC"], {})
 
     def test_daily_fallback_and_cap(self):
         d = [[datetime(2026, 11, 1 + i, 9, 15, tzinfo=ab.IST).timestamp(), 100, 102, 99, 101, 1] for i in range(25)]
