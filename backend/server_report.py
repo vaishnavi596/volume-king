@@ -249,6 +249,10 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             except Exception as exc:
                 lines.append("ऑटो-बोट स्काउट पढ़ नहीं सके (%s)" % type(exc).__name__)
             jr = ast.get("journal") or []
+            try:   # B477: stopped out, then did it come back our way?
+                lines.extend(_ab.postexit_summary(jr, day0))
+            except Exception as exc:
+                lines.append("हार के बाद वापसी पढ़ नहीं सके (%s)" % type(exc).__name__)
             if jr:   # B320: per-trade review for the after-market analysis
                 lines.append("ऑटो-बोट सौदा-जाँच (हर सौदे की चाल, घटनाएँ, निकास और क्यों):")
                 for j in jr[-6:]:

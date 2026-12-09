@@ -67,3 +67,13 @@ class NameGate(unittest.TestCase):
         self.assertEqual(bot._name_today_bad("HDFCLIFE", "CE", now)[0], True)
         self.assertEqual(bot._name_today_bad("HDFCLIFE", "PE", now)[0], False)
         self.assertEqual(bot._name_today_bad("SBIN", "CE", now)[0], False)
+
+
+class PostExit(unittest.TestCase):
+    def test_summary(self):
+        import auto_bot as ab
+        j = [{"t": 1, "post": {"s0": 100.0, "t": 1, "r": {"15": 0.3, "30": -0.1}}},
+             {"t": 2, "post": {"s0": 100.0, "t": 2, "r": {"15": -0.2}}}]
+        out = "\n".join(ab.postexit_summary(j))
+        self.assertIn("15 मिनट बाद: 2 हारे निकासों में 1 बार", out)
+        self.assertIn("अभी कोई नमूना नहीं", ab.postexit_summary([])[0])

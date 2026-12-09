@@ -1019,6 +1019,8 @@ class AutoBot:
         get_pos = self.deps.get("position")
         for j in self.state.setdefault("journal", []):
             if j.get("exit") is not None:
+                if j.get("post") and len(j["post"].get("r", {})) < 3:
+                    self._post_exit_update(j, now)   # B477: what the underlying did AFTER a losing exit (did it turn back our way?)
                 continue
             if j["id"] in open_ids:
                 if not get_pos:
@@ -1055,7 +1057,29 @@ class AutoBot:
                         info = None
                 info = info or {}
                 j["exit"] = {"t": int(info.get("closed_at") or now), "px": info.get("exit"), "reason": info.get("reason") or "?", "pnl": info.get("pnl")}
+                try:   # B477: a losing exit starts a watch on the underlying (15 / 30 / 60 minutes) to measure "stopped out, then it came back"
+                    if isinstance(j["exit"]["pnl"], (int, float)) and j["exit"]["pnl"] < 0 and self.deps.get("spot"):
+                        _s0 = self.deps["spot"](j["name"])
+                        if isinstance(_s0, (int, float)) and _s0 > 0:
+                            j["post"] = {"s0": float(_s0), "t": j["exit"]["t"], "r": {}}
+                except Exception:
+                    pass
                 j["lines"] = self._jlines(j, j["exit"])
+
+    def _post_exit_update(self, j, now):
+        """B477: fill o15 / o30 / o60 = underlying move in OUR direction (CE up, PE down) since a losing exit, in %."""
+        try:
+            po = j["post"]
+            age = now - po["t"]
+            sp = self.deps["spot"](j["name"])
+            if not isinstance(sp, (int, float)) or sp <= 0:
+                return
+            sign = 1.0 if j["side"] == "CE" else -1.0
+            for key, sec in (("15", 900), ("30", 1800), ("60", 3600)):
+                if key not in po["r"] and age >= sec and age < sec + 600:
+                    po["r"][key] = round(sign * 100.0 * (sp - po["s0"]) / po["s0"], 3)
+        except Exception:
+            pass
 
     @staticmethod
     def _pct(a, b):
@@ -2174,6 +2198,24 @@ def tape_summary(rows, day_start=None):
         for r in mv[-4:]:
             out.append("    %s %s %+.2f%% (%s) — संकेत %s • %s" % (datetime.fromtimestamp(r["t"], IST).strftime("%H:%M"), r["n"], r["mv"], r["s"],
                        {1: "तेज़ी", -1: "मंदी"}.get(r.get("bd") or r.get("fd"), "नहीं"), r.get("why") or "-"))
+    return out
+
+
+def postexit_summary(journal, day_start=None):
+    """B477 (owner 09 Dec): after a LOSING exit, did the underlying turn back in our direction? Plain Hindi lines for the server report."""
+    rows = [j for j in journal or [] if isinstance(j, dict) and isinstance(j.get("post"), dict) and (day_start is None or j.get("t", 0) >= day_start)]
+    if not rows:
+        return ["स्टॉप/हार के बाद वापसी: अभी कोई नमूना नहीं (हर हारे निकास के बाद 15/30/60 मिनट देखे जाते हैं)"]
+    out = []
+    for key in ("15", "30", "60"):
+        v = [j["post"]["r"][key] for j in rows if key in j["post"].get("r", {})]
+        if v:
+            back = sum(1 for x in v if x > 0.1)
+            out.append("%s मिनट बाद: %d हारे निकासों में %d बार अंडरलाइंग हमारी दिशा में लौटा (>0.1%%) • औसत %+.2f%%" % (key, len(v), back, sum(v) / len(v)))
+    if not out:
+        out.append("स्टॉप/हार के बाद वापसी: %d निकास देखे जा रहे हैं, 15 मिनट बाद पहला नतीजा" % len(rows))
+    else:
+        out.insert(0, "स्टॉप/हार के बाद वापसी (निकास के बाद अंडरलाइंग हमारी दिशा में कितना गया):")
     return out
 
 
