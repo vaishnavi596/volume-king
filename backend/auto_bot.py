@@ -634,9 +634,9 @@ def move_lines(hist, names):
         len(hist or {}), ", ".join("%d दिन×%d नाम" % (n, c) for n, c in sorted(
             {n: sum(1 for k in hist if len(hist[k]) == n) for n in {len(v) for v in hist.values()}}.items())) or "अभी कुछ नहीं")]
     for k in names:
-        p2, p7 = move_profile(hist.get(k), 2), move_profile(hist.get(k), 7)
+        p2, p7 = move_profile(hist.get(k), 3), move_profile(hist.get(k), 7)
         if p7:
-            out.append("  %s: 2 दिन दायरा %s%% | %d दिन दायरा %s%% ऊपर %s%% नीचे %s%% पुलबैक %s%% पलटे %s%s" % (
+            out.append("  %s: ताज़ा 3 दिन दायरा %s%% | %d दिन दायरा %s%% ऊपर %s%% नीचे %s%% पुलबैक %s%% पलटे %s%s" % (
                 k, p2["rng"] if p2 else "—", p7["n"], p7["rng"], p7["up"], p7["dn"], p7["pb"], p7["flips"], " ⚠कम दिन" if p7["n"] < 5 else ""))
     return out
 
