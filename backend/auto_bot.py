@@ -550,7 +550,7 @@ def night_scores(daily, minute, journal, now=None):
     for k, v in rows.items():
         v["score"] = round(100.0 * (0.5 * rm[k] + 0.3 * ra[k] + 0.2 * re_[k]), 1)
     order = sorted(rows, key=lambda k: -rows[k]["score"])
-    return {"day": max(v["last_day"] for v in rows.values()), "at": int(now), "rows": rows, "A": order[:A_SIZE], "B": order[A_SIZE:A_SIZE + B_SIZE], "rest": order[A_SIZE + B_SIZE:]}
+    return {"day": max(v["last_day"] for v in rows.values()), "at": int(now), "rows": rows, "total": len(daily or {}), "skipped": sorted(k for k in (daily or {}) if k not in rows), "no_m15": sorted(k for k, v in rows.items() if v["m15"] is None), "A": order[:A_SIZE], "B": order[A_SIZE:A_SIZE + B_SIZE], "rest": order[A_SIZE + B_SIZE:]}
 
 
 def night_eval(prev, daily, journal):
@@ -610,6 +610,7 @@ def night_lines(doc):
         v = r[k]
         return "%s(दायरा %.1f%%, 15मि चाल %s, अपने सौदे %d/%d %+d)" % (k, v["atr"], ("%.2f%%" % v["m15"]) if v["m15"] is not None else "—", v["w"], v["n"], v["net"])
     out = ["रात का शोध — पूल-इंजन का रात-रूप (डेटा %s तक, 54 नाम; सुबह का पूल-स्कोर इसी से हल्का झुकता है, सौदे सीधे इससे नहीं):" % doc.get("day")]
+    out.append("  जाँच-कवरेज: %d/%d नाम जाँचे • दैनिक डेटा कम/ख़राब से छूटे: %s • 15मि-चाल का मिनट-डेटा नहीं (दायरे से काम चला): %s • जाँच के पैमाने: चाल+दायरा+अपने सौदों का नतीजा (दिन के बॉक्स/फ़िल्टर-वोट रात में नहीं गिने)" % (len(r), doc.get("total", len(r)), ", ".join(doc.get("skipped") or []) or "कोई नहीं", ", ".join(doc.get("no_m15") or []) or "कोई नहीं"))
     out.append("  A-सूची (पूरा ध्यान): " + " • ".join(fmt(k) for k in doc["A"]))
     out.append("  B-सूची (धीमी लेन): " + ", ".join(doc["B"]))
     weak = list(reversed(doc["rest"]))[:8]
