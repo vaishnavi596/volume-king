@@ -6233,7 +6233,7 @@ def app_main(page:ft.Page):
             connection_status.value="पिन बनाया जा रहा है...";connection_status.color=GOLD;page.update()
             res=await asyncio.to_thread(clone_v2_gateway.pin_set,DEFAULT_SERVER,ssk,pin_mobile.value,pin_code.value)
             if not (res.get("ok") and res.get("mobile_tail")):
-                connection_status.value="पिन नहीं बना: "+v3_pin_ui.why(res);connection_status.color=RED;page.update();return
+                connection_status.value="पिन नहीं बना: "+v3_pin_ui.why(res,True);connection_status.color=RED;page.update();return
             ok=await pin_connect()
             if ok:
                 connection_status.value="✅ पिन बन गया • अब कभी भी सिर्फ़ मोबाइल + पिन से जुड़ें (SSK फ़ोन में नहीं रखी)";connection_status.color=GREEN;page.update()
@@ -11363,6 +11363,25 @@ console.log('BOT KING Lightweight Charts ready');
     source.on_change=source_change
     # ---- B278: server desk (Super Five from the server, order book, reports, advisor, alerts, copyable server report) ----
     DESK_COLORS={"green":GREEN,"red":RED,"yellow":GOLD,"muted":MUTED}
+    def trade_title(sym,size=17,prefix=""):
+        """B473 (owner 09 Dec): the deal's NAME is big and bold, with a green CE / red PE chip, so which deal it is shows at one glance."""
+        import re as _rt
+        s_=str(sym or "");m_=_rt.search(r"\b(CE|PE)\b",s_.upper())
+        kind=m_.group(1) if m_ else None
+        name=_rt.sub(r"\b(CE|PE)\b","",s_).strip() or s_
+        parts=[]
+        if prefix:parts.append(txt(prefix,max(12,size-3),WHITE))
+        if kind:parts.append(ft.Container(content=ft.Text(kind,size=13,weight=ft.FontWeight.BOLD,color=BG),bgcolor=GREEN if kind=="CE" else RED,padding=ft.padding.symmetric(horizontal=7,vertical=1),border_radius=6))
+        parts.append(ft.Text(name,size=size,weight=ft.FontWeight.BOLD,color=WHITE))
+        return ft.Row(parts,spacing=6,wrap=True,vertical_alignment=ft.CrossAxisAlignment.CENTER)
+    def rest_of(text,sym):
+        t_=str(text or "");s_=str(sym or "")
+        return t_[len(s_):].strip() if s_ and t_.startswith(s_) else t_
+    def desk_trade_row(o):
+        """B473: one deal = bold name + CE/PE chip, then the old detail line in its profit/loss colour."""
+        text,color=desk.order_line(o)
+        sym=o.get("symbol","")
+        return ft.Column([trade_title(sym,16,"🤖" if o.get("bot") else "✋"),txt(rest_of(text,sym),12,DESK_COLORS.get(color,MUTED))],spacing=1)
     def desk_text(line):
         text,color=line
         return txt(text,12,DESK_COLORS.get(color,MUTED))
@@ -11865,16 +11884,16 @@ console.log('BOT KING Lightweight Charts ready');
         head=[txt(big,22,DESK_COLORS.get(col,WHITE),True),txt(detail,11,MUTED)]
         # caption 2: which deals ran and were cut, with their profit/loss
         cap2=[txt("कटे सौदे (आज) • %d"%(len(sp["closed"])+len(sp["cancelled"])),13,GOLD,True)]
-        for o in sp["closed"]+sp["cancelled"]:cap2.append(desk_text(desk.order_line(o)))
+        for o in sp["closed"]+sp["cancelled"]:cap2.append(desk_trade_row(o))
         if len(cap2)==1:cap2.append(note("आज अभी कोई सौदा कटा नहीं"))
         # caption 3: live (holding) and waiting deals, each with its own stop/cancel button
         def end_btn(o,label):
             return ft.TextButton(label,on_click=lambda e,i=o.get("id"):page.run_task(paper_server_close,i),style=ft.ButtonStyle(color=RED))
         cap3=[txt("चल रहे / होल्ड • %d    ⏳ प्रतीक्षा • %d"%(len(sp["live"]),len(sp["waiting"])),13,GOLD,True)]
         for o in sp["live"]:
-            cap3.append(ft.Row([ft.Container(desk_text(desk.order_line(o)),expand=True),end_btn(o,"बंद करें")],spacing=4))
+            cap3.append(ft.Row([ft.Container(desk_trade_row(o),expand=True),end_btn(o,"बंद करें")],spacing=4))
         for o in sp["waiting"]:
-            cap3.append(ft.Row([ft.Container(desk_text(desk.order_line(o)),expand=True),end_btn(o,"रद्द करें")],spacing=4))
+            cap3.append(ft.Row([ft.Container(desk_trade_row(o),expand=True),end_btn(o,"रद्द करें")],spacing=4))
         if len(cap3)==1:cap3.append(note("अभी कोई सौदा चल नहीं रहा, कोई प्रतीक्षा में नहीं"))
         _srv=server_cards_view()
         body=(_srv if _srv else head+cap2+cap3)+[note("पिछले दिन/हफ़्ता/महीना की रिपोर्ट"),bar]
@@ -12384,7 +12403,7 @@ console.log('BOT KING Lightweight Charts ready');
                     dlg_=ft.AlertDialog(title=txt("प्रतीक्षा-ऑर्डर रद्द करें? "+str(sym),14,GOLD,True),content=txt("ऑर्डर लगा ही नहीं है, पैसा नहीं लगा; रद्द होने पर कटे सौदों की सूची में दिखेगा।",12,WHITE),
                         actions=[ft.TextButton("हाँ, रद्द करें",on_click=yes),ft.TextButton("नहीं",on_click=lambda ev:page.close(dlg_))])
                     page.open(dlg_)
-                out_.append(ft.Row([ft.Container(txt(t_,11,GOLD),expand=True),ft.TextButton("रद्द",on_click=_wc,style=ft.ButtonStyle(color=RED))],spacing=4))
+                out_.append(ft.Row([ft.Container(ft.Column([trade_title(o_.get("symbol",""),15,"⏳"+("🤖" if o_.get("bot") else "✋")),txt(rest_of(t_,who_+str(o_.get("symbol",""))),11,"#5AB0FF")],spacing=1),expand=True,border=ft.border.all(1,"#5AB0FF"),border_radius=6,padding=4),ft.TextButton("रद्द",on_click=_wc,style=ft.ButtonStyle(color=RED))],spacing=4))
             return out_
         def day_rows():
             """B320 (owner 02 Dec): today's result stays on Home after the trades close - total, wins/losses, each closed trade, auto-bot line."""
@@ -12455,7 +12474,7 @@ console.log('BOT KING Lightweight Charts ready');
                 import re as _re2
                 text=_re2.sub(r"\s*•\s*स्टॉप से [\d.]+% दूर","",str(text))
                 status_=_re2.sub(r"\s*•\s*(?:टारगेट|स्टॉप) से ≈?[\d.]+% दूर","",str(status_))
-            col=[txt(desk.order_tag(o,_i,min(len(opens),12)),11,GOLD,True),txt(text,12,DESK_COLORS.get(color,WHITE),True),
+            col=[txt(desk.order_tag(o,_i,min(len(opens),12)),11,GOLD,True),trade_title(o.get("symbol",""),19),txt(rest_of(text,o.get("symbol","")),12,DESK_COLORS.get(color,WHITE),True),
                  txt("लाभ-हानि "+big_,22,DESK_COLORS.get(bcol_,WHITE),True),   # B301: big profit/loss
                  txt(status_,11,GOLD)]
             col.extend(home_trade_detail(o))   # B359: entry -> now side by side, time held, SL/target bar with rupee outcomes
@@ -12493,7 +12512,7 @@ console.log('BOT KING Lightweight Charts ready');
                                                        ft.OutlinedButton(("👁 निगरानी बंद" if _goff else "👁 पैसे की निगरानी"),on_click=lambda e,f=_toggle_guard:page.run_task(f),height=34)])
                               +([] if o.get("bot") else [ft.OutlinedButton(("✂ 15:15 पर कटेगा" if _cut else "🌙 कल तक रखेंगे"),on_click=lambda e,f=_toggle_carry:page.run_task(f),height=34)])   # B433: no carry switch on auto-bot trades
                               +[ft.ElevatedButton("बंद करें",on_click=_home_close,height=34,bgcolor=RED,color=WHITE)],spacing=8,wrap=True))   # B348: auto trades fix themselves - no edit button; B397: carry / cut-at-15:15 toggle
-            rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8))
+            rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8,border=ft.border.all(2,DESK_COLORS.get(bcol_,BORDER))))   # B473: the card's frame shows profit (green) / loss (red) / near-stop (yellow)
         if sp_["closed"]:rows.extend(day_rows()[2:])   # B320: closed trades of today stay under the open ones
         if _reconnecting:rows.append(note("⚠ सर्वर से दोबारा जुड़ रहा है — ये आँकड़े आख़िरी बार के हैं"))
         rows.append(note("सुधारें = SL/टारगेट बदलें • बंद करें = अभी निकलें • सलाह अनुमान है, गारंटी नहीं"))

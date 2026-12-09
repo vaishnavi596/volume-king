@@ -24,9 +24,11 @@ def check_inputs(mobile, pin):
     return None
 
 
-def why(res):
+def why(res, setting=False):
     r = str((res or {}).get("reason", ""))
     d = str((res or {}).get("detail", ""))
+    if setting and r in ("HTTP_401", "HTTP_403"):
+        return "Server access key (SSK) ग़लत या अधूरी है — ऊपर की SSK जाँचें (पिन से जुड़ा हो तो SSK ख़ाली करके फिर डालें)"
     if r == "HTTP_403":
         return "मोबाइल या पिन ग़लत"
     if r == "HTTP_429":
@@ -40,4 +42,5 @@ def why(res):
         return "मोबाइल 10 अंक और पिन ठीक 6 अंक का हो"
     if r == "DISCONNECTED":
         return "सर्वर का पता नहीं मिला"
-    return "सर्वर नहीं मिला — नेटवर्क देखें"
+    code = (" (कोड: %s%s)" % (r, (" • " + d) if d else "")) if r else ""
+    return "सर्वर नहीं मिला — नेटवर्क देखें" + code   # B473: the real reason is shown, no more guessing
