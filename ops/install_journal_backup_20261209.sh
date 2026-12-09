@@ -10,7 +10,11 @@ umask 077
 [[ $(id -u) == 0 ]] || { echo "BLOCKED: run with sudo"; exit 1; }
 PY=/usr/bin/python3.9; [ -x "$PY" ] || PY=$(command -v python3)
 ETC=/etc/bot-king; mkdir -p "$ETC"; chmod 700 "$ETC"
-read -rsp "GitHub token (only 4g-ai-memory, Contents R/W) - nothing will show: " TOK; echo
+if [ -s "$ETC/backup-token" ]; then
+  TOK=$(cat "$ETC/backup-token"); echo "(saved backup token found - not asking again)"
+else
+  read -rsp "GitHub token (only 4g-ai-memory, Contents R/W) - nothing will show: " TOK; echo
+fi
 [ -n "$TOK" ] || { echo "BLOCKED: empty token"; exit 1; }
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOK" -H "User-Agent: botking-backup" https://api.github.com/repos/vaishnavi596/4g-ai-memory)
 [ "$code" = 200 ] || { echo "BLOCKED: token cannot see the repo 4g-ai-memory (HTTP $code); nothing changed"; exit 1; }
@@ -20,7 +24,8 @@ import base64, gzip, json, os, sqlite3, sys, tempfile, urllib.request, urllib.er
 PRIV = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
 REPO = "vaishnavi596/4g-ai-memory"
 TOK = open("/etc/bot-king/backup-token").read().strip()
-FILES = ["paper_state.json", "signals-journal.jsonl", "doctor-log.json", "mem-profile.json"]
+RUNTIME = "/home/opc/botking-clone-v2-runtime"
+FILES = [("paper_state.json", RUNTIME), ("paper_state.json.auto.json", RUNTIME), ("signals-journal.jsonl", PRIV), ("doctor-log.json", PRIV), ("mem-profile.json", PRIV), ("market-flow.jsonl", PRIV)]
 def api(method, path, body=None):
     req = urllib.request.Request("https://api.github.com/repos/%s/contents/%s" % (REPO, path), method=method,
         data=json.dumps(body).encode() if body else None,
@@ -37,9 +42,10 @@ def put(name, raw):
     if c == 200: body["sha"] = j.get("sha")
     c, _ = api("PUT", path, body)
     print(("OK " if c in (200, 201) else "FAIL %s " % c) + name, len(data))
-for f in FILES:
-    p = os.path.join(PRIV, f)
+for f, d in FILES:
+    p = os.path.join(d, f)
     if os.path.isfile(p): put(f, open(p, "rb").read())
+    else: print("MISSING", p)
 db = os.path.join(PRIV, "brain-memory.sqlite3")
 if os.path.isfile(db):
     tmp = tempfile.mktemp(suffix=".sqlite3")
