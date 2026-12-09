@@ -33,6 +33,7 @@ def main():
     ap.add_argument("--mem", type=float, default=6)
     ap.add_argument("--boot-gb", type=int, default=50)
     ap.add_argument("--every", type=int, default=180)
+    ap.add_argument("--once", action="store_true", help="one pass only (for a systemd timer: no process stays in memory)")
     ap.add_argument("--name", default="botking-arm")
     a = ap.parse_args()
     if a.ocpus > 2 or a.mem > 12:
@@ -80,6 +81,7 @@ def main():
                     log("try", n, "- no capacity (%gx%g)" % (ocpus, mem))
                 elif e.status == 429:
                     log("try", n, "- too many requests, waiting longer")
+                    if a.once: return 0
                     time.sleep(300)
                 else:
                     log("try", n, "- error", e.status, why)
@@ -87,7 +89,9 @@ def main():
                         return 4
             except Exception as e:   # network blips
                 log("try", n, "-", type(e).__name__)
-            time.sleep(a.every)
+            time.sleep(2 if a.once else a.every)
+        if a.once:
+            return 0
 
 
 if __name__ == "__main__":

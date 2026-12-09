@@ -3275,3 +3275,6 @@ Report did not arrive at 13:29 while the owner was away from the laptop; gateway
 
 ## B471
 सिम की मेमोरी घटाई: load() अब सिर्फ़ हाल की (days+warm) अवधि रखता है + gc, ताकि 1 GB सर्वर पर मेमोरी-गार्ड सिम को न मारे।
+
+## B472
+ops/oci_arm_retry.py: --once (एक पास; systemd टाइमर से, 69 MB की स्थायी प्रक्रिया हटी — सर्वर की RAM बचाने के लिए)।
