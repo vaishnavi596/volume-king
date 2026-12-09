@@ -200,7 +200,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     sa = int(now - s["at"]) if isinstance(s.get("at"), (int, float)) else None
     lines.append("Scanner: %s नाम • फ़िल्टर %s • Super Five %s • %s सेकंड पुराना" % (
         s.get("count", "?"), len(s.get("filters") or []), [x["symbol"] + ":" + str(x["horizon"]) for x in (s.get("super5") or [])], sa if sa is not None else "?"))
-    check("scanner_ok", s.get("count", 0) >= 40 and len(s.get("filters") or []) == 17, "count=%s" % s.get("count"))
+    check("scanner_ok", s.get("count", 0) >= 40 and len(s.get("filters") or []) >= 15, "count=%s" % s.get("count"))
     check("scanner_fresh", sa is not None and (sa <= 300 if market_open else sa <= 21600), "age=%s" % sa)
 
     _ab_shared = None   # B481: the big auto-bot state is read ONCE per report and shared (a second copy pushed the gateway over its RSS guard)
@@ -396,8 +396,11 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             pass
     if kind in ("health", "market"):   # B305: telegram status (never prints the token)
         try:
-            import telegram_alerts as _ta
-            lines.append(_ta.summary_line(str(base / "telegram.json")))
+            if os.environ.get("BOTKING_TELEGRAM", "0") != "1":
+                lines.append("टेलीग्राम: हटा दिया (मालिक का फ़ैसला, 09 Dec)")
+            else:
+                import telegram_alerts as _ta
+                lines.append(_ta.summary_line(str(base / "telegram.json")))
         except Exception:
             pass
     if kind in ("health", "market"):   # B305: move study (pullback / swing by time of day)

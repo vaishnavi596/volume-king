@@ -393,10 +393,19 @@ def oi_snapshot(key, symbol, today_iso, expiry_cache, gap_s=0, chain_sink=None):
         return None
     exp = expiry_cache.get(symbol)
     if not exp or exp[0] != today_iso:
-        dates = post("/clone-v2/market/options/expiries", {"symbol": symbol}, key).get("expiries") or []
+        _bad = expiry_cache.get(symbol + "!")   # B490: a failed expiry lookup (token, 429, 5xx) is not retried every cycle - wait 5 minutes (it was 79 calls per 10 minutes)
+        if _bad and time.time() - _bad < 300:
+            return None
+        try:
+            dates = post("/clone-v2/market/options/expiries", {"symbol": symbol}, key).get("expiries") or []
+        except Exception:
+            expiry_cache[symbol + "!"] = time.time()
+            raise
         nxt = next((d for d in dates if isinstance(d, str) and d >= today_iso), None)
         if not nxt:
+            expiry_cache[symbol + "!"] = time.time()
             return None
+        expiry_cache.pop(symbol + "!", None)
         exp = (today_iso, nxt)
         expiry_cache[symbol] = exp
         if gap_s:
@@ -1552,6 +1561,8 @@ def telegram_note(ok, why):
 def telegram_loop(key):
     """B305: market line every N seconds while the market is open + an instant note when a paper trade closes. Needs the private
     telegram.json (made by ops/install_telegram_20261130.sh); without it this loop just idles."""
+    if os.environ.get("BOTKING_TELEGRAM", "0") != "1":   # B490 (owner 09 Dec): the Telegram message function is removed (it was for listening while driving); BOTKING_TELEGRAM=1 would bring it back
+        return
     import telegram_alerts as ta
     # B310: the last closed trade already told about is kept in a file, so a runner restart no longer loses a close message
     ev_file = TELEGRAM_FILE.with_name("telegram-last-event.json")

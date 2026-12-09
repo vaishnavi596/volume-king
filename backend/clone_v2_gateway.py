@@ -733,7 +733,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except ImportError:
             from dhan_renewal_health import renewal_health_report
         return JSONResponse(renewal_health_report(
-            os.environ.get("BOTKING_CLONE_RENEWAL_EXPIRY_FILE")),
+            os.environ.get("BOTKING_CLONE_RENEWAL_EXPIRY_FILE") or "/home/opc/botking-clone-v2-private/dhan-expiry-view.json"),   # B490: the mirrored expiry file (same trusted format) when the env is not set - the doctor no longer shows UNVERIFIED
             headers={"Cache-Control": "no-store"})
 
     @app.get("/clone-v2/health")
