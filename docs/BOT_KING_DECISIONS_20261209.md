@@ -90,3 +90,9 @@ Per name: ATR%/typical 15-30 min range, gap behaviour, trend of last 5-20 days, 
 DONE in B484 (live paper, switch BOTKING_B484=0): stop-to-cost +3% (also with money flow FAVOUR), +4% lock also with FAVOUR, 5-minute red check (-3%), 15-minute no-progress exit, premium floor 80/30, capital cap 40k, waiting orders off, new report block (time/hold/premium/3-min/verdict), report memory fix (forked build).
 NOT YET: 10 nightly 54-name research, 12 quote-freshness gate, 20 shadow of blocked morning trades beyond tape, RSI/SMC removal, money-flow demotion, EV gate, daily-loss limit, backups, SSK rotation, item 13 P&L mismatch.
 Compare tomorrow (live paper): win %, avg loss, trades before/after 14:00, blocked-entry count and reasons, exits by reason, gateway RSS/restarts.
+
+## B485 (09 Dec evening)
+DONE: nightly research v1 (backend/nightly_research.py): per-name daily range / 15-min move / gaps / trend / own-trade results -> A list (12) / B list (20) / rest; cached 3 h in nightly-research.json (computed inside the forked report build, no scheduler, no extra RAM); every new day it checks the PREVIOUS A list against what the next day really did (range + own P&L) -> "कसौटी" lines in the report. Measurement only - the bot does not trade by it until the check proves it.
+Item 13 (journal vs report P&L): journal pnl = net_pnl (after costs); the report groups by CLOSE day while my back-test grouped by ENTRY day (carried trades) - report now prints the journal totals by close day to reconcile; remaining gap to be checked on the next report.
+Daily-loss limit exists as an owner setting in the app (daily_loss, 0 = off) - owner to choose a value.
+STILL OPEN: option-quote freshness gate, RSI/SMC vote removal (affects phone app too), money-flow demotion, EV gate, off-server backups, SSK rotation script.

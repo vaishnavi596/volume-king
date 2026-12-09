@@ -3317,3 +3317,6 @@ Source: server journal back-test, 131 closed trades Dec 2-9 (docs/BOT_KING_DECIS
 - Report memory: server_report.build_isolated builds the report in a forked child so the gateway RSS does not grow per report (BOTKING_REPORT_FORK=0 = old in-process).
 - Tests: tests/test_b484_data_bundle.py (14); old tests run with BOTKING_B484=0 (conftest + workflow env).
 - Not in this bundle (listed in docs/BOT_KING_DECISIONS_20261209.md): nightly 54-name research, quote-freshness gate, drop RSI/SMC votes, money-flow demotion, daily-loss limit, journal/memory-bank off-server backup.
+
+## B485 (09 Dec) — nightly research v1 + journal reconciliation line
+backend/nightly_research.py (A/B lists + next-day check, file nightly-research.json, called from server_report inside the forked build), report lines "रात का शोध", journal_stats prints journal P&L by close day to reconcile with the daily report (journal pnl is net_pnl; report days are by close day). Tests: tests/test_b485_nightly_research.py.

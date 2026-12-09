@@ -75,5 +75,10 @@ def lines(journal):
     C = defaultdict(lambda: [0, 0.0])
     for x in T:
         C[x["reason"]][0] += 1; C[x["reason"]][1] += x["pnl"]
+    D = defaultdict(lambda: [0, 0.0])
+    for x in T:
+        k = datetime.fromtimestamp(x["t1"], IST).strftime("%m-%d")
+        D[k][0] += 1; D[k][1] += x["pnl"]
+    out.append("  बंद होने के दिन के हिसाब से (रिपोर्ट से मिलाने को; जर्नल का आँकड़ा ख़र्च के बाद का है): " + " | ".join("%s %d सौदे %+.0f" % (k, v[0], v[1]) for k, v in sorted(D.items())))
     out.append("  निकास के कारण: " + " | ".join("%s %d %+.0f" % (k, v[0], v[1]) for k, v in sorted(C.items(), key=lambda a: a[1][1])))
     return out
