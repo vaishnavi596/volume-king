@@ -199,9 +199,11 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     check("scanner_ok", s.get("count", 0) >= 40 and len(s.get("filters") or []) == 17, "count=%s" % s.get("count"))
     check("scanner_fresh", sa is not None and (sa <= 300 if market_open else sa <= 21600), "age=%s" % sa)
 
+    _ab_shared = None   # B481: the big auto-bot state is read ONCE per report and shared (a second copy pushed the gateway over its RSS guard)
     try:   # B318: paper auto-bot: today's trades, why each name is waiting, its log
         ab = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json") or {}
         cfg, ast = ab.get("cfg") or {}, ab.get("state") or {}
+        _ab_shared = ab
         if not cfg:
             lines.append("ऑटो-बोट: नियम सेट नहीं (ऐप → Options → ऑटो-बोट)")
         else:
@@ -297,7 +299,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             from . import auto_bot as _ab2
         except ImportError:
             import auto_bot as _ab2
-        _st = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json") or {}
+        _st = _ab_shared if _ab_shared is not None else (_json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json") or {})
         lines.extend(_ab2.postexit_backfill(((_st.get("state") or {}).get("journal")) or [], bars))
     except Exception as exc:
         lines.append("बीते हारे निकास (कैंडल से) पढ़ नहीं सके (%s)" % type(exc).__name__)

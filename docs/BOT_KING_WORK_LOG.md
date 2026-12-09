@@ -3302,3 +3302,6 @@ ops/oci_arm_retry.py --once: हर दौड़ में एक ही आक�
 
 ## B480 (09 Dec) — highlight flicker on Options page
 Cause: the page paints the SERVER's cards (plain text) while they are fresh (<180 s) and the local layout (B473 highlight) when stale/absent, so the bold name + CE/PE chip came and went (worse while the server returned 504). Fix: server_cards_view now also renders any line that starts with "SYMBOL strike CE/PE" through trade_title. 504 on the server report: diagnosis pending (server logs asked).
+
+## B481 (09 Dec) — gateway restarts / 504 on report
+Server log: botking-clone-v2 restarted 12:13 and 12:21 IST ("Scheduled restart job" = RSS guard os._exit(3) at 380 MB). B478/B479 re-read the large auto-bot state file a second time inside the report; now the already-loaded copy is shared. Still to confirm from the next logs whether restarts stop (dmesg OOM lines were asked).
