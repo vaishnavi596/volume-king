@@ -31,3 +31,13 @@ Evidence (Dec 2-9 server reports, 87 trades with full detail, 115 with times): w
 15. New read-only report sections: time-of-day P&L over 8 days; per-trade verdict (wrong entry / chased / good entry weak exit / right stop / stop hunt) from journal path + 1-min candles. Runs at night, report only reads the result file.
 16. Late stop fills (4-6 min): missing option prices / 429 pacing.
 17. SSK rotation script; ARM machine (waiting for ~/arm-created.json).
+
+## Journal back-test (server journal, 131 closed trades Dec 2-9, premium path ~1/min) - result of owner-run script
+Journal P&L total -105.6k (daily paper report totals are smaller: Dec4 -51.4k vs -38.7k, Dec8 -12.4k vs -5.5k -> item 13, reconcile).
+- Rules replayed on old paths: stop-to-cost at +3%: -94.2k (+11.4k); +half-book at +4.5%: -92.6k (+13k); 15-min no-progress exit: -89.5k (+16k); all three: -79.5k (+26k). Still strongly negative.
+- Where the loss is: 40 trades never worked (peak < 1%) = -75.9k; 27 "worked a bit then lost" = -56.1k; 21 peaked >= 3% then lost = -19.0k; 43 wins = +45.5k. => ENTRY QUALITY is the main problem, exits second.
+- Exit reasons: STOP_LOSS 54 = -71.9k; TARGET 13 = +27.3k; FLOW_EXIT 18 = -28.4k; ADVICE_EXIT 14 = -18.7k; TIME_STOP 15 = -15.8k; MANUAL 16 = +3.0k.
+- Entry time: before 14:00 = 107 trades, 29 wins (27%), about -108k; from 14:00 = 24 trades, 14 wins (58%), +2.4k. Worst: 10:00 slot 2/12 wins -24k; 11:30 slot 0/7; 09:30 slot -18.7k.
+- Hold: <=15 min 38 trades -11k; >15 min 92 trades -92.8k.
+- CE 69 trades -69.3k; PE 62 trades -36.3k.
+- Caveat: afternoon trades are cut short by the day end (also limits long-hold losses), 8 days only, one regime.
