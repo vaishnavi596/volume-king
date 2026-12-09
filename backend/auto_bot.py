@@ -2219,6 +2219,50 @@ def postexit_summary(journal, day_start=None):
     return out
 
 
+def postexit_backfill(journal, bars):
+    """B478 (owner 09 Dec): the SAME question answered from the stored 1-minute candles of the past days: for every losing bot exit that lies inside the
+    candle window, how far did the underlying go in our direction 15 / 30 / 60 minutes later? Split: stop-loss exits vs the guard's own exits."""
+    groups = {"STOP_LOSS": [], "गार्ड/अन्य": []}
+    for j in journal or []:
+        try:
+            ex = j.get("exit") or {}
+            pnl = ex.get("pnl")
+            ser = bars.get(j.get("name")) or []
+            if not isinstance(pnl, (int, float)) or pnl >= 0 or not ser:
+                continue
+            t0 = ex["t"]
+            if ser[0][0] > t0 or ser[-1][0] < t0:
+                continue
+            i0 = max(i for i, b in enumerate(ser) if b[0] <= t0)
+            s0 = float(ser[i0][4])
+            if s0 <= 0:
+                continue
+            sign = 1.0 if j.get("side") == "CE" else -1.0
+            res = {}
+            for h in (15, 30, 60):
+                tgt = t0 + h * 60
+                if ser[-1][0] < tgt:
+                    continue
+                k = min(range(len(ser)), key=lambda q: abs(ser[q][0] - tgt))
+                res[h] = sign * 100.0 * (float(ser[k][4]) - s0) / s0
+            if res:
+                groups["STOP_LOSS" if str(ex.get("reason")) == "STOP_LOSS" else "गार्ड/अन्य"].append(res)
+        except Exception:
+            continue
+    out = []
+    for g, rows in groups.items():
+        if not rows:
+            continue
+        parts = []
+        for h in (15, 30, 60):
+            v = [r[h] for r in rows if h in r]
+            if v:
+                parts.append("%d मि: %d में से %d लौटे, औसत %+.2f%%" % (h, len(v), sum(1 for x in v if x > 0.1), sum(v) / len(v)))
+        if parts:
+            out.append("  %s निकास (%d) — %s" % (g, len(rows), " • ".join(parts)))
+    return ["बीते हारे निकासों पर (कैंडल से, निकास के बाद अंडरलाइंग हमारी दिशा में):"] + out if out else ["बीते हारे निकासों पर (कैंडल से): कैंडल-अवधि में कोई हारा निकास नहीं मिला"]
+
+
 def scout_summary(rows, day_start=None):
     """Plain Hindi lines: how many names qualified, how often the TOP candidate's lean was right 15 minutes later, and which names
     were reliable (needs a few days of data before it means anything)."""

@@ -77,3 +77,17 @@ class PostExit(unittest.TestCase):
         out = "\n".join(ab.postexit_summary(j))
         self.assertIn("15 मिनट बाद: 2 हारे निकासों में 1 बार", out)
         self.assertIn("अभी कोई नमूना नहीं", ab.postexit_summary([])[0])
+
+
+class Backfill(unittest.TestCase):
+    def test_backfill(self):
+        import auto_bot as ab
+        t0 = 1_000_000
+        ser = [[t0 + 60 * i, 100.0, 100.0, 100.0, 100.0 + (0.01 * i), 1] for i in range(-5, 90)]
+        j = [{"name": "X", "side": "CE", "exit": {"t": t0, "pnl": -10.0, "reason": "STOP_LOSS"}},
+             {"name": "X", "side": "PE", "exit": {"t": t0, "pnl": -10.0, "reason": "BOT_FLOW_EXIT"}},
+             {"name": "X", "side": "CE", "exit": {"t": t0, "pnl": 5.0, "reason": "TARGET"}}]
+        out = "\n".join(ab.postexit_backfill(j, {"X": ser}))
+        self.assertIn("STOP_LOSS निकास (1)", out)
+        self.assertIn("गार्ड/अन्य निकास (1)", out)
+        self.assertIn("1 में से 1 लौटे", out)

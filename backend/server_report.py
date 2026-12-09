@@ -292,6 +292,15 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     bars = cd.get("bars") or {}
     lines.append("1-मिनट कैंडल: %s नाम • कुल %s बार • फ़ाइल %s सेकंड पुरानी" % (len(bars), sum(len(v) for v in bars.values()), _age(base / "candles-latest.json.gz", now)))
     check("candles", len(bars) >= 50, "names=%s" % len(bars))
+    try:   # B478: stopped out earlier - did the market turn back our way? answered from the stored candles of the past days
+        try:
+            from . import auto_bot as _ab2
+        except ImportError:
+            import auto_bot as _ab2
+        _st = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json") or {}
+        lines.extend(_ab2.postexit_backfill(_st.get("journal") or [], bars))
+    except Exception as exc:
+        lines.append("बीते हारे निकास (कैंडल से) पढ़ नहीं सके (%s)" % type(exc).__name__)
     dl = _json(base / "daily-latest.json") or {}
     lines.append("दैनिक कैंडल: %s नाम" % len(dl.get("bars") or {}))
     check("daily", len(dl.get("bars") or {}) >= 40, "names=%s" % len(dl.get("bars") or {}))
