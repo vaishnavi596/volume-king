@@ -103,3 +103,9 @@ STILL OPEN: option-quote freshness gate, RSI/SMC vote removal (affects phone app
 - Quote freshness: entry premium is read live at plan time and spot quote max age is 10 s, so no extra gate was added.
 - Not applied by owner's order: SSK rotation script, daily-loss limit (app Settings `daily_loss`, owner picks value).
 - Still open: off-server backup destination, late stop fills (429 pacing), 4G AI agentic reading, ARM server.
+
+## STATUS 09 Dec 22:55 - owner asked to apply all remaining improvements (V3 + 4G app)
+Checked against code: everything data-backed is already live (B484: stop-to-cost +3%, +4% lock, 5-min red check, 15-min no-progress, premium floor 80/30, cap 40k, waiting orders off; morning entries already need box/filter >= 80; B486: RSI/SMC votes dropped; B488 per-name move history; B490 token/Telegram/doctor).
+Deliberately NOT added tonight (would confound the live test of B484 tomorrow): EV gate live (every entry EV is negative -> it would stop all trading; needs the B484 result first), money-flow demotion, new time windows, day-type / spread gates (no data yet).
+Decide after tomorrow's report (15:30): compare win %, avg loss, trades before/after 14:00, blocked-entry reasons, exits by reason, gateway RSS/restarts.
+Needs owner: off-server backup destination; daily_loss value in app Settings (0 = off).
