@@ -3323,3 +3323,4 @@ auto_bot.py: night_scores / night_eval / night_lines (module functions) + AutoBo
 Tests: tests/test_b485_night_mode.py. (First version as a separate module nightly_research.py was removed the same day.)
 - B486: bot ignores RSI14/SMC votes; Telegram error shows HTTP code.
 - B488: per-name move history (daily digest, incremental, 20 days) in night mode + report + entry note.
+- B489: install script now also downloads/installs journal_stats.py (report 'सौदा-आँकड़े' failed with ModuleNotFoundError).
