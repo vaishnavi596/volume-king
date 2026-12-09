@@ -40,7 +40,8 @@ MORNING_FROM = 9 * 60 + 16   # B346 (owner 03 Dec): the bot is active from 09:16
 PICK_EVERY_S = 60        # B346: the 11-name 'what is worth buying now' board is recomputed this often
 PICK_FRESH_S = 150       # a tap on the board only trades a row at most this old
 ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the bot closes on it
-BE_AT_PCT = 7.0         # B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
+B484 = os.environ.get("BOTKING_B484", "1") != "0"   # B484 (owner 09 Dec): data-driven bundle from the 131-trade journal back-test; BOTKING_B484=0 restores the old behaviour (old tests)
+BE_AT_PCT = 3.0 if B484 else 7.0         # B484: stop to cost already at +3% (20 of 30 stop-outs had been >= +3% first). Before: B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
 # B394 (owner 04 Dec 10:52): "आज की चाल" - a wild NIFTY day (250-point swing, 150-point recovery, repeated) must change how the bot behaves. Levels from NIFTY's own 1-minute bars
 # of today (zig-zag of closes); the limits come from the 27-day swing study (NIFTY avg swing 66 pts, 90% <=120, only 1% >205 = 0.8%).
@@ -157,6 +158,13 @@ TRAIL_PCT = 8.0
 ADVICE_DRIVES_BOT = False   # B433 (owner 07 Dec): the auto-bot trades by the market position only (stop, money flow, target, trail) - the advisor's exit / stop-raise / averaging-drop opinion no longer touches its trades (True = old behaviour)
 FAV_MAX_DD_PCT = 8.0     # B413: 'money is with us' stops counting once the premium is this far below the entry - the price is the proof, the old exit rules take over again
 LOCK_START_PCT = 4.0     # B412 (owner 07 Dec): a trade that cannot book half (1 lot) never trailed - GRASIM went +8% and came back to cost (0). From +6% the stop now locks LOCK_SHARE of the peak gain
+CAP_PER_TRADE = float(os.environ.get("BOTKING_CAP_PER_TRADE", "40000"))   # B484: money in one trade (premium x lot size x lots) never above this (5 biggest losses = 32% of all loss, capital 27k-106k); 0 = off
+PREM_MIN_AM = float(os.environ.get("BOTKING_PREM_MIN_AM", "80"))   # B484: before 14:00 only premiums >= 80 (49% won) - cheaper ones won 24%
+PREM_MIN_PM = float(os.environ.get("BOTKING_PREM_MIN", "30"))      # B484: from 14:00 the floor is 30 (the cheapest tail lost most)
+PM_FROM_MIN = 14 * 60
+NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
+RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
+NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
 LOCK_SHARE = 0.5         # ... but only while the money is NOT with us (FAVOUR = let it run, as before)
 MIN_STOP_PCT = 10.0
 LOG_KEEP = 40
@@ -1137,7 +1145,7 @@ class AutoBot:
         if _wn:
             out.append("  एंट्री के समय: " + " | ".join(_wn))
         reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़",
-                  "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास", "BOT_SQUARE_OFF": "बोट: 15:15 स्क्वायर-ऑफ़", "BOT_STALE_EXIT": "बोट: पिछले दिन का सौदा निकाला"}.get(ex["reason"], str(ex["reason"]))
+                  "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_RED_CHECK": "बोट: शुरू में लाल", "BOT_NO_PROGRESS": "बोट: 15 मिनट चाल नहीं", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास", "BOT_SQUARE_OFF": "बोट: 15:15 स्क्वायर-ऑफ़", "BOT_STALE_EXIT": "बोट: पिछले दिन का सौदा निकाला"}.get(ex["reason"], str(ex["reason"]))
         xpx = ex.get("px")
         out.append("निकास %s • %s%s • नतीजा %s" % (hm(ex["t"]), reason, (" @ %.2f" % xpx) if isinstance(xpx, (int, float)) else "",
                                                     ("%+.0f" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "—"))
@@ -1295,6 +1303,24 @@ class AutoBot:
             self._log("%s: बड़ी चाल का दिन → मुनाफ़े में है, स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], cost))
             self._jev(t["id"], "बोट ने बड़ी चाल के दिन स्टॉप खरीद-भाव पर किया (%.2f)" % cost)
 
+    @staticmethod
+    def _entry_gate(premium, lot_size, lots, minute):
+        """B484: None = ok, else the plain reason the entry is skipped (it stays in the tape/scout as data)."""
+        try:
+            prem = float(premium)
+        except (TypeError, ValueError):
+            return None
+        floor = PREM_MIN_PM if minute >= PM_FROM_MIN else PREM_MIN_AM
+        if floor > 0 and prem < floor:
+            return "प्रीमियम ₹%.2f < ₹%g (%s) - सस्ते ऑप्शन ज़्यादा हारे (B484)" % (prem, floor, "14:00 के बाद" if minute >= PM_FROM_MIN else "14:00 से पहले")
+        try:
+            money = prem * int(lot_size) * max(1, int(lots))
+        except (TypeError, ValueError):
+            return None
+        if CAP_PER_TRADE > 0 and money > CAP_PER_TRADE:
+            return "रकम ₹%d > सीमा ₹%d (B484)" % (money, CAP_PER_TRADE)
+        return None
+
     def _fstat(self, key, name=None):
         """B408: today's money-guard counters for the report (distinct names for the blocks, plain counts for the rest); reset with the day."""
         st = self.state.setdefault("fstat", {})
@@ -1432,7 +1458,19 @@ class AutoBot:
                 if self._advice_step(t, p, px, now, (True if not ADVICE_DRIVES_BOT else _hold)):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
                     continue
                 t["peak"] = max(t.get("peak", px), px)
-                if not p.get("booked") and not fav and not t.get("rg_be") and t["peak"] >= first * (1 + LOCK_START_PCT / 100.0):   # B412 (a wild day has its own cost-lock rule, B394)
+                if B484 and not t.get("wait") and not p.get("averaged") and not p.get("booked") and first > 0:   # B484: price-based early cuts (journal back-test: +18k / +16k on 131 trades), whatever the money flow says
+                    _age = now - t["t"]
+                    if RED_CHECK_PCT > 0 and RED_CHECK_S <= _age < RED_CHECK_WIN_S and px <= first * (1 - RED_CHECK_PCT / 100.0):
+                        self._close_with(t["id"], px, "BOT_RED_CHECK")
+                        self._log("%s: %d मिनट बाद भी खरीद से -%g%% नीचे (%.2f) → निकास" % (t["name"], int(_age // 60), RED_CHECK_PCT, px))
+                        self._jev(t["id"], "बोट ने निकाला @ %.2f: %d मिनट बाद भी खरीद से -%g%% नीचे (शुरू के मिनटों में लाल = 83%% हारे)" % (px, int(_age // 60), RED_CHECK_PCT))
+                        continue
+                    if NOPROG_S <= _age < NOPROG_WIN_S and t["peak"] < first * (1 + NOPROG_PEAK_PCT / 100.0):
+                        self._close_with(t["id"], px, "BOT_NO_PROGRESS")
+                        self._log("%s: 15 मिनट में +%g%% भी नहीं गया (%.2f) → निकास" % (t["name"], NOPROG_PEAK_PCT, px))
+                        self._jev(t["id"], "बोट ने निकाला @ %.2f: 15 मिनट में +%g%% की चाल भी नहीं" % (px, NOPROG_PEAK_PCT))
+                        continue
+                if not p.get("booked") and (B484 or not fav) and not t.get("rg_be") and t["peak"] >= first * (1 + LOCK_START_PCT / 100.0):   # B412 (a wild day has its own cost-lock rule, B394)
                     try:
                         _ns = round(first + (t["peak"] - first) * LOCK_SHARE, 2)
                         _cur = p.get("stop")
@@ -1453,7 +1491,7 @@ class AutoBot:
                         self._close_with(t["id"], px, "BOT_TRAIL")
                         self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
                         self._jev(t["id"], "बोट ने ट्रेल से निकाला @ %.2f (शिखर %.2f से -%d%%)" % (px, t["peak"], TRAIL_PCT))
-                elif not fav and not t.get("be") and px >= first * (1 + BE_AT_PCT / 100.0):
+                elif (B484 or not fav) and not t.get("be") and px >= first * (1 + BE_AT_PCT / 100.0):
                     if round(first * 0.99, 2) > max(t.get("lock_stop") or 0, p.get("stop") or 0):   # B453: never lower a stop the +4% lock has just raised
                         self.deps["edit_stop"](t["id"], round(first * 0.99, 2))
                     t["be"] = True
@@ -2049,6 +2087,9 @@ class AutoBot:
             if (w0 and 0 < w0 < plan["premium"] and (plan.get("agree_pct") or 0) >= WAIT_MIN_PCT and npend < WAIT_MAX_PENDING
                     and self.deps.get("cancel_pending")):
                 wait_px = round(max(w0, plan["premium"] * (1 - WAIT_MAX_DIP_PCT / 100.0)), 2)
+        if B484 and NO_WAIT_ORDERS and wait_px is not None:   # B484: waiting orders 5/23 won (22%) vs 35/92 (38%) for immediate fills
+            st["why"] = "प्रतीक्षा-ऑर्डर बंद (B484): अभी लायक नहीं, सौदा नहीं"
+            return
         if plan.get("plan") != "NOW" and wait_px is None:
             st["why"] = "प्लान %s: %s" % (plan.get("plan"), plan.get("text", ""))
             return
@@ -2121,6 +2162,10 @@ class AutoBot:
                     self._ps_last = _ps
             except Exception:
                 pass
+        _gate = self._entry_gate(wait_px if wait_px is not None else premium, plan.get("lot_size"), lots, minute) if B484 else None
+        if _gate:
+            st["why"] = _gate
+            return
         partial = 50.0 if lots >= 2 else None
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))

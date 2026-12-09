@@ -85,3 +85,8 @@ Per name: ATR%/typical 15-30 min range, gap behaviour, trend of last 5-20 days, 
 - Memory bank deeper (index move, OI, VIX per trade); evening review of every trade.
 - Hindi label leftovers in app bundle; waiting orders on Home with cancel; OTA path for BOT KING phone app (B473/B480).
 - ARM server move (waiting for capacity); SSK rotation; Telegram HTTPError.
+
+## STATUS 09 Dec 16:30 - owner said: drop any rule of mine that data contradicts; apply data-driven set; test live tomorrow
+DONE in B484 (live paper, switch BOTKING_B484=0): stop-to-cost +3% (also with money flow FAVOUR), +4% lock also with FAVOUR, 5-minute red check (-3%), 15-minute no-progress exit, premium floor 80/30, capital cap 40k, waiting orders off, new report block (time/hold/premium/3-min/verdict), report memory fix (forked build).
+NOT YET: 10 nightly 54-name research, 12 quote-freshness gate, 20 shadow of blocked morning trades beyond tape, RSI/SMC removal, money-flow demotion, EV gate, daily-loss limit, backups, SSK rotation, item 13 P&L mismatch.
+Compare tomorrow (live paper): win %, avg loss, trades before/after 14:00, blocked-entry count and reasons, exits by reason, gateway RSS/restarts.

@@ -3308,3 +3308,12 @@ Server log: botking-clone-v2 restarted 12:13 and 12:21 IST ("Scheduled restart j
 
 ## B483 (09 Dec) — stop/target geometry
 Report 09 Dec: every entry showed negative expectancy (target +6-7%, stop -15..-19%), day -18.6k, 4 wins / 12 losses. After a STOP_LOSS exit the underlying did NOT turn back (15 min: 4/22 returned, avg -0.06%), so stops were right and the entries/geometry were wrong. study_levels now caps risk at STOP_CAP_R (1.25) x reward, floor 8% of premium; averaging levels re-fitted under the new stop. env BOTKING_STOP_CAP_R=0 restores the old behaviour. Open: stop fills arrive 4-6 min late when option prices are missing (429 pacing).
+
+## B484 (09 Dec) — data-driven bundle (owner: "if my rule fails, don't keep it; apply what the data shows; test live tomorrow")
+Source: server journal back-test, 131 closed trades Dec 2-9 (docs/BOT_KING_DECISIONS_20261209.md). Everything is paper only; BOTKING_B484=0 restores the old behaviour.
+- Exits (auto_bot._manage): stop to cost at +3% (BE_AT_PCT 7 -> 3) and the +4% half-profit lock now ALSO act when the money flow says FAVOUR (before, FAVOUR switched both off); BOT_RED_CHECK: 5-8 min after entry, premium >= 3% below entry -> out (BOTKING_RED_PCT, 0 = off); BOT_NO_PROGRESS: 15-25 min in and the peak never reached +1% -> out. Not applied to waiting/averaged/half-booked trades.
+- Entries (auto_bot._entry_gate + _one): premium floor 80 before 14:00 and 30 from 14:00 (BOTKING_PREM_MIN_AM / BOTKING_PREM_MIN); money in one trade (premium x lot size x lots) <= 40,000 (BOTKING_CAP_PER_TRADE, 0 = off); waiting (pullback) orders no longer placed (BOTKING_NO_WAIT=0 to allow). A skipped entry stays in the tape/scout with its reason, so the blocked morning trades are still measured.
+- Report: new "सौदा-आँकड़े" block (journal_stats.py): entry time in 30-min slots, before/after 14:00, hold time, premium bucket, price 3 min after entry, verdict (never worked / peaked >= 3% then lost / ...), exit reasons.
+- Report memory: server_report.build_isolated builds the report in a forked child so the gateway RSS does not grow per report (BOTKING_REPORT_FORK=0 = old in-process).
+- Tests: tests/test_b484_data_bundle.py (14); old tests run with BOTKING_B484=0 (conftest + workflow env).
+- Not in this bundle (listed in docs/BOT_KING_DECISIONS_20261209.md): nightly 54-name research, quote-freshness gate, drop RSI/SMC votes, money-flow demotion, daily-loss limit, journal/memory-bank off-server backup.

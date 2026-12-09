@@ -307,6 +307,14 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         lines.extend(_ab2.postexit_backfill(((_st.get("state") or {}).get("journal")) or [], bars))
     except Exception as exc:
         lines.append("बीते हारे निकास (कैंडल से) पढ़ नहीं सके (%s)" % type(exc).__name__)
+    try:   # B484: time-of-day / hold-time / premium / 3-minute / verdict statistics from the same journal (read-only)
+        try:
+            from . import journal_stats as _js
+        except ImportError:
+            import journal_stats as _js
+        lines.extend(_js.lines(((_st.get("state") or {}).get("journal")) or []))
+    except Exception as exc:
+        lines.append("सौदा-आँकड़े नहीं बन सके (%s)" % type(exc).__name__)
     dl = _json(base / "daily-latest.json") or {}
     lines.append("दैनिक कैंडल: %s नाम" % len(dl.get("bars") or {}))
     check("daily", len(dl.get("bars") or {}) >= 40, "names=%s" % len(dl.get("bars") or {}))
@@ -431,3 +439,58 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     bad =[c for c in checks if not c["ok"]]
     lines.append("जाँच: %d में से %d ठीक%s" % (len(checks), len(checks) - len(bad), (" • ध्यान दें: " + ", ".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else " • सब ठीक"))
     return {"text": "\n".join(lines), "checks": checks, "kind": kind, "at": int(now)}
+
+
+def build_isolated(*args, **kw):
+    """B484: the report reads many big files and the 945 MB server's gateway grew ~50 MB per report until the RSS guard restarted it (B452 malloc_trim did not stop it).
+    Build it in a short-lived forked child so all of that memory goes back to the OS when the child exits; any failure falls back to the in-process build."""
+    if os.environ.get("BOTKING_REPORT_FORK", "1") == "0":
+        return build(*args, **kw)
+    try:
+        import multiprocessing as mp
+        ctx = mp.get_context("fork")
+        rd, wr = ctx.Pipe(duplex=False)
+
+        def _child(conn):
+            try:
+                conn.send(("ok", build(*args, **kw)))
+            except BaseException as exc:   # noqa: BLE001 - the parent decides
+                try:
+                    conn.send(("err", repr(exc)))
+                except Exception:
+                    pass
+            finally:
+                conn.close()
+
+        pr = ctx.Process(target=_child, args=(wr,))
+        pr.daemon = True
+        pr.start()
+        wr.close()
+        try:
+            if rd.poll(float(os.environ.get("BOTKING_REPORT_FORK_TIMEOUT", "75"))):
+                status, val = rd.recv()
+                pr.join(5)
+                if status == "ok":
+                    return val
+            else:
+                try:
+                    pr.kill()
+                except Exception:
+                    pass
+        finally:
+            try:
+                rd.close()
+            except Exception:
+                pass
+            if pr.is_alive():
+                try:
+                    pr.kill()
+                except Exception:
+                    pass
+            try:
+                pr.join(2)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return build(*args, **kw)
