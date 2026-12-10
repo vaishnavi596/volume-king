@@ -162,6 +162,7 @@ CAP_PER_TRADE = float(os.environ.get("BOTKING_CAP_PER_TRADE", "40000"))   # B484
 PREM_MIN_AM = float(os.environ.get("BOTKING_PREM_MIN_AM", "80"))   # B484: before 14:00 only premiums >= 80 (49% won) - cheaper ones won 24%
 PREM_MIN_PM = float(os.environ.get("BOTKING_PREM_MIN", "30"))      # B484: from 14:00 the floor is 30 (the cheapest tail lost most)
 PM_FROM_MIN = 14 * 60
+INVERT_SIGNALS = os.environ.get("BOTKING_INVERT", "1") != "0"   # B493 (owner 10 Dec): 1-hour experiment - every gate/decision stays the same, only the bought side flips (call signal -> put, put signal -> call). Set BOTKING_INVERT=0 / False to undo.
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
@@ -2336,6 +2337,7 @@ class AutoBot:
                 self.state["seen"].pop(name, None)
                 return
         side = "CE" if bd > 0 else "PE"
+        gside = side   # B493: the side the signal/gates judged
         pick = self.deps["strikes"](name)
         spot = self.deps["spot"](name)
         if not pick:
@@ -2351,11 +2353,13 @@ class AutoBot:
         if skip:
             st["why"] = skip
             return
+        if INVERT_SIGNALS:
+            side = "PE" if side == "CE" else "CE"   # B493: bought side is the opposite of the signal
         plan = self.deps["plan"](name, expiry, strike, side)
         if not plan or not plan.get("ok"):
             st["why"] = "प्लान नहीं मिला: %s" % ((plan or {}).get("reason") or "अज्ञात")
             return
-        _bad, _bn, _bk = self._name_today_bad(name, side, now)
+        _bad, _bn, _bk = self._name_today_bad(name, gside, now)
         if _bad:   # B475 (owner 09 Dec): a name whose lean was wrong again and again TODAY (HDFCLIFE 0 of 6) is not bought in that direction
             st["why"] = "आज इस नाम की दिशा %d में से सिर्फ़ %d सही रही — सौदा नहीं" % (_bn, _bk)
             self._fstat("entry_block", name)
@@ -2366,7 +2370,7 @@ class AutoBot:
             st["why"] = "एक ही दिशा (%s) के %d सौदे पहले से खुले — और नहीं" % ("तेज़ी" if side == "CE" else "मंदी", _same)
             self._fstat("dir_block", name)
             return
-        _fv0 = self._flow({"name": name, "side": side}, now)   # B403 (owner 4 Dec): before buying, the money must not be against the trade; strongly with it -> no waiting
+        _fv0 = self._flow({"name": name, "side": gside}, now)   # B403 (owner 4 Dec): before buying, the money must not be against the trade; strongly with it -> no waiting
         if _fv0 is not None and _fv0["state"] == "ADVERSE":
             st["why"] = "पैसा उलटी दिशा में (फ्यूचर्स %s) — सौदा नहीं" % (_fv0["ev"].get("fut_state") or "-")
             self._fstat("entry_block", name)
