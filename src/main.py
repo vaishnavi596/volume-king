@@ -3386,25 +3386,29 @@ def app_main(page:ft.Page):
                 if dim:return ft.Container(width=w,border=ft.border.all(1,"#3DDC84" if up else "#FF5C70"),border_radius=4,padding=1,alignment=ft.alignment.center,content=txt("~%.1f"%v,10,"#3DDC84" if up else "#FF5C70"))
                 col=(("#0E7A32" if v>=1.0 else "#1B5E36" if v>=0.5 else "#25432F") if up else ("#B3202F" if v>=1.0 else "#80222D" if v>=0.5 else "#4A2A30"))
                 return ft.Container(width=w,bgcolor=col,border_radius=4,padding=2,alignment=ft.alignment.center,content=txt("%.1f"%v,11,"#FFFFFF",True))
-            cols=[ft.Column([txt("",9,MUTED),txt("▲",11,"#3DDC84",True),txt("▼",11,"#FF5C70",True),txt("कब",9,MUTED)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER)]
+            def tile2(v,kind,w=44):   # B504 (owner 10 Dec): the day's high / close / low in % of the OPEN; the close tile is green if the day closed up, red if down
+                if not isinstance(v,(int,float)):return ft.Container(width=w,content=txt("–",11,MUTED),alignment=ft.alignment.center,padding=2)
+                if kind=="u":col,tx="#0E7A32","+%.1f"%abs(v)
+                elif kind=="d":col,tx="#B3202F","-%.1f"%abs(v)
+                else:col,tx=("#0E7A32" if v>=0 else "#B3202F"),"%+.1f"%v
+                return ft.Container(width=w,bgcolor=col,border_radius=4,padding=2,alignment=ft.alignment.center,content=txt(tx,11,"#FFFFFF",True))
+            cols=[ft.Column([txt("",9,MUTED),txt("▲",11,"#3DDC84",True),txt("●",11,GOLD,True),txt("▼",11,"#FF5C70",True),txt("30मि",9,MUTED)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER)]
             big=0;dn_n=up_n=0
             for d in days:
-                u=d[4] if len(d)>4 else None;dd=d[5] if len(d)>5 else None;t=d[6] if len(d)>6 else None;dr=d[7] if len(d)>7 else None
+                u=d[4] if len(d)>4 else None;dd=d[5] if len(d)>5 else None;dr=d[7] if len(d)>7 else None
+                hi_=d[8] if len(d)>8 else None;lo_=d[9] if len(d)>9 else None;cl_=d[1] if len(d)>1 else None
                 lab=(d[0][8:10]+"/"+d[0][5:7]) if isinstance(d[0],str) and len(d[0])>=10 else "·"
                 if isinstance(u,(int,float)) and isinstance(dd,(int,float)):
                     if max(u,dd)>=0.5:big+=1
                     if dr=="D":dn_n+=1
                     elif dr=="U":up_n+=1
-                tm=(t[:2]+":"+t[2:]) if isinstance(t,str) and len(t)==4 else "–"
-                if not isinstance(u,(int,float)) and len(d)>9 and isinstance(d[8],(int,float)) and isinstance(d[9],(int,float)):   # old day without 30-minute numbers: the whole-day rise / fall, drawn thin with a ~
-                    cols.append(ft.Column([txt(lab,9,MUTED),tile(d[8],True,dim=True),tile(d[9],False,dim=True),txt("दिन",9,MUTED)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
-                    continue
-                cols.append(ft.Column([txt(lab,9,MUTED),tile(u,True),tile(dd,False),txt(tm,9,"#3DDC84" if dr=="U" else "#FF5C70" if dr=="D" else MUTED,True)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
+                m30=("↑%.1f"%u if dr=="U" else "↓%.1f"%dd) if isinstance(u,(int,float)) and isinstance(dd,(int,float)) else "–"
+                cols.append(ft.Column([txt(lab,9,MUTED),tile2(hi_,"u"),tile2(cl_,"c"),tile2(lo_,"d"),txt(m30,9,"#3DDC84" if dr=="U" else "#FF5C70" if dr=="D" else MUTED,True)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
             have=sum(1 for d in days if len(d)>5 and isinstance(d[4],(int,float)))
             lines=[ft.Row([txt("📜 चाल",11,GOLD,True),txt("%d दिन%s"%(n," ⚠" if n<5 else ""),10,MUTED),txt("A" if r.get("list")=="A" else "B" if r.get("list")=="B" else "",10,GOLD,True)],spacing=6),
                    ft.Row(cols,spacing=3,scroll=ft.ScrollMode.AUTO)]
             if have:lines.append(ft.Row([txt("30मि में >0.5%%: %d/%d"%(big,have),10,WHITE,True),txt("▼%d"%dn_n,10,"#FF5C70",True),txt("▲%d"%up_n,10,"#3DDC84",True)],spacing=8))
-            else:lines.append(txt("~ = पूरे दिन की चाल • 30 मिनट की चाल आज रात की जाँच के बाद भरेगी",10,MUTED))
+            else:lines.append(txt("▲ऊँचा ●बंद ▼नीचा (खुलने के भाव से %) • 30 मिनट की चाल रात की जाँच के बाद भरेगी",10,MUTED))
             nt,w,net=r.get("n"),r.get("w"),r.get("net")
             if isinstance(nt,int) and nt>0:lines.append(txt("सौदे %d • जीते %s • %+d ₹"%(nt,w if w is not None else "—",int(net or 0)),10,"#3DDC84" if (net or 0)>=0 else "#FF5C70",True))
             return ft.Column(lines,spacing=3)
