@@ -2392,6 +2392,8 @@ class AutoBot:
             plan = dict(plan, plan="NOW")
             _flow_now = True
             self._fstat("entry_now")
+        if INVERT_SIGNALS and plan.get("plan") != "NOW":   # B493 (owner 10 Dec): the advisor's wait/skip advice was written for the signal's own side - the inverted order is always taken at once at the live premium
+            plan = dict(plan, plan="NOW")
         wait_px = None
         if plan.get("plan") == "WAIT":   # B365: a pullback order at the advisor's own waiting premium instead of skipping the name
             try:
