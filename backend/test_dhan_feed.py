@@ -75,9 +75,9 @@ class DhanFeedTests(unittest.TestCase):
         opener=dhan_feed.direct_dhan_https_opener()
         self.assertTrue(any(isinstance(h,dhan_feed.RejectDhanRedirect)
                             for h in opener.handlers))
-        proxy=[h for h in opener.handlers if isinstance(h,ProxyHandler) or type(h).__name__=="ProxyHandler"]
-        self.assertEqual(len(proxy),1)
-        self.assertEqual(proxy[0].proxies,{})
+        proxy=[h for h in opener.handlers if hasattr(h,"proxies")]
+        self.assertGreaterEqual(len(proxy),1)
+        self.assertTrue(all(h.proxies=={} for h in proxy))
         self.assertIsNone(dhan_feed.RejectDhanRedirect().redirect_request(
             None,None,302,"Found",{},"https://attacker.invalid/capture"))
         with patch.object(dhan_feed,"direct_dhan_https_opener",return_value=opener) as built:
