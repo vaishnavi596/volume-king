@@ -261,6 +261,16 @@ def box_confidence(row):
 VOTE_DROP = set(x.strip() for x in os.environ.get("BOTKING_VOTE_DROP", "RSI 14,SMC Structure,Liquidity Sweep").split(",") if x.strip()) if B484 else set()   # B486: filter-lab accuracy 38% each -> the bot ignores these votes; B505 (owner 10 Dec): Liquidity Sweep 49% joins them (the lab/report still shows them)
 
 
+def box_leans(row):
+    """B508: the lean of every box (+1 bullish / -1 bearish / 0 equal) - stored on the tape so each box's own 15-minute hit rate can be measured (N is measured too although it no longer votes)."""
+    out = {}
+    for k in ("T", "C", "M", "F", "N", "O"):
+        c = (row or {}).get(k)
+        if isinstance(c, dict) and type(c.get("b")) in (int, float) and type(c.get("s")) in (int, float):
+            out[k] = 1 if c["b"] > c["s"] else (-1 if c["b"] < c["s"] else 0)
+    return out
+
+
 def bot_votes(votes):
     return [v for v in (votes or []) if not (isinstance(v, (list, tuple)) and len(v) == 2 and v[0] in VOTE_DROP)]
 
@@ -937,7 +947,7 @@ class AutoBot:
         self.tape.append({"k": "d", "t": int(now), "n": name, "s": spot, "c": code,
                           "bp": st.get("box") if fresh else None, "fp": st.get("filter") if fresh else None,
                           "bd": st.get("box_dir") if fresh else None, "fd": st.get("filter_dir") if fresh else None,
-                          "cat": st.get("cats") if fresh else None})
+                          "cat": st.get("cats") if fresh else None, "bx": st.get("bx") if fresh else None})
         del self.tape[:-TAPE_KEEP]
 
     def _tape_resolve(self, prices, now):
@@ -2300,7 +2310,7 @@ class AutoBot:
         box_row, scan_row = self.deps["signals"](name)
         bd, bp, bn = box_confidence(box_row)
         fd, fp, fn = filter_confidence(scan_row)
-        st.update({"box": bp, "box_dir": bd, "boxes": bn, "filter": fp, "filter_dir": fd, "votes": fn, "at": int(now)})
+        st.update({"box": bp, "box_dir": bd, "boxes": bn, "filter": fp, "filter_dir": fd, "votes": fn, "at": int(now), "bx": box_leans(box_row)})
         if not bd or not fd:
             st["why"] = "आँकड़े अधूरे / बराबर (बॉक्स %d, फ़िल्टर वोट %d)" % (bn, fn)
             self.state["seen"].pop(name, None)
@@ -2614,6 +2624,18 @@ def tape_summary(rows, day_start=None):
                 judged += 1
                 right += 1 if (o > 0) == (d > 0) else 0
         out.append("  %-11s %3d बार%s" % (code, len(rs), (" • झुकाव 15 मिनट बाद सही %d%% (%d में)" % (round(100.0 * right / judged), judged)) if judged else ""))
+    bxr = {}
+    for r in dec:   # B508: hit rate of each box on its own (15 minutes later), to decide which boxes to keep
+        o = r.get("o15")
+        if o is None or abs(o) < 0.03 or not isinstance(r.get("bx"), dict):
+            continue
+        for k, v in r["bx"].items():
+            if v:
+                a = bxr.setdefault(k, [0, 0])
+                a[0] += 1
+                a[1] += 1 if (o > 0) == (v > 0) else 0
+    if bxr:
+        out.append("  हर बॉक्स अकेले 15 मिनट बाद सही: " + " • ".join("%s %d%% (%d में)" % (k, round(100.0 * a[1] / a[0]), a[0]) for k, a in sorted(bxr.items())))
     if mv:
         had = sum(1 for r in mv if (r.get("bd") or r.get("fd")) and ((r["mv"] > 0) == ((r.get("bd") or r.get("fd")) > 0)))
         intr = sum(1 for r in mv if r.get("in_trade"))

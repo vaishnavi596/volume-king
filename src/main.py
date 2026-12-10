@@ -2349,8 +2349,8 @@ def app_main(page:ft.Page):
     def five_engine_chips(sym, display_timeframe=None):
         """Five independent evidence slots; percentages only when justified."""
         from v3_four_box_source_readiness import valid_news_context_count
-        names=(("technical","T"),("candle","C"),("news","N"),
-               ("futures","F"),("options","O"))
+        names=(("technical","T"),("candle","C"),
+               ("futures","F"),("options","O"))   # B508 (owner 10 Dec): the news box N no longer votes, so its chip is not shown
         # Normal UI hydration, not Doctor: publish existing exact-frame HIST
         # once so a closed market does not depend on a manual Run Scan.
         if (display_timeframe in ("1m","3m","5m") and prefs.get("source")=="Dhan"

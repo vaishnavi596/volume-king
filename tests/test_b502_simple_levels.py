@@ -62,3 +62,16 @@ class ExperimentExitTests(unittest.TestCase):   # B507
     def test_experiment_trade_closed_at_1515_even_with_carry_on(self):
         closed = self._run(101.0, hold_to=T.ts(15, 16))
         self.assertEqual([c[2] for c in closed], ["BOT_SQUARE_OFF"])
+
+
+class BoxLeanTests(unittest.TestCase):   # B508
+    def test_box_leans_and_report_line(self):
+        ab = T.ab
+        row = {"T": {"b": 70, "s": 30}, "C": {"b": 40, "s": 60}, "M": {"b": 50, "s": 50}, "N": {"b": 55, "s": 45}}
+        self.assertEqual(ab.box_leans(row), {"T": 1, "C": -1, "M": 0, "N": 1})
+        self.assertEqual(ab.box_leans(None), {})
+        rows = [{"k": "d", "t": 1, "n": "X", "c": "low_conf", "bx": {"T": 1, "C": -1}, "o15": 0.2},
+                {"k": "d", "t": 2, "n": "X", "c": "low_conf", "bx": {"T": 1, "C": -1}, "o15": -0.2}]
+        text = "\n".join(ab.tape_summary(rows))
+        self.assertIn("T 50% (2 में)", text)
+        self.assertIn("C 50% (2 में)", text)
