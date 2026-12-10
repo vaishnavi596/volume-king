@@ -261,6 +261,39 @@ def box_confidence(row):
 VOTE_DROP = set(x.strip() for x in os.environ.get("BOTKING_VOTE_DROP", "RSI 14,SMC Structure,Liquidity Sweep").split(",") if x.strip()) if B484 else set()   # B486: filter-lab accuracy 38% each -> the bot ignores these votes; B505 (owner 10 Dec): Liquidity Sweep 49% joins them (the lab/report still shows them)
 
 
+# B511 (owner 10 Dec): sectors of the 51 shares, used ONLY to record how a name's sector peers moved (shadow, no vote). A name with fewer than 3 peers gets no sector reading.
+SECTORS = {
+    "बैंक": ("HDFCBANK", "ICICIBANK", "KOTAKBANK", "AXISBANK", "INDUSINDBK", "SBIN"),
+    "वित्त-बीमा": ("BAJFINANCE", "BAJAJFINSV", "SHRIRAMFIN", "HDFCLIFE", "SBILIFE"),
+    "IT": ("TCS", "INFY", "HCLTECH", "WIPRO", "TECHM"),
+    "ऑटो": ("MARUTI", "M&M", "EICHERMOT", "HEROMOTOCO", "TMPV", "TMCV", "BAJAJ-AUTO"),
+    "फ़ार्मा": ("SUNPHARMA", "CIPLA", "DRREDDY", "DIVISLAB", "APOLLOHOSP"),
+    "धातु-सीमेंट": ("TATASTEEL", "JSWSTEEL", "HINDALCO", "ULTRACEMCO", "GRASIM"),
+    "ऊर्जा": ("RELIANCE", "ONGC", "BPCL", "COALINDIA", "NTPC", "POWERGRID"),
+    "उपभोक्ता": ("HINDUNILVR", "ITC", "NESTLEIND", "BRITANNIA", "TITAN", "ASIANPAINT", "TRENT"),
+    "इंफ्रा": ("LT", "BEL", "ADANIPORTS", "ADANIENT"),
+}
+SECTOR_OF = {n: k for k, v in SECTORS.items() for n in v}
+
+
+def sector_moves(get_bars):
+    """{sector: {name: today's move % since the open}} from the 1m bars of each member."""
+    out = {}
+    for sec, members in SECTORS.items():
+        for n in members:
+            try:
+                b = get_bars(n)
+                if not b:
+                    continue
+                today = datetime.fromtimestamp(b[-1][0], IST).date()
+                d = [x for x in b[-900:] if datetime.fromtimestamp(x[0], IST).date() == today]
+                if d and d[0][1]:
+                    out.setdefault(sec, {})[n] = 100.0 * (d[-1][4] / d[0][1] - 1.0)
+            except Exception:
+                continue
+    return out
+
+
 def shadow_extra(bars, idx_bars=None, chain=None, vix=None):
     """B509 (owner 10 Dec): extra measurements that are only RECORDED on the tape (never vote): ADX (5m), strength vs NIFTY since the open, gap vs yesterday's close."""
     out = {}
@@ -1001,6 +1034,19 @@ class AutoBot:
                 _sx = shadow_extra(_gb(name), _gb("NIFTY") if name not in NAMES else None, _cr(name) if _cr else None, (_vv or {}).get("ltp") if isinstance(_vv, dict) else None)
         except Exception:
             _sx = {}
+        try:   # B511: the mean move of this name's sector peers since the open (refreshed once a minute)
+            _gb2 = self.deps.get("day_bars")
+            if _gb2 and fresh and name in SECTOR_OF:
+                _c = getattr(self, "_sec_cache", None)
+                if not _c or _c[0] != int(now // 60):
+                    _c = (int(now // 60), sector_moves(_gb2))
+                    self._sec_cache = _c
+                _pm = [v for k, v in (_c[1].get(SECTOR_OF[name]) or {}).items() if k != name]
+                if len(_pm) >= 3:
+                    _sx = dict(_sx or {})
+                    _sx["sm"] = round(sum(_pm) / len(_pm), 3)
+        except Exception:
+            pass
         self.tape.append({"k": "d", "t": int(now), "n": name, "s": spot, "c": code, "sx": _sx or None,
                           "bp": st.get("box") if fresh else None, "fp": st.get("filter") if fresh else None,
                           "bd": st.get("box_dir") if fresh else None, "fd": st.get("filter_dir") if fresh else None,
@@ -2735,6 +2781,15 @@ def tape_summary(rows, day_start=None):
         parts = ["%s %d%% (%d में)" % ((k,) + a) for k, v in sorted(groups.items()) for a in [_acc(v)] if a]
         if parts:
             out.append("  %s: %s" % (title, " • ".join(parts)))
+    sec_with, sec_against = [], []
+    for r in dec:
+        d, o, sm = (r.get("bd") or r.get("fd")), r.get("o15"), (r.get("sx") or {}).get("sm")
+        if d and o is not None and isinstance(sm, (int, float)) and abs(sm) >= 0.1:
+            (sec_with if (sm > 0) == (d > 0) else sec_against).append((d, o))
+    for title, lst in (("झुकाव सेक्टर के साथ (साथी नाम उसी दिशा में) सही", sec_with), ("झुकाव सेक्टर के उल्टा सही", sec_against)):
+        a = _acc(lst)
+        if a:
+            out.append("  %s: %d%% (%d में)" % (title, a[0], a[1]))
     for title, lst in (("OI बदलाव की दिशा (पुट OI बढ़ा=तेज़ी) सही", oil), ("क्रम: इंडेक्स से सबसे ज़्यादा आगे/पीछे वाले टॉप-3 नाम सही", top), ("क्रम: बाकी नाम सही", rest)):
         a = _acc(lst)
         if a:

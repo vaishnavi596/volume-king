@@ -11,6 +11,15 @@ def _bars(day0, base, step, n=60):
 
 
 class ShadowExtraTests(unittest.TestCase):
+    def test_sector_moves(self):
+        ab = T.ab
+        self.assertEqual(sum(len(v) for v in ab.SECTORS.values()), len(ab.SECTOR_OF))
+        for n in ("BAJAJ-AUTO", "TMCV", "LT", "SBIN"):
+            self.assertIn(n, ab.SECTOR_OF)
+        mv = ab.sector_moves(lambda n: _bars(10, 100.0, 0.1) if ab.SECTOR_OF.get(n) == "IT" else None)
+        self.assertEqual(set(mv), {"IT"})
+        self.assertEqual(len(mv["IT"]), 5)
+
     def test_gap_and_strength(self):
         ab = T.ab
         name = _bars(9, 100.0, 0.0) + _bars(10, 102.0, 0.05)      # gap up ~+2%
@@ -28,13 +37,13 @@ class ShadowExtraTests(unittest.TestCase):
     def test_summary_lines(self):
         ab = T.ab
         base = int(datetime(2026, 12, 10, 10, 0, tzinfo=ab.IST).timestamp())
-        rows = [{"k": "d", "t": base + i, "n": "X", "c": "taken", "bd": 1, "o15": 0.2 if i % 2 else -0.2, "sx": {"adx": 15, "rs": 0.5, "gap": 0.4, "mv15": 0.1, "vix": 14, "oi": 0.5}} for i in range(4)]
+        rows = [{"k": "d", "t": base + i, "n": "X", "c": "taken", "bd": 1, "o15": 0.2 if i % 2 else -0.2, "sx": {"adx": 15, "rs": 0.5, "gap": 0.4, "mv15": 0.1, "vix": 14, "oi": 0.5, "sm": 0.4}} for i in range(4)]
         text = "\n".join(ab.tape_summary(rows))
         self.assertIn("ADX के हिसाब से", text)
         self.assertIn("समय के हिसाब से", text)
         self.assertIn("इंडेक्स से आगे", text)
         self.assertIn("गैप की दिशा", text)
-        for k in ("15-मिनट औसत चाल", "VIX के हिसाब", "OI बदलाव", "क्रम: इंडेक्स"):
+        for k in ("सेक्टर के साथ", "15-मिनट औसत चाल", "VIX के हिसाब", "OI बदलाव", "क्रम: इंडेक्स"):
             self.assertIn(k, text)
 
 
