@@ -2491,6 +2491,11 @@ class AutoBot:
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
             notes.append("1 लॉट: टारगेट +15%")
+        if INVERT_SIGNALS and stop and target:   # B493 (owner 10 Dec): the stop and target swap roles - the original plan's stop distance becomes the target, its target distance the stop
+            _e1 = wait_px if wait_px is not None else premium
+            _sl_pct, _tg_pct = 1.0 - stop / _e1, target / _e1 - 1.0
+            stop, target = round(_e1 * (1.0 - _tg_pct), 2), round(_e1 * (1.0 + _sl_pct), 2)
+            notes.append("उल्टा प्रयोग: स्टॉप %.0f%% ↔ टारगेट +%.0f%% अदला-बदली" % (100 * _tg_pct, 100 * _sl_pct))
         _ent = wait_px if wait_px is not None else premium
         avg_kw = {}
         _cap = max([int(r.get("lots") or 1) for r in (self.cfg.get("rules") or [])] + [int(rule["lots"])])   # the owner's lots setting (2); shares trade 1 lot but share the same total
