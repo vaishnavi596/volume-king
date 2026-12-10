@@ -19,16 +19,23 @@ class ShadowExtraTests(unittest.TestCase):
         self.assertGreater(sx["gap"], 1.5)
         self.assertGreater(sx["rs"], 0)
         self.assertEqual(ab.shadow_extra(None), {})
+        chain = {"rows": [{"ce": {"oi": 100, "previous_oi": 90, "iv": 14.0, "theta": -2.0, "last_price": 40.0}, "pe": {"oi": 150, "previous_oi": 100}}] * 3}
+        sx = ab.shadow_extra(name, idx, chain, 14.2)
+        self.assertGreater(sx["mv15"], 0)
+        self.assertEqual((sx["iv"], sx["th"], sx["vix"]), (14.0, 5.0, 14.2))
+        self.assertGreater(sx["oi"], 0)
 
     def test_summary_lines(self):
         ab = T.ab
         base = int(datetime(2026, 12, 10, 10, 0, tzinfo=ab.IST).timestamp())
-        rows = [{"k": "d", "t": base + i, "n": "X", "c": "taken", "bd": 1, "o15": 0.2 if i % 2 else -0.2, "sx": {"adx": 15, "rs": 0.5, "gap": 0.4}} for i in range(4)]
+        rows = [{"k": "d", "t": base + i, "n": "X", "c": "taken", "bd": 1, "o15": 0.2 if i % 2 else -0.2, "sx": {"adx": 15, "rs": 0.5, "gap": 0.4, "mv15": 0.1, "vix": 14, "oi": 0.5}} for i in range(4)]
         text = "\n".join(ab.tape_summary(rows))
         self.assertIn("ADX के हिसाब से", text)
         self.assertIn("समय के हिसाब से", text)
         self.assertIn("इंडेक्स से आगे", text)
         self.assertIn("गैप की दिशा", text)
+        for k in ("15-मिनट औसत चाल", "VIX के हिसाब", "OI बदलाव", "क्रम: इंडेक्स"):
+            self.assertIn(k, text)
 
 
 if __name__ == "__main__":

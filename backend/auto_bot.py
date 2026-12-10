@@ -261,7 +261,7 @@ def box_confidence(row):
 VOTE_DROP = set(x.strip() for x in os.environ.get("BOTKING_VOTE_DROP", "RSI 14,SMC Structure,Liquidity Sweep").split(",") if x.strip()) if B484 else set()   # B486: filter-lab accuracy 38% each -> the bot ignores these votes; B505 (owner 10 Dec): Liquidity Sweep 49% joins them (the lab/report still shows them)
 
 
-def shadow_extra(bars, idx_bars=None):
+def shadow_extra(bars, idx_bars=None, chain=None, vix=None):
     """B509 (owner 10 Dec): extra measurements that are only RECORDED on the tape (never vote): ADX (5m), strength vs NIFTY since the open, gap vs yesterday's close."""
     out = {}
     try:
@@ -286,6 +286,24 @@ def shadow_extra(bars, idx_bars=None):
                     out["rs"] = round(mv - 100.0 * (ib[-1][4] / ib[0][1] - 1.0), 3)
             if prev and prev[-1][4]:
                 out["gap"] = round(100.0 * (day[0][1] / prev[-1][4] - 1.0), 3)
+        if len(bars) > 30:   # B510: how far this name usually moves in 15 minutes (mean |15m close change| %, last ~900 bars) - does it even reach the +-5% premium levels?
+            ch = [abs(100.0 * (bars[i][4] / bars[i - 15][4] - 1.0)) for i in range(15, len(bars), 5) if bars[i - 15][4]]
+            if ch:
+                out["mv15"] = round(sum(ch) / len(ch), 3)
+        rows = (chain or {}).get("rows") if isinstance(chain, dict) else None
+        if rows:   # B510: ATM IV, theta as % of the premium per day, and the OI-change lean (put OI added minus call OI added) from the stored ATM window
+            mid = rows[len(rows) // 2]
+            ce, pe = mid.get("ce") or {}, mid.get("pe") or {}
+            if isinstance(ce.get("iv"), (int, float)):
+                out["iv"] = round(ce["iv"], 1)
+            if isinstance(ce.get("theta"), (int, float)) and ce.get("last_price"):
+                out["th"] = round(abs(100.0 * ce["theta"] / ce["last_price"]), 1)
+            dc = sum((r.get("ce") or {}).get("oi", 0) - (r.get("ce") or {}).get("previous_oi", (r.get("ce") or {}).get("oi", 0)) for r in rows)
+            dp = sum((r.get("pe") or {}).get("oi", 0) - (r.get("pe") or {}).get("previous_oi", (r.get("pe") or {}).get("oi", 0)) for r in rows)
+            if abs(dc) + abs(dp) > 0:
+                out["oi"] = round((dp - dc) / (abs(dc) + abs(dp)), 2)
+        if isinstance(vix, (int, float)):
+            out["vix"] = round(vix, 1)
     except Exception:
         pass
     return out
@@ -978,7 +996,9 @@ class AutoBot:
         try:
             _gb = self.deps.get("day_bars")
             if _gb and fresh:
-                _sx = shadow_extra(_gb(name), _gb("NIFTY") if name not in NAMES else None)
+                _cr, _vx = self.deps.get("chain_rows"), self.deps.get("vix")
+                _vv = _vx() if _vx else None
+                _sx = shadow_extra(_gb(name), _gb("NIFTY") if name not in NAMES else None, _cr(name) if _cr else None, (_vv or {}).get("ltp") if isinstance(_vv, dict) else None)
         except Exception:
             _sx = {}
         self.tape.append({"k": "d", "t": int(now), "n": name, "s": spot, "c": code, "sx": _sx or None,
@@ -2691,6 +2711,34 @@ def tape_summary(rows, day_start=None):
             rsl.append((1 if sx["rs"] > 0 else -1, o))
         if isinstance(sx.get("gap"), (int, float)) and abs(sx["gap"]) >= 0.1:
             gapl.append((1 if sx["gap"] > 0 else -1, o))
+    mvb, vxb, oil = {}, {}, []
+    bymin = {}
+    for r in dec:
+        d, o = (r.get("bd") or r.get("fd")), r.get("o15")
+        sx = r.get("sx") or {}
+        if not d or o is None:
+            continue
+        if isinstance(sx.get("mv15"), (int, float)):
+            mvb.setdefault("<0.15%" if sx["mv15"] < 0.15 else ">=0.30%" if sx["mv15"] >= 0.30 else "0.15-0.30%", []).append((d, o))
+        if isinstance(sx.get("vix"), (int, float)):
+            vxb.setdefault("<13" if sx["vix"] < 13 else ">16" if sx["vix"] > 16 else "13-16", []).append((d, o))
+        if isinstance(sx.get("oi"), (int, float)) and abs(sx["oi"]) >= 0.2:
+            oil.append((1 if sx["oi"] > 0 else -1, o))
+        if isinstance(sx.get("rs"), (int, float)):
+            bymin.setdefault(int(r["t"] // 60), []).append((abs(sx["rs"]), d, o))
+    top, rest = [], []
+    for g in bymin.values():
+        g.sort(key=lambda x: -x[0])
+        top += [(d, o) for _, d, o in g[:3]]
+        rest += [(d, o) for _, d, o in g[3:]]
+    for title, groups in (("नाम की 15-मिनट औसत चाल के हिसाब से झुकाव सही (अपनी चाल कम = ±5% तक पहुँचना मुश्किल)", mvb), ("VIX के हिसाब से झुकाव सही", vxb)):
+        parts = ["%s %d%% (%d में)" % ((k,) + a) for k, v in sorted(groups.items()) for a in [_acc(v)] if a]
+        if parts:
+            out.append("  %s: %s" % (title, " • ".join(parts)))
+    for title, lst in (("OI बदलाव की दिशा (पुट OI बढ़ा=तेज़ी) सही", oil), ("क्रम: इंडेक्स से सबसे ज़्यादा आगे/पीछे वाले टॉप-3 नाम सही", top), ("क्रम: बाकी नाम सही", rest)):
+        a = _acc(lst)
+        if a:
+            out.append("  %s: %d%% (%d में)" % (title, a[0], a[1]))
     for title, groups in (("ADX के हिसाब से झुकाव सही", adxb), ("समय के हिसाब से झुकाव सही", timeb)):
         parts = ["%s %d%% (%d में)" % ((k,) + a) for k, v in sorted(groups.items()) for a in [_acc(v)] if a]
         if parts:
