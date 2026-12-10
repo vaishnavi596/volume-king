@@ -2495,6 +2495,7 @@ class AutoBot:
             _e1 = wait_px if wait_px is not None else premium
             _sl_pct, _tg_pct = 1.0 - stop / _e1, target / _e1 - 1.0
             stop, target = round(_e1 * (1.0 - _tg_pct), 2), round(_e1 * (1.0 + _sl_pct), 2)
+            label = label + " 🔄उल्टा"
             notes.append("उल्टा प्रयोग: स्टॉप %.0f%% ↔ टारगेट +%.0f%% अदला-बदली" % (100 * _tg_pct, 100 * _sl_pct))
         _ent = wait_px if wait_px is not None else premium
         avg_kw = {}
