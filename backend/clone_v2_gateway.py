@@ -2719,7 +2719,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             days = []
             for d in sorted(h)[-10:]:
                 r = h[d] if isinstance(h[d], dict) else {}
-                days.append([d, r.get("ret"), r.get("rng"), r.get("src")])
+                days.append([d, r.get("ret"), r.get("rng"), r.get("src"), r.get("u30"), r.get("d30"), r.get("t30"), r.get("dir30")])
             nr = rows.get(name) if isinstance(rows.get(name), dict) else {}
             out[name] = {"days": days, "atr": nr.get("atr"), "m15": nr.get("m15"), "w": nr.get("w"), "n": nr.get("n"), "net": nr.get("net"),
                          "list": "A" if name in a_set else ("B" if name in b_set else "")}

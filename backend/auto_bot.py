@@ -578,9 +578,25 @@ def move_digest(bars):
         run_hi = max(run_hi, x[2]); run_lo = min(run_lo, x[3])
         pb = max(pb, (run_hi - x[3]) / run_hi)
         bn = max(bn, (x[2] - run_lo) / run_lo)
+    # B492: the biggest rise and the biggest fall inside any 30-minute window (the owner's journal: wins came in 5-30 minutes) + when it started
+    u30 = d30 = 0.0
+    tu = td = None
+    for i in range(len(b)):
+        w = b[i:i + 30]
+        lo_i = b[i][3]
+        hi_i = b[i][2]
+        for x in w[1:]:
+            if lo_i and (x[2] - lo_i) / lo_i > u30:
+                u30 = (x[2] - lo_i) / lo_i; tu = b[i][0]
+            if hi_i and (hi_i - x[3]) / hi_i > d30:
+                d30 = (hi_i - x[3]) / hi_i; td = b[i][0]
+    big_up = u30 >= d30
+    t30 = tu if big_up else td
+    hhmm = datetime.fromtimestamp(t30, IST).strftime("%H%M") if t30 else None
     return {"rng": round(100.0 * (hi - lo) / o, 2), "up": round(100.0 * (hi - o) / o, 2), "dn": round(100.0 * (o - lo) / o, 2),
             "ret": round(100.0 * (cl[-1] / o - 1.0), 2), "m1": round(m1, 3), "m5": round(m5, 3), "flips": flips,
-            "pb": round(100.0 * pb, 2), "bn": round(100.0 * bn, 2), "src": "m"}
+            "pb": round(100.0 * pb, 2), "bn": round(100.0 * bn, 2),
+            "u30": round(100.0 * u30, 2), "d30": round(100.0 * d30, 2), "t30": hhmm, "dir30": "U" if big_up else "D", "src": "m"}
 
 
 def move_hist_update(hist, minute, daily):
@@ -598,7 +614,8 @@ def move_hist_update(hist, minute, daily):
         for day, bs in by_day.items():
             if len(bs) < 340:   # the rolling minute file starts mid-day: a cut-off day would store a false small range, so only full sessions count
                 continue
-            if day not in h or h[day].get("src") != "m":
+            if day not in h or h[day].get("src") != "m" or "u30" not in h[day]:   # B492: days stored before the 30-minute fields are rebuilt while their minute bars are still on file
+
                 dg = move_digest(bs)
                 if dg:
                     h[day] = dg

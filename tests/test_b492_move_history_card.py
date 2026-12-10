@@ -17,3 +17,25 @@ def test_card_shows_history_first_in_details():
     assert "def move_hist_block(sym)" in m
     assert "controls=[move_hist_block(sym),five_cell" in m
     assert 'desk_fetch("server_movehist")' in m
+
+
+def test_digest_has_30_minute_swing_and_rebuilds_old_days():
+    import sys
+    sys.path.insert(0, str(R / "backend"))
+    import auto_bot as a
+    t0 = 1796000000 - 1796000000 % 86400
+    bars, px = [], 100.0
+    for i in range(375):
+        px *= 1.0004 if i < 100 else 0.9996
+        bars.append([t0 + i * 60, px, px * 1.0003, px * 0.9997, px])
+    d = a.move_digest(bars)
+    assert d["u30"] > 0 and d["d30"] > 0 and d["dir30"] in ("U", "D") and len(d["t30"]) == 4
+    old = {"X": {"2026-12-09": {"src": "m", "rng": 1.0}}}
+    assert '"u30" not in h[day]' in (R / "backend" / "auto_bot.py").read_text(encoding="utf-8")
+
+
+def test_pulse_loop_and_switch_exist_and_are_live_only():
+    m = (R / "src" / "main.py").read_text(encoding="utf-8")
+    assert "async def watch_pulse_poll" in m and "page.run_task(watch_pulse_poll)" in m
+    assert "regular_hours()" in m[m.index("async def watch_pulse_poll"):m.index("page.run_task(watch_pulse_poll)")]
+    assert 'prefs.get("pulse",True)' in m

@@ -3373,40 +3373,40 @@ def app_main(page:ft.Page):
         return ft.Row([ft.Container(expand=b,height=height,bgcolor=GREEN,border_radius=3),
                        ft.Container(expand=100-b,height=height,bgcolor=RED,border_radius=3)],spacing=1)
     def move_hist_block(sym):
-        """B492: the nightly move history of one share inside its watchlist card: days checked, day-by-day direction, pattern, own trades, last night check."""
+        """B492: compact move history in the watchlist card: per day the biggest rise / fall inside any 30 minutes (the journal's winning window is 5-30 min), when it started, dark colour blocks by size."""
         try:
             doc=desk_cache.get("mhist")
             r=(doc.get("rows") or {}).get(sym) if isinstance(doc,dict) else None
             if not r:
-                return txt("📜 चाल का इतिहास: अभी नहीं (रात की जाँच के बाद आएगा)",10,MUTED)
-            days=r.get("days") or []
-            n=len(days)
-            arrows=[];up=dn=fl=0;big=0.0;rngs=[]
+                return txt("📜 चाल: अभी नहीं (रात की जाँच के बाद)",10,MUTED)
+            days=(r.get("days") or [])[-7:]
+            n=len(r.get("days") or [])
+            def tile(v,up,w=44):
+                if not isinstance(v,(int,float)):return ft.Container(width=w,content=txt("–",11,MUTED),alignment=ft.alignment.center,padding=2)
+                col=(("#0E7A32" if v>=1.0 else "#1B5E36" if v>=0.5 else "#25432F") if up else ("#B3202F" if v>=1.0 else "#80222D" if v>=0.5 else "#4A2A30"))
+                return ft.Container(width=w,bgcolor=col,border_radius=4,padding=2,alignment=ft.alignment.center,content=txt("%.1f"%v,11,"#FFFFFF",True))
+            cols=[ft.Column([txt("",9,MUTED),txt("▲",11,"#3DDC84",True),txt("▼",11,"#FF5C70",True),txt("कब",9,MUTED)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER)]
+            big=0;dn_n=up_n=0
             for d in days:
-                ret=d[1] if len(d)>1 and isinstance(d[1],(int,float)) else None
-                if isinstance(d[2] if len(d)>2 else None,(int,float)):rngs.append(d[2])
-                if ret is None:arrows.append(txt("·",13,MUTED));continue
-                if abs(ret)>abs(big):big=ret
-                if ret>0.15:up+=1;arrows.append(txt("▲",13,GREEN,True))
-                elif ret<-0.15:dn+=1;arrows.append(txt("▼",13,RED,True))
-                else:fl+=1;arrows.append(txt("▬",13,MUTED))
-            avg=(sum(rngs)/len(rngs)) if rngs else None
-            tag={"A":"A-सूची (तेज़ लेन)","B":"B-सूची"}.get(r.get("list") or "","बाकी नाम")
-            lines=[ft.Row([txt("📜 चाल का इतिहास",11,GOLD,True),txt("• %d दिन • %s%s"%(n,tag," • ⚠ कम दिन" if n<5 else ""),10,MUTED)],spacing=4,wrap=True),
-                   ft.Row(arrows,spacing=3,wrap=True)]
-            pat="ढर्रा: ▲ %d • ▼ %d • ▬ %d"%(up,dn,fl)
-            if avg is not None:pat+=" • औसत दायरा %.1f%%"%avg
-            if n:pat+=" • सबसे बड़ा दिन %+.1f%%"%big
-            lines.append(txt(pat,10,WHITE))
-            w,nt,net=r.get("w"),r.get("n"),r.get("net")
-            if isinstance(nt,int) and nt>0:lines.append(txt("हमारे सौदे: %d • जीते %s • नेट %+d ₹"%(nt,w if w is not None else "—",int(net or 0)),10,GREEN if (net or 0)>=0 else RED))
-            else:lines.append(txt("हमारे सौदे: इस नाम में अभी नहीं",10,MUTED))
-            if isinstance(r.get("atr"),(int,float)):
-                m15=r.get("m15");lines.append(txt("रात का स्कोर: दायरा %.1f%% • 15मि चाल %s"%(r["atr"],("%.2f%%"%m15) if isinstance(m15,(int,float)) else "—"),10,MUTED))
-            lines.append(txt("आख़िरी रात-जाँच: %s • %s/%s नाम जाँचे"%(doc.get("night_day") or "—",doc.get("covered") or "—",doc.get("total") or "—"),9,MUTED))
-            return ft.Column(lines,spacing=2)
+                u=d[4] if len(d)>4 else None;dd=d[5] if len(d)>5 else None;t=d[6] if len(d)>6 else None;dr=d[7] if len(d)>7 else None
+                lab=(d[0][8:10]+"/"+d[0][5:7]) if isinstance(d[0],str) and len(d[0])>=10 else "·"
+                if isinstance(u,(int,float)) and isinstance(dd,(int,float)):
+                    if max(u,dd)>=0.5:big+=1
+                    if dr=="D":dn_n+=1
+                    elif dr=="U":up_n+=1
+                tm=(t[:2]+":"+t[2:]) if isinstance(t,str) and len(t)==4 else "–"
+                cols.append(ft.Column([txt(lab,9,MUTED),tile(u,True),tile(dd,False),txt(tm,9,"#3DDC84" if dr=="U" else "#FF5C70" if dr=="D" else MUTED,True)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
+            have=sum(1 for d in days if len(d)>5 and isinstance(d[4],(int,float)))
+            lines=[ft.Row([txt("📜 चाल",11,GOLD,True),txt("%d दिन%s"%(n," ⚠" if n<5 else ""),10,MUTED),txt("A" if r.get("list")=="A" else "B" if r.get("list")=="B" else "",10,GOLD,True)],spacing=6),
+                   ft.Row(cols,spacing=3,scroll=ft.ScrollMode.AUTO)]
+            if have:lines.append(ft.Row([txt("30मि में >0.5%%: %d/%d"%(big,have),10,WHITE,True),txt("▼%d"%dn_n,10,"#FF5C70",True),txt("▲%d"%up_n,10,"#3DDC84",True)],spacing=8))
+            else:lines.append(txt("30 मिनट की चाल रात की जाँच के बाद भरेगी",10,MUTED))
+            nt,w,net=r.get("n"),r.get("w"),r.get("net")
+            if isinstance(nt,int) and nt>0:lines.append(txt("सौदे %d • जीते %s • %+d ₹"%(nt,w if w is not None else "—",int(net or 0)),10,"#3DDC84" if (net or 0)>=0 else "#FF5C70",True))
+            return ft.Column(lines,spacing=3)
         except Exception as exc:
-            log_error("move_hist_block",exc);return txt("📜 चाल का इतिहास: दिखा नहीं सका",10,MUTED)
+            log_error("move_hist_block",exc);return txt("📜 चाल: दिखा नहीं सका",10,MUTED)
+    pulse_bars={}   # B492: sym -> (bar container, bias, strength); the pulse loop breathes the bars of live bullish/bearish shares
     def watch_agree_key(x):
         try:
             r=server_lean(x)
@@ -3444,7 +3444,7 @@ def app_main(page:ft.Page):
         rows.append(note("हर ~90 सेकंड चुने नामों की तुलना एक टोली से • ज़्यादा से ज़्यादा 2 नाम बदलते हैं • आख़िरी चक्र "+str(bd.get("cycle_at") or "—")))
         return ft.Container(content=ft.Column(rows,spacing=2),padding=6,border=ft.border.all(1,BORDER),border_radius=8)
     def fill_watch(_=None):
-        watch_row_cells.clear()
+        watch_row_cells.clear();pulse_bars.clear()
         watch_list.controls.clear()
         visible_count=0
         _chosen=watch_pool_names() if not prefs.get("watch_show_pool") else set()   # B442: chosen shares live on Home, not here
@@ -3510,7 +3510,11 @@ def app_main(page:ft.Page):
             watch_row_cells[sym]=(price_cell,change_cell,five_cell,assessment_cell,signal_cell,freshness_cell)
             # Owner 26 Nov: header line (symbol, price, remove) then full-width evidence,
             # instead of a narrow text column beside a wide price column.
-            watch_list.controls.append(ft.Row([
+            _lean=server_lean(sym)
+            _bar=ft.Container(width=5,border_radius=3,bgcolor=("#16C784" if _lean and _lean[0]=="BULLISH" else "#FF3B55" if _lean and _lean[0]=="BEARISH" else "#3A4A55"),
+                              animate_opacity=ft.Animation(900,ft.AnimationCurve.EASE_IN_OUT),opacity=1.0)
+            if _lean and _lean[0] in ("BULLISH","BEARISH"):pulse_bars[sym]=(_bar,_lean[0],float(_lean[1] or 0))
+            watch_list.controls.append(ft.Row([_bar,
                 ft.Container(content=ft.Column([
                     ft.Row([ft.Icon(ft.Icons.CANDLESTICK_CHART,color=GOLD,size=18),
                         ft.Column([txt(sym,16,WHITE,True)],expand=True),server_badge(sym),
@@ -3525,7 +3529,7 @@ def app_main(page:ft.Page):
                         controls=[move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316 / B492: move history first: thin row, details collapsed
                     bgcolor=PANEL,border_radius=8,padding=5,expand=True,
                     on_click=lambda e,v=sym:open_stock(v))
-            ],spacing=2))
+            ],spacing=3,vertical_alignment=ft.CrossAxisAlignment.STRETCH))
         if visible_count==0:
             message="No matching stocks found. Clear search to show this list." if search.value or watch_filter[0]!="All" else "This watchlist is empty. Add a stock below."
             watch_list.controls.append(note(message))
@@ -12803,7 +12807,10 @@ console.log('BOT KING Lightweight Charts ready');
             if e.control.value not in ("English","हिंदी"):return
             prefs["language"]=e.control.value;save();select(current[0])
         picker.on_change=change_language
-        return picker
+        def change_pulse(e):
+            prefs["pulse"]=bool(e.control.value);save()
+        pulse_sw=ft.Switch(label="वॉच-लिस्ट में धड़कन (चल रहे शेयर की साइड-पट्टी)",value=bool(prefs.get("pulse",True)),on_change=change_pulse)
+        return ft.Column([picker,pulse_sw],spacing=4)
     # Scan-result rendering can be expensive on Android. Never hold a
     # bottom-nav click callback behind a full Scanner page rebuild. Coalesce
     # rapid taps to the most recent destination and drain in the Flet
@@ -14824,7 +14831,26 @@ console.log('BOT KING Lightweight Charts ready');
     page.run_task(freeze_heartbeat)
     page.run_task(doctor_auto_scan_poll)
     page.run_task(server_candles_preload_poll)
+    async def watch_pulse_poll():
+        """B492: the 'alive' effect - the side bar of a live bullish (green) / bearish (red) share breathes (strong ones every second, others every two); nothing moves when the market is closed, the page is not Watchlist, or the owner switched it off."""
+        phase=0
+        while True:
+            await asyncio.sleep(1.0)
+            try:
+                phase+=1
+                if current[0]!=4 or not prefs.get("pulse",True) or not pulse_bars:continue
+                if not regular_hours():
+                    for b,_bias,_st in list(pulse_bars.values()):
+                        if b.opacity!=1.0:b.opacity=1.0;b.update()
+                    continue
+                for b,_bias,st in list(pulse_bars.values()):
+                    if st>=80 or phase%2==0:
+                        b.opacity=0.35 if b.opacity==1.0 else 1.0
+                        b.update()
+            except asyncio.CancelledError:raise
+            except Exception as exc:log_error("watch_pulse",exc)
     page.run_task(server_scanner_poll)
+    page.run_task(watch_pulse_poll)
     page.run_task(verified_foreground_alert_poll)
     page.run_task(super_five_minute_refresh)
     page.run_task(option_poll)
