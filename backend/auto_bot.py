@@ -258,7 +258,7 @@ def box_confidence(row):
     return 0, 50.0, len(bulls)
 
 
-VOTE_DROP = set(x.strip() for x in os.environ.get("BOTKING_VOTE_DROP", "RSI 14,SMC Structure").split(",") if x.strip()) if B484 else set()   # B486: filter-lab accuracy 38% each -> the bot ignores these two votes (the lab/report still shows them)
+VOTE_DROP = set(x.strip() for x in os.environ.get("BOTKING_VOTE_DROP", "RSI 14,SMC Structure,Liquidity Sweep").split(",") if x.strip()) if B484 else set()   # B486: filter-lab accuracy 38% each -> the bot ignores these votes; B505 (owner 10 Dec): Liquidity Sweep 49% joins them (the lab/report still shows them)
 
 
 def bot_votes(votes):
