@@ -342,7 +342,13 @@ class CloneV2Gateway:
 
     def server_report(self, kind="health"):
         """Plain-text server report for the copy button (never contains a key or token)."""
-        return self._paper_call("GET","server-report",params={"kind":kind},limit=262144,timeout=30)   # B444: a busy 1 GB server needs more than 10 s for the full report
+        res=None
+        for _ in range(8):   # B495: the server builds the report in the background and answers "pending" until it is ready (a 504 in market hours before)
+            res=self._paper_call("GET","server-report",params={"kind":kind},limit=262144,timeout=30)
+            if not (isinstance(res,dict) and res.get("pending")):
+                return res
+            time.sleep(2)
+        return {"ok":False,"reason":"REPORT_STILL_BUILDING - एक मिनट बाद फिर दबाएँ"}
 
     def paper_open_option(self, underlying, expiry, strike, side, lots, stop, target, levels=None, target_avg=None, stop_avg=None, limit=None, partial_pct=None):
         """B249: server paper BUY of one option contract; the server uses its OWN live premium as entry."""

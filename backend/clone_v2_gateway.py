@@ -2141,6 +2141,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 pass
         return paper_json(plan)
 
+    _rep_jobs = {}
+
     @app.get("/clone-v2/server-report")
     def server_report(kind: str = "health", x_botking_key: Optional[str] = Header(default=None)):
         """B276: a plain-text server report (versions, ages, counts, token hours, paper engine, auto checks) for the phone's copy button."""
@@ -2150,19 +2152,43 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except ImportError:
             import server_report as srep
         kind = kind if kind in ("health", "market", "orders") else "health"
-        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
-        orders = paper.orders() if kind in ("orders", "market") else None
-        rep = paper.report(5) if kind in ("orders", "market") else None
-        out = paper_json(srep.build_isolated(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind,
-                                     memory=(brain.summary() if brain is not None else None), guard=guard_report_lines(base)))
-        try:   # B452: the report reads big files; give that memory back to the OS (the 945 MB server was growing ~50 MB per report)
-            import gc
-            import ctypes
-            gc.collect()
-            ctypes.CDLL("libc.so.6").malloc_trim(0)
-        except Exception:
-            pass
-        return out
+        # B495 (owner 10 Dec): in market hours the report took >20 s and the proxy answered 504. Now the report is built in a background thread;
+        # this call waits at most 14 s for it, and a still-running build answers "pending" (the phone asks again). A report < 60 s old is reused.
+        job = _rep_jobs.setdefault(kind, {"running": False, "out": None, "at": 0.0})
+        fresh = job["out"] is not None and time.time() - job["at"] < 60
+        if not fresh and not job["running"]:
+            job["running"] = True
+
+            def _work(job=job, kind=kind):
+                try:
+                    base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+                    orders = paper.orders() if kind in ("orders", "market") else None
+                    rep = paper.report(5) if kind in ("orders", "market") else None
+                    job["out"] = srep.build_isolated(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind,
+                                                     memory=(brain.summary() if brain is not None else None), guard=guard_report_lines(base))
+                    job["at"] = time.time()
+                except Exception as exc:   # noqa: BLE001
+                    job["out"] = {"text": "रिपोर्ट बनाने में गड़बड़: %s" % type(exc).__name__, "checks": [], "kind": kind, "at": int(time.time())}
+                    job["at"] = time.time()
+                finally:
+                    job["running"] = False
+                    try:   # B452: give the report's memory back to the OS
+                        import gc
+                        import ctypes
+                        gc.collect()
+                        ctypes.CDLL("libc.so.6").malloc_trim(0)
+                    except Exception:
+                        pass
+            threading.Thread(target=_work, daemon=True).start()
+        waited = 0.0
+        while job["running"] and waited < 14.0 and not (job["out"] is not None and time.time() - job["at"] < 60):
+            time.sleep(0.5)
+            waited += 0.5
+        if job["out"] is not None and not job["running"]:
+            return paper_json(job["out"])
+        if job["out"] is not None:
+            return paper_json(dict(job["out"], note="पुरानी रिपोर्ट (नई बन रही है)"))
+        return paper_json({"pending": True, "text": "", "kind": kind})
 
     def guard_report_lines(base):
         """B408: for the server report - recorder health, the bot's trades, and every hand-placed option trade with its warning count."""
