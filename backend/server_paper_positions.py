@@ -15,6 +15,7 @@ MAX_TOTAL_LOTS = 50
 LIVE_ORDERS_ENABLED = False  # constant; nothing in this module reads a switch
 
 # B295: ESTIMATED trading costs for a paper trade (rates change; these are planning figures, not a contract note).
+ORDER_FEE = 25.0               # B501: flat cost per executed order
 BROKERAGE_FLAT = 20.0          # per executed order, capped at BROKERAGE_PCT of turnover for equity
 BROKERAGE_PCT = 0.0003
 GST = 0.18
@@ -42,6 +43,7 @@ def estimate_costs(pos):
         buy_val, sell_val, n_buy, n_sell = entry_val, exit_val, len(buys), 1
     turnover = buy_val + sell_val
     orders = n_buy + n_sell
+    return round(ORDER_FEE * orders, 2)   # B501 (owner 10 Dec): flat Rs25 per order (buy or sell), per trade not per lot; no STT/slippage/GST for now
     if kind == "equity":
         brokerage = sum(min(BROKERAGE_FLAT, BROKERAGE_PCT * v) for v in [buy_val / max(n_buy, 1)] * n_buy + [sell_val / max(n_sell, 1)] * n_sell)
     else:
@@ -424,7 +426,7 @@ class PaperEngine:
         else:
             pos["pnl"] = round(sign * (pos["exit"] - pos["entry"]) * pos["qty"], 2)
         try:   # B295: pnl stays GROSS; the estimated costs and the net figure are stored beside it
-            pos["costs"] = round(estimate_costs(pos) + BROKERAGE_FLAT * 1.18 * len(pos.get("sold", [])), 2)   # B304: + one more sell order per partial booking (estimate)
+            pos["costs"] = round(estimate_costs(pos) + ORDER_FEE * len(pos.get("sold", [])), 2)   # B304: + one more sell order per partial booking (estimate)
             pos["net_pnl"] = round(pos["pnl"] - pos["costs"], 2)
         except Exception:
             pos["costs"] = None
