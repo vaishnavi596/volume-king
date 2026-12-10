@@ -1767,7 +1767,8 @@ class AutoBot:
                 if self._advice_step(t, p, px, now, (True if not ADVICE_DRIVES_BOT else _hold)):   # B346: the order book's own live opinion (advisor.assess) drives the bot's exit / stop-raise too
                     continue
                 t["peak"] = max(t.get("peak", px), px)
-                if B484 and not t.get("wait") and not p.get("averaged") and not p.get("booked") and first > 0:   # B484: price-based early cuts (journal back-test: +18k / +16k on 131 trades), whatever the money flow says
+                if B484 and not INVERT_SIGNALS and not t.get("wait") and not p.get("averaged") and not p.get("booked") and first > 0:   # B497 (owner 10 Dec): no 5-8 / 15 minute time exits during the straight/inverted experiment; stop, target and the cost-lock stay.
+                  # B484: price-based early cuts (journal back-test: +18k / +16k on 131 trades), whatever the money flow says
                     _age = now - t["t"]
                     if RED_CHECK_PCT > 0 and RED_CHECK_S <= _age < RED_CHECK_WIN_S and px <= first * (1 - RED_CHECK_PCT / 100.0):
                         self._close_with(t["id"], px, "BOT_RED_CHECK")
@@ -2510,10 +2511,8 @@ class AutoBot:
         avg_kw = {}
         _cap = max([int(r.get("lots") or 1) for r in (self.cfg.get("rules") or [])] + [int(rule["lots"])])   # the owner's lots setting (2); shares trade 1 lot but share the same total
         _room = 0 if _rg_lvl >= 1 else max(0, _cap - lots)     # B394: no averaging on a wild day. B393 (owner 04 Dec 10:29): entry + all averaging lots together never exceed the lots setting; 1 lot in -> at most +1 lot averaged
-        if simple:
-            _room = 0   # B496: one entry, no averaging
         if _room < 1:
-            if AVG_ON and _rg_lvl < 1 and not simple:
+            if AVG_ON and _rg_lvl < 1:
                 notes.append("लॉट-सीमा %d पूरी: एवरेज नहीं" % _cap)
         elif AVG_ON and _study and stop is not None and 0 < stop < _study["levels"][1] < _study["levels"][0] < _ent:
             _al = min(max(1, int(round(lots * AVG_LOTS_X))), _room)
