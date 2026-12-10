@@ -89,6 +89,8 @@ def order_tag(o, i, n):
         parts.append(datetime.fromtimestamp(t, timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M बजे"))
     if o.get("qty") is not None:
         parts.append("मात्रा %s" % o.get("qty"))
+    if o.get("tag"):   # B498: straight / inverted experiment mark
+        parts.append(str(o.get("tag")))
     return " • ".join(parts)
 
 

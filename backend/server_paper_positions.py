@@ -430,6 +430,14 @@ class PaperEngine:
             pos["costs"] = None
             pos["net_pnl"] = None
 
+    def set_tag(self, pos_id, tag):
+        """B498: a short label on a position (the bot marks straight / inverted trades); display only."""
+        with self.lock:
+            pos = next((p for p in self.positions if p["id"] == pos_id), None)
+            if pos is not None:
+                pos["tag"] = str(tag)[:20]
+                self._save()
+
     def edit_levels(self, pos_id, changes):
         """B255: edit the PROTECTION of an open position (stop, target, averaged stop/target, averaging levels).
         The trade itself (side, quantity, entry, fills) is never editable: only hold or exit."""
@@ -763,7 +771,7 @@ class PaperEngine:
                 row = {"id": p["id"], "symbol": p["symbol"], "side": p["side"], "qty": p.get("qty"), "mode": p.get("mode", "PAPER"),
                        "entry": p.get("entry"), "stop": p.get("stop"), "target": p.get("target"), "status": p.get("status"),
                        "opened_at": p.get("opened_at"), "entry_source": p.get("entry_source"),
-                       "limit": p.get("limit"), "fill_wait_s": p.get("fill_wait_s")}
+                       "limit": p.get("limit"), "fill_wait_s": p.get("fill_wait_s"), "tag": p.get("tag")}   # B498: "🔄उल्टा" / "सीधा" label from the bot
                 if p.get("status") in ("CLOSED", "CANCELLED"):
                     row.update(reason=p.get("reason"), exit=p.get("exit"), pnl=p.get("pnl"), closed_at=p.get("closed_at"),
                                costs=p.get("costs"), net_pnl=p.get("net_pnl"))

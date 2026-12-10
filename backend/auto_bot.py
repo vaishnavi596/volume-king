@@ -2549,6 +2549,11 @@ class AutoBot:
         self.state["seen"].pop(name, None)
         mine_open.append({"id": pos["id"], "name": name, **({"wait": True, "filled": False} if wait_px is not None else {})})
         self.state["alt_n"] = int(self.state.get("alt_n") or 0) + 1   # B496: next trade takes the other side
+        if (inv or simple) and self.deps.get("tag"):
+            try:
+                self.deps["tag"](pos["id"], "🔄उल्टा" if inv else "सीधा")   # B498: the order card shows which kind it is
+            except Exception:
+                pass
         try:
             self._jopen(pos, name, side, strike, lots, premium, stop, target, partial, label + (" सुबह" if in_morning else ""),
                         {"box": bp, "filter": fp, "cats": ncat, "advisor": plan.get("agree_pct"), "notes": [n for n in notes if n]}, now)
