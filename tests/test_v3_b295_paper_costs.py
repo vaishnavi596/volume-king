@@ -35,17 +35,18 @@ class Costs(unittest.TestCase):
         self.e.observe({"SBIN": 810.0})
         c = [x for x in self.e.positions if x["id"] == p["id"]][0]
         self.assertEqual(c["pnl"], 1000.0)                      # gross unchanged
-        self.assertGreater(c["costs"], 40)                      # at least the two flat brokerage orders
+        self.assertEqual(c["costs"], 50.0)                      # B501: flat Rs25 per order, buy + sell
         self.assertEqual(c["net_pnl"], round(c["pnl"] - c["costs"], 2))
         rep = self.e.report()
         self.assertEqual(rep["days"][0]["pnl"], 1000.0)
         self.assertLess(rep["total_net"], rep["total_pnl"])
         self.assertEqual(rep["total_costs"], c["costs"])
 
-    def test_option_costs_larger_share_than_equity(self):
-        opt = {"entry": 100.0, "qty": 75, "exit": 110.0, "side": "BUY", "instrument": {"seg": "NSE_FNO", "sid": 1}}
-        eq = {"entry": 800.0, "qty": 10, "exit": 808.0, "side": "BUY"}
-        self.assertGreater(sp.estimate_costs(opt) / (110 * 75), sp.estimate_costs(eq) / (808 * 10))
+    def test_flat_cost_per_order_not_per_lot(self):   # B501
+        for q in (75, 150):
+            self.assertEqual(sp.estimate_costs({"instrument": {"x": 1}, "entry": 110, "exit": 120, "qty": q, "side": "BUY"}), 50.0)
+        self.assertEqual(sp.estimate_costs({"instrument": {"x": 1}, "entry": 110, "exit": 120, "qty": 150, "side": "BUY",
+                                            "fills": [{"price": 110, "qty": 75}, {"price": 100, "qty": 75}]}), 75.0)
 
     def test_daily_loss_limit_blocks_new_orders_only_when_set(self):
         p = self.e.open("SBIN", "BUY", 100, 800.0, 790.0, 810.0)
