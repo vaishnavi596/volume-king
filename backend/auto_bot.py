@@ -163,7 +163,8 @@ PREM_MIN_AM = float(os.environ.get("BOTKING_PREM_MIN_AM", "80"))   # B484: befor
 PREM_MIN_PM = float(os.environ.get("BOTKING_PREM_MIN", "30"))      # B484: from 14:00 the floor is 30 (the cheapest tail lost most)
 PM_FROM_MIN = 14 * 60
 INVERT_SIGNALS = os.environ.get("BOTKING_INVERT", "1") != "0"   # B493 (owner 10 Dec): 1-hour experiment - every gate/decision stays the same, only the bought side flips (call signal -> put, put signal -> call). Set BOTKING_INVERT=0 / False to undo.
-ALT_FROM = os.environ.get("BOTKING_ALT_FROM", "2026-12-11")   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
+ALT_FROM = os.environ.get("BOTKING_ALT_FROM", "2026-12-11")
+SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
@@ -2498,6 +2499,9 @@ class AutoBot:
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
             notes.append("1 लॉट: टारगेट +15%")
+        if simple and premium:   # B502 (owner 10 Dec): both straight and inverted trades use the same near levels (default +-5% of the entry premium) so the two are compared on equal terms
+            stop, target = round(premium * (1.0 - SIMPLE_PCT / 100.0), 2), round(premium * (1.0 + SIMPLE_PCT / 100.0), 2)
+            notes.append("सरल प्रयोग: स्टॉप -%.0f%% / टारगेट +%.0f%%" % (SIMPLE_PCT, SIMPLE_PCT))
         if simple and not inv:
             label = label + " सीधा"
             notes.append("सीधा प्रयोग (सरल: बिना सलाहकार, तय स्टॉप/टारगेट, एवरेज नहीं)")
