@@ -12807,10 +12807,11 @@ console.log('BOT KING Lightweight Charts ready');
             if e.control.value not in ("English","हिंदी"):return
             prefs["language"]=e.control.value;save();select(current[0])
         picker.on_change=change_language
+        return picker
+    def pulse_panel():
         def change_pulse(e):
             prefs["pulse"]=bool(e.control.value);save()
-        pulse_sw=ft.Switch(label="वॉच-लिस्ट में धड़कन (चल रहे शेयर की साइड-पट्टी)",value=bool(prefs.get("pulse",True)),on_change=change_pulse)
-        return ft.Column([picker,pulse_sw],spacing=4)
+        return ft.Switch(label="वॉच-लिस्ट में धड़कन (चल रहे शेयर की साइड-पट्टी)",value=bool(prefs.get("pulse",True)),on_change=change_pulse)
     # Scan-result rendering can be expensive on Android. Never hold a
     # bottom-nav click callback behind a full Scanner page rebuild. Coalesce
     # rapid taps to the most recent destination and drain in the Flet
@@ -12960,7 +12961,7 @@ console.log('BOT KING Lightweight Charts ready');
                             _scanner_timeframe=timeframe.value,historical=True,
                             live_verified=False,freshness="historical_unverified")
             # Construct the new page first; a builder error must not erase the old page.
-            controls=([language_panel()] if i==2 else [note(quote_caption(chain_symbol.value if i==1 else (scan_symbol.value or "NIFTY")))])+[decorate_help(c) for c in pages[i]()]
+            controls=([language_panel(),pulse_panel()] if i==2 else [note(quote_caption(chain_symbol.value if i==1 else (scan_symbol.value or "NIFTY")))])+[decorate_help(c) for c in pages[i]()]
         except Exception as exc:
             log_error("navigation",exc)
             page.open(ft.AlertDialog(title=txt("Page could not open",17,GOLD,True),content=note("A page error was recorded in Diagnostics. The previous page remains available. • कारण: "+type(exc).__name__+" "+str(exc)[:60].replace("\n"," ")))) if hasattr(page,"open") else None
