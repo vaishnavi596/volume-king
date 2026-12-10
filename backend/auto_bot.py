@@ -1606,7 +1606,7 @@ class AutoBot:
             self._jev(t["id"], "बोट ने औसत-स्तर हटाया: आज NIFTY की बड़ी चाल")
         cost = round(first * 0.99, 2)
         cur = p.get("stop")
-        if not t.get("rg_be") and px >= first * 1.02 and isinstance(cur, (int, float)) and cur < cost < px:
+        if not INVERT_SIGNALS and not t.get("rg_be") and px >= first * 1.02 and isinstance(cur, (int, float)) and cur < cost < px:   # B500 (owner 10 Dec): during the experiment the stop and target stay exactly as set at entry - no stop is raised
             self.deps["edit_stop"](t["id"], cost)
             t["rg_be"] = True
             self._log("%s: बड़ी चाल का दिन → मुनाफ़े में है, स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], cost))
@@ -1780,7 +1780,7 @@ class AutoBot:
                         self._log("%s: 15 मिनट में +%g%% भी नहीं गया (%.2f) → निकास" % (t["name"], NOPROG_PEAK_PCT, px))
                         self._jev(t["id"], "बोट ने निकाला @ %.2f: 15 मिनट में +%g%% की चाल भी नहीं" % (px, NOPROG_PEAK_PCT))
                         continue
-                if not p.get("booked") and (B484 or not fav) and not t.get("rg_be") and t["peak"] >= first * (1 + LOCK_START_PCT / 100.0):   # B412 (a wild day has its own cost-lock rule, B394)
+                if not INVERT_SIGNALS and not p.get("booked") and (B484 or not fav) and not t.get("rg_be") and t["peak"] >= first * (1 + LOCK_START_PCT / 100.0):   # B412 (a wild day has its own cost-lock rule, B394)
                     try:
                         _ns = round(first + (t["peak"] - first) * LOCK_SHARE, 2)
                         _cur = p.get("stop")
@@ -1801,7 +1801,7 @@ class AutoBot:
                         self._close_with(t["id"], px, "BOT_TRAIL")
                         self._log("%s: ट्रेल निकास %.2f (शिखर %.2f से -%d%%)" % (t["name"], px, t["peak"], TRAIL_PCT))
                         self._jev(t["id"], "बोट ने ट्रेल से निकाला @ %.2f (शिखर %.2f से -%d%%)" % (px, t["peak"], TRAIL_PCT))
-                elif (B484 or not fav) and not t.get("be") and px >= first * (1 + BE_AT_PCT / 100.0):
+                elif not INVERT_SIGNALS and (B484 or not fav) and not t.get("be") and px >= first * (1 + BE_AT_PCT / 100.0):
                     if round(first * 0.99, 2) > max(t.get("lock_stop") or 0, p.get("stop") or 0):   # B453: never lower a stop the +4% lock has just raised
                         self.deps["edit_stop"](t["id"], round(first * 0.99, 2))
                     t["be"] = True
@@ -1847,7 +1847,7 @@ class AutoBot:
             except Exception:
                 pass
         ns, cur = a.get("new_stop"), p.get("stop")
-        if a.get("action") == "RAISE_STOP" and isinstance(ns, (int, float)) and isinstance(cur, (int, float)) and cur < ns < px:
+        if not INVERT_SIGNALS and a.get("action") == "RAISE_STOP" and isinstance(ns, (int, float)) and isinstance(cur, (int, float)) and cur < ns < px:
             self.deps["edit_stop"](t["id"], round(ns, 2))
             self._log("%s: सलाह पर स्टॉप ऊपर → %.2f" % (t["name"], ns))
             self._jev(t["id"], "बोट ने सलाह पर स्टॉप ऊपर किया → %.2f" % ns)
