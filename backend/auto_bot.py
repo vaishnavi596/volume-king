@@ -261,6 +261,36 @@ def box_confidence(row):
 VOTE_DROP = set(x.strip() for x in os.environ.get("BOTKING_VOTE_DROP", "RSI 14,SMC Structure,Liquidity Sweep").split(",") if x.strip()) if B484 else set()   # B486: filter-lab accuracy 38% each -> the bot ignores these votes; B505 (owner 10 Dec): Liquidity Sweep 49% joins them (the lab/report still shows them)
 
 
+def shadow_extra(bars, idx_bars=None):
+    """B509 (owner 10 Dec): extra measurements that are only RECORDED on the tape (never vote): ADX (5m), strength vs NIFTY since the open, gap vs yesterday's close."""
+    out = {}
+    try:
+        bars = list(bars or [])[-900:]
+        if len(bars) < 20:
+            return out
+        today = datetime.fromtimestamp(bars[-1][0], IST).date()
+        day = [b for b in bars if datetime.fromtimestamp(b[0], IST).date() == today]
+        prev = [b for b in bars if datetime.fromtimestamp(b[0], IST).date() < today]
+        try:
+            from .filter_lab import adx as _adx, resample5 as _rs5
+        except ImportError:
+            from filter_lab import adx as _adx, resample5 as _rs5
+        ax = _adx(_rs5(bars))
+        if isinstance(ax, (int, float)):
+            out["adx"] = round(ax, 1)
+        if day and day[0][1]:
+            mv = 100.0 * (day[-1][4] / day[0][1] - 1.0)
+            if idx_bars:
+                ib = [b for b in list(idx_bars)[-900:] if datetime.fromtimestamp(b[0], IST).date() == today]
+                if ib and ib[0][1]:
+                    out["rs"] = round(mv - 100.0 * (ib[-1][4] / ib[0][1] - 1.0), 3)
+            if prev and prev[-1][4]:
+                out["gap"] = round(100.0 * (day[0][1] / prev[-1][4] - 1.0), 3)
+    except Exception:
+        pass
+    return out
+
+
 def box_leans(row):
     """B508: the lean of every box (+1 bullish / -1 bearish / 0 equal) - stored on the tape so each box's own 15-minute hit rate can be measured (N is measured too although it no longer votes)."""
     out = {}
@@ -944,7 +974,14 @@ class AutoBot:
         last = next((r for r in reversed(self.tape) if r.get("n") == name and r.get("k") == "d"), None)
         if last and last["c"] == code and now - last["t"] < TAPE_EVERY_S and not taken:
             return
-        self.tape.append({"k": "d", "t": int(now), "n": name, "s": spot, "c": code,
+        _sx = {}
+        try:
+            _gb = self.deps.get("day_bars")
+            if _gb and fresh:
+                _sx = shadow_extra(_gb(name), _gb("NIFTY") if name not in NAMES else None)
+        except Exception:
+            _sx = {}
+        self.tape.append({"k": "d", "t": int(now), "n": name, "s": spot, "c": code, "sx": _sx or None,
                           "bp": st.get("box") if fresh else None, "fp": st.get("filter") if fresh else None,
                           "bd": st.get("box_dir") if fresh else None, "fd": st.get("filter_dir") if fresh else None,
                           "cat": st.get("cats") if fresh else None, "bx": st.get("bx") if fresh else None})
@@ -2636,6 +2673,32 @@ def tape_summary(rows, day_start=None):
                 a[1] += 1 if (o > 0) == (v > 0) else 0
     if bxr:
         out.append("  हर बॉक्स अकेले 15 मिनट बाद सही: " + " • ".join("%s %d%% (%d में)" % (k, round(100.0 * a[1] / a[0]), a[0]) for k, a in sorted(bxr.items())))
+    def _acc(pairs):
+        j = [(d, o) for d, o in pairs if d and o is not None and abs(o) >= 0.03]
+        return (round(100.0 * sum(1 for d, o in j if (o > 0) == (d > 0)) / len(j)), len(j)) if j else None
+    # B509: shadow measurements (record only, no vote): is the box/filter lean more right in some ADX band, time band, or when the name is strong/weak vs NIFTY?
+    adxb, timeb, rsl, gapl = {}, {}, [], []
+    for r in dec:
+        d, o = (r.get("bd") or r.get("fd")), r.get("o15")
+        if not d or o is None:
+            continue
+        sx = r.get("sx") or {}
+        if isinstance(sx.get("adx"), (int, float)):
+            adxb.setdefault("<20" if sx["adx"] < 20 else ">=25" if sx["adx"] >= 25 else "20-25", []).append((d, o))
+        h = datetime.fromtimestamp(r["t"], IST).hour
+        timeb.setdefault("सुबह(<11)" if h < 11 else "दोपहर(11-14)" if h < 14 else "बाद(14+)", []).append((d, o))
+        if isinstance(sx.get("rs"), (int, float)) and abs(sx["rs"]) >= 0.1:
+            rsl.append((1 if sx["rs"] > 0 else -1, o))
+        if isinstance(sx.get("gap"), (int, float)) and abs(sx["gap"]) >= 0.1:
+            gapl.append((1 if sx["gap"] > 0 else -1, o))
+    for title, groups in (("ADX के हिसाब से झुकाव सही", adxb), ("समय के हिसाब से झुकाव सही", timeb)):
+        parts = ["%s %d%% (%d में)" % ((k,) + a) for k, v in sorted(groups.items()) for a in [_acc(v)] if a]
+        if parts:
+            out.append("  %s: %s" % (title, " • ".join(parts)))
+    for title, lst in (("इंडेक्स से आगे=तेज़ी/पीछे=मंदी वाला संकेत सही", rsl), ("गैप की दिशा आगे चली (गैप-अप=तेज़ी)", gapl)):
+        a = _acc(lst)
+        if a:
+            out.append("  %s: %d%% (%d में)" % (title, a[0], a[1]))
     if mv:
         had = sum(1 for r in mv if (r.get("bd") or r.get("fd")) and ((r["mv"] > 0) == ((r.get("bd") or r.get("fd")) > 0)))
         intr = sum(1 for r in mv if r.get("in_trade"))
