@@ -1456,7 +1456,7 @@ class AutoBot:
         if _wn:
             out.append("  एंट्री के समय: " + " | ".join(_wn))
         reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़",
-                  "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_RED_CHECK": "बोट: शुरू में लाल", "BOT_NO_PROGRESS": "बोट: 15 मिनट चाल नहीं", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास", "BOT_SQUARE_OFF": "बोट: 15:15 स्क्वायर-ऑफ़", "BOT_STALE_EXIT": "बोट: पिछले दिन का सौदा निकाला"}.get(ex["reason"], str(ex["reason"]))
+                  "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_EARLY_CUT": "बोट: 3 मिनट बाद -3%", "BOT_RED_CHECK": "बोट: शुरू में लाल", "BOT_NO_PROGRESS": "बोट: 15 मिनट चाल नहीं", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास", "BOT_SQUARE_OFF": "बोट: 15:15 स्क्वायर-ऑफ़", "BOT_STALE_EXIT": "बोट: पिछले दिन का सौदा निकाला"}.get(ex["reason"], str(ex["reason"]))
         xpx = ex.get("px")
         out.append("निकास %s • %s%s • नतीजा %s" % (hm(ex["t"]), reason, (" @ %.2f" % xpx) if isinstance(xpx, (int, float)) else "",
                                                     ("%+.0f" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "—"))
@@ -1751,6 +1751,14 @@ class AutoBot:
                 else:
                     t.pop("nodata_since", None)
                     t.pop("nodata_logged", None)
+                if t.get("exp") and not t.get("ec") and 180 <= now - (t.get("t") or now) <= 420 and first > 0:   # B507 (owner 10 Dec): 3 minutes after entry the premium is still 3% or more below the entry -> cut (journal: only 2 of 33 such trades recovered; 13 of 15 above +3% won)
+                    t["ec"] = True
+                    if px <= first * 0.97:
+                        self._close_with(t["id"], px, "BOT_EARLY_CUT")
+                        t["closed_by_bot"] = True
+                        self._log("%s: 3 मिनट बाद भाव खरीद से %.1f%% नीचे — जल्दी निकास @ %.2f" % (t["name"], 100.0 * (px / first - 1.0), px))
+                        self._jev(t["id"], "बोट ने 3 मिनट बाद -3%% से नीचे देखकर निकाला @ %.2f" % px)
+                        continue
                 if self._flow_step(t, p, px, now, fv):   # B402: the money flipped against us twice -> out
                     continue
                 fav = fv is not None and fv["state"] == "FAVOUR"
@@ -2330,7 +2338,8 @@ class AutoBot:
             st["why"] = "शर्त पूरी, पुष्टि %d/%d" % (seen["n"], CONFIRM_CYCLES)
             return
         _gb = self.deps.get("day_bars")   # B457: no trade against a clean 30-minute NIFTY trend
-        if _gb:
+        _exp_on = bool(INVERT_SIGNALS and ALT_FROM and datetime.fromtimestamp(now, IST).date().isoformat() >= ALT_FROM)
+        if _gb and not _exp_on:   # B507 (owner 10 Dec): in the experiment the signal is inverted, so a signal against a clean trend becomes a trade WITH it - the gate must not block those
             try:
                 _tg = trend_gate(_gb("NIFTY"), "CE" if bd > 0 else "PE")
             except Exception:
@@ -2503,6 +2512,18 @@ class AutoBot:
         if simple and premium:   # B502 (owner 10 Dec): both straight and inverted trades use the same near levels (default +-5% of the entry premium) so the two are compared on equal terms
             stop, target = round(premium * (1.0 - SIMPLE_PCT / 100.0), 2), round(premium * (1.0 + SIMPLE_PCT / 100.0), 2)
             notes.append("सरल प्रयोग: स्टॉप -%.0f%% / टारगेट +%.0f%%" % (SIMPLE_PCT, SIMPLE_PCT))
+        if simple:   # B507: record the trend strength (ADX of the traded name, 5m) on every experiment trade so Monday can split the results by it
+            try:
+                _gbx = self.deps.get("day_bars")
+                try:
+                    from .filter_lab import adx as _adx, resample5 as _rs5
+                except ImportError:
+                    from filter_lab import adx as _adx, resample5 as _rs5
+                _ax = _adx(_rs5(_gbx(name))) if _gbx else None
+                if isinstance(_ax, (int, float)):
+                    notes.append("ADX %.0f (%s)" % (_ax, "भीड़" if _ax < 20 else "रुझान" if _ax >= 25 else "बीच"))
+            except Exception:
+                pass
         if simple and not inv:
             label = label + " सीधा"
             notes.append("सीधा प्रयोग (सरल: बिना सलाहकार, तय स्टॉप/टारगेट, एवरेज नहीं)")
@@ -2549,6 +2570,7 @@ class AutoBot:
                 pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial)
         self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike,
                                     "exit_by": _hhmm(morn.get("exit"), None) if in_morning else None, "morning": in_morning,
+                                    **({"exp": True} if simple else {}),   # B507: persisted flag (B503 put it only on the throw-away local list, so the 15:15 close never saw it)
                                     **({"wait": True, "filled": False, "ref": round(premium_ref, 2)} if wait_px is not None else {})})
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)

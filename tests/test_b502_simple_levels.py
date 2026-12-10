@@ -25,3 +25,40 @@ class SimpleLevelsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExperimentExitTests(unittest.TestCase):   # B507
+    def _run(self, px_after, at=200, hold_to=None, carry=True):
+        ab = T.ab
+        old = (ab.INVERT_SIGNALS, ab.ALT_FROM, ab.SIMPLE_PCT, ab.ALT_ONLY_INV)
+        try:
+            ab.INVERT_SIGNALS, ab.ALT_FROM, ab.SIMPLE_PCT, ab.ALT_ONLY_INV = True, "2000-01-01", 5.0, True
+            t = [T.ts(10, 0)]
+            bot, opened, live = T.make(lambda: t[0], agree=80)
+            px = {"v": 100.0}
+            closed = []
+            bot.deps["position"] = lambda i: ({"entry": 100.0, "fills": [{"price": 100.0}], "stop": 95.0, "booked": False}, px["v"]) if i in live else (None, None)
+            bot.deps["close"] = lambda i, p, reason=None: (closed.append((i, p, reason)), live.discard(i))
+            bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "15:10"}])
+            bot.cfg["carry"] = carry
+            bot.step(); t[0] += 20; bot.step()
+            self.assertEqual(len(opened), 1)
+            self.assertTrue(bot.state["taken"][0].get("exp"))
+            px["v"] = px_after
+            t[0] += at; bot.step()
+            if hold_to:
+                t[0] = hold_to; bot.step()
+            return closed
+        finally:
+            ab.INVERT_SIGNALS, ab.ALT_FROM, ab.SIMPLE_PCT, ab.ALT_ONLY_INV = old
+
+    def test_cut_when_still_3pct_down_after_3_minutes(self):
+        closed = self._run(96.5)
+        self.assertEqual([c[2] for c in closed], ["BOT_EARLY_CUT"])
+
+    def test_no_cut_when_only_2pct_down(self):
+        self.assertEqual(self._run(98.0), [])
+
+    def test_experiment_trade_closed_at_1515_even_with_carry_on(self):
+        closed = self._run(101.0, hold_to=T.ts(15, 16))
+        self.assertEqual([c[2] for c in closed], ["BOT_SQUARE_OFF"])
