@@ -2447,6 +2447,9 @@ class AutoBot:
         except Exception:
             pass
         lots = max(1, int(round(min(rule["lots"] * tier, (max(3, rule["lots"]) if LOTS_SCALE_UP else rule["lots"])) * factor * vfactor * sfactor * mfactor)))
+        if simple and minute < 14 * 60 and lots > 1:   # B499 (owner 10 Dec): before 14:00 only 25% of past trades won (58% after) - half size until then during the experiment
+            lots = max(1, lots // 2)
+            notes.append("14:00 से पहले: आधे लॉट (%d)" % lots)
         _rg_lvl = int(self._regime(now).get("level") or 0)
         if _rg_lvl >= 1:                      # B394: caution day - half size, and no averaging below
             if lots > 1:
