@@ -16,6 +16,7 @@ class SimpleLevelsTests(unittest.TestCase):
             for _ in range(6):
                 bot.step(); t[0] += 20
             self.assertEqual(len(opened), 2)
+            self.assertTrue(all("उल्टा" in j["label"] for j in bot.state["journal"]))   # B503: inverted only
             for o in opened:
                 self.assertEqual((o[4], o[5]), (95.0, 105.0))
         finally:

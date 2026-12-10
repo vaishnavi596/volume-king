@@ -164,6 +164,7 @@ PREM_MIN_PM = float(os.environ.get("BOTKING_PREM_MIN", "30"))      # B484: from 
 PM_FROM_MIN = 14 * 60
 INVERT_SIGNALS = os.environ.get("BOTKING_INVERT", "1") != "0"   # B493 (owner 10 Dec): 1-hour experiment - every gate/decision stays the same, only the bought side flips (call signal -> put, put signal -> call). Set BOTKING_INVERT=0 / False to undo.
 ALT_FROM = os.environ.get("BOTKING_ALT_FROM", "2026-12-11")
+ALT_ONLY_INV = os.environ.get("BOTKING_ALT_ONLY_INV", "1") != "0"   # B503
 SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
@@ -1927,7 +1928,7 @@ class AutoBot:
             except Exception:
                 _pp = None
             _own = _pp.get("carry") if isinstance(_pp, dict) else None   # B397: this trade's own choice wins over the bot-wide switch
-            _carry = _own if isinstance(_own, bool) else carry
+            _carry = False if t.get("exp") else (_own if isinstance(_own, bool) else carry)   # B503: experiment trades are always closed at 15:15 (clean daily count)
             if t.get("closed_by_bot") or not (eod or t.get("carried")) or (_carry and filled_open):
                 continue
             try:
@@ -2358,7 +2359,7 @@ class AutoBot:
             return
         _alt = bool(INVERT_SIGNALS and ALT_FROM and datetime.fromtimestamp(now, IST).date().isoformat() >= ALT_FROM)
         simple = _alt                                  # B496: simple mode = no advisor, fixed stop/target, no averaging
-        inv = (int(self.state.get("alt_n") or 0) % 2 == 1) if _alt else INVERT_SIGNALS   # B496: alternate straight / inverted
+        inv = (True if ALT_ONLY_INV else int(self.state.get("alt_n") or 0) % 2 == 1) if _alt else INVERT_SIGNALS   # B503 (owner 10 Dec): from 11 Dec only inverted trades (BOTKING_ALT_ONLY_INV=0 brings back the alternation)   # B496: alternate straight / inverted
         if inv:
             side = "PE" if side == "CE" else "CE"   # B493: bought side is the opposite of the signal
         plan = self.deps["plan"](name, expiry, strike, side)
@@ -2514,9 +2515,9 @@ class AutoBot:
         _ent = wait_px if wait_px is not None else premium
         avg_kw = {}
         _cap = max([int(r.get("lots") or 1) for r in (self.cfg.get("rules") or [])] + [int(rule["lots"])])   # the owner's lots setting (2); shares trade 1 lot but share the same total
-        _room = 0 if _rg_lvl >= 1 else max(0, _cap - lots)     # B394: no averaging on a wild day. B393 (owner 04 Dec 10:29): entry + all averaging lots together never exceed the lots setting; 1 lot in -> at most +1 lot averaged
+        _room = 0 if (_rg_lvl >= 1 or simple) else max(0, _cap - lots)   # B503: no averaging in the simple experiment mode.     # B394: no averaging on a wild day. B393 (owner 04 Dec 10:29): entry + all averaging lots together never exceed the lots setting; 1 lot in -> at most +1 lot averaged
         if _room < 1:
-            if AVG_ON and _rg_lvl < 1:
+            if AVG_ON and _rg_lvl < 1 and not simple:
                 notes.append("लॉट-सीमा %d पूरी: एवरेज नहीं" % _cap)
         elif AVG_ON and _study and stop is not None and 0 < stop < _study["levels"][1] < _study["levels"][0] < _ent:
             _al = min(max(1, int(round(lots * AVG_LOTS_X))), _room)
@@ -2551,7 +2552,7 @@ class AutoBot:
                                     **({"wait": True, "filled": False, "ref": round(premium_ref, 2)} if wait_px is not None else {})})
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)
-        mine_open.append({"id": pos["id"], "name": name, **({"wait": True, "filled": False} if wait_px is not None else {})})
+        mine_open.append({"id": pos["id"], "name": name, **({"exp": True} if simple else {}), **({"wait": True, "filled": False} if wait_px is not None else {})})
         self.state["alt_n"] = int(self.state.get("alt_n") or 0) + 1   # B496: next trade takes the other side
         if (inv or simple) and self.deps.get("tag"):
             try:
