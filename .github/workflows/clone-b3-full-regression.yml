@@ -353,5 +353,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete ota-latest --yes --cleanup-tag >/dev/null 2>&1 || true
-          gh release create ota-latest bundle.zip manifest.json --target "$GITHUB_SHA" --prerelease --title "OTA code bundle" --notes "Gate-verified src bundle for the in-app code updater (not an APK)."
+          gh release delete ota-latest --yes --cleanup-tag || echo "release delete did not succeed (see above); falling back to replacing the assets"
+          if ! gh release create ota-latest bundle.zip manifest.json --target "$GITHUB_SHA" --prerelease --title "OTA code bundle" --notes "Gate-verified src bundle for the in-app code updater (not an APK)."; then
+            gh release upload ota-latest bundle.zip manifest.json --clobber
+          fi
