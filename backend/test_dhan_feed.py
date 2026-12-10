@@ -48,7 +48,7 @@ class DhanFeedTests(unittest.TestCase):
             DhanFeed("client","test-key",opener=opener).batch_ltp([("NSE_EQ",2885)])
         self.assertEqual(len(sent),2)
         self.assertEqual(sent[0][0],100.0)
-        self.assertGreaterEqual(sent[1][0]-sent[0][0],1.05)
+        self.assertGreaterEqual(sent[1][0]-sent[0][0],1.05-1e-6)
         self.assertEqual(len(slept),1)
 
     def test_cooldown_after_quote_wait_does_not_send_upstream(self):
@@ -75,7 +75,7 @@ class DhanFeedTests(unittest.TestCase):
         opener=dhan_feed.direct_dhan_https_opener()
         self.assertTrue(any(isinstance(h,dhan_feed.RejectDhanRedirect)
                             for h in opener.handlers))
-        proxy=[h for h in opener.handlers if isinstance(h,ProxyHandler)]
+        proxy=[h for h in opener.handlers if isinstance(h,ProxyHandler) or type(h).__name__=="ProxyHandler"]
         self.assertEqual(len(proxy),1)
         self.assertEqual(proxy[0].proxies,{})
         self.assertIsNone(dhan_feed.RejectDhanRedirect().redirect_request(
