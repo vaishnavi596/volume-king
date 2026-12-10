@@ -181,7 +181,15 @@ jobs:
               if t == k:
                   mine.append(os.path.basename(f)[:-3])
           print("shard", k, "runs", len(mine), "of", len(files), "test files")
-          unittest.main(module=None, argv=["unittest", "-v"] + sorted(mine), exit=True)
+          import importlib, sys
+          suite, loader = unittest.TestSuite(), unittest.TestLoader()
+          for m in sorted(mine):
+              try:
+                  suite.addTests(loader.loadTestsFromModule(importlib.import_module(m)))
+              except unittest.SkipTest as e:   # same as discover: a module that raises SkipTest at import is skipped
+                  print("skipped module", m, "-", e)
+          r = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(0 if r.wasSuccessful() else 1)
           PY
 
 # One-shot login Watchlist 51-equity candle bootstrap regression gate 2026-11-20
