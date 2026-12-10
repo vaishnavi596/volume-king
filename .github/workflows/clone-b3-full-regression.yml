@@ -138,6 +138,10 @@ jobs:
   clone-full-regression:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]   # B494: the offline tests run in 5 parallel parts (was one 8-9 minute run)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -154,15 +158,31 @@ jobs:
           bash -n ops/provision_clone_dhan_oauth_env.sh
           bash -n ops/provision_clone_from_existing_dhan_oauth.sh
           bash -n ops/cutover_clone_primary_existing_dhan.sh
-      - name: Run all offline tests once together
+      - name: Run offline tests (shard ${{ matrix.shard }} of 5)
         timeout-minutes: 12
         env:
           PYTHONPATH: src:tests:backend
           BOTKING_STOP_CAP_R: "0"
           BOTKING_B484: "0"
           BOTKING_TARGET_REVIEW: "0"
+          BOTKING_INVERT: "0"
+          SHARD: ${{ matrix.shard }}
         run: |
-          python -u -c 'import faulthandler, unittest; faulthandler.dump_traceback_later(360, repeat=True); unittest.main(module=None, argv=["unittest","discover","-s","tests","-v"])'
+          python -u - <<'PY'
+          import faulthandler, glob, os, unittest
+          faulthandler.dump_traceback_later(360, repeat=True)
+          files = sorted(glob.glob("tests/test_*.py"), key=lambda f: (-os.path.getsize(f), f))
+          n, k = 5, int(os.environ["SHARD"])
+          loads = [0] * n
+          mine = []
+          for f in files:   # biggest files first, each to the lightest shard -> balanced parts
+              t = loads.index(min(loads))
+              loads[t] += os.path.getsize(f) + 2000
+              if t == k:
+                  mine.append(os.path.basename(f)[:-3])
+          print("shard", k, "runs", len(mine), "of", len(files), "test files")
+          unittest.main(module=None, argv=["unittest", "-v"] + sorted(mine), exit=True)
+          PY
 
 # One-shot login Watchlist 51-equity candle bootstrap regression gate 2026-11-20
 
