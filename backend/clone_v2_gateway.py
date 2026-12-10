@@ -1821,6 +1821,21 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             week.append({"day": d.get("day"), "hits": h, "total": n})
         return paper_json({"day": out["cur"], "week": week, "labels": [[k, v] for k, v in f18.INDICATORS]})
 
+    @app.get("/clone-v2/snapshot/shadow")
+    def snapshot_shadow(key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
+        """B512: today's shadow-measurement lines (ADX, time, strength vs NIFTY, gap, sector, VIX, OI, rank) for the phone card. Display only - never a vote."""
+        authorized(key)
+        try:
+            from . import auto_bot as _ab
+        except ImportError:
+            import auto_bot as _ab
+        try:
+            tape = list(getattr(auto, "tape", None) or [])
+        except NameError:
+            tape = []
+        day0 = datetime.now(timezone(timedelta(hours=5, minutes=30))).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        return paper_json({"lines": _ab.shadow_lines(tape, day0), "rows": len(tape)})
+
     @app.get("/clone-v2/snapshot/oi-lock")
     def snapshot_oi_lock(key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
         """B294: today's OI lock (9:15 / 9:20 / 9:25) for the 3 indices + 51 shares, and a compact week score. Display only - not a vote."""

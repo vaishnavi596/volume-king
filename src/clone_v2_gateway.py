@@ -230,6 +230,11 @@ class CloneV2Gateway:
         out=self._paper_call("GET","snapshot/oi-lock",limit=262144)
         return out if out.get("ok") and isinstance(out.get("day"),dict) else None
 
+    def server_shadow(self):
+        """B512: today's shadow-measurement lines (display only, never a vote)."""
+        out=self._paper_call("GET","snapshot/shadow",limit=65536)
+        return out if out.get("ok") and isinstance(out.get("lines"),list) else None
+
     def app_heartbeat(self, payload):
         """B300: tiny status slip for the server report (no keys, PINs or URLs)."""
         return self._paper_call("POST","app/heartbeat",body=dict(payload))

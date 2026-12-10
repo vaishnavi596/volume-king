@@ -363,7 +363,7 @@ def app_main(page:ft.Page):
     paper_hb_cache={}  # B246: defined early; Home renders before the late workers are defined
     server_boxes_cache={}   # B265: server box table (T/C/M/F/N/O); fills EMPTY boxes only, never overrides the phone's own numbers
     server_quotes_cache={}  # B265: server prices, display fallback only
-    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{},"oilock":None,"f18":None,"oi_slot":"0920","oi_names":"","oi_preset":"idx"}   # B278: server desk
+    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{},"oilock":None,"f18":None,"shadow":None,"oi_slot":"0920","oi_names":"","oi_preset":"idx"}   # B278: server desk
     def srv_table():
         """The server box table when it is fresh enough: 5 min in market hours, 6 h otherwise."""
         t=server_boxes_cache.get("table")
@@ -3101,8 +3101,8 @@ def app_main(page:ft.Page):
                 controls=[server_away_section(),]),bgcolor=PANEL,border_radius=10),   # B316: long server log collapsed
             wrap_delta_section("dashboard_risk",risk_overview(),risk_overview),
             picks_card(),   # B346: the 11-name pick board sits just above the collapsed 9:20 tile
-            ft.Container(content=ft.ExpansionTile(title=txt("9:20 एक नज़र • पीछे की निगरानी (दबाकर खोलें)",12,MUTED,True),
-                controls=[oi_lock_card(),f18_card()]),bgcolor=PANEL,border_radius=10),   # B320: background watch cards moved to the bottom, collapsed
+            ft.Container(content=ft.ExpansionTile(title=txt("शैडो जाँच + 9:20 एक नज़र • पीछे की निगरानी (दबाकर खोलें)",12,MUTED,True),
+                controls=[shadow_card(),oi_lock_card(),f18_card()]),bgcolor=PANEL,border_radius=10),   # B320: background watch cards moved to the bottom, collapsed
         ]
 
     search=ft.TextField(label="Search in selected list",hint_text="e.g. RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2)
@@ -11808,6 +11808,21 @@ console.log('BOT KING Lightweight Charts ready');
         if not upd["auto"]:
             upd["auto"]=True;update_run_check()
         return desk_host("updatebar",build)
+    def shadow_card():
+        """B512: the shadow measurements (no vote): how often each candidate filter's lean was right 15 minutes later, today. Display only."""
+        def build():
+            snap=desk_cache.get("shadow")
+            body=[txt("शैडो जाँच • आज • 15 मिनट बाद सही कितना",13,GOLD,True)]
+            lines=(snap or {}).get("lines") or []
+            if not snap:
+                body.append(note("सर्वर से अभी नहीं मिला" if clone_v2_gateway.connected else "सर्वर से जुड़ने पर दिखेगा"))
+            elif not lines:
+                body.append(note("अभी नमूने कम हैं • सौदे/संकेत जमा होने पर आँकड़े दिखेंगे"))
+            else:
+                for l in lines[:14]:body.append(txt(l,10,WHITE))
+            body.append(note("सिर्फ़ मापने के लिए • किसी वोट या सौदे में नहीं गिना जाता • नमूने कम हों तो प्रतिशत पर भरोसा न करें"))
+            return section("",ft.Column(body,spacing=2))
+        return desk_host("shadow",build)
     def f18_card():
         """B299: 9:20 lock of up to 18 filters for NIFTY/BANKNIFTY/SENSEX. Display only - never a vote."""
         def build():
@@ -12009,7 +12024,7 @@ console.log('BOT KING Lightweight Charts ready');
             import json as _js
             _cd=desk_cache.get("cards") if isinstance(desk_cache.get("cards"),dict) else {}
             sig=hash(_js.dumps({"book":desk_cache.get("book"),"advice":desk_cache.get("advice"),"cl":_cd.get("cards"),"pk":_cd.get("picks"),"bd":_cd.get("board"),
-                                "oilock":desk_cache.get("oilock"),"f18":desk_cache.get("f18")},default=str,sort_keys=True))
+                                "oilock":desk_cache.get("oilock"),"f18":desk_cache.get("f18"),"shadow":desk_cache.get("shadow")},default=str,sort_keys=True))
         except Exception:return False
         same=(sig==desk_paint_sig["sig"] and time.monotonic()-desk_paint_sig["at"]<45)
         if not same:desk_paint_sig["sig"]=sig;desk_paint_sig["at"]=time.monotonic()
@@ -12780,6 +12795,7 @@ console.log('BOT KING Lightweight Charts ready');
                     desk_cache["review"]=await desk_fetch("server_review") or desk_cache.get("review");desk_cache["review_at"]=time.time()
                 desk_cache["oilock"]=await desk_fetch("server_oi_lock") or desk_cache.get("oilock")
                 desk_cache["f18"]=await desk_fetch("server_filter18") or desk_cache.get("f18")
+                desk_cache["shadow"]=await desk_fetch("server_shadow") or desk_cache.get("shadow")
                 if time.time()-float(desk_cache.get("beat_at",0))>300:     # B300: tiny status slip for the server report (no keys/PINs/URLs)
                     desk_cache["beat_at"]=time.time()
                     try:

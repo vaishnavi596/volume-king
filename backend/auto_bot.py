@@ -2812,6 +2812,18 @@ def tape_summary(rows, day_start=None):
     return out
 
 
+
+SHADOW_MARKS = ("हर बॉक्स अकेले", "ADX के हिसाब से", "समय के हिसाब से", "इंडेक्स से आगे", "गैप की दिशा", "15-मिनट औसत चाल", "VIX के हिसाब", "OI बदलाव की दिशा", "क्रम:", "सेक्टर के")
+
+
+def shadow_lines(rows, day_start=None):
+    """B512: only the shadow-measurement lines of tape_summary (they never vote) - for the phone's 'शैडो जाँच' card."""
+    try:
+        return [l.strip() for l in tape_summary(rows, day_start) if any(m in l for m in SHADOW_MARKS)]
+    except Exception:
+        return []
+
+
 def postexit_summary(journal, day_start=None):
     """B477 (owner 09 Dec): after a LOSING exit, did the underlying turn back in our direction? Plain Hindi lines for the server report."""
     rows = [j for j in journal or [] if isinstance(j, dict) and isinstance(j.get("post"), dict) and (day_start is None or j.get("t", 0) >= day_start)]

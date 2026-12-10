@@ -47,5 +47,16 @@ class ShadowExtraTests(unittest.TestCase):
             self.assertIn(k, text)
 
 
+class ShadowLinesTests(unittest.TestCase):
+    def test_shadow_lines_only(self):
+        ab = T.ab
+        base = int(datetime(2026, 12, 10, 10, 0, tzinfo=ab.IST).timestamp())
+        rows = [{"k": "d", "t": base + i, "n": "X", "c": "taken", "bd": 1, "o15": 0.2 if i % 2 else -0.2, "sx": {"adx": 15, "sm": 0.4}} for i in range(4)]
+        lines = ab.shadow_lines(rows)
+        self.assertTrue(any("ADX के हिसाब से" in l for l in lines))
+        self.assertFalse(any("ऑटो-बोट टेप" in l for l in lines))
+        self.assertEqual(ab.shadow_lines(None), [])
+
+
 if __name__ == "__main__":
     unittest.main()
