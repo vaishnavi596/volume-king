@@ -49,7 +49,7 @@ class Tests(unittest.TestCase):
         return r
 
     def test_confidence_helpers(self):
-        self.assertEqual(ab.box_confidence(BULL_BOX), (1, 80.0, 6))
+        self.assertEqual(ab.box_confidence(BULL_BOX), (1, 80.0, 5))   # B506: the news box N no longer counts
         self.assertEqual(ab.box_confidence({"T": {"b": 60, "s": 40}})[0], 0)   # fewer than 4 boxes
         d, p, n = ab.filter_confidence(BULL_SCAN)
         self.assertEqual((d, n), (1, 8))

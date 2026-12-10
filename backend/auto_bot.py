@@ -31,7 +31,7 @@ except ImportError:
 
 IST = timezone(timedelta(hours=5, minutes=30))
 NAMES = ("NIFTY", "BANKNIFTY", "SENSEX")
-BOXES = ("T", "C", "M", "F", "N", "O")
+BOXES = tuple(x.strip() for x in os.environ.get("BOTKING_BOXES", "T,C,M,F,O").split(",") if x.strip())   # B506 (owner 10 Dec): the news box N (headline keywords, no accuracy evidence) no longer counts; BOTKING_BOXES="T,C,M,F,N,O" brings it back
 MAX_GAIN_PCT = 40.0     # target is never more than +40% of the entry premium
 MAX_LOSS_PCT = 25.0     # stop is never more than -25% below the entry premium
 MIN_BOXES = 4
