@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "backend"))
 import auto_bot as ab  # noqa: E402
+ab.INVERT_SIGNALS = False   # B493: the live 1-hour inversion experiment must not change the rule tests
 
 IST = timezone(timedelta(hours=5, minutes=30))
 

@@ -7,6 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(ROOT, "backend"))
 sys.path.append(os.path.join(ROOT, "tests"))
 import auto_bot as ab  # noqa: E402,F401
+ab.INVERT_SIGNALS = False   # B493: the live 1-hour inversion experiment must not change the rule tests
 import market_flow as mf  # noqa: E402
 from test_b318_auto_bot import make, ts  # noqa: E402
 ab.FLOW_CE_STRONG_ONLY = False   # B450 rule is tested separately; the older guard tests use CE trades
