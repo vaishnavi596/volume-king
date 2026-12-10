@@ -47,3 +47,11 @@ def test_watch_rows_never_stretch_in_unbounded_height():
     body = m.split("    def fill_watch(", 1)[1].split("    search.on_change=fill_watch", 1)[0]
     assert "STRETCH" not in body
     assert "border=ft.border.only(left=ft.border.BorderSide(5,_pcol[0]))" in body
+
+
+def test_card_has_loading_text_early_fetch_and_whole_day_fallback():
+    m = (R / "src" / "main.py").read_text(encoding="utf-8")
+    assert "लोड हो रहा" in m and "mhist_repaint" in m
+    assert m.index('desk_fetch("server_movehist")') < m.index('desk_fetch("server_scanner")')
+    gw = (R / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
+    assert 'r.get("up"), r.get("dn")])' in gw

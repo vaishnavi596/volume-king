@@ -3378,11 +3378,12 @@ def app_main(page:ft.Page):
             doc=desk_cache.get("mhist")
             r=(doc.get("rows") or {}).get(sym) if isinstance(doc,dict) else None
             if not r:
-                return txt("📜 चाल: अभी नहीं (रात की जाँच के बाद)",10,MUTED)
+                return txt("📜 चाल: लोड हो रहा…" if not isinstance(doc,dict) else "📜 चाल: इस नाम का इतिहास अभी नहीं",10,MUTED)
             days=(r.get("days") or [])[-7:]
             n=len(r.get("days") or [])
-            def tile(v,up,w=44):
+            def tile(v,up,w=44,dim=False):
                 if not isinstance(v,(int,float)):return ft.Container(width=w,content=txt("–",11,MUTED),alignment=ft.alignment.center,padding=2)
+                if dim:return ft.Container(width=w,border=ft.border.all(1,"#3DDC84" if up else "#FF5C70"),border_radius=4,padding=1,alignment=ft.alignment.center,content=txt("~%.1f"%v,10,"#3DDC84" if up else "#FF5C70"))
                 col=(("#0E7A32" if v>=1.0 else "#1B5E36" if v>=0.5 else "#25432F") if up else ("#B3202F" if v>=1.0 else "#80222D" if v>=0.5 else "#4A2A30"))
                 return ft.Container(width=w,bgcolor=col,border_radius=4,padding=2,alignment=ft.alignment.center,content=txt("%.1f"%v,11,"#FFFFFF",True))
             cols=[ft.Column([txt("",9,MUTED),txt("▲",11,"#3DDC84",True),txt("▼",11,"#FF5C70",True),txt("कब",9,MUTED)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER)]
@@ -3395,12 +3396,15 @@ def app_main(page:ft.Page):
                     if dr=="D":dn_n+=1
                     elif dr=="U":up_n+=1
                 tm=(t[:2]+":"+t[2:]) if isinstance(t,str) and len(t)==4 else "–"
+                if not isinstance(u,(int,float)) and len(d)>9 and isinstance(d[8],(int,float)) and isinstance(d[9],(int,float)):   # old day without 30-minute numbers: the whole-day rise / fall, drawn thin with a ~
+                    cols.append(ft.Column([txt(lab,9,MUTED),tile(d[8],True,dim=True),tile(d[9],False,dim=True),txt("दिन",9,MUTED)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
+                    continue
                 cols.append(ft.Column([txt(lab,9,MUTED),tile(u,True),tile(dd,False),txt(tm,9,"#3DDC84" if dr=="U" else "#FF5C70" if dr=="D" else MUTED,True)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
             have=sum(1 for d in days if len(d)>5 and isinstance(d[4],(int,float)))
             lines=[ft.Row([txt("📜 चाल",11,GOLD,True),txt("%d दिन%s"%(n," ⚠" if n<5 else ""),10,MUTED),txt("A" if r.get("list")=="A" else "B" if r.get("list")=="B" else "",10,GOLD,True)],spacing=6),
                    ft.Row(cols,spacing=3,scroll=ft.ScrollMode.AUTO)]
             if have:lines.append(ft.Row([txt("30मि में >0.5%%: %d/%d"%(big,have),10,WHITE,True),txt("▼%d"%dn_n,10,"#FF5C70",True),txt("▲%d"%up_n,10,"#3DDC84",True)],spacing=8))
-            else:lines.append(txt("30 मिनट की चाल रात की जाँच के बाद भरेगी",10,MUTED))
+            else:lines.append(txt("~ = पूरे दिन की चाल • 30 मिनट की चाल आज रात की जाँच के बाद भरेगी",10,MUTED))
             nt,w,net=r.get("n"),r.get("w"),r.get("net")
             if isinstance(nt,int) and nt>0:lines.append(txt("सौदे %d • जीते %s • %+d ₹"%(nt,w if w is not None else "—",int(net or 0)),10,"#3DDC84" if (net or 0)>=0 else "#FF5C70",True))
             return ft.Column(lines,spacing=3)
@@ -12757,11 +12761,15 @@ console.log('BOT KING Lightweight Charts ready');
             try:
                 desk_cache["cards"]=await desk_fetch("paper_cards") or desk_cache.get("cards")   # B304: server-built dashboard blocks + B327 pool board: fetched FIRST so Home fills before the slower tables
                 if not desk_cache.get("typing"):desk_hosts_refresh("board")   # B327: the board paints as soon as its own data is in
+                if time.time()-desk_cache.get("mhist_at",0)>300:   # B492: nightly per-share move history for the watchlist card (changes once a day); fetched early and the page repainted when it first arrives
+                    _had=isinstance(desk_cache.get("mhist"),dict)
+                    desk_cache["mhist"]=await desk_fetch("server_movehist") or desk_cache.get("mhist");desk_cache["mhist_at"]=time.time()
+                    if not _had and isinstance(desk_cache.get("mhist"),dict) and current[0]==4 and watch_list.page is not None:
+                        try:fill_watch()
+                        except Exception as exc:log_error("mhist_repaint",exc)
                 desk_cache["scanner"]=await desk_fetch("server_scanner") or desk_cache.get("scanner")
                 desk_cache["advice"]=await desk_fetch("paper_advice") or desk_cache.get("advice")
                 desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
-                if time.time()-desk_cache.get("mhist_at",0)>300:   # B492: nightly per-share move history for the watchlist card (changes once a day)
-                    desk_cache["mhist"]=await desk_fetch("server_movehist") or desk_cache.get("mhist");desk_cache["mhist_at"]=time.time()
                 if time.time()-desk_cache.get("study_at",0)>300:   # B305: nightly move study for the ticket hints (changes once a day)
                     desk_cache["study"]=await desk_fetch("paper_study") or desk_cache.get("study");desk_cache["study_at"]=time.time()
                 if time.time()-desk_cache.get("review_at",0)>60:   # B312: सौदा-जाँच
