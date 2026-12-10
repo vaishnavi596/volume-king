@@ -36,6 +36,14 @@ def test_digest_has_30_minute_swing_and_rebuilds_old_days():
 
 def test_pulse_loop_and_switch_exist_and_are_live_only():
     m = (R / "src" / "main.py").read_text(encoding="utf-8")
-    assert "async def watch_pulse_poll" in m and "page.run_task(watch_pulse_poll)" in m
+    assert "async def watch_pulse_poll" in m and "STRETCH))\n        if visible_count" not in m and "page.run_task(watch_pulse_poll)" in m
     assert "regular_hours()" in m[m.index("async def watch_pulse_poll"):m.index("page.run_task(watch_pulse_poll)")]
     assert 'prefs.get("pulse",True)' in m
+
+
+def test_watch_rows_never_stretch_in_unbounded_height():
+    """B492 regression: a Row with CrossAxisAlignment.STRETCH inside the scrolling watchlist has unbounded height on the phone and left the page blank."""
+    m = (R / "src" / "main.py").read_text(encoding="utf-8")
+    body = m.split("    def fill_watch(", 1)[1].split("    search.on_change=fill_watch", 1)[0]
+    assert "STRETCH" not in body
+    assert "border=ft.border.only(left=ft.border.BorderSide(5,_pcol[0]))" in body

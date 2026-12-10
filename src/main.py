@@ -3406,7 +3406,7 @@ def app_main(page:ft.Page):
             return ft.Column(lines,spacing=3)
         except Exception as exc:
             log_error("move_hist_block",exc);return txt("📜 चाल: दिखा नहीं सका",10,MUTED)
-    pulse_bars={}   # B492: sym -> (bar container, bias, strength); the pulse loop breathes the bars of live bullish/bearish shares
+    pulse_bars={}   # B492: sym -> (card, strong colour, dim colour, strength, [bright?]); the pulse loop breathes the left edge of live bullish/bearish cards
     def watch_agree_key(x):
         try:
             r=server_lean(x)
@@ -3511,11 +3511,8 @@ def app_main(page:ft.Page):
             # Owner 26 Nov: header line (symbol, price, remove) then full-width evidence,
             # instead of a narrow text column beside a wide price column.
             _lean=server_lean(sym)
-            _bar=ft.Container(width=5,border_radius=3,bgcolor=("#16C784" if _lean and _lean[0]=="BULLISH" else "#FF3B55" if _lean and _lean[0]=="BEARISH" else "#3A4A55"),
-                              animate_opacity=ft.Animation(900,ft.AnimationCurve.EASE_IN_OUT),opacity=1.0)
-            if _lean and _lean[0] in ("BULLISH","BEARISH"):pulse_bars[sym]=(_bar,_lean[0],float(_lean[1] or 0))
-            watch_list.controls.append(ft.Row([_bar,
-                ft.Container(content=ft.Column([
+            _pcol=(("#16C784","#0B5E3C") if _lean and _lean[0]=="BULLISH" else ("#FF3B55","#6E1B28") if _lean and _lean[0]=="BEARISH" else ("#3A4A55","#3A4A55"))
+            _card=ft.Container(content=ft.Column([
                     ft.Row([ft.Icon(ft.Icons.CANDLESTICK_CHART,color=GOLD,size=18),
                         ft.Column([txt(sym,16,WHITE,True)],expand=True),server_badge(sym),
                         ft.Column([price_cell,change_cell],spacing=0,
@@ -3528,8 +3525,10 @@ def app_main(page:ft.Page):
                     ft.ExpansionTile(title=txt("6 बॉक्स • विवरण",11,MUTED),tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),
                         controls=[move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316 / B492: move history first: thin row, details collapsed
                     bgcolor=PANEL,border_radius=8,padding=5,expand=True,
+                    border=ft.border.only(left=ft.border.BorderSide(5,_pcol[0])),animate=ft.Animation(900,ft.AnimationCurve.EASE_IN_OUT),
                     on_click=lambda e,v=sym:open_stock(v))
-            ],spacing=3,vertical_alignment=ft.CrossAxisAlignment.STRETCH))
+            if _lean and _lean[0] in ("BULLISH","BEARISH"):pulse_bars[sym]=(_card,_pcol[0],_pcol[1],float(_lean[1] or 0),[True])
+            watch_list.controls.append(ft.Row([_card],spacing=2))
         if visible_count==0:
             message="No matching stocks found. Clear search to show this list." if search.value or watch_filter[0]!="All" else "This watchlist is empty. Add a stock below."
             watch_list.controls.append(note(message))
@@ -14840,14 +14839,15 @@ console.log('BOT KING Lightweight Charts ready');
             try:
                 phase+=1
                 if current[0]!=4 or not prefs.get("pulse",True) or not pulse_bars:continue
-                if not regular_hours():
-                    for b,_bias,_st in list(pulse_bars.values()):
-                        if b.opacity!=1.0:b.opacity=1.0;b.update()
-                    continue
-                for b,_bias,st in list(pulse_bars.values()):
+                live=regular_hours()
+                for c,strong,dim,st,flag in list(pulse_bars.values()):
+                    if not live:
+                        if not flag[0]:flag[0]=True;c.border=ft.border.only(left=ft.border.BorderSide(5,strong));c.update()
+                        continue
                     if st>=80 or phase%2==0:
-                        b.opacity=0.35 if b.opacity==1.0 else 1.0
-                        b.update()
+                        flag[0]=not flag[0]
+                        c.border=ft.border.only(left=ft.border.BorderSide(5,strong if flag[0] else dim))
+                        c.update()
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("watch_pulse",exc)
     page.run_task(server_scanner_poll)
