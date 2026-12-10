@@ -101,7 +101,7 @@ class CloneV2Gateway:
         except (OSError,URLError,ValueError,UnicodeError,RecursionError):
             return {"reachable":False,"reason":"HEARTBEAT_UNAVAILABLE"}
 
-    _READ_ONLY_EXTRA=("snapshot/oi-lock","snapshot/scanner","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result","review")
+    _READ_ONLY_EXTRA=("snapshot/oi-lock","snapshot/scanner","snapshot/move-history","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result","review")
     _ACTIONS=("status","update_now","restart_runner","restart_gateway","restart_all","log_runner","log_gateway","log_updater","replay_now")
 
     def _paper_call(self, method, path, body=None, params=None, limit=65536, timeout=10):
@@ -249,6 +249,11 @@ class CloneV2Gateway:
     def server_scanner(self):
         """Scanner table (17 filters, 1m/5m/15m) + Super Five with durability."""
         out=self._paper_call("GET","snapshot/scanner",limit=262144)
+        return out if out.get("ok") and isinstance(out.get("rows"),dict) and out["rows"] else None
+
+    def server_movehist(self):
+        """B492: nightly move history per share (watchlist card)."""
+        out=self._paper_call("GET","snapshot/move-history",limit=262144)
         return out if out.get("ok") and isinstance(out.get("rows"),dict) and out["rows"] else None
 
     def server_chains(self, symbol=None):

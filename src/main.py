@@ -3372,6 +3372,41 @@ def app_main(page:ft.Page):
         b=max(2,min(98,int(round(b))))
         return ft.Row([ft.Container(expand=b,height=height,bgcolor=GREEN,border_radius=3),
                        ft.Container(expand=100-b,height=height,bgcolor=RED,border_radius=3)],spacing=1)
+    def move_hist_block(sym):
+        """B492: the nightly move history of one share inside its watchlist card: days checked, day-by-day direction, pattern, own trades, last night check."""
+        try:
+            doc=desk_cache.get("mhist")
+            r=(doc.get("rows") or {}).get(sym) if isinstance(doc,dict) else None
+            if not r:
+                return txt("📜 चाल का इतिहास: अभी नहीं (रात की जाँच के बाद आएगा)",10,MUTED)
+            days=r.get("days") or []
+            n=len(days)
+            arrows=[];up=dn=fl=0;big=0.0;rngs=[]
+            for d in days:
+                ret=d[1] if len(d)>1 and isinstance(d[1],(int,float)) else None
+                if isinstance(d[2] if len(d)>2 else None,(int,float)):rngs.append(d[2])
+                if ret is None:arrows.append(txt("·",13,MUTED));continue
+                if abs(ret)>abs(big):big=ret
+                if ret>0.15:up+=1;arrows.append(txt("▲",13,GREEN,True))
+                elif ret<-0.15:dn+=1;arrows.append(txt("▼",13,RED,True))
+                else:fl+=1;arrows.append(txt("▬",13,MUTED))
+            avg=(sum(rngs)/len(rngs)) if rngs else None
+            tag={"A":"A-सूची (तेज़ लेन)","B":"B-सूची"}.get(r.get("list") or "","बाकी नाम")
+            lines=[ft.Row([txt("📜 चाल का इतिहास",11,GOLD,True),txt("• %d दिन • %s%s"%(n,tag," • ⚠ कम दिन" if n<5 else ""),10,MUTED)],spacing=4,wrap=True),
+                   ft.Row(arrows,spacing=3,wrap=True)]
+            pat="ढर्रा: ▲ %d • ▼ %d • ▬ %d"%(up,dn,fl)
+            if avg is not None:pat+=" • औसत दायरा %.1f%%"%avg
+            if n:pat+=" • सबसे बड़ा दिन %+.1f%%"%big
+            lines.append(txt(pat,10,WHITE))
+            w,nt,net=r.get("w"),r.get("n"),r.get("net")
+            if isinstance(nt,int) and nt>0:lines.append(txt("हमारे सौदे: %d • जीते %s • नेट %+d ₹"%(nt,w if w is not None else "—",int(net or 0)),10,GREEN if (net or 0)>=0 else RED))
+            else:lines.append(txt("हमारे सौदे: इस नाम में अभी नहीं",10,MUTED))
+            if isinstance(r.get("atr"),(int,float)):
+                m15=r.get("m15");lines.append(txt("रात का स्कोर: दायरा %.1f%% • 15मि चाल %s"%(r["atr"],("%.2f%%"%m15) if isinstance(m15,(int,float)) else "—"),10,MUTED))
+            lines.append(txt("आख़िरी रात-जाँच: %s • %s/%s नाम जाँचे"%(doc.get("night_day") or "—",doc.get("covered") or "—",doc.get("total") or "—"),9,MUTED))
+            return ft.Column(lines,spacing=2)
+        except Exception as exc:
+            log_error("move_hist_block",exc);return txt("📜 चाल का इतिहास: दिखा नहीं सका",10,MUTED)
     def watch_agree_key(x):
         try:
             r=server_lean(x)
@@ -3487,7 +3522,7 @@ def app_main(page:ft.Page):
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     server_bar(sym),
                     ft.ExpansionTile(title=txt("6 बॉक्स • विवरण",11,MUTED),tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),
-                        controls=[five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316: thin row, details collapsed
+                        controls=[move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316 / B492: move history first: thin row, details collapsed
                     bgcolor=PANEL,border_radius=8,padding=5,expand=True,
                     on_click=lambda e,v=sym:open_stock(v))
             ],spacing=2))
@@ -12722,6 +12757,8 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_cache["scanner"]=await desk_fetch("server_scanner") or desk_cache.get("scanner")
                 desk_cache["advice"]=await desk_fetch("paper_advice") or desk_cache.get("advice")
                 desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
+                if time.time()-desk_cache.get("mhist_at",0)>300:   # B492: nightly per-share move history for the watchlist card (changes once a day)
+                    desk_cache["mhist"]=await desk_fetch("server_movehist") or desk_cache.get("mhist");desk_cache["mhist_at"]=time.time()
                 if time.time()-desk_cache.get("study_at",0)>300:   # B305: nightly move study for the ticket hints (changes once a day)
                     desk_cache["study"]=await desk_fetch("paper_study") or desk_cache.get("study");desk_cache["study_at"]=time.time()
                 if time.time()-desk_cache.get("review_at",0)>60:   # B312: सौदा-जाँच

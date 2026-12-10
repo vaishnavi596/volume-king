@@ -2703,6 +2703,29 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from None
 
+    @app.get("/clone-v2/snapshot/move-history")
+    def snapshot_move_history(x_botking_key: Optional[str] = Header(default=None)):
+        """B492: the nightly per-share move history for the watchlist card (read-only; last 10 stored days + the night ranking row)."""
+        authorized(x_botking_key)
+        st = getattr(auto, "state", None) or {}
+        mh = st.get("mhist") if isinstance(st.get("mhist"), dict) else {}
+        night = st.get("night") if isinstance(st.get("night"), dict) else {}
+        rows = night.get("rows") if isinstance(night.get("rows"), dict) else {}
+        a_set, b_set = set(night.get("A") or []), set(night.get("B") or [])
+        out = {}
+        for name, h in mh.items():
+            if not isinstance(h, dict):
+                continue
+            days = []
+            for d in sorted(h)[-10:]:
+                r = h[d] if isinstance(h[d], dict) else {}
+                days.append([d, r.get("ret"), r.get("rng"), r.get("src")])
+            nr = rows.get(name) if isinstance(rows.get(name), dict) else {}
+            out[name] = {"days": days, "atr": nr.get("atr"), "m15": nr.get("m15"), "w": nr.get("w"), "n": nr.get("n"), "net": nr.get("net"),
+                         "list": "A" if name in a_set else ("B" if name in b_set else "")}
+        return paper_json({"available": bool(out), "rows": out, "night_day": night.get("day"), "total": night.get("total"),
+                           "covered": len(rows), "skipped": night.get("skipped") or []})
+
     @app.get("/clone-v2/auto/status")
     def auto_status(x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
