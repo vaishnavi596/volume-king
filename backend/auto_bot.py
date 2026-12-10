@@ -163,6 +163,7 @@ PREM_MIN_AM = float(os.environ.get("BOTKING_PREM_MIN_AM", "80"))   # B484: befor
 PREM_MIN_PM = float(os.environ.get("BOTKING_PREM_MIN", "30"))      # B484: from 14:00 the floor is 30 (the cheapest tail lost most)
 PM_FROM_MIN = 14 * 60
 INVERT_SIGNALS = os.environ.get("BOTKING_INVERT", "1") != "0"   # B493 (owner 10 Dec): 1-hour experiment - every gate/decision stays the same, only the bought side flips (call signal -> put, put signal -> call). Set BOTKING_INVERT=0 / False to undo.
+ALT_FROM = os.environ.get("BOTKING_ALT_FROM", "2026-12-11")   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
@@ -1437,7 +1438,7 @@ class AutoBot:
         hm = lambda t: datetime.fromtimestamp(t, IST).strftime("%H:%M")
         e = j["entry"]
         out = ["%s %g %s %dलॉट • एंट्री %s ₹%.2f • स्टॉप %.2f • टारगेट %.2f%s" % (
-            j["name"], j["strike"], j["side"], j["lots"], hm(j["t"]), e, j["stop"], j["target"], (" • सुबह-खिड़की" if "सुबह" in str(j.get("label", "")) or j.get("morning") else "") + (" • 🔄उल्टा" if "उल्टा" in str(j.get("label", "")) else ""))]
+            j["name"], j["strike"], j["side"], j["lots"], hm(j["t"]), e, j["stop"], j["target"], (" • सुबह-खिड़की" if "सुबह" in str(j.get("label", "")) or j.get("morning") else "") + (" • 🔄उल्टा" if "उल्टा" in str(j.get("label", "")) else (" • सीधा" if "सीधा" in str(j.get("label", "")) else "")))]
         mfe, mae = self._pct(j["peak"], e), self._pct(j["trough"], e)
         out.append("चाल: शिखर %+.1f%% (%s) • सबसे नीचे %+.1f%% (%s)" % (mfe, hm(j["peak_t"]), mae, hm(j["trough_t"])))
         for t, text in j["events"][-6:]:
@@ -2353,7 +2354,10 @@ class AutoBot:
         if skip:
             st["why"] = skip
             return
-        if INVERT_SIGNALS:
+        _alt = bool(INVERT_SIGNALS and ALT_FROM and datetime.fromtimestamp(now, IST).date().isoformat() >= ALT_FROM)
+        simple = _alt                                  # B496: simple mode = no advisor, fixed stop/target, no averaging
+        inv = (int(self.state.get("alt_n") or 0) % 2 == 1) if _alt else INVERT_SIGNALS   # B496: alternate straight / inverted
+        if inv:
             side = "PE" if side == "CE" else "CE"   # B493: bought side is the opposite of the signal
         plan = self.deps["plan"](name, expiry, strike, side)
         if not plan or not plan.get("ok"):
@@ -2392,7 +2396,7 @@ class AutoBot:
             plan = dict(plan, plan="NOW")
             _flow_now = True
             self._fstat("entry_now")
-        if INVERT_SIGNALS and plan.get("plan") != "NOW":   # B493 (owner 10 Dec): the advisor's wait/skip advice was written for the signal's own side - the inverted order is always taken at once at the live premium
+        if (inv or simple) and plan.get("plan") != "NOW":   # B493 (owner 10 Dec): the advisor's wait/skip advice was written for the signal's own side - the inverted order is always taken at once at the live premium
             plan = dict(plan, plan="NOW")
         wait_px = None
         if plan.get("plan") == "WAIT":   # B365: a pullback order at the advisor's own waiting premium instead of skipping the name
@@ -2413,7 +2417,7 @@ class AutoBot:
         premium = plan["premium"]
         premium_ref = premium                 # B383: the live premium when a waiting order is placed (the ladder measures the dip from it)
         strength = (bp + fp) / 2.0
-        stop, target, factor, label, notes = context_levels(premium, plan, strength, plan.get("agree_pct") or 0)
+        stop, target, factor, label, notes = context_levels(premium, ({} if simple else plan), strength, plan.get("agree_pct") or 0)
         if wait_px is not None:
             _k = wait_px / premium
             stop, target = round(stop * _k, 2), round(target * _k, 2)
@@ -2448,7 +2452,7 @@ class AutoBot:
                 lots = max(1, lots // 2)
             notes.append("बड़ी चाल का दिन (सावधान): आधे लॉट (%d), एवरेज बंद" % lots)
         _study = None
-        if STUDY_ON and self.deps.get("study"):          # B382: levels from the name's own move study
+        if STUDY_ON and not simple and self.deps.get("study"):          # B382: levels from the name's own move study
             try:
                 _dt = datetime.fromtimestamp(now, IST)
                 _e0 = wait_px if wait_px is not None else premium
@@ -2493,7 +2497,10 @@ class AutoBot:
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
             notes.append("1 लॉट: टारगेट +15%")
-        if INVERT_SIGNALS and stop and target:   # B493 (owner 10 Dec): the stop and target swap roles - the original plan's stop distance becomes the target, its target distance the stop
+        if simple and not inv:
+            label = label + " सीधा"
+            notes.append("सीधा प्रयोग (सरल: बिना सलाहकार, तय स्टॉप/टारगेट, एवरेज नहीं)")
+        if inv and stop and target:   # B493 (owner 10 Dec): the stop and target swap roles - the original plan's stop distance becomes the target, its target distance the stop
             _e1 = wait_px if wait_px is not None else premium
             _sl_pct, _tg_pct = 1.0 - stop / _e1, target / _e1 - 1.0
             stop, target = round(_e1 * (1.0 - _tg_pct), 2), round(_e1 * (1.0 + _sl_pct), 2)
@@ -2503,8 +2510,10 @@ class AutoBot:
         avg_kw = {}
         _cap = max([int(r.get("lots") or 1) for r in (self.cfg.get("rules") or [])] + [int(rule["lots"])])   # the owner's lots setting (2); shares trade 1 lot but share the same total
         _room = 0 if _rg_lvl >= 1 else max(0, _cap - lots)     # B394: no averaging on a wild day. B393 (owner 04 Dec 10:29): entry + all averaging lots together never exceed the lots setting; 1 lot in -> at most +1 lot averaged
+        if simple:
+            _room = 0   # B496: one entry, no averaging
         if _room < 1:
-            if AVG_ON and _rg_lvl < 1:
+            if AVG_ON and _rg_lvl < 1 and not simple:
                 notes.append("लॉट-सीमा %d पूरी: एवरेज नहीं" % _cap)
         elif AVG_ON and _study and stop is not None and 0 < stop < _study["levels"][1] < _study["levels"][0] < _ent:
             _al = min(max(1, int(round(lots * AVG_LOTS_X))), _room)
@@ -2540,6 +2549,7 @@ class AutoBot:
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)
         mine_open.append({"id": pos["id"], "name": name, **({"wait": True, "filled": False} if wait_px is not None else {})})
+        self.state["alt_n"] = int(self.state.get("alt_n") or 0) + 1   # B496: next trade takes the other side
         try:
             self._jopen(pos, name, side, strike, lots, premium, stop, target, partial, label + (" सुबह" if in_morning else ""),
                         {"box": bp, "filter": fp, "cats": ncat, "advisor": plan.get("agree_pct"), "notes": [n for n in notes if n]}, now)
