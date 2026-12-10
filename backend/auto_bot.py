@@ -1437,7 +1437,7 @@ class AutoBot:
         hm = lambda t: datetime.fromtimestamp(t, IST).strftime("%H:%M")
         e = j["entry"]
         out = ["%s %g %s %dलॉट • एंट्री %s ₹%.2f • स्टॉप %.2f • टारगेट %.2f%s" % (
-            j["name"], j["strike"], j["side"], j["lots"], hm(j["t"]), e, j["stop"], j["target"], " • सुबह-खिड़की" if "सुबह" in str(j.get("label", "")) or j.get("morning") else "")]
+            j["name"], j["strike"], j["side"], j["lots"], hm(j["t"]), e, j["stop"], j["target"], (" • सुबह-खिड़की" if "सुबह" in str(j.get("label", "")) or j.get("morning") else "") + (" • 🔄उल्टा" if "उल्टा" in str(j.get("label", "")) else ""))]
         mfe, mae = self._pct(j["peak"], e), self._pct(j["trough"], e)
         out.append("चाल: शिखर %+.1f%% (%s) • सबसे नीचे %+.1f%% (%s)" % (mfe, hm(j["peak_t"]), mae, hm(j["trough_t"])))
         for t, text in j["events"][-6:]:
