@@ -92,6 +92,7 @@ def day_regime(bars, now):
     if not first:
         return out
     out["range_pct"] = round((hi - lo) / first * 100.0, 2)
+    out["move_pct"] = round((rows[-1][4] - first) / first * 100.0, 2)   # B522: signed NIFTY move since the open (trend-day shadow)
     pivot = ext = rows[0][4]
     direction, swings = 0, []
     for b in rows[1:]:
@@ -1560,6 +1561,37 @@ class AutoBot:
                             "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
         last[key] = int(now)
 
+    def _shadow_trend(self, name, bd, now):
+        """B522 (owner 11 Dec): TREND-DAY track. When NIFTY is >= TREND_PCT away from the open and this name's signal points the SAME way, open a STRAIGHT paper shadow
+        at once, ignoring the VIX / wait rules, to measure whether riding a one-sided market pays. Paper records only (kind TR); same +-SIMPLE_PCT / 3-min cut / Rs25 costs."""
+        if not (self.deps.get("contract") and self.deps.get("watch_raw") and self.deps.get("px_raw") and self.deps.get("strikes") and self.deps.get("spot")):
+            return
+        mv = (self._regime(now) or {}).get("move_pct")
+        if not isinstance(mv, (int, float)) or abs(mv) < TREND_PCT or (bd > 0) != (mv > 0):
+            return
+        key = "TR|%s|%s" % (name, bd)
+        last = self.state.setdefault("sh_last", {})
+        if now - last.get(key, 0) < 1800:
+            return
+        tw = self.state.get("twins") or []
+        today = datetime.fromtimestamp(now, IST).date()
+        if sum(1 for w in tw if w.get("exit") is None) >= 12 or sum(1 for w in tw if w.get("kind") == "TR" and datetime.fromtimestamp(w["t"], IST).date() == today) >= 25:
+            return
+        pick, spot = self.deps["strikes"](name), self.deps["spot"](name)
+        if not pick or not spot:
+            return
+        expiry, strikes = pick
+        strike = min(strikes, key=lambda k: abs(k - spot))
+        side = "CE" if bd > 0 else "PE"
+        tc = self.deps["contract"](name, expiry, strike, side)
+        if not (isinstance(tc, dict) and tc.get("seg") is not None and tc.get("sid") is not None):
+            return
+        wid = "%s-TR-%d" % (name, int(now))
+        self.deps["watch_raw"]("twin:%s" % wid, tc["seg"], tc["sid"], 8 * 3600)
+        self._twin_add({"id": wid, "kind": "TR", "name": name, "side": side, "real_side": None, "strike": strike, "t": int(now), "mv": mv,
+                        "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
+        last[key] = int(now)
+
     def _twin_tick(self, now):
         """B519: advance every open paper shadow (stop / target at +-SIMPLE_PCT, 3-minute early cut, 15:15 square-off, flat Rs25 per order)."""
         px_get = self.deps.get("px_raw")
@@ -2551,6 +2583,11 @@ class AutoBot:
                 self._shadow_instant(name, bd, now)   # B519: instant shadows (no stability / confirmation wait)
         except Exception:
             pass
+        try:
+            if _alt_on_now(now):
+                self._shadow_trend(name, bd, now)   # B522: trend-day straight shadow (records only)
+        except Exception:
+            pass
         if not stable:
             st["why"] = why_unstable
             self.state["seen"].pop(name, None)
@@ -2990,6 +3027,9 @@ def postexit_premium_lines(journal, day_start=None):
     return out
 
 
+TREND_PCT = float(os.environ.get("BOTKING_TREND_PCT", "0.5") or 0.5)   # B522
+
+
 def twin_lines(twins, journal, day_start=None):
     """B519 (owner 11 Dec): four paper tracks side by side (after-wait = what the bot really does; instant = the moment the signal first agreed, no stability/confirm wait):
     REAL inverted (after wait) / STRAIGHT twin (after wait) / INVERTED instant / STRAIGHT instant. % = net P&L on the premium paid."""
@@ -2997,7 +3037,7 @@ def twin_lines(twins, journal, day_start=None):
     if not tw:
         return ["चार चाल की तुलना (कागज़ पर): अभी कोई सौदा नहीं"]
     real = {j.get("id"): j for j in journal or [] if isinstance(j, dict)}
-    acc = {"A": [], "S": [], "CI": [], "CS": []}
+    acc = {"A": [], "S": [], "CI": [], "CS": [], "TR": []}
     pairs = []
     for w in tw:
         ex = w.get("exit") or {}
@@ -3012,7 +3052,7 @@ def twin_lines(twins, journal, day_start=None):
                 datetime.fromtimestamp(w["t"], IST).strftime("%H:%M"), w["name"], w.get("real_side"),
                 ("%+d (%s)" % (rp, (j.get("exit") or {}).get("reason"))) if isinstance(rp, (int, float)) else "चल रहा",
                 w.get("side"), ("%+d (%s)" % (ex["pnl"], ex.get("reason"))) if isinstance(ex.get("pnl"), (int, float)) else "चल रहा"))
-    names = (("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"))
+    names = (("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT))
     out = ["चार चाल की तुलना (कागज़ पर; वही ±5%% / 3-मिनट कटौती / ₹25 खर्च; %% = प्रीमियम पर):"]
     for k, title in names:
         v = acc[k]

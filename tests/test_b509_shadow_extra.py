@@ -76,7 +76,6 @@ class FalseAlarmTests(unittest.TestCase):
         i = src.index("def paper_state(self)")
         self.assertIn("limit=524288", src[i:i + 200])
 
-
 if __name__ == "__main__":
     unittest.main()
 
@@ -152,3 +151,21 @@ class TwinTests(unittest.TestCase):
         b._shadow_instant("X", 1, T0 + 30)      # same name+direction within 20 min: ignored
         kinds = sorted((w["kind"], w["side"]) for w in b.state["twins"])
         self.assertEqual(kinds, [("CI", "PE"), ("CS", "CE")])
+
+
+    def test_trend_shadow_only_with_market_direction(self):   # B522
+        px = [100.0]
+        ab, b = self._bot(px)
+        b.state["twins"] = []
+        b.deps.update({"contract": lambda n, e, s, side: {"seg": "NSE_FNO", "sid": 7, "lot": 50}, "watch_raw": lambda *a: None,
+                       "strikes": lambda n: ("2026-12-29", [90, 100, 110]), "spot": lambda n: 101.0})
+        b._regime = lambda now: {"move_pct": 0.7}
+        b._shadow_trend("X", -1, T0)             # signal down while market is up: nothing
+        self.assertEqual(b.state["twins"], [])
+        b._shadow_trend("X", 1, T0)              # same way: straight CE shadow
+        b._shadow_trend("X", 1, T0 + 60)         # deduped
+        self.assertEqual([(w["kind"], w["side"]) for w in b.state["twins"]], [("TR", "CE")])
+        b._regime = lambda now: {"move_pct": 0.2}
+        b._shadow_trend("Y", 1, T0)              # market move too small
+        self.assertEqual(len(b.state["twins"]), 1)
+        self.assertIn("रुझान-दिन", "\n".join(ab.twin_lines(b.state["twins"], [])))
