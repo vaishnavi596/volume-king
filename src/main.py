@@ -14829,6 +14829,10 @@ console.log('BOT KING Lightweight Charts ready');
         while True:
             _now=time.monotonic();_gap=_now-freeze_beat[0]
             freeze_beat[0]=_now
+            if _gap>8.0 and app_active[0] and not lifecycle_background[0]:   # B520: a long gap while the app counts as ACTIVE = the loop was dead / frozen after a return (the owner's hang): record it
+                try:
+                    diagnostics.append(time.strftime("%H:%M:%S")+" लूप %d सेकंड मरा रहा (ऐप सक्रिय माना गया, पेज %s)"%(_gap,current[0]));del diagnostics[:-60]
+                except Exception:pass
             if 1.5<_gap<=8.0:   # B322: a longer gap is the phone being asleep / app suspended, not a freeze
                 freeze_log.append(time.strftime("%H:%M:%S")+" लूप %.1f सेकंड रुका था (पेज %s)"%(_gap,current[0]));del freeze_log[:-12];freeze_save(freeze_log[-1])
             await asyncio.sleep(0.25)
@@ -15106,6 +15110,9 @@ console.log('BOT KING Lightweight Charts ready');
         if raw is None:raw=getattr(e,"data",None)
         if raw is None:raw=e
         state=str(getattr(raw,"value",raw)).strip().lower()
+        try:   # B520 (owner 11 Dec): name the freeze after a return from the background - every lifecycle event goes to the Doctor list with its time
+            diagnostics.append(time.strftime("%H:%M:%S")+" जीवनचक्र: %s (सक्रिय=%s, पीछे=%s)"%(state[:24],app_active[0],lifecycle_background[0]));del diagnostics[:-60]
+        except Exception:pass
         # Only known background states pause tasks. Unknown events are ignored
         # rather than leaving the scanner disabled or recording a false crash.
         if state=="resumed" or state.endswith(".resumed"):
