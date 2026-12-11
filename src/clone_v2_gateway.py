@@ -376,7 +376,7 @@ class CloneV2Gateway:
         return self._paper_call("POST","preview-option",body)
 
     def paper_state(self):
-        return self._paper_call("GET","state")
+        return self._paper_call("GET","state",limit=524288)   # B515: the last-100-positions payload outgrew the 64 KB default -> 'Oversized paper response' -> PAPER_UNAVAILABLE and a false 'engine not reachable' alarm
 
     def paper_open(self, symbol, side, qty, entry, stop, target):
         return self._paper_call("POST","open",{"symbol":symbol,"side":side,"qty":int(qty),

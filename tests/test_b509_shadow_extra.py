@@ -65,5 +65,17 @@ class ShadowPathTests(unittest.TestCase):
         self.assertIn('"snapshot/shadow"', line)   # B512 first shipped without it: every phone call raised 'Unsupported paper path'
 
 
+class FalseAlarmTests(unittest.TestCase):
+    def test_waiting_for_ci_is_not_an_updater_failure(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "backend", "server_report.py"), encoding="utf-8").read()
+        line = [l for l in src.splitlines() if 'check("updater"' in l][0]
+        self.assertIn("WAITING_FOR_CI_STATUS", line)
+
+    def test_paper_state_has_a_large_read_limit(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "src", "clone_v2_gateway.py"), encoding="utf-8").read()
+        i = src.index("def paper_state(self)")
+        self.assertIn("limit=524288", src[i:i + 200])
+
+
 if __name__ == "__main__":
     unittest.main()
