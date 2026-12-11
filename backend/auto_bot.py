@@ -824,6 +824,33 @@ def night_lines(doc):
 
 
 
+def activity_lines(doc, tape, day_start=None):
+    """B526 (owner 11 Dec): ALL names in one table, slowest first, so sluggish names can be swapped for livelier ones.
+    Night data per name: average daily range, 15-minute move, own trades. Today's tape per name: average |15-minute move| of the underlying, how often it reached 0.15%
+    (about +-5% on the option) either way, and how often the signal direction was right."""
+    r = (doc or {}).get("rows") or {}
+    if not r:
+        return ["नामों की सुस्ती-तालिका: अभी रात का डेटा नहीं"]
+    tp = {}
+    for x in tape or []:
+        if isinstance(x, dict) and x.get("k") == "d" and x.get("o15") is not None and (day_start is None or x.get("t", 0) >= day_start):
+            tp.setdefault(x.get("n"), []).append(x)
+    rows = []
+    for k, v in r.items():
+        xs = tp.get(k) or []
+        mv = [abs(x["o15"]) for x in xs]
+        dirs = [(x.get("bd") or x.get("fd"), x["o15"]) for x in xs if (x.get("bd") or x.get("fd"))]
+        rows.append((v.get("atr") or 0.0, k, v, len(xs), (sum(mv) / len(mv)) if mv else None, (100.0 * sum(1 for m in mv if m >= 0.15) / len(mv)) if mv else None,
+                     (sum(1 for d, o in dirs if (d > 0) == (o > 0) and o != 0), len(dirs))))
+    rows.sort(key=lambda t: t[0])
+    out = ["सभी %d नामों की सुस्ती-तालिका (सबसे सुस्त पहले; दायरा = रोज़ की औसत ऊँचाई-नीचाई; आज 15मि चाल = अंडरलाइंग |औसत|; ≥0.15%% = कितनी बार ±5%% जितनी चाल; संकेत सही = आज):" % len(rows)]
+    for atr, k, v, n, am, pct, (ok, nd) in rows:
+        out.append("  %s: दायरा %.1f%% • रात 15मि %s • आज 15मि %s (%d नमूने) ≥0.15%% %s • संकेत सही %s • अपने सौदे %d/%d %+d" % (
+            k, atr, ("%.2f%%" % v["m15"]) if v.get("m15") is not None else "—", ("%.2f%%" % am) if am is not None else "—", n,
+            ("%.0f%%" % pct) if pct is not None else "—", ("%d/%d" % (ok, nd)) if nd else "—", v.get("w", 0), v.get("n", 0), v.get("net", 0)))
+    return out
+
+
 class AutoBot:
     def __init__(self, path, deps, clock=time.time):
         """deps: signals(name)->(box_row, scan_row), spot(name)->float|None, strikes(name)->(expiry_iso, [strikes]) | None,

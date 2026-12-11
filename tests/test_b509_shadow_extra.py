@@ -212,3 +212,17 @@ class MarketBucketTests(unittest.TestCase):   # B525
         self.assertIn("बाज़ार सपाट", out)
         self.assertIn("शिखर", out)
         self.assertIn("TARGET के बाद 30 मिनट", out)
+
+
+class ActivityTableTests(unittest.TestCase):   # B526
+    def test_all_names_slowest_first(self):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+        import auto_bot as ab
+        doc = {"rows": {"SLOW": {"atr": 1.1, "m15": 0.05, "w": 0, "n": 1, "net": -10}, "FAST": {"atr": 3.5, "m15": 0.25, "w": 1, "n": 2, "net": 40}}}
+        tape = [{"k": "d", "t": T0, "n": "FAST", "o15": 0.3, "bd": 1}, {"k": "d", "t": T0, "n": "FAST", "o15": -0.1, "bd": 1}]
+        out = ab.activity_lines(doc, tape)
+        self.assertIn("2 नामों", out[0])
+        self.assertTrue(out[1].lstrip().startswith("SLOW"))
+        self.assertIn("संकेत सही 1/2", out[2])
+        self.assertIn("≥0.15% 50%", out[2])
