@@ -65,7 +65,15 @@ def ram_info(proc="/proc"):
                     continue
                 with open(os.path.join(proc, d, "cmdline"), "rb") as fh:
                     cmd = fh.read(200).replace(b"\0", b" ").decode("utf-8", "replace").strip()
-                procs.append((rss, d, cmd[:70]))
+                extra = ""   # B517: parent pid + systemd unit + the END of the command (port) so duplicate gateways can be told apart from the report alone
+                try:
+                    with open(os.path.join(proc, d, "stat"), "r", encoding="utf-8") as fh:
+                        extra += " ppid=" + fh.read().rsplit(")", 1)[1].split()[1]
+                    with open(os.path.join(proc, d, "cgroup"), "r", encoding="utf-8") as fh:
+                        extra += " unit=" + fh.read().strip().splitlines()[-1].rsplit("/", 1)[-1][:40]
+                except (OSError, ValueError, IndexError):
+                    pass
+                procs.append((rss, d, (cmd[:50] + (" … " + cmd[-45:] if len(cmd) > 50 else "") + extra)))
             except (OSError, ValueError):
                 continue
     except OSError:
