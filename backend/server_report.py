@@ -354,8 +354,23 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         left = (datetime.fromisoformat(exp).timestamp() - now) / 3600.0
     except (TypeError, ValueError):
         pass
-    lines.append("Dhan टोकन: समाप्ति %s • बचे %s घंटे" % (exp or "?", "%.1f" % left if left is not None else "?"))
-    check("token", left is not None and left > 2, "hours_left=%s" % left)
+    # B531: the token keeper asks Dhan's own profile every 10 min - when its answer is fresh it decides, not the saved stamp
+    kh = _json(base / "dhan-token-health.json") or {}
+    kfresh = isinstance(kh.get("checked_at"), (int, float)) and 0 <= now - kh["checked_at"] < 45 * 60
+    if kfresh and kh.get("action") != "unreachable":
+        kleft = kh.get("hours_left")
+        g = kh.get("last_generate_result") or {}
+        lines.append("Dhan टोकन (Dhan से जाँचा %s): %s • बचे %s घंटे • आख़िरी नया टोकन: %s" % (
+            _hm(kh["checked_at"]), "चालू" if kh.get("profile_ok") else "Dhan ने नहीं माना",
+            "%.1f" % kleft if isinstance(kleft, (int, float)) else "?",
+            ("%s %s" % (_hm(g.get("at")), "बना" if g.get("ok") else "फेल")) if g else "अभी तक नहीं"))
+        if kh.get("hold"):
+            lines.append("Dhan टोकन: PIN/TOTP Dhan ने नहीं माना • सर्वर पर इंस्टॉलर दोबारा चलाएँ")
+        check("token", bool(kh.get("profile_ok")) and isinstance(kleft, (int, float)) and kleft > 0.5,
+              "dhan_profile_ok=%s hours_left=%s keeper=%s" % (kh.get("profile_ok"), kleft, kh.get("action")))
+    else:
+        lines.append("Dhan टोकन: समाप्ति %s • बचे %s घंटे" % (exp or "?", "%.1f" % left if left is not None else "?"))
+        check("token", left is not None and left > 2, "hours_left=%s" % left)
 
     try:   # B297: the static NSE holiday list only covers 2026; from 2027 the app fails closed (no LIVE analysis) until the official list is added
         import v3_equity_session_calendar as _cal

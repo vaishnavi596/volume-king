@@ -30,6 +30,9 @@ def renewal_decision(token_source, expiry_time, now=None, lead_minutes=90):
     remaining = expiry_time.astimezone(timezone.utc) - current.astimezone(timezone.utc)
     if remaining <= timedelta(0):
         return {"state": "expired", "action": "reauthenticate", "renew_token_allowed": False}
+    if token_source == "totp_generated":
+        # B531: the server's token keeper makes a fresh token itself (PIN + TOTP); RenewToken is never used for it
+        return {"state": "valid", "action": "keeper_regenerates", "renew_token_allowed": False}
     if token_source != "dhan_web":
         return {"state": "provenance_unverified" if token_source == "unknown" else "renew_api_unsupported",
                 "action": "use_verified_authentication_flow", "renew_token_allowed": False}

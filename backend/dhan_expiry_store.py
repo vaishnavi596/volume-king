@@ -9,10 +9,12 @@ from pathlib import Path
 import tempfile
 from datetime import datetime, timezone
 
+TRUSTED_SOURCES = ("dhan_web", "totp_generated")
+
 
 def save_expiry_metadata(path, expiry_utc, source="dhan_web"):
-    if source != "dhan_web":
-        raise ValueError("Only verified Dhan Web expiry can be persisted")
+    if source not in TRUSTED_SOURCES:   # B531: totp_generated = made and profile-verified by the server's own token keeper
+        raise ValueError("Only verified Dhan Web or keeper-generated expiry can be persisted")
     try:
         parsed = datetime.fromisoformat(expiry_utc)
     except (TypeError, ValueError):
@@ -71,7 +73,7 @@ def load_expiry_metadata(path):
         data=json.loads(raw)
     if not isinstance(data, dict) or set(data) != {"source", "expires_at"}:
         raise ValueError("Unexpected expiry metadata")
-    if data["source"] != "dhan_web":
+    if data["source"] not in TRUSTED_SOURCES:
         raise ValueError("Unverified expiry provenance")
     try:
         expiry = datetime.fromisoformat(data["expires_at"])
@@ -79,4 +81,4 @@ def load_expiry_metadata(path):
         raise ValueError("Invalid stored expiry") from None
     if expiry.tzinfo is None:
         raise ValueError("Stored expiry must have timezone")
-    return {"source": "dhan_web", "expires_at": expiry.astimezone(timezone.utc).isoformat()}
+    return {"source": data["source"], "expires_at": expiry.astimezone(timezone.utc).isoformat()}

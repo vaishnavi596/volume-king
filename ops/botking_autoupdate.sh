@@ -194,6 +194,9 @@ for (t,) in c.execute("select name from sqlite_master where type='table' and nam
         print("  " + str(r)[:300])
 PYM
 )" ;;
+  # B531: Dhan token keeper - its last Dhan profile answer (secret-free) + journal; token_check_now runs one keeper pass
+  token_health) act_result 1 "$(cat "$PRIV/dhan-token-health.json" 2>&1; sudo journalctl -u botking-dhan-token-keeper.service -n 12 --no-pager -o short-iso 2>&1 | cut -c1-260; systemctl list-timers --all --no-pager 2>&1 | grep -E 'token-keeper|dhan-renewal' | cut -c1-200)" ;;
+  token_check_now) sudo systemctl start botking-dhan-token-keeper.service >/dev/null 2>&1; act_result 1 "$(sudo journalctl -u botking-dhan-token-keeper.service -n 4 --no-pager -o cat 2>&1 | cut -c1-260)" ;;
   backup_now) sudo systemctl start --no-block botking-journal-backup.service >/dev/null 2>&1; act_result 1 "full backup started - files in 4g-ai-memory/server-backup/ within ~2 min" ;;
   expired_request) act_result 0 "request older than 30 min - not run (send it again with a fresh time)" ;;
   *) act_result 0 "unknown action" ;;
