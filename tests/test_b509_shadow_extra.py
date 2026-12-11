@@ -104,3 +104,51 @@ class PostExitReportTests(unittest.TestCase):
         self.assertIn("TRENT", o)
         self.assertIn("एंट्री तक नहीं लौटा", o)
         self.assertIn("60 मि पर", o)
+
+
+T0 = 1_796_000_000 - (1_796_000_000 + 19800) % 86400 + 4 * 3600   # a morning time in IST
+
+
+class TwinTests(unittest.TestCase):
+    def _bot(self, px):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+        import auto_bot as ab
+        b = ab.AutoBot.__new__(ab.AutoBot)
+        b.deps = {"px_raw": lambda seg, sid: px[0]}
+        b.state = {"twins": [{"id": "a", "name": "X", "side": "PE", "real_side": "CE", "strike": 100, "t": T0, "kind": "S", "qty": 10, "seg": "NSE_FNO", "sid": "1", "exit": None}]}
+        return ab, b
+
+    def test_stop_target_cut_and_report(self):
+        px = [100.0]
+        ab, b = self._bot(px)
+        b._twin_tick(T0 + 5)                 # first tick = entry at 100
+        self.assertEqual(b.state["twins"][0]["entry"], 100.0)
+        px[0] = 104.0; b._twin_tick(T0 + 60)
+        self.assertIsNone(b.state["twins"][0]["exit"])
+        px[0] = 105.2; b._twin_tick(T0 + 70)
+        ex = b.state["twins"][0]["exit"]
+        self.assertEqual(ex["reason"], "TARGET")
+        self.assertAlmostEqual(ex["pnl"], 5.0 * 10 - 50.0)
+        out = "\n".join(ab.twin_lines(b.state["twins"], [{"id": "a", "entry": 100.0, "exit": {"pnl": -80, "reason": "STOP_LOSS"}}]))
+        self.assertIn("चार चाल", out)
+        self.assertIn("-80", out)
+
+    def test_early_cut(self):
+        px = [100.0]
+        ab, b = self._bot(px)
+        b._twin_tick(T0 + 5)
+        px[0] = 96.5
+        b._twin_tick(T0 + 200)
+        self.assertEqual(b.state["twins"][0]["exit"]["reason"], "BOT_EARLY_CUT")
+
+    def test_instant_shadows_open_both_sides_once(self):
+        px = [100.0]
+        ab, b = self._bot(px)
+        b.state["twins"] = []
+        b.deps.update({"contract": lambda n, e, s, side: {"seg": "NSE_FNO", "sid": 7 if side == "CE" else 8, "lot": 50},
+                       "watch_raw": lambda *a: None, "strikes": lambda n: ("2026-12-29", [90, 100, 110]), "spot": lambda n: 101.0})
+        b._shadow_instant("X", 1, T0)
+        b._shadow_instant("X", 1, T0 + 30)      # same name+direction within 20 min: ignored
+        kinds = sorted((w["kind"], w["side"]) for w in b.state["twins"])
+        self.assertEqual(kinds, [("CI", "PE"), ("CS", "CE")])

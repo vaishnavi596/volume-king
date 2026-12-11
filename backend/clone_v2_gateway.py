@@ -2590,6 +2590,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         w = app_post_watch.get(pos_id)
         return ws_px(w[0], w[1], 20.0) if w else None
 
+    def auto_watch_raw(key, seg, sid, secs):   # B519: keep an extra option ticking (paper twin of an experiment trade)
+        app_post_watch[key] = (str(seg), str(sid), time.time() + float(secs))
+
+    def auto_px_raw(seg, sid):   # B519
+        return ws_px(seg, sid, 20.0)
+
     def auto_flow(name):   # B402: the recorded money rows (futures build-up + call/put option money) of one name
         return mflow.recent(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "market-flow.jsonl"), name)
 
@@ -2718,7 +2724,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
-                    "plan": auto_plan, "tag": auto_tag, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "post_px": auto_post_px, "vix": auto_vix,
+                    "plan": auto_plan, "tag": auto_tag, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
 

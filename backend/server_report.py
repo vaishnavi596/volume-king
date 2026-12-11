@@ -270,6 +270,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             try:   # B518: every exit's premium path for 60 minutes, and what the skipped names did next
                 lines.extend(_ab.postexit_premium_lines(jr, day0))
                 lines.extend(_ab.missed_lines(tape, day0))
+                lines.extend(_ab.twin_lines(ast.get("twins") or [], jr, day0))
             except Exception as exc:
                 lines.append("निकास/छोड़े-गए रिपोर्ट पढ़ नहीं सके (%s)" % type(exc).__name__)
             if jr:   # B320: per-trade review for the after-market analysis

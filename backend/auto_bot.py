@@ -1465,6 +1465,10 @@ class AutoBot:
         """Every cycle: sample the price of each open journal trade (peak / trough / path) and note booked-half / stop moves;
         a trade that is no longer open is closed in the journal with the reason and a plain explanation."""
         get_pos = self.deps.get("position")
+        try:
+            self._twin_tick(now)
+        except Exception:
+            pass
         for j in self.state.setdefault("journal", []):
             if j.get("exit") is not None:
                 if j.get("post2") and self.deps.get("post_px"):
@@ -1522,6 +1526,74 @@ class AutoBot:
                 except Exception:
                     pass
                 j["lines"] = self._jlines(j, j["exit"])
+
+    def _twin_add(self, w):
+        w.update({"entry": None, "exit": None})
+        self.state.setdefault("twins", []).append(w)
+        del self.state["twins"][:-400]
+
+    def _shadow_instant(self, name, bd, now):
+        """B519 (owner 11 Dec): the moment the boxes / filters / categories / confidence all agree (BEFORE the 3-minute stability wait and the confirmation cycles) open two paper
+        shadows - INVERTED and STRAIGHT - at the first live tick, to see what waiting costs. Paper records only; capped so the 945 MB server keeps its memory."""
+        if not (self.deps.get("contract") and self.deps.get("watch_raw") and self.deps.get("px_raw") and self.deps.get("strikes") and self.deps.get("spot")):
+            return
+        key = "%s|%s" % (name, bd)
+        last = self.state.setdefault("sh_last", {})
+        if now - last.get(key, 0) < 1200:
+            return
+        tw = self.state.get("twins") or []
+        if sum(1 for w in tw if w.get("exit") is None) >= 10 or sum(1 for w in tw if w.get("kind") in ("CI", "CS") and datetime.fromtimestamp(w["t"], IST).date() == datetime.fromtimestamp(now, IST).date()) >= 40:
+            return
+        pick, spot = self.deps["strikes"](name), self.deps["spot"](name)
+        if not pick or not spot:
+            return
+        expiry, strikes = pick
+        strike = min(strikes, key=lambda k: abs(k - spot))
+        gside = "CE" if bd > 0 else "PE"
+        for kind, side in (("CS", gside), ("CI", "PE" if gside == "CE" else "CE")):
+            tc = self.deps["contract"](name, expiry, strike, side)
+            if not (isinstance(tc, dict) and tc.get("seg") is not None and tc.get("sid") is not None):
+                continue
+            wid = "%s-%s-%d" % (name, kind, int(now))
+            self.deps["watch_raw"]("twin:%s" % wid, tc["seg"], tc["sid"], 8 * 3600)
+            self._twin_add({"id": wid, "kind": kind, "name": name, "side": side, "real_side": None, "strike": strike, "t": int(now),
+                            "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
+        last[key] = int(now)
+
+    def _twin_tick(self, now):
+        """B519: advance every open paper shadow (stop / target at +-SIMPLE_PCT, 3-minute early cut, 15:15 square-off, flat Rs25 per order)."""
+        px_get = self.deps.get("px_raw")
+        if not px_get:
+            return
+        hm = datetime.fromtimestamp(now, IST)
+        for w in self.state.get("twins") or []:
+            if w.get("exit") is not None:
+                continue
+            px = px_get(w["seg"], w["sid"])
+            if w.get("entry") is None:   # the first live tick is the entry; no tick for 3 minutes -> dropped
+                if isinstance(px, (int, float)) and px > 0:
+                    w["entry"], w["t0"] = round(float(px), 2), int(now)
+                    w["stop"], w["target"] = round(px * (1.0 - SIMPLE_PCT / 100.0), 2), round(px * (1.0 + SIMPLE_PCT / 100.0), 2)
+                elif now - w["t"] > 180:
+                    w["exit"] = {"t": int(now), "px": None, "reason": "NO_TICK", "pnl": None}
+                continue
+            if not isinstance(px, (int, float)) or px <= 0:
+                continue
+            age = now - w.get("t0", w["t"])
+            reason = ex = None
+            if px <= w["stop"]:
+                reason, ex = "STOP_LOSS", w["stop"]
+            elif px >= w["target"]:
+                reason, ex = "TARGET", w["target"]
+            elif 180 <= age <= 420 and not w.get("ec"):
+                w["ec"] = True
+                if px <= w["entry"] * 0.97:
+                    reason, ex = "BOT_EARLY_CUT", px
+            if reason is None and (hm.hour, hm.minute) >= (15, 15):
+                reason, ex = "BOT_SQUARE_OFF", px
+            if reason:
+                q = w.get("qty") or 1
+                w["exit"] = {"t": int(now), "px": round(float(ex), 2), "reason": reason, "pnl": round((float(ex) - w["entry"]) * q - 50.0, 2)}
 
     def _post2_update(self, j, now):
         """B518: sample the premium of an exited option (high / low / value at 60 minutes). Never touches an order."""
@@ -2474,6 +2546,11 @@ class AutoBot:
             st["why"] = "भरोसा कम: बॉक्स %.0f%% (चाहिए %.0f), फ़िल्टर %.0f%% (चाहिए %.0f)%s" % (bp, need_box, fp, need_flt, " • सुबह की खिड़की" if in_morning else "")
             self.state["seen"].pop(name, None)
             return
+        try:
+            if _alt_on_now(now):
+                self._shadow_instant(name, bd, now)   # B519: instant shadows (no stability / confirmation wait)
+        except Exception:
+            pass
         if not stable:
             st["why"] = why_unstable
             self.state["seen"].pop(name, None)
@@ -2724,6 +2801,15 @@ class AutoBot:
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)
         mine_open.append({"id": pos["id"], "name": name, **({"exp": True} if simple else {}), **({"wait": True, "filled": False} if wait_px is not None else {})})
+        try:   # B519 (owner 11 Dec): paper "twin" of every inverted experiment trade = the STRAIGHT trade (signal's own side), same +-5% levels, early cut and costs; the entry is the first live tick of that contract. Records only.
+            if inv and simple and self.deps.get("contract") and self.deps.get("px_raw"):
+                _tc = self.deps["contract"](name, expiry, strike, gside)
+                if isinstance(_tc, dict) and _tc.get("seg") is not None and _tc.get("sid") is not None:
+                    self.deps["watch_raw"]("twin:%s" % pos["id"], _tc["seg"], _tc["sid"], 8 * 3600)
+                    self._twin_add({"id": pos["id"], "kind": "S", "name": name, "side": gside, "real_side": side, "strike": strike, "t": int(now),
+                                    "qty": pos.get("qty"), "seg": str(_tc["seg"]), "sid": str(_tc["sid"])})
+        except Exception:
+            pass
         self.state["alt_n"] = int(self.state.get("alt_n") or 0) + 1   # B496: next trade takes the other side
         if (inv or simple) and self.deps.get("tag"):
             try:
@@ -2740,6 +2826,10 @@ class AutoBot:
         st["why"] = ("प्रतीक्षा-ऑर्डर लगा @%.2f" % wait_px) if wait_px is not None else "सौदा लिया"
         self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [%s: बॉक्स %.0f%%, फ़िल्टर %.0f%%, सलाहकार %s%%]%s" % (
             name, strike, side, lots, premium, stop, target, label, bp, fp, plan.get("agree_pct"), (" | " + "; ".join(n for n in notes if n)) if any(notes) else ""))
+
+
+def _alt_on_now(now):
+    return bool(INVERT_SIGNALS and ALT_FROM and datetime.fromtimestamp(now, IST).date().isoformat() >= ALT_FROM)
 
 
 def tape_summary(rows, day_start=None):
@@ -2898,6 +2988,39 @@ def postexit_premium_lines(journal, day_start=None):
         out.append("  %s %s %s • निकास %.2f (%s) • ऊँचा %+.1f%% (%d मि बाद) • नीचा %+.1f%% (%d मि बाद) • %s%s" % (
             datetime.fromtimestamp(j["t"], IST).strftime("%H:%M"), j.get("name"), j.get("side"), p0, ex.get("reason"), hi, mh, lo, ml, back, end))
     return out
+
+
+def twin_lines(twins, journal, day_start=None):
+    """B519 (owner 11 Dec): four paper tracks side by side (after-wait = what the bot really does; instant = the moment the signal first agreed, no stability/confirm wait):
+    REAL inverted (after wait) / STRAIGHT twin (after wait) / INVERTED instant / STRAIGHT instant. % = net P&L on the premium paid."""
+    tw = [w for w in twins or [] if isinstance(w, dict) and (day_start is None or w.get("t", 0) >= day_start)]
+    if not tw:
+        return ["चार चाल की तुलना (कागज़ पर): अभी कोई सौदा नहीं"]
+    real = {j.get("id"): j for j in journal or [] if isinstance(j, dict)}
+    acc = {"A": [], "S": [], "CI": [], "CS": []}
+    pairs = []
+    for w in tw:
+        ex = w.get("exit") or {}
+        if w.get("entry") and isinstance(ex.get("pnl"), (int, float)):
+            acc[w.get("kind") or "S"].append((ex["pnl"], 100.0 * ex["pnl"] / (w["entry"] * (w.get("qty") or 1))))
+        if w.get("kind") == "S":
+            j = real.get(w["id"]) or {}
+            rp = (j.get("exit") or {}).get("pnl")
+            if isinstance(rp, (int, float)) and j.get("entry"):
+                acc["A"].append((rp, 100.0 * rp / (j["entry"] * (w.get("qty") or 1))))
+            pairs.append("  %s %s • असली उल्टा %s %s • सीधा-जुड़वाँ %s %s" % (
+                datetime.fromtimestamp(w["t"], IST).strftime("%H:%M"), w["name"], w.get("real_side"),
+                ("%+d (%s)" % (rp, (j.get("exit") or {}).get("reason"))) if isinstance(rp, (int, float)) else "चल रहा",
+                w.get("side"), ("%+d (%s)" % (ex["pnl"], ex.get("reason"))) if isinstance(ex.get("pnl"), (int, float)) else "चल रहा"))
+    names = (("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"))
+    out = ["चार चाल की तुलना (कागज़ पर; वही ±5%% / 3-मिनट कटौती / ₹25 खर्च; %% = प्रीमियम पर):"]
+    for k, title in names:
+        v = acc[k]
+        if v:
+            out.append("  %s: %d सौदे • जीते %d • कुल %+d • औसत %+.1f%%" % (title, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))
+        else:
+            out.append("  %s: अभी कोई बंद सौदा नहीं" % title)
+    return out + pairs[-8:]
 
 
 def missed_lines(rows, day_start=None):
