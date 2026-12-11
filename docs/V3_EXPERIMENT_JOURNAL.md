@@ -56,3 +56,5 @@
 - **सिर्फ़ तय कमांड (कोई खुला shell नहीं):** status, timers, disk_ram, log_runner, log_gateway, log_updater, log_doctor, log_backup, report_health, report_market, report_orders, restart_runner, restart_gateway, restart_all, update_now, replay_now। फ़ोन की बटन-माँग को पहले मौका मिलता है।
 - **सेटअप:** अलग कमांड नहीं — यह अपडेटर स्क्रिप्ट के साथ अपने-आप सर्वर पर पहुँचता है (CI हरी होने पर)। Dhan टोकन, ट्रेडिंग नियम और प्रयोग की सेटिंग को हाथ नहीं लगाया।
 - टेस्ट: `tests/test_b529_github_command_note.py` (एक बार चलना, पुरानी पर्ची, अनजान कमांड, टोकन छिपाना)।
+- **B529 CI:** Full Regression Gate #48771798375 हरी (SHA 049217b)।
+- **B530 (मालिक का सवाल: क्या सर्वर का सारा डेटा भी पहुँचेगा?):** पर्ची से पढ़ने वाली चार और कमांड — `paper_today` (आज के पेपर सौदे ट्रैक/टैग-वार, जीत, नेट), `journal_tail` (सिग्नल जर्नल की आख़िरी 40 पंक्तियाँ), `memory_summary` (मेमोरी बैंक की तालिकाएँ, गिनती, आख़िरी पंक्तियाँ; सिर्फ़-पढ़ने मोड), `backup_now` (पूरा बैकअप तुरंत निजी repo में)। ट्रैक-तुलना के लिए `report_market`/`report_orders`।

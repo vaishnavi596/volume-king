@@ -157,6 +157,44 @@ try:
 except Exception:
     print("report not available: "+r[:300])' 2>&1)"
     act_result 1 "$T" ;;
+  # B530 (owner 11 Dec): read-only data exports for the GitHub note (small, masked on the way out). backup_now sends the full files to server-backup/.
+  journal_tail) act_result 1 "$(tail -n 40 "$PRIV/signals-journal.jsonl" 2>&1 | cut -c1-260)" ;;
+  paper_today) act_result 1 "$(python3 - /home/opc/botking-clone-v2-runtime <<'PYT' 2>&1
+import json, os, sys, time
+base = sys.argv[1]
+day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 19800))
+ist = lambda t: time.strftime("%H:%M", time.gmtime(float(t) + 19800)) if t else "-"
+for f in ("paper_state.json", "paper_state.json.auto.json"):
+    try:
+        d = json.load(open(os.path.join(base, f)))
+    except Exception as e:
+        print(f, "not readable:", type(e).__name__); continue
+    rows = [p for p in (d.get("positions", []) if isinstance(d, dict) else d) if isinstance(p, dict)]
+    today = [p for p in rows if time.strftime("%Y-%m-%d", time.gmtime(float(p.get("opened_at") or 0) + 19800)) == day or p.get("status") in ("OPEN", "PENDING")]
+    print("== %s: %d today (of %d)" % (f, len(today), len(rows)))
+    by = {}
+    for p in today:
+        b = by.setdefault(p.get("tag") or "-", [0, 0, 0.0])
+        if p.get("status") == "CLOSED":
+            b[0] += 1; b[1] += 1 if (p.get("net_pnl") or 0) > 0 else 0; b[2] += float(p.get("net_pnl") or 0)
+    for t, (n, w, s) in sorted(by.items()):
+        print("%s: closed %d, won %d, net %.0f" % (t, n, w, s))
+    for p in today[-30:]:
+        print("%s %s-%s %s %s %s->%s %s net %s" % (p.get("status"), ist(p.get("opened_at")), ist(p.get("closed_at")), p.get("tag") or "", p.get("symbol"), p.get("entry"), p.get("exit"), p.get("reason") or "", p.get("net_pnl")))
+PYT
+)" ;;
+  memory_summary) act_result 1 "$(python3 - "$PRIV/brain-memory.sqlite3" <<'PYM' 2>&1
+import sqlite3, sys
+c = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True, timeout=10)
+for (t,) in c.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'"):
+    cols = [r[1] for r in c.execute("pragma table_info(%s)" % t)]
+    n = c.execute("select count(*) from %s" % t).fetchone()[0]
+    print("== %s: %d rows; columns: %s" % (t, n, ", ".join(cols)[:300]))
+    for r in c.execute("select * from %s order by rowid desc limit 3" % t):
+        print("  " + str(r)[:300])
+PYM
+)" ;;
+  backup_now) sudo systemctl start --no-block botking-journal-backup.service >/dev/null 2>&1; act_result 1 "full backup started - files in 4g-ai-memory/server-backup/ within ~2 min" ;;
   expired_request) act_result 0 "request older than 30 min - not run (send it again with a fresh time)" ;;
   *) act_result 0 "unknown action" ;;
 esac

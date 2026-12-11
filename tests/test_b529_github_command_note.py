@@ -42,7 +42,7 @@ class B529GithubCommandNote(unittest.TestCase):
     def test_phone_request_has_priority_and_fixed_list_kept(self):
         self.assertLess(UPD.index('REQ="$PRIV/server-action-request.json"'), UPD.index('if [ -z "$ACT" ]; then'))
         for a in ("status)", "restart_runner)", "log_runner)", "update_now)", "timers)", "disk_ram)", "log_doctor)",
-                  "log_backup)", "report_health|report_market|report_orders)", "expired_request)", '*) act_result 0 "unknown action"'):
+                  "log_backup)", "report_health|report_market|report_orders)", "expired_request)", "journal_tail)", "paper_today)", "memory_summary)", "backup_now)", '*) act_result 0 "unknown action"'):
             self.assertIn(a, UPD)
         self.assertIn("LIVE_ORDERS_ENABLED = False", UPD)
 
@@ -77,3 +77,13 @@ class B529GithubCommandNote(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class B530DataExports(unittest.TestCase):
+    def test_exports_are_read_only_python(self):
+        for tag in ("PYT", "PYM"):
+            code = re.search(r"<<'%s' 2>&1\n(.*?)\n%s\n" % (tag, tag), UPD, re.S).group(1)
+            compile(code, tag, "exec")
+            for bad in ("os.remove", "unlink", "subprocess", ".write(", "insert ", "delete ", "update "):
+                self.assertNotIn(bad, code.lower() if bad.endswith(" ") else code)
+        self.assertIn('mode=ro', UPD)
