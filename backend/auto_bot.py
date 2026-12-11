@@ -1530,6 +1530,11 @@ class AutoBot:
 
     def _twin_add(self, w):
         w.update({"entry": None, "exit": None})
+        try:   # B525: market direction at the moment of entry (NIFTY % since open) for every track
+            if w.get("mv") is None:
+                w["mv"] = (self._regime(w.get("t") or time.time()) or {}).get("move_pct")
+        except Exception:
+            pass
         self.state.setdefault("twins", []).append(w)
         del self.state["twins"][:-400]
 
@@ -1600,6 +1605,15 @@ class AutoBot:
         hm = datetime.fromtimestamp(now, IST)
         for w in self.state.get("twins") or []:
             if w.get("exit") is not None:
+                try:   # B525: keep watching 30 minutes after the exit - how far it went afterwards (high / low vs the exit price)
+                    ex0 = w["exit"]
+                    if ex0.get("px") and now - ex0["t"] <= 1800:
+                        q = px_get(w["seg"], w["sid"])
+                        if isinstance(q, (int, float)) and q > 0:
+                            pp = w.setdefault("pp", {"hi": ex0["px"], "lo": ex0["px"]})
+                            pp["hi"], pp["lo"] = max(pp["hi"], float(q)), min(pp["lo"], float(q))
+                except Exception:
+                    pass
                 continue
             px = px_get(w["seg"], w["sid"])
             if w.get("entry") is None:   # the first live tick is the entry; no tick for 3 minutes -> dropped
@@ -1612,6 +1626,10 @@ class AutoBot:
             if not isinstance(px, (int, float)) or px <= 0:
                 continue
             age = now - w.get("t0", w["t"])
+            if px > w.get("hi", 0):   # B525: best / worst premium and when (for profit-booking research)
+                w["hi"], w["hi_t"] = round(float(px), 2), int(now)
+            if px < w.get("lo", 1e18):
+                w["lo"], w["lo_t"] = round(float(px), 2), int(now)
             reason = ex = None
             if px <= w["stop"]:
                 reason, ex = "STOP_LOSS", w["stop"]
@@ -3070,6 +3088,38 @@ def twin_lines(twins, journal, day_start=None):
         else:
             out.append("  %s: अभी कोई बंद सौदा नहीं" % title)
     return out + pairs[-8:]
+
+
+def twin_market_lines(twins, day_start=None):
+    """B525 (owner 11 Dec): every paper track split by the market at entry (NIFTY % since open: up >= +0.3 / down <= -0.3 / flat) and by whether the bought direction went WITH the market
+    (CE in an up market, PE in a down market) or AGAINST it; plus how far the premium ran (best +x%) and went on after the exit - for the profit-booking / stop research."""
+    tw = [w for w in twins or [] if isinstance(w, dict) and w.get("entry") and (w.get("exit") or {}).get("pnl") is not None and (day_start is None or w.get("t", 0) >= day_start)]
+    if not tw:
+        return ["बाज़ार की दिशा के हिसाब से ट्रैक: अभी कोई बंद सौदा नहीं"]
+    tit = {"S": "सीधा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन"}
+    grp = {}
+    for w in tw:
+        mv = w.get("mv")
+        if not isinstance(mv, (int, float)) or abs(mv) < 0.3:
+            b = "बाज़ार सपाट"
+        else:
+            up = mv > 0
+            b = ("तेज़ी में साथ" if (w["side"] == "CE") == up else "तेज़ी में उल्टा") if up else ("मंदी में साथ" if (w["side"] == "PE") else "मंदी में उल्टा")
+        grp.setdefault((w.get("kind") or "S", b), []).append(w)
+    out = ["बाज़ार की दिशा के हिसाब से ट्रैक (साथ = CE तेज़ी में / PE मंदी में; सौदे • जीते • कुल):"]
+    for (k, b), v in sorted(grp.items()):
+        out.append("  %s • %s: %d • %d • %+d" % (tit.get(k, k), b, len(v), sum(1 for w in v if w["exit"]["pnl"] > 0), sum(w["exit"]["pnl"] for w in v)))
+    hi = [100.0 * (w["hi"] - w["entry"]) / w["entry"] for w in tw if w.get("hi")]
+    if hi:
+        n = len(hi)
+        out.append("  प्रीमियम का शिखर (एंट्री से): %d सौदों में +3%% तक %d • +5%% तक %d • +8%% तक %d • औसत शिखर %+.1f%%" % (
+            n, sum(1 for x in hi if x >= 3), sum(1 for x in hi if x >= 5), sum(1 for x in hi if x >= 8), sum(hi) / n))
+    af = [(w["exit"]["reason"], 100.0 * (w["pp"]["hi"] - w["exit"]["px"]) / w["exit"]["px"], 100.0 * (w["pp"]["lo"] - w["exit"]["px"]) / w["exit"]["px"]) for w in tw if w.get("pp") and w["exit"].get("px")]
+    for reason in ("TARGET", "STOP_LOSS"):
+        v = [x for x in af if x[0] == reason]
+        if v:
+            out.append("  %s के बाद 30 मिनट में (निकास-भाव से): %d सौदे • औसत ऊँचा %+.1f%% • औसत नीचा %+.1f%%" % (reason, len(v), sum(x[1] for x in v) / len(v), sum(x[2] for x in v) / len(v)))
+    return out
 
 
 def missed_lines(rows, day_start=None):

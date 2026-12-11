@@ -196,3 +196,19 @@ class WatchRestoreTests(unittest.TestCase):   # B524
         self.assertEqual(missing_defaults(groups, defaults, maximum=70), ["B", "C"])
         self.assertEqual(missing_defaults(groups, defaults, maximum=4), ["B"])   # capacity respected (3 held, room 1)
         self.assertEqual(missing_defaults([["A", "B", "C", "D"], [], [], [], []], defaults, maximum=70), [])
+
+
+class MarketBucketTests(unittest.TestCase):   # B525
+    def test_buckets_peak_and_after_exit(self):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+        import auto_bot as ab
+        mk = lambda kind, side, mv, pnl, hi: {"kind": kind, "side": side, "mv": mv, "t": T0, "entry": 100.0, "hi": hi, "qty": 1,
+                                              "exit": {"t": T0 + 60, "px": 105.0, "reason": "TARGET", "pnl": pnl}, "pp": {"hi": 108.0, "lo": 104.0}}
+        out = "\n".join(ab.twin_market_lines([mk("CS", "CE", 0.6, 100, 105.0), mk("CI", "PE", 0.6, -50, 102.0), mk("S", "PE", -0.5, 70, 106.0), mk("CS", "CE", 0.1, 5, 101.0)]))
+        self.assertIn("सीधा तुरंत • तेज़ी में साथ: 1 • 1 • +100", out)
+        self.assertIn("उल्टा तुरंत • तेज़ी में उल्टा: 1 • 0 • -50", out)
+        self.assertIn("सीधा-जुड़वाँ • मंदी में साथ: 1 • 1 • +70", out)
+        self.assertIn("बाज़ार सपाट", out)
+        self.assertIn("शिखर", out)
+        self.assertIn("TARGET के बाद 30 मिनट", out)
