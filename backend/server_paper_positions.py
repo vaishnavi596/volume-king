@@ -573,7 +573,7 @@ class PaperEngine:
         """B474 (owner 09 Dec, from the exit research): reaching the target does not sell. The stop is raised to lock 70% of the gain, the target moves one more
         equal step up, and the (flow-exit) guard keeps watching. Hitting the extended target, or the locked stop, ends the trade. True = handled (do not close now)."""
         try:
-            if os.environ.get("BOTKING_TARGET_REVIEW", "1") == "0" or not buy or p.get("target_reviewed") or p.get("entry") is None or tgt <= p["entry"]:
+            if os.environ.get("BOTKING_TARGET_REVIEW", "1") == "0" or not buy or p.get("target_reviewed") or p.get("entry") is None or tgt <= p["entry"] or p.get("tag") in ("🔄उल्टा", "सीधा"):   # B516 (owner 11 Dec): experiment trades exit at the plain target, no lock/extend
                 return False
             entry = float(p["entry"]);gain = float(tgt) - entry
             lock = round(entry + gain * self.TARGET_LOCK_PCT / 100.0, 2)

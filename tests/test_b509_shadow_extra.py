@@ -79,3 +79,10 @@ class FalseAlarmTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExperimentTargetTests(unittest.TestCase):
+    def test_tagged_trade_skips_target_review(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "backend", "server_paper_positions.py"), encoding="utf-8").read()
+        i = src.index("def _review_target")
+        self.assertIn('p.get("tag") in', src[i:i + 700])
