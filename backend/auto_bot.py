@@ -824,7 +824,7 @@ def night_lines(doc):
 
 
 
-def activity_lines(doc, tape, day_start=None):
+def activity_lines(doc, tape, day_start=None, hist=None):
     """B526 (owner 11 Dec): ALL names in one table, slowest first, so sluggish names can be swapped for livelier ones.
     Night data per name: average daily range, 15-minute move, own trades. Today's tape per name: average |15-minute move| of the underlying, how often it reached 0.15%
     (about +-5% on the option) either way, and how often the signal direction was right."""
@@ -845,9 +845,10 @@ def activity_lines(doc, tape, day_start=None):
     rows.sort(key=lambda t: t[0])
     out = ["सभी %d नामों की सुस्ती-तालिका (सबसे सुस्त पहले; दायरा = रोज़ की औसत ऊँचाई-नीचाई; आज 15मि चाल = अंडरलाइंग |औसत|; ≥0.15%% = कितनी बार ±5%% जितनी चाल; संकेत सही = आज):" % len(rows)]
     for atr, k, v, n, am, pct, (ok, nd) in rows:
-        out.append("  %s: दायरा %.1f%% • रात 15मि %s • आज 15मि %s (%d नमूने) ≥0.15%% %s • संकेत सही %s • अपने सौदे %d/%d %+d" % (
+        pf = move_profile((hist or {}).get(k), 7) if isinstance(hist, dict) else None   # B528: leg shape - average pullback inside the day and number of direction flips
+        out.append(("  %s: दायरा %.1f%% • रात 15मि %s • आज 15मि %s (%d नमूने) ≥0.15%% %s • संकेत सही %s • अपने सौदे %d/%d %+d" % (
             k, atr, ("%.2f%%" % v["m15"]) if v.get("m15") is not None else "—", ("%.2f%%" % am) if am is not None else "—", n,
-            ("%.0f%%" % pct) if pct is not None else "—", ("%d/%d" % (ok, nd)) if nd else "—", v.get("w", 0), v.get("n", 0), v.get("net", 0)))
+            ("%.0f%%" % pct) if pct is not None else "—", ("%d/%d" % (ok, nd)) if nd else "—", v.get("w", 0), v.get("n", 0), v.get("net", 0)) + ((" • पुलबैक %s%% पलटे %s (%d दिन)" % (pf["pb"], pf["flips"], pf["n"])) if pf and pf.get("pb") is not None else "")))
     return out
 
 
