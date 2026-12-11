@@ -82,6 +82,10 @@ systemctl reset-failed botking-dhan-renewal.service botking-clone-web-renew.serv
 [ -e "$ETC/dhan-token.recovery" ] && mv -f "$ETC/dhan-token.recovery" "$ETC/dhan-token.recovery.old-$(date +%s)"
 [ -f "$ETC/dhan-token" ] && cp -p "$ETC/dhan-token" "$ETC/dhan-token.before-b531"
 
+# TOTP codes depend on the server clock: say if it is not synced
+echo "server clock (UTC): $(date -u '+%Y-%m-%d %H:%M:%S') • NTP synced: $(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo ?)"
+echo "Dhan client id used: ****${CID: -4}"
+
 # 5. first fresh token now (prints only OK/HTTP code/validity - never the token, PIN or secret)
 cd "$APP"
 set +e

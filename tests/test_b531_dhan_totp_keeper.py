@@ -57,6 +57,7 @@ class FakeDhan:
             return _Resp(json.dumps({"dhanClientId": CID, "tokenValidity": self._validity(hours), "dataPlan": "Active"}).encode())
         if url.startswith(k.GENERATE_URL):
             q = dict(urllib.parse.parse_qsl(url.split("?", 1)[1]))
+            assert not req.data, "values must go only as query parameters (B531b)"
             assert q["dhanClientId"] == CID and q["pin"] == PIN and len(q["totp"]) == 6
             if not self.gen_ok:
                 raise urllib.error.HTTPError(url, self.gen_code, "x", {}, io.BytesIO(
@@ -131,6 +132,7 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(h["hold"])
         self.assertNotIn(PIN, json.dumps(h))
+        self.assertIn("Invalid pin", h["detail"])
         self.assertEqual(Path(self.cfg["token_file"]).read_text().strip(), OLD)
         n = len(dhan.calls)
         self.now += 3 * 3600

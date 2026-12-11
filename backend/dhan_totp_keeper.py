@@ -111,10 +111,10 @@ def generate_token(client_id, pin, secret, opener=None, at=None, sleep=time.slee
         t = time.time() if at is None else t + 30 - (t % 30) + 1
     code = totp_code(secret, at=t)
     fields = {"dhanClientId": str(client_id), "pin": str(pin), "totp": code}
+    # B531b: Dhan's documented form - the three values as query parameters of an empty POST. The first version also sent
+    # them as a form body; a server that reads both sees each value twice ("id,id") and answers "Unauthorized Request".
     url = GENERATE_URL + "?" + urllib.parse.urlencode(fields)
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(), method="POST",
-                                 headers={"Accept": "application/json",
-                                          "Content-Type": "application/x-www-form-urlencoded"})
+    req = urllib.request.Request(url, data=b"", method="POST", headers={"Accept": "application/json"})
     try:
         with (opener or _opener()).open(req, timeout=30) as r:
             data = json.loads(r.read(100000))
@@ -128,8 +128,9 @@ def generate_token(client_id, pin, secret, opener=None, at=None, sleep=time.slee
         return None, {"http": None, "refused": False, "detail": type(e).__name__}
     token = data.get("accessToken") if isinstance(data, dict) else None
     if not isinstance(token, str) or len(token) < 40:
-        msg = data.get("errorMessage") or data.get("message") or data.get("status") if isinstance(data, dict) else ""
-        return None, {"http": 200, "refused": True, "detail": _clean(msg or "no accessToken in reply", pin, code, secret)}
+        # whole reply (secrets and long strings removed) so the reason is visible, e.g. {"status":"error","message":...}
+        reply = json.dumps(data, ensure_ascii=False) if isinstance(data, dict) else str(data)
+        return None, {"http": 200, "refused": True, "detail": _clean(reply or "no accessToken in reply", pin, code, secret)}
     return token, {"http": 200, "refused": False, "detail": "ok"}
 
 
@@ -249,6 +250,8 @@ def run_once(cfg, opener=None, now=None, force=False, sleep=time.sleep):
             state["hold_fingerprint"] = fp
             health["hold"] = True
     del new
+    if not result["ok"]:
+        health["detail"] = result["detail"]     # the generate answer, not the old token's profile answer
     state["last_generate_result"] = result
     health.update(last_generate_at=state["last_generate_at"], last_generate_result=result)
     _atomic_write(cfg["state_file"], json.dumps(state, sort_keys=True) + "\n")
