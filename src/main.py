@@ -13164,6 +13164,7 @@ console.log('BOT KING Lightweight Charts ready');
             selected=watch_refresh_priority([sym for sym in all_watch_symbols()
                 if sym in DHAN_VERIFIED_SYMBOLS and sym not in ("NIFTY","BANKNIFTY","SENSEX")],generation)
         for sym in selected:
+            await asyncio.sleep(0)   # B514: one pass over ~49 names copies+validates every name's candles back to back (1.7-3 s frozen page on 10 Dec); let the UI loop breathe between names
             prior_three=shared_history(sym,"3m")
             fetched=prior_three.get("candle_fetched_at")
             if (valid_candle_history(prior_three.get("bars"))
