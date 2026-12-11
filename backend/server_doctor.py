@@ -272,7 +272,9 @@ class Doctor:
                 _simrun = bool(_sr.get("started")) and _sr["started"] > (_sl.get("at") or 0) and now - _sr["started"] < 3 * 3600
             except Exception:
                 _simrun = False
-            if ri.get("total_mb") and ri["avail_pct"] < (2.5 if _simrun else 6.0):
+            _low = bool(ri.get("total_mb") and ri["avail_pct"] < (2.5 if _simrun else 6.0))
+            st["ram_low_n"] = (st.get("ram_low_n", 0) + 1) if _low else 0   # B521: a report build forks a ~200 MB child for under a minute -> a one-minute dip is not a leak; restart only when low for 3 checks in a row (or almost nothing left)
+            if _low and (st["ram_low_n"] >= 3 or ri["avail_pct"] < 2.0):
                 problems.append(("ram", "RAM लगभग भरी: खाली %s%% (%s MB)" % (ri["avail_pct"], ri["avail_mb"]), "restart_runner", "restart_all"))
             elif ri.get("total_mb") and ri["avail_pct"] < 12.0 and not st["bad"].get("ram_warn"):
                 st["bad"]["ram_warn"] = int(now)
