@@ -31,3 +31,10 @@ def normalize_watchlists(groups, *, maximum=MAX_EQUITIES):
             seen.add(symbol)
         cleaned.append(target)
     return cleaned
+
+
+def missing_defaults(groups, defaults, *, maximum=MAX_EQUITIES):
+    """B524 (owner 11 Dec): default names that are in NO list right now (removed by mistake), limited by the global capacity."""
+    have = {s for g in groups for s in g}
+    room = max(0, maximum - len(have))
+    return [s for s in dict.fromkeys(defaults) if s not in have][:room]

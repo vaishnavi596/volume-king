@@ -184,3 +184,15 @@ class TwinTests(unittest.TestCase):
             sr._build_isolated = orig
         self.assertEqual(len(calls), 2)
 
+
+
+class WatchRestoreTests(unittest.TestCase):   # B524
+    def test_missing_defaults_return_to_list(self):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+        from watchlist_policy import missing_defaults
+        defaults = ["A", "B", "C", "D"]
+        groups = [["A", "D"], ["X"], [], [], []]
+        self.assertEqual(missing_defaults(groups, defaults, maximum=70), ["B", "C"])
+        self.assertEqual(missing_defaults(groups, defaults, maximum=4), ["B"])   # capacity respected (3 held, room 1)
+        self.assertEqual(missing_defaults([["A", "B", "C", "D"], [], [], [], []], defaults, maximum=70), [])

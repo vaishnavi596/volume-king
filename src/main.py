@@ -28,7 +28,7 @@ import urllib.parse
 from market_feed import FeedError, SessionExpired
 from server_feed import ServerDhanReadOnly, DHAN_VERIFIED_SYMBOLS
 from v3_disabled_legacy_broker import V3DisabledLegacyBroker
-from watchlist_policy import normalize_watchlists
+from watchlist_policy import normalize_watchlists, missing_defaults
 from analysis_quality import quality_check, agreement_detail
 from candle_retention import retain_candle_history, retain_last_filter_votes, valid_candle_history
 from historical_session_window import historical_regular_session_bars
@@ -3141,6 +3141,7 @@ def app_main(page:ft.Page):
     watch_filter=["All"]
     add_symbol=ft.TextField(label="Add NSE symbol",hint_text="e.g. HDFCBANK",expand=True)
     feedback=txt("",12,MUTED)
+    restore_note=txt("",11,GOLD)
     def store_watch():
         for i,group in enumerate(watch_groups,1):prefs["watchlist_"+str(i)]=list(group)
         return save()
@@ -3263,6 +3264,16 @@ def app_main(page:ft.Page):
         except Exception as exc:
             log_error("open_stock_scanner",exc)
         pick_chain_index(sym)
+    def restore_default_watch(e=None):
+        # B524 (owner 11 Dec): names removed by mistake come back to List 1 (only default names that are in no list)
+        back=missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES)
+        if back:
+            watch_groups[0].extend(back)
+            store_watch()
+            restore_note.value="वापस आए (List 1): "+", ".join(back)
+        else:
+            restore_note.value="कोई डिफ़ॉल्ट नाम कम नहीं है"
+        select(4)
     def remove_stock(sym):
         group=watch_groups[active_watch[0]]
         if sym in group:
@@ -4447,6 +4458,8 @@ def app_main(page:ft.Page):
         return [heading("Watchlist"),   # B316: phone 'Refresh data' button + quote-check captions removed (prices/leans come from the server)
             ft.Row([ft.Container(content=ft.TextButton("List "+str(i+1),on_click=lambda e,k=i:change_watch(k),style=ft.ButtonStyle(color=GOLD if active_watch[0]==i else MUTED,padding=2)),expand=True) for i in range(5)],spacing=0),
             ft.Row([search,ft.IconButton(icon=ft.Icons.CLOSE,tooltip="Clear search",on_click=clear_watch_search)],spacing=2),
+            ft.Row(([ft.TextButton("↩ हटे नाम वापस लाएँ ("+str(len(missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES)))+" कम)",on_click=restore_default_watch,style=ft.ButtonStyle(color=GOLD,padding=2))]
+                    if missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES) else [])+[restore_note],spacing=4,wrap=True),
             ft.Row([ft.TextButton(text=n+" "+str(watch_chip_counts().get(n,0)),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(GREEN if n=="Bullish" else RED if n=="Bearish" else GOLD) if watch_filter[0]==n else MUTED,padding=4)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2),
             watch_batch_card(),
             ft.ExpansionTile(title=note("Add symbol / Feed details"),controls=[
