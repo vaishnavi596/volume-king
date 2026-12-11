@@ -86,3 +86,21 @@ class ExperimentTargetTests(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "..", "backend", "server_paper_positions.py"), encoding="utf-8").read()
         i = src.index("def _review_target")
         self.assertIn('p.get("tag") in', src[i:i + 700])
+
+
+class PostExitReportTests(unittest.TestCase):
+    def test_missed_and_postexit_lines(self):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+        import auto_bot as ab
+        rows = [{"k": "d", "t": 1000, "n": "X", "c": "low_conf", "bd": 1, "o10": 0.2, "o15": 0.3, "mx": 0.4, "mn": -0.1},
+                {"k": "d", "t": 1001, "n": "Y", "c": "low_conf", "fd": -1, "o10": 0.1, "o15": 0.2, "mx": 0.3, "mn": -0.05}]
+        out = "\n".join(ab.missed_lines(rows))
+        self.assertIn("low_conf", out)
+        self.assertIn("10 मि", out)
+        j = [{"t": 1000, "name": "TRENT", "side": "CE", "entry": 100.0, "exit": {"t": 2000, "reason": "STOP_LOSS", "px": 95.0},
+              "post2": {"p0": 95.0, "t": 2000, "hi": 99.0, "hi_t": 2600, "lo": 93.0, "lo_t": 2200, "end": 97.0}}]
+        o = "\n".join(ab.postexit_premium_lines(j))
+        self.assertIn("TRENT", o)
+        self.assertIn("एंट्री तक नहीं लौटा", o)
+        self.assertIn("60 मि पर", o)

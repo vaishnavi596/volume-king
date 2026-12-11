@@ -249,6 +249,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 day0 = datetime.fromtimestamp(now, _ab.IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
                 lines.extend(_ab.tape_summary(tape, day0))
             except Exception as exc:
+                tape = []
                 lines.append("ऑटो-बोट टेप पढ़ नहीं सके (%s)" % type(exc).__name__)
             try:   # B381: dated archive files (B379) - proof the whole day is kept for the after-market analysis
                 _rt = Path(base).parent / "botking-clone-v2-runtime"
@@ -266,6 +267,11 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.extend(_ab.postexit_summary(jr, day0))
             except Exception as exc:
                 lines.append("हार के बाद वापसी पढ़ नहीं सके (%s)" % type(exc).__name__)
+            try:   # B518: every exit's premium path for 60 minutes, and what the skipped names did next
+                lines.extend(_ab.postexit_premium_lines(jr, day0))
+                lines.extend(_ab.missed_lines(tape, day0))
+            except Exception as exc:
+                lines.append("निकास/छोड़े-गए रिपोर्ट पढ़ नहीं सके (%s)" % type(exc).__name__)
             if jr:   # B320: per-trade review for the after-market analysis
                 lines.append("ऑटो-बोट सौदा-जाँच (हर सौदे की चाल, घटनाएँ, निकास और क्यों):")
                 for j in jr[-6:]:

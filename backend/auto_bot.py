@@ -1063,6 +1063,14 @@ class AutoBot:
             age = now - r["t"]
             if "o5" not in r and 300 <= age <= 1200:
                 r["o5"] = round(100.0 * (px - r["s"]) / r["s"], 3)
+            if "o10" not in r and 600 <= age <= 1500:   # B518 (owner 11 Dec): what a skipped name did over the next 10 minutes
+                r["o10"] = round(100.0 * (px - r["s"]) / r["s"], 3)
+            if age <= 900:   # B518: best / worst point inside the 15 minutes after the decision (to see if a +-0.15% move was reachable)
+                _pc = 100.0 * (px - r["s"]) / r["s"]
+                if _pc > r.get("mx", -99.0):
+                    r["mx"] = round(_pc, 3)
+                if _pc < r.get("mn", 99.0):
+                    r["mn"] = round(_pc, 3)
             if "o15" not in r and 900 <= age <= 2700:
                 r["o15"] = round(100.0 * (px - r["s"]) / r["s"], 3)
 
@@ -1459,6 +1467,8 @@ class AutoBot:
         get_pos = self.deps.get("position")
         for j in self.state.setdefault("journal", []):
             if j.get("exit") is not None:
+                if j.get("post2") and self.deps.get("post_px"):
+                    self._post2_update(j, now)
                 if j.get("post") and len(j["post"].get("r", {})) < 3:
                     self._post_exit_update(j, now)   # B477: what the underlying did AFTER a losing exit (did it turn back our way?)
                 continue
@@ -1504,7 +1514,33 @@ class AutoBot:
                             j["post"] = {"s0": float(_s0), "t": j["exit"]["t"], "r": {}}
                 except Exception:
                     pass
+                try:   # B518 (owner 11 Dec): EVERY exit (stop, target, cut) - follow the same option's premium for 60 minutes: how high / low after the exit, when
+                    _px0 = j["exit"].get("px")
+                    if isinstance(_px0, (int, float)) and _px0 > 0 and self.deps.get("post_watch"):
+                        self.deps["post_watch"](j["id"])
+                        j["post2"] = {"p0": float(_px0), "t": j["exit"]["t"], "hi": float(_px0), "hi_t": j["exit"]["t"], "lo": float(_px0), "lo_t": j["exit"]["t"], "end": None}
+                except Exception:
+                    pass
                 j["lines"] = self._jlines(j, j["exit"])
+
+    def _post2_update(self, j, now):
+        """B518: sample the premium of an exited option (high / low / value at 60 minutes). Never touches an order."""
+        try:
+            po = j["post2"]
+            age = now - po["t"]
+            if age > 3700 or po.get("end") is not None:
+                return
+            px = self.deps["post_px"](j["id"])
+            if not isinstance(px, (int, float)) or px <= 0:
+                return
+            if px > po["hi"]:
+                po["hi"], po["hi_t"] = float(px), int(now)
+            if px < po["lo"]:
+                po["lo"], po["lo_t"] = float(px), int(now)
+            if age >= 3600:
+                po["end"] = float(px)
+        except Exception:
+            pass
 
     def _post_exit_update(self, j, now):
         """B477: fill o15 / o30 / o60 = underlying move in OUR direction (CE up, PE down) since a losing exit, in %."""
@@ -2839,6 +2875,62 @@ def postexit_summary(journal, day_start=None):
         out.append("स्टॉप/हार के बाद वापसी: %d निकास देखे जा रहे हैं, 15 मिनट बाद पहला नतीजा" % len(rows))
     else:
         out.insert(0, "स्टॉप/हार के बाद वापसी (निकास के बाद अंडरलाइंग हमारी दिशा में कितना गया):")
+    return out
+
+
+def postexit_premium_lines(journal, day_start=None):
+    """B518 (owner 11 Dec): for every exit, the same option's premium for 60 minutes after it: the highest / lowest point (in % of the exit price and in minutes)
+    and whether it got back to the entry price - to judge if the stop / target was too tight, too loose or right."""
+    rows = [j for j in journal or [] if isinstance(j, dict) and isinstance(j.get("post2"), dict) and isinstance(j.get("exit"), dict) and (day_start is None or j.get("t", 0) >= day_start)]
+    if not rows:
+        return ["निकास के बाद प्रीमियम की चाल (60 मिनट): अभी कोई नमूना नहीं"]
+    out = ["निकास के बाद उसी ऑप्शन के प्रीमियम की चाल (निकास-भाव से %, कितने मिनट बाद; 60 मिनट तक):"]
+    for j in rows[-12:]:
+        po, ex = j["post2"], j["exit"]
+        p0 = po["p0"]
+        if not p0:
+            continue
+        hi, lo = 100.0 * (po["hi"] - p0) / p0, 100.0 * (po["lo"] - p0) / p0
+        mh, ml = int((po["hi_t"] - po["t"]) // 60), int((po["lo_t"] - po["t"]) // 60)
+        back = "एंट्री-भाव तक लौटा" if j.get("entry") and po["hi"] >= j["entry"] else "एंट्री तक नहीं लौटा"
+        end = ("" if po.get("end") is None else " • 60 मि पर %+.1f%%" % (100.0 * (po["end"] - p0) / p0))
+        age = (po["t"] and 0) or 0
+        out.append("  %s %s %s • निकास %.2f (%s) • ऊँचा %+.1f%% (%d मि बाद) • नीचा %+.1f%% (%d मि बाद) • %s%s" % (
+            datetime.fromtimestamp(j["t"], IST).strftime("%H:%M"), j.get("name"), j.get("side"), p0, ex.get("reason"), hi, mh, lo, ml, back, end))
+    return out
+
+
+def missed_lines(rows, day_start=None):
+    """B518 (owner 11 Dec): the names the bot did NOT trade (it had a lean, a reason stopped it): what the underlying did in the next 10 and 15 minutes -
+    with the signal's direction and with the INVERTED direction (the experiment trades inverted), and whether +-0.15% (about +-5% on the option) was reachable.
+    Grouped by the reason that stopped it, so the weak rule can be named."""
+    rows = [r for r in rows or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("c") != "taken" and (day_start is None or r.get("t", 0) >= day_start)]
+    groups = {}
+    for r in rows:
+        d = r.get("bd") or r.get("fd")
+        if not d or r.get("o15") is None:
+            continue
+        groups.setdefault(r["c"], []).append(r)
+    if not groups:
+        return ["छोड़े गए नाम (बॉट ने सौदा नहीं लिया): अभी 15 मिनट का नतीजा किसी का नहीं आया"]
+    out = ["छोड़े गए नाम: बाद की चाल (अंडरलाइंग; 'संकेत' = संकेत की दिशा, 'उल्टा' = प्रयोग की दिशा; 0.15% ऊपर-नीचे ≈ ऑप्शन पर ±5%):"]
+    for code, rs in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:8]:
+        parts = []
+        for h, key in ((10, "o10"), (15, "o15")):
+            v = [((r.get("bd") or r.get("fd")) > 0, r[key]) for r in rs if r.get(key) is not None]
+            v = [(up, o) for up, o in v]
+            if not v:
+                continue
+            sig = [o if up else -o for up, o in v]   # move in the signal's direction
+            ok = sum(1 for x in sig if x > 0.03)
+            bad = sum(1 for x in sig if x < -0.03)
+            parts.append("%d मि: %d में संकेत सही %d / उल्टा सही %d • औसत संकेत-दिशा %+.2f%%" % (h, len(v), ok, bad, sum(sig) / len(sig)))
+        pk = [r for r in rs if "mx" in r and "mn" in r]
+        if pk:
+            fav = sum(1 for r in pk if ((r["mx"] if (r.get("bd") or r.get("fd")) > 0 else -r["mn"]) >= 0.15))
+            inv = sum(1 for r in pk if ((-r["mn"] if (r.get("bd") or r.get("fd")) > 0 else r["mx"]) >= 0.15))
+            parts.append("15 मि में 0.15%% तक पहुँचा: संकेत-दिशा %d/%d • उल्टी दिशा %d/%d" % (fav, len(pk), inv, len(pk)))
+        out.append("  %s (%d बार): %s" % (code, len(rs), " | ".join(parts)))
     return out
 
 

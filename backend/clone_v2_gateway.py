@@ -1932,6 +1932,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         import market_flow as mflow
     # ---- B440: Dhan live tick feed (WebSocket). Prices / OI pushed by Dhan; every reader falls back to the old REST path when it has nothing fresh ----
     ws_feed = {"obj": None}
+    app_post_watch = {}   # B518: pos_id -> (seg, sid, until) for the 60-minute premium watch after an exit
     try:
         try:
             from . import dhan_ws
@@ -1945,6 +1946,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 raise RuntimeError("no Dhan credentials")
             return client, Path(location).read_text(encoding="utf-8").strip()
 
+        post_watch = app_post_watch   # B518
         def _ws_wants():
             pairs = [v for k, v in known.items() if isinstance(v, tuple) and len(v) == 2]
             for n in list(known):
@@ -1956,6 +1958,13 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     pairs.append((c["seg"], c["sid"]))
             try:
                 pairs.extend(paper.open_instruments().values())
+            except Exception:
+                pass
+            try:   # B518: keep ticking the option of a just-closed bot trade for 60 minutes (premium path after the exit; read-only)
+                _nw = time.time()
+                for _k in [k for k, v in post_watch.items() if v[2] < _nw]:
+                    post_watch.pop(_k, None)
+                pairs.extend((v[0], v[1]) for v in post_watch.values())
             except Exception:
                 pass
             return list(dict.fromkeys((str(a), str(b)) for a, b in pairs))
@@ -2570,6 +2579,17 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             p = next((dict(x) for x in paper.open_positions() if x["id"] == pos_id), None)
             return p, (paper.last_price.get(p["symbol"]) if p else None)
 
+    def auto_post_watch(pos_id):   # B518
+        with paper.lock:
+            p = next((x for x in paper.positions if x.get("id") == pos_id), None)
+        ins = (p or {}).get("instrument")
+        if isinstance(ins, dict) and ins.get("seg") is not None and ins.get("sid") is not None:
+            app_post_watch[pos_id] = (str(ins["seg"]), str(ins["sid"]), time.time() + 3900)
+
+    def auto_post_px(pos_id):   # B518
+        w = app_post_watch.get(pos_id)
+        return ws_px(w[0], w[1], 20.0) if w else None
+
     def auto_flow(name):   # B402: the recorded money rows (futures build-up + call/put option money) of one name
         return mflow.recent(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "market-flow.jsonl"), name)
 
@@ -2698,7 +2718,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
-                    "plan": auto_plan, "tag": auto_tag, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "vix": auto_vix,
+                    "plan": auto_plan, "tag": auto_tag, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "post_px": auto_post_px, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
 
