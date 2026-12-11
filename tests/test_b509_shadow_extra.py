@@ -58,5 +58,12 @@ class ShadowLinesTests(unittest.TestCase):
         self.assertEqual(ab.shadow_lines(None), [])
 
 
+class ShadowPathTests(unittest.TestCase):
+    def test_phone_may_read_the_shadow_route(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "src", "clone_v2_gateway.py"), encoding="utf-8").read()
+        line = [l for l in src.splitlines() if l.strip().startswith("_READ_ONLY_EXTRA=")][0]
+        self.assertIn('"snapshot/shadow"', line)   # B512 first shipped without it: every phone call raised 'Unsupported paper path'
+
+
 if __name__ == "__main__":
     unittest.main()
