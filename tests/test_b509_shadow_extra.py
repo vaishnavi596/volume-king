@@ -226,3 +226,24 @@ class ActivityTableTests(unittest.TestCase):   # B526
         self.assertTrue(out[1].lstrip().startswith("SLOW"))
         self.assertIn("संकेत सही 1/2", out[2])
         self.assertIn("≥0.15% 50%", out[2])
+
+
+class GridTests(unittest.TestCase):   # B527
+    def test_grid_resolves_each_pair_independently(self):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+        import auto_bot as ab
+        px = [100.0]
+        b = ab.AutoBot.__new__(ab.AutoBot)
+        b.deps = {"px_raw": lambda seg, sid: px[0]}
+        b.state = {"twins": [{"id": "g", "name": "X", "side": "CE", "strike": 100, "t": T0, "kind": "CS", "qty": 10, "seg": "S", "sid": "1", "exit": None}]}
+        b._twin_tick(T0 + 5)                       # entry 100
+        px[0] = 103.4; b._twin_tick(T0 + 20)       # target 3% hit for every stop
+        px[0] = 96.5; b._twin_tick(T0 + 40)        # stop 3% hit; target 4/5/6 pairs with stop 3 -> stopped
+        g = b.state["twins"][0]["g"]
+        self.assertEqual(g["3/3"][1], "T")
+        self.assertEqual(g["3/4"][1], "S")
+        px[0] = 100.0; b._twin_tick(T0 + 3700)     # 60 minutes: the rest end by time
+        self.assertTrue(b.state["twins"][0].get("gd"))
+        out = "\n".join(ab.grid_lines(b.state["twins"]))
+        self.assertIn("जीते", out)

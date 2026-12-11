@@ -1572,10 +1572,10 @@ class AutoBot:
             return
         key = "%s|%s" % (name, bd)
         last = self.state.setdefault("sh_last", {})
-        if now - last.get(key, 0) < 1200:
+        if now - last.get(key, 0) < 600:   # B527: 10 min (was 20) for more samples
             return
         tw = self.state.get("twins") or []
-        if sum(1 for w in tw if w.get("exit") is None) >= 10 or sum(1 for w in tw if w.get("kind") in ("CI", "CS") and datetime.fromtimestamp(w["t"], IST).date() == datetime.fromtimestamp(now, IST).date()) >= 40:
+        if sum(1 for w in tw if w.get("exit") is None) >= 14 or sum(1 for w in tw if w.get("kind") in ("CI", "CS") and datetime.fromtimestamp(w["t"], IST).date() == datetime.fromtimestamp(now, IST).date()) >= 70:
             return
         pick, spot = self.deps["strikes"](name), self.deps["spot"](name)
         if not pick or not spot:
@@ -1624,6 +1624,31 @@ class AutoBot:
                         "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
         last[key] = int(now)
 
+    GRID_S = (3, 4, 5)
+    GRID_T = (3, 4, 5, 6)
+
+    def _grid_step(self, w, px, now):
+        """B527 (owner 11 Dec): every paper track is also graded under many stop/target pairs at once (stop 3/4/5%% x target 3/4/5/6%%, plain first-touch on the premium,
+        no early cut), each resolved independently until hit / 60 minutes / 15:15, so the best pair can be read from the same trades."""
+        if not w.get("entry") or w.get("gd") or not isinstance(px, (int, float)) or px <= 0:
+            return
+        g = w.setdefault("g", {})
+        e = w["entry"]
+        late = (now - w.get("t0", w["t"]) >= 3600) or (datetime.fromtimestamp(now, IST).hour, datetime.fromtimestamp(now, IST).minute) >= (15, 15)
+        for sp in self.GRID_S:
+            for tp in self.GRID_T:
+                k = "%d/%d" % (sp, tp)
+                if k in g:
+                    continue
+                if px <= e * (1 - sp / 100.0):
+                    g[k] = [round(e * (1 - sp / 100.0), 2), "S"]
+                elif px >= e * (1 + tp / 100.0):
+                    g[k] = [round(e * (1 + tp / 100.0), 2), "T"]
+                elif late:
+                    g[k] = [round(float(px), 2), "E"]
+        if len(g) >= len(self.GRID_S) * len(self.GRID_T):
+            w["gd"] = True
+
     def _twin_tick(self, now):
         """B519: advance every open paper shadow (stop / target at +-SIMPLE_PCT, 3-minute early cut, 15:15 square-off, flat Rs25 per order)."""
         px_get = self.deps.get("px_raw")
@@ -1631,6 +1656,11 @@ class AutoBot:
             return
         hm = datetime.fromtimestamp(now, IST)
         for w in self.state.get("twins") or []:
+            try:
+                if w.get("entry") and not w.get("gd"):
+                    self._grid_step(w, px_get(w["seg"], w["sid"]), now)   # B527
+            except Exception:
+                pass
             if w.get("exit") is not None:
                 try:   # B525: keep watching 30 minutes after the exit - how far it went afterwards (high / low vs the exit price)
                     ex0 = w["exit"]
@@ -3115,6 +3145,31 @@ def twin_lines(twins, journal, day_start=None):
         else:
             out.append("  %s: अभी कोई बंद सौदा नहीं" % title)
     return out + pairs[-8:]
+
+
+def grid_lines(twins, day_start=None):
+    """B527: for each track, the stop/target pairs ranked by total after Rs50 per trade (1 lot); 5/5 shown for reference. Pair = stop%/target% on the premium."""
+    tit = {"S": "सीधा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन"}
+    out = []
+    for kind in ("CI", "CS", "S", "TR"):
+        ws = [w for w in twins or [] if isinstance(w, dict) and w.get("kind") == kind and w.get("entry") and w.get("gd") and (day_start is None or w.get("t", 0) >= day_start)]
+        if not ws:
+            continue
+        tot = {}
+        for w in ws:
+            q = w.get("qty") or 1
+            for k, (px, why) in (w.get("g") or {}).items():
+                c = tot.setdefault(k, [0, 0, 0.0])
+                pnl = (px - w["entry"]) * q - 50.0
+                c[0] += 1
+                c[1] += 1 if pnl > 0 else 0
+                c[2] += pnl
+        rank = sorted(tot.items(), key=lambda kv: -kv[1][2])
+        pick = rank[:4] + ([x for x in rank if x[0] == "5/5" and x not in rank[:4]])
+        out.append("  %s (%d सौदे पूरे): " % (tit[kind], len(ws)) + " | ".join("स्टॉप%s%%/टारगेट%s%% जीते %d/%d कुल %+d" % (k.split("/")[0], k.split("/")[1], c[1], c[0], c[2]) for k, c in pick))
+    if not out:
+        return ["स्टॉप/टारगेट के जोड़े (3/4/5%% x 3/4/5/6%%): अभी कोई पूरा सौदा नहीं"]
+    return ["स्टॉप/टारगेट के जोड़े — हर ट्रैक में सबसे अच्छे 4 + 5/5 (पहले-छुआ, ₹50 खर्च, 1 लॉट; 60 मिनट/15:15 तक):"] + out
 
 
 def twin_market_lines(twins, day_start=None):
