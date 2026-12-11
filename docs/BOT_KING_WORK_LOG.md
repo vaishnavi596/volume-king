@@ -3329,3 +3329,6 @@ Tests: tests/test_b485_night_mode.py. (First version as a separate module nightl
 ## B491 (09 Dec night)
 - Off-server backup: ops/install_journal_backup_20261209.sh (nightly 23:40 IST -> private repo 4g-ai-memory/server-backup; token typed at hidden prompt).
 - Report: closed orders now show entry -> exit, gross, costs, net (the journal/day report use NET - this was the 'P&L mismatch'); old simulator lines are no longer printed while the simulator is off.
+
+## B529 (11 Dec) — GitHub command note (owner: run server commands without a laptop)
+ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute updater reads server-cmd/request.json in the private repo 4g-ai-memory (ETag, backup token read as root via sudo -n) and runs it through the SAME fixed action list (no free shell); id runs once, >30 min old = expired_request; masked result -> server-cmd/result.md; log $PRIV/ghcmd-log.jsonl. New read-only actions: timers, disk_ram, log_doctor, log_backup, report_health/market/orders (local gateway with the gateway's own SSK file). Test: tests/test_b529_github_command_note.py. Trading logic and Dhan token path untouched. Details: docs/V3_EXPERIMENT_JOURNAL.md.

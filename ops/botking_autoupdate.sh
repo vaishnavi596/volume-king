@@ -32,12 +32,99 @@ if [ -f "$REQ" ]; then
   RID="$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(str(d.get("id",""))[:40])' "$REQ" 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
   rm -f "$REQ"
 fi
+# B529 (owner 11 Dec): GitHub command note ("कमांड पर्ची"). When the phone asked nothing, the server reads server-cmd/request.json in the
+# PRIVATE repo vaishnavi596/4g-ai-memory with the token the nightly backup already uses (root-only file, read through sudo, never printed)
+# and runs it through the SAME fixed list below - never a free shell. One id runs once; a request older than 30 min is not run;
+# the result (tokens/keys masked) goes back to server-cmd/result.md; every run is logged in $PRIV/ghcmd-log.jsonl. No open port, no new key.
+GHDONE="$PRIV/ghcmd-done.id"; GHETAG="$PRIV/ghcmd.etag"; GHLOG="$PRIV/ghcmd-log.jsonl"; GHLAST="$PRIV/ghcmd-last.txt"; GHSRC=""
+ghcmd_py(){ sudo -n /usr/bin/python3 - "$@" <<'PYG'
+import base64, json, re, sys, time, urllib.request, urllib.error
+REPO = "vaishnavi596/4g-ai-memory"
+def mask(s):
+    s = re.sub(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]+)?", "[masked]", s)
+    s = re.sub(r"(github_pat_|gh[pousr]_)[A-Za-z0-9_]{16,}", "[masked]", s)
+    s = re.sub(r"(?i)(bearer\s+)\S+", r"\1[masked]", s)
+    s = re.sub(r"(?i)((?:access[_-]?token|token|secret|password|passwd|ssk|api[_-]?key|client[_-]?id|x-botking-key|pin)[\"']?\s*[:=]\s*[\"']?)[^\s\"',}]{4,}", r"\1[masked]", s)
+    s = re.sub(r"\b(?![0-9a-f]{40}\b)[A-Za-z0-9+/_=-]{40,}", "[masked]", s)
+    return s
+def call(method, path, body=None, extra=None):
+    h = {"Authorization": "Bearer " + TOK, "User-Agent": "botking-ghcmd", "Accept": "application/vnd.github+json"}
+    h.update(extra or {})
+    req = urllib.request.Request("https://api.github.com/repos/%s/contents/%s" % (REPO, path), method=method,
+                                 data=json.dumps(body).encode() if body is not None else None, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, b""
+    except Exception:
+        return 0, {}, b""
+mode = sys.argv[1] if len(sys.argv) > 1 else ""
+if mode == "mask":
+    print(mask(sys.stdin.read()))
+    sys.exit(0)
+try:
+    TOK = open("/etc/bot-king/backup-token").read().strip()
+except Exception:
+    print("NOTOKEN")
+    sys.exit(0)
+if mode == "fetch":
+    et = sys.argv[2] if len(sys.argv) > 2 else ""
+    c, h, b = call("GET", "server-cmd/request.json", extra={"If-None-Match": et} if et else None)
+    if c != 200:
+        sys.exit(0)
+    print("ETAG " + str(h.get("ETag") or "").replace("\n", "").replace(" ", ""))
+    try:
+        d = json.loads(base64.b64decode(json.loads(b.decode()).get("content", "")).decode())
+    except Exception:
+        sys.exit(0)
+    rid = re.sub(r"[^A-Za-z0-9_-]", "", str(d.get("id", "")))[:40]
+    act = re.sub(r"[^a-z_]", "", str(d.get("action", "")))[:40] or "none"
+    at = d.get("at")
+    age = time.time() - float(at) if isinstance(at, (int, float)) else 0
+    if rid:
+        print("REQ %s %s %s" % (rid, act, "stale" if age > 1800 else "fresh"))
+elif mode == "push":
+    try:
+        d = json.load(open(sys.argv[2]))
+    except Exception:
+        d = {}
+    try:
+        text = open(sys.argv[3]).read()
+    except Exception:
+        text = str(d.get("text", ""))
+    text = mask(text)[-15000:].replace("```", "~~~")
+    ist = time.strftime("%Y-%m-%d %H:%M:%S IST", time.gmtime(time.time() + 19800))
+    md = "id: %s\naction: %s\nok: %s\nat: %s\n\n```\n%s\n```\n" % (d.get("id"), d.get("action"), d.get("ok"), ist, text)
+    c, h, b = call("GET", "server-cmd/result.md")
+    body = {"message": "server result: %s %s" % (d.get("action"), d.get("id")), "content": base64.b64encode(md.encode()).decode()}
+    if c == 200:
+        try:
+            body["sha"] = json.loads(b.decode()).get("sha")
+        except Exception:
+            pass
+    c, h, b = call("PUT", "server-cmd/result.md", body)
+    print("PUSH %s" % c)
+PYG
+}
+if [ -z "$ACT" ]; then
+  GHOUT="$(ghcmd_py fetch "$(cat "$GHETAG" 2>/dev/null)" 2>/dev/null)"
+  GE="$(printf '%s\n' "$GHOUT" | sed -n 's/^ETAG //p' | head -1)"; [ -n "$GE" ] && printf '%s' "$GE" > "$GHETAG"
+  GL="$(printf '%s\n' "$GHOUT" | grep -m1 '^REQ ')"
+  GID="$(echo "$GL" | cut -d' ' -f2 | tr -cd 'A-Za-z0-9_-' | cut -c1-40)"
+  if [ -n "$GID" ] && [ "$GID" != "$(cat "$GHDONE" 2>/dev/null)" ]; then
+    echo "$GID" > "$GHDONE"; GHSRC=1; RID="$GID"
+    ACT="$(echo "$GL" | cut -d' ' -f3 | tr -cd 'a-z_')"
+    [ "$(echo "$GL" | cut -d' ' -f4)" = "stale" ] && ACT="expired_request"
+  fi
+fi
 # B289: a marker while an action or an install runs, so the phone shows "running" and refuses a second press; removed on every exit
 RUNF="$PRIV/server-action-running.json"
 mark_running(){ printf '{"action":"%s","since":%s}\n' "$1" "$(date +%s)" > "$RUNF.tmp" && mv "$RUNF.tmp" "$RUNF"; }
 trap 'rm -f "$RUNF"' EXIT
 [ -n "$ACT" ] && mark_running "$ACT"
-act_result(){ python3 - "$RES" "$RID" "$ACT" "$1" "$2" <<'PYR'
+act_result(){ [ -n "$GHSRC" ] && printf '%s' "$2" | tail -c 15000 > "$GHLAST"
+python3 - "$RES" "$RID" "$ACT" "$1" "$2" <<'PYR'
 import json, sys, time
 path, rid, act, ok, text = sys.argv[1:6]
 json.dump({"id": rid, "action": act, "ok": ok == "1", "at": time.time(), "text": text[-3000:]}, open(path + ".tmp", "w"), ensure_ascii=False)
@@ -56,8 +143,28 @@ case "$ACT" in
   log_updater) act_result 1 "$(sudo journalctl -u botking-autoupdate.service -n 30 --no-pager 2>&1 | cut -c1-220)" ;;
   replay_now) act_result 1 "replay started (takes ~5 min)"; replay now ;;
   update_now) ARG="--force"; rm -f "$ETAGF" "$FAILF"; act_result 1 "update check started - see updater status" ;;
+  # B529: read-only extras (also usable from the phone request file)
+  timers) act_result 1 "$(systemctl list-timers --all --no-pager 2>&1 | grep -i -E 'NEXT|bot|dhan|clone|renew' | cut -c1-200)" ;;
+  disk_ram) act_result 1 "$(df -h / /home 2>&1; free -m 2>&1; du -sh "$PRIV" /home/opc/botking-clone-v2-runtime 2>&1; ps -eo rss,comm --sort=-rss 2>/dev/null | head -8)" ;;
+  log_doctor) act_result 1 "$(tail -c 6000 "$PRIV/doctor-log.json" 2>&1)" ;;
+  log_backup) act_result 1 "$(sudo journalctl -u botking-journal-backup.service -n 20 --no-pager 2>&1 | cut -c1-220)" ;;
+  report_health|report_market|report_orders)
+    SF="$(systemctl show $GATE -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^BOTKING_CLONE_V2_SSK_FILE=//p' | head -1)"
+    T="$( { printf 'x-botking-key: '; sudo -n cat "$SF" 2>/dev/null | head -1; } | curl --noproxy '*' -s -m 25 -H @- "http://127.0.0.1:8002/clone-v2/server-report?kind=${ACT#report_}" 2>&1 | python3 -c 'import json,sys
+r=sys.stdin.read()
+try:
+    d=json.loads(r); print(d.get("text") or ("report still building - ask again in a minute" if d.get("pending") else str(d)[:500]))
+except Exception:
+    print("report not available: "+r[:300])' 2>&1)"
+    act_result 1 "$T" ;;
+  expired_request) act_result 0 "request older than 30 min - not run (send it again with a fresh time)" ;;
   *) act_result 0 "unknown action" ;;
 esac
+if [ -n "$GHSRC" ]; then   # B529: the GitHub note's answer goes back to the private repo, and every run is logged here
+  printf '{"at":%s,"id":"%s","action":"%s"}\n' "$(date +%s)" "$RID" "$ACT" >> "$GHLOG"
+  tail -n 500 "$GHLOG" > "$GHLOG.tmp" && mv "$GHLOG.tmp" "$GHLOG"
+  echo "ghcmd: ran $ACT ($RID) - $(ghcmd_py push "$RES" "$GHLAST" 2>&1 | tail -1)"
+fi
 HT="$(mktemp)"; BT="$(mktemp)"
 CODE="$(curl -sS -m 20 -o "$BT" -D "$HT" -w '%{http_code}' -H 'Accept: application/vnd.github.sha' $( [ -s "$ETAGF" ] && echo -H "If-None-Match: $(cat "$ETAGF")" ) "https://api.github.com/repos/$REPO/commits/$BRANCH" 2>/dev/null)"
 if [ "$CODE" = "200" ]; then
