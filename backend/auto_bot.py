@@ -2537,6 +2537,15 @@ class AutoBot:
             return
         _rg = self._regime(now)
         if int(_rg.get("level") or 0) >= 2:      # B394: a wild NIFTY day - the safe zone: no new trade until the market is calm again
+            try:   # B522: the safe zone blocks exactly the one-sided trend days - still record the straight trend shadow (paper only) before returning
+                if _alt_on_now(now):
+                    _br, _sr = self.deps["signals"](name)
+                    _bd, _bp, _ = box_confidence(_br)
+                    _fd, _fp, _ = filter_confidence(_sr)
+                    if _bd and _bd == _fd and _bp >= rule["min_box"] and _fp >= rule["min_filter"]:
+                        self._shadow_trend(name, _bd, now)
+            except Exception:
+                pass
             st["why"] = "सुरक्षित क्षेत्र: आज NIFTY की बड़ी चाल (सबसे बड़ा स्विंग %.2f%%, दिन की चाल %.1f%%) — नया सौदा नहीं" % (_rg.get("max_swing", 0), _rg.get("range_pct", 0))
             self.state["seen"].pop(name, None)
             return

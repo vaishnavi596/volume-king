@@ -477,7 +477,24 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     return {"text": "\n".join(lines), "checks": checks, "kind": kind, "at": int(now)}
 
 
+_BUILD_LOCK = None
+
+
 def build_isolated(*args, **kw):
+    """B523: one report child at a time. Two reports pressed back to back (market + orders) forked two ~200-330 MB children at once (13:57: swap 627 MB, RAM 7% free); the second now waits (max 100 s, then runs anyway)."""
+    global _BUILD_LOCK
+    import threading
+    if _BUILD_LOCK is None:
+        _BUILD_LOCK = threading.Lock()
+    got = _BUILD_LOCK.acquire(timeout=100)
+    try:
+        return _build_isolated(*args, **kw)
+    finally:
+        if got:
+            _BUILD_LOCK.release()
+
+
+def _build_isolated(*args, **kw):
     """B484: the report reads many big files and the 945 MB server's gateway grew ~50 MB per report until the RSS guard restarted it (B452 malloc_trim did not stop it).
     Build it in a short-lived forked child so all of that memory goes back to the OS when the child exits; any failure falls back to the in-process build."""
     if os.environ.get("BOTKING_REPORT_FORK", "1") == "0":

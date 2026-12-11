@@ -169,3 +169,18 @@ class TwinTests(unittest.TestCase):
         b._shadow_trend("Y", 1, T0)              # market move too small
         self.assertEqual(len(b.state["twins"]), 1)
         self.assertIn("रुझान-दिन", "\n".join(ab.twin_lines(b.state["twins"], [])))
+
+    def test_report_builds_are_serialised(self):   # B523
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+        import server_report as sr
+        calls = []
+        orig = sr._build_isolated
+        sr._build_isolated = lambda *a, **k: calls.append(1) or "ok"
+        try:
+            self.assertEqual(sr.build_isolated(), "ok")
+            self.assertEqual(sr.build_isolated(), "ok")
+        finally:
+            sr._build_isolated = orig
+        self.assertEqual(len(calls), 2)
+
