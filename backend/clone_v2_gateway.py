@@ -1754,7 +1754,36 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 raise ValueError
         except ValueError:
             data = {"available": False, "reason": "NO_SERVER_BOX_TABLE"}
+        if os.environ.get("BOTKING_BOX_VOTE_FIELDS", "1") != "0":   # B541 kill switch
+            try:
+                add_vote_fields(data)
+            except Exception:
+                pass   # the vote fields are display only; the table itself always goes out
         return paper_json(data)
+
+    def add_vote_fields(data):
+        """B541 (owner 12 Dec): each row carries the bot's OWN numbers, so the phone shows exactly what the bot votes with.
+        V = box vote (the boxes in BOTKING_BOXES, needs MIN_BOXES), FV = 5m filter vote, S = shadow weighted vote (on = counts)."""
+        rows = data.get("rows") if isinstance(data, dict) else None
+        if not isinstance(rows, dict):
+            return
+        try:
+            from . import auto_bot as _ab
+        except ImportError:
+            import auto_bot as _ab
+        scan = advice_file("BOTKING_SCANNER_FILE", "/home/opc/botking-clone-v2-private/scanner-latest.json").get("rows") or {}
+        for name, row in rows.items():
+            if not isinstance(row, dict):
+                continue
+            d, p, n = _ab.box_confidence(row)
+            row["V"] = {"d": d, "p": p, "n": n, "need": _ab.MIN_BOXES}
+            fd, fp, fn = _ab.filter_confidence(scan.get(name) if isinstance(scan, dict) else None)
+            row["FV"] = {"d": fd, "p": fp, "n": fn, "need": _ab.MIN_VOTES}
+            sd, sp = _ab.weighted_vote(row)
+            row["S"] = {"d": sd, "p": sp, "on": bool(sd) and sp >= _ab.SHADOW_MIN}
+        data["vote_boxes"] = list(_ab.BOXES)
+        data["shadow_w"] = dict(_ab.SHADOW_W)
+        data["shadow_min"] = _ab.SHADOW_MIN
 
     @app.get("/clone-v2/snapshot/quotes")
     def snapshot_quotes(since: Optional[float] = None, x_botking_key: Optional[str] = Header(default=None)):
