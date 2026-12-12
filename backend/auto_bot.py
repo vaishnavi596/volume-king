@@ -170,6 +170,7 @@ REAL_STRAIGHT = os.environ.get("BOTKING_REAL_STRAIGHT", "1") != "0"   # B533 (ow
 SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
+EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
 EXP_BE_PCT = float(os.environ.get("BOTKING_EXP_BE_PCT", "3") or 0)   # B534: simple-mode trades: stop to the entry price at +3% (0 = off)
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
@@ -2742,6 +2743,12 @@ class AutoBot:
         plan = self.deps["plan"](name, expiry, strike, side)
         if not plan or not plan.get("ok"):
             st["why"] = "प्लान नहीं मिला: %s" % ((plan or {}).get("reason") or "अज्ञात")
+            return
+        _ext = plan.get("ext")
+        if EXT_MAX > 0 and not inv and isinstance(_ext, (int, float)) and _ext > EXT_MAX:   # B535 (owner 12 Dec): the underlying already ran more than 3 ATR past VWAP in the trade's direction -> no chase (journal 2-11 Dec: 48 such trades, 21% won, -Rs45k)
+            st["why"] = "अंडरलाइंग VWAP से %.1f ATR आगे निकल चुका (सीमा %g) — देर हो चुकी, सौदा नहीं" % (_ext, EXT_MAX)
+            self._fstat("entry_block", name)
+            self.state["seen"].pop(name, None)
             return
         _bad, _bn, _bk = self._name_today_bad(name, gside, now)
         if _bad:   # B475 (owner 09 Dec): a name whose lean was wrong again and again TODAY (HDFCLIFE 0 of 6) is not bought in that direction
