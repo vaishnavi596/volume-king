@@ -174,6 +174,7 @@ BENCH = {x.strip().upper() for x in os.environ.get("BOTKING_BENCH", "TECHM,HEROM
 BENCH_UNTIL = os.environ.get("BOTKING_BENCH_UNTIL", "2026-12-17")
 TREND_REAL = os.environ.get("BOTKING_TREND_REAL", "1") != "0"   # B538 (owner 12 Dec, test): in the safe zone, when NIFTY is >= TREND_PCT from its open, real paper trades WITH that direction are allowed
 TREND_DIR_MAX = int(os.environ.get("BOTKING_TREND_DIR_MAX", "4") or 4)   # B538: open trades allowed in the trend direction on such a day (normal: SAME_DIR_MAX)
+SHADOW_VOTE = os.environ.get("BOTKING_SHADOW_VOTE", "1") != "0"   # B539: weighted-vote paper track on/off
 HALF_BEFORE = os.environ.get("BOTKING_HALF_BEFORE", "14:00")   # B536: before this IST time new trades take half the lots ("" = off)
 EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
@@ -266,6 +267,25 @@ def box_confidence(row):
     if s > b:
         return -1, round(s, 1), len(bulls)
     return 0, 50.0, len(bulls)
+
+
+SHADOW_W = {k: float(v) for k, v in (x.split(":") for x in os.environ.get("BOTKING_SHADOW_W", "F:0.8,C:0.4,T:0.2").split(",") if ":" in x)}   # B539 (owner 12 Dec): shadow vote weights (N and O out)
+SHADOW_MIN = float(os.environ.get("BOTKING_SHADOW_MIN", "70") or 70)
+
+
+def weighted_vote(row, weights=None):
+    """B539: (direction, weighted % of the leading side) from the boxes in `weights` only; (0, 0.0) when a box is missing."""
+    w = weights or SHADOW_W
+    tb = ts = tw = 0.0
+    for box, k in w.items():
+        cell = (row or {}).get(box)
+        if not (isinstance(cell, dict) and type(cell.get("b")) in (int, float) and type(cell.get("s")) in (int, float)):
+            return 0, 0.0
+        tb += k * float(cell["b"]); ts += k * float(cell["s"]); tw += k
+    if tw <= 0:
+        return 0, 0.0
+    b, s = tb / tw, ts / tw
+    return (1, round(b, 1)) if b > s else (-1, round(s, 1)) if s > b else (0, 50.0)
 
 
 VOTE_DROP = set(x.strip() for x in os.environ.get("BOTKING_VOTE_DROP", "RSI 14,SMC Structure,Liquidity Sweep").split(",") if x.strip()) if B484 else set()   # B486: filter-lab accuracy 38% each -> the bot ignores these votes; B505 (owner 10 Dec): Liquidity Sweep 49% joins them (the lab/report still shows them)
@@ -1603,6 +1623,39 @@ class AutoBot:
                             "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
         last[key] = int(now)
 
+    def _shadow_vote(self, name, now):
+        """B539 (owner 12 Dec): own paper track (kind WV) - the weighted box vote F 0.8 / C 0.4 / T 0.2 at >= SHADOW_MIN opens a STRAIGHT shadow at once.
+        The 9:20 filters do not gate it (their % is only written on the record). Same +-SIMPLE_PCT / early cut / Rs25 costs as the other tracks."""
+        if not (self.deps.get("contract") and self.deps.get("watch_raw") and self.deps.get("px_raw") and self.deps.get("strikes") and self.deps.get("spot") and self.deps.get("signals")):
+            return
+        br, sr = self.deps["signals"](name)
+        wd, wp = weighted_vote(br)
+        if not wd or wp < SHADOW_MIN:
+            return
+        key = "WV|%s|%s" % (name, wd)
+        last = self.state.setdefault("sh_last", {})
+        if now - last.get(key, 0) < 1200:
+            return
+        tw = self.state.get("twins") or []
+        today = datetime.fromtimestamp(now, IST).date()
+        if sum(1 for w in tw if w.get("kind") == "WV" and w.get("exit") is None) >= 6 or sum(1 for w in tw if w.get("kind") == "WV" and datetime.fromtimestamp(w["t"], IST).date() == today) >= 40:
+            return
+        pick, spot = self.deps["strikes"](name), self.deps["spot"](name)
+        if not pick or not spot:
+            return
+        expiry, strikes = pick
+        strike = min(strikes, key=lambda k: abs(k - spot))
+        side = "CE" if wd > 0 else "PE"
+        tc = self.deps["contract"](name, expiry, strike, side)
+        if not (isinstance(tc, dict) and tc.get("seg") is not None and tc.get("sid") is not None):
+            return
+        fd, fp, _ = filter_confidence(sr)
+        wid = "%s-WV-%d" % (name, int(now))
+        self.deps["watch_raw"]("twin:%s" % wid, tc["seg"], tc["sid"], 8 * 3600)
+        self._twin_add({"id": wid, "kind": "WV", "name": name, "side": side, "real_side": None, "strike": strike, "t": int(now), "wv": wp, "flt": [fd, fp],
+                        "mv": (self._regime(now) or {}).get("move_pct"), "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
+        last[key] = int(now)
+
     def _shadow_trend(self, name, bd, now):
         """B522 (owner 11 Dec): TREND-DAY track. When NIFTY is >= TREND_PCT away from the open and this name's signal points the SAME way, open a STRAIGHT paper shadow
         at once, ignoring the VIX / wait rules, to measure whether riding a one-sided market pays. Paper records only (kind TR); same +-SIMPLE_PCT / 3-min cut / Rs25 costs."""
@@ -2637,6 +2690,11 @@ class AutoBot:
         if any(t["name"] == name for t in mine_open):
             st["why"] = "इस नाम का सौदा पहले से खुला"
             return
+        try:
+            if SHADOW_VOTE and _alt_on_now(now):
+                self._shadow_vote(name, now)   # B539: weighted-vote paper track (records only)
+        except Exception:
+            pass
         _rg = self._regime(now)
         _mv = _rg.get("move_pct")
         _tday = (1 if _mv > 0 else -1) if (TREND_REAL and int(_rg.get("level") or 0) >= 2 and isinstance(_mv, (int, float)) and abs(_mv) >= TREND_PCT) else 0   # B538 (owner 12 Dec, test): a one-sided NIFTY day in the safe zone allows trades WITH NIFTY's direction only
@@ -3170,12 +3228,12 @@ def twin_lines(twins, journal, day_start=None):
     if not tw:
         return ["चार चाल की तुलना (कागज़ पर): अभी कोई सौदा नहीं"]
     real = {j.get("id"): j for j in journal or [] if isinstance(j, dict)}
-    acc = {"A": [], "S": [], "AS": [], "I": [], "CI": [], "CS": [], "TR": []}
+    acc = {"A": [], "S": [], "AS": [], "I": [], "CI": [], "CS": [], "TR": [], "WV": []}
     pairs = []
     for w in tw:
         ex = w.get("exit") or {}
         if w.get("entry") and isinstance(ex.get("pnl"), (int, float)):
-            acc[w.get("kind") or "S"].append((ex["pnl"], 100.0 * ex["pnl"] / (w["entry"] * (w.get("qty") or 1))))
+            acc.setdefault(w.get("kind") or "S", []).append((ex["pnl"], 100.0 * ex["pnl"] / (w["entry"] * (w.get("qty") or 1))))
         if w.get("kind") in ("S", "I"):
             j = real.get(w["id"]) or {}
             rp = (j.get("exit") or {}).get("pnl")
@@ -3185,7 +3243,7 @@ def twin_lines(twins, journal, day_start=None):
                 datetime.fromtimestamp(w["t"], IST).strftime("%H:%M"), w["name"], "असली उल्टा" if w["kind"] == "S" else "असली सीधा", w.get("real_side"),
                 ("%+d (%s)" % (rp, (j.get("exit") or {}).get("reason"))) if isinstance(rp, (int, float)) else "चल रहा",
                 "सीधा-जुड़वाँ" if w["kind"] == "S" else "उल्टा-जुड़वाँ", w.get("side"), ("%+d (%s)" % (ex["pnl"], ex.get("reason"))) if isinstance(ex.get("pnl"), (int, float)) else "चल रहा"))
-    names = (("AS", "असली सीधा (वेट के बाद)"), ("I", "उल्टा-जुड़वाँ (वेट के बाद)"), ("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT))
+    names = (("AS", "असली सीधा (वेट के बाद)"), ("I", "उल्टा-जुड़वाँ (वेट के बाद)"), ("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT), ("WV", "शैडो वोट F0.8/C0.4/T0.2 ≥%g (फ़िल्टर सिर्फ़ दिखाने को)" % SHADOW_MIN))
     out = ["चार चाल की तुलना (कागज़ पर; वही ±5%% / 3-मिनट कटौती / ₹25 खर्च; %% = प्रीमियम पर):"]
     for k, title in names:
         v = acc[k]
@@ -3198,9 +3256,9 @@ def twin_lines(twins, journal, day_start=None):
 
 def grid_lines(twins, day_start=None):
     """B527: for each track, the stop/target pairs ranked by total after Rs50 per trade (1 lot); 5/5 shown for reference. Pair = stop%/target% on the premium."""
-    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट"}
     out = []
-    for kind in ("CI", "CS", "S", "I", "TR"):
+    for kind in ("CI", "CS", "S", "I", "TR", "WV"):
         ws = [w for w in twins or [] if isinstance(w, dict) and w.get("kind") == kind and w.get("entry") and w.get("gd") and (day_start is None or w.get("t", 0) >= day_start)]
         if not ws:
             continue
@@ -3227,7 +3285,7 @@ def twin_market_lines(twins, day_start=None):
     tw = [w for w in twins or [] if isinstance(w, dict) and w.get("entry") and (w.get("exit") or {}).get("pnl") is not None and (day_start is None or w.get("t", 0) >= day_start)]
     if not tw:
         return ["बाज़ार की दिशा के हिसाब से ट्रैक: अभी कोई बंद सौदा नहीं"]
-    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट"}
     grp = {}
     for w in tw:
         mv = w.get("mv")
