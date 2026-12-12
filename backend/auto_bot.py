@@ -679,7 +679,7 @@ def night_scores(daily, minute, journal, now=None):
 
 
 # ---- B488: per-name MOVE HISTORY (numbers only, one digest per name per day, built incrementally in the night mode) ----
-MH_KEEP = 20
+MH_KEEP = max(20, int(os.environ.get("BOTKING_MH_KEEP", "60") or 60))   # B545 (owner 12 Dec): the watchlist move history keeps growing (was 20 days); about 5 KB a name per 60 days
 
 
 def move_digest(bars):

@@ -35,7 +35,7 @@ class MoveHistory(unittest.TestCase):
         self.assertEqual(h["CCC"], {})
 
     def test_daily_fallback_and_cap(self):
-        d = [[datetime(2026, 11, 1 + i, 9, 15, tzinfo=ab.IST).timestamp(), 100, 102, 99, 101, 1] for i in range(25)]
+        d = [[datetime(2026, 1, 1, 9, 15, tzinfo=ab.IST).timestamp() + i * 86400, 100, 102, 99, 101, 1] for i in range(ab.MH_KEEP + 5)]   # B545: the cap grew from 20 to MH_KEEP
         h = ab.move_hist_update({}, {}, {"BBB": d})
         self.assertEqual(len(h["BBB"]), ab.MH_KEEP)
         self.assertEqual(list(h["BBB"].values())[0]["src"], "d")

@@ -2825,7 +2825,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     @app.get("/clone-v2/snapshot/move-history")
     def snapshot_move_history(x_botking_key: Optional[str] = Header(default=None)):
-        """B492: the nightly per-share move history for the watchlist card (read-only; last 10 stored days + the night ranking row)."""
+        """B492: the nightly per-share move history for the watchlist card (read-only; every stored day + the night ranking row). B545: was the last 10 days."""
         authorized(x_botking_key)
         st = getattr(auto, "state", None) or {}
         mh = st.get("mhist") if isinstance(st.get("mhist"), dict) else {}
@@ -2837,7 +2837,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             if not isinstance(h, dict):
                 continue
             days = []
-            for d in sorted(h)[-10:]:
+            for d in sorted(h)[-max(10, int(os.environ.get("BOTKING_MH_SEND", "400") or 400)):]:   # B545 kill switch: BOTKING_MH_SEND=10 sends the old 10 days
                 r = h[d] if isinstance(h[d], dict) else {}
                 days.append([d, r.get("ret"), r.get("rng"), r.get("src"), r.get("u30"), r.get("d30"), r.get("t30"), r.get("dir30"), r.get("up"), r.get("dn")])
             nr = rows.get(name) if isinstance(rows.get(name), dict) else {}
