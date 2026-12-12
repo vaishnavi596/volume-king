@@ -166,6 +166,7 @@ jobs:
           BOTKING_B484: "0"
           BOTKING_TARGET_REVIEW: "0"
           BOTKING_INVERT: "0"
+          BOTKING_HALF_BEFORE: ""
           SHARD: ${{ matrix.shard }}
         run: |
           python -u - <<'PY'

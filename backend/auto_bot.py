@@ -170,6 +170,7 @@ REAL_STRAIGHT = os.environ.get("BOTKING_REAL_STRAIGHT", "1") != "0"   # B533 (ow
 SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
+HALF_BEFORE = os.environ.get("BOTKING_HALF_BEFORE", "14:00")   # B536: before this IST time new trades take half the lots ("" = off)
 EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
 EXP_BE_PCT = float(os.environ.get("BOTKING_EXP_BE_PCT", "3") or 0)   # B534: simple-mode trades: stop to the entry price at +3% (0 = off)
@@ -2838,6 +2839,9 @@ class AutoBot:
             if lots > 1:
                 lots = max(1, lots // 2)
             notes.append("बड़ी चाल का दिन (सावधान): आधे लॉट (%d), एवरेज बंद" % lots)
+        elif HALF_BEFORE and datetime.fromtimestamp(now, IST).strftime("%H:%M") < HALF_BEFORE and lots > 1:   # B536 (owner 12 Dec "आधा लॉट"): before 14:00 half size (journal 2-11 Dec: before 14:00 26% won, -Rs1.21L; after 49%, +Rs753); not stacked on the caution-day half
+            lots = max(1, lots // 2)
+            notes.append("%s से पहले: आधे लॉट (%d)" % (HALF_BEFORE, lots))
         _study = None
         if STUDY_ON and not simple and self.deps.get("study"):          # B382: levels from the name's own move study
             try:
