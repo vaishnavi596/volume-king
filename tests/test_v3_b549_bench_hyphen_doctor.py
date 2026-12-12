@@ -82,7 +82,7 @@ class PoolSkipsNoVoteAndBenched(unittest.TestCase):
         def sig(n):
             box, scan = base(n)
             if n == "S05" and isinstance(box, dict):
-                box = {k: v for k, v in box.items() if k not in ("F", "O")}
+                box = {k: v for k, v in box.items() if k == "T"}   # one box left, whatever BOXES a shard has set
             return box, scan
         bot.deps["signals"] = sig
         bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "14:30"}])
