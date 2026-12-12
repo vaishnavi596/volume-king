@@ -97,7 +97,9 @@ def phone_findings(master, active, ctx):
             ok.append("3 इंडेक्स भाव मौजूद")
     on = seg.get("OPTIONS_NEWS_FUTURES") or {}
     if on:
-        if (on.get("option_context_cache_entries") or 0) == 0:
+        if (on.get("option_context_cache_entries") or 0) == 0 and (ctx or {}).get("options_hidden"):
+            ok.append("ऑप्शन पेज छिपा — चेन सर्वर पर (सामान्य)")   # B549: light layout hides Options; the phone loads no chain itself
+        elif (on.get("option_context_cache_entries") or 0) == 0:
             out.append(_f("warn", "ऑप्शन", "ऑप्शन संदर्भ खाली", "चेन अभी लोड नहीं हुई", "Options पेज खोलें", None, "opt_ctx"))
         else:
             ok.append("ऑप्शन संदर्भ %s" % on.get("option_context_cache_entries"))
@@ -167,6 +169,9 @@ def phone_findings(master, active, ctx):
     for row in (active or {}).get("error_report") or []:
         if isinstance(row, dict) and row.get("point"):   # B310: readable text; the phone's own Dhan lane is switched off by design when the server feeds the app
             point = str(row.get("point"))
+            if point == "WATCHLIST_SIGNAL_CACHE" and ctx.get("phone_scan_off"):   # B549: the same check also arrives as an error-report row
+                ok.append("वॉचलिस्ट सिग्नल सर्वर-टेबल से (फ़ोन-स्कैन बंद)")
+                continue
             if point in PHONE_LANE_POINTS and ctx.get("server_connected") and not ctx.get("phone_dhan"):
                 ok.append("फ़ोन की अपनी Dhan लेन (%s) बंद — सर्वर से चल रहा है (सामान्य)" % point)
                 continue

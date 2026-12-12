@@ -865,13 +865,26 @@ LOT_FILE = Path(os.environ.get("BOTKING_LOT_FILE", str(OUT_FILE.parent / "lot-si
 LOT_REFRESH_S = 12 * 3600
 
 
+FNO_HYPHEN_FIX = os.environ.get("BOTKING_FNO_HYPHEN_NAMES", "1") != "0"   # B549: BAJAJ-AUTO-Dec2026-FUT was read as "BAJAJ" -> no futures / share options for BAJAJ-AUTO
+
+
+def fno_name(trading_symbol):
+    """Underlying of a Dhan scrip-master F&O trading symbol. A roster name that itself holds a hyphen (BAJAJ-AUTO) is matched whole."""
+    sym = str(trading_symbol or "").strip().upper()
+    if FNO_HYPHEN_FIX:
+        for n in STOCK_ROSTER:
+            if "-" in n and sym.startswith(n + "-"):
+                return n
+    return sym.split("-")[0].strip()
+
+
 def parse_lot_sizes(lines):
     """Pure: Dhan scrip-master lines -> {"NIFTY": 65, ...} for index and stock options (first seen wins)."""
     lots = {}
     for row in csv.DictReader(lines):
         if row.get("SEM_INSTRUMENT_NAME") not in ("OPTIDX", "OPTSTK"):
             continue
-        name = str(row.get("SEM_TRADING_SYMBOL", "")).split("-")[0].strip().upper()
+        name = fno_name(row.get("SEM_TRADING_SYMBOL", ""))
         try:
             lot = int(float(row.get("SEM_LOT_UNITS")))
         except (TypeError, ValueError):
@@ -894,7 +907,7 @@ def parse_option_contracts(lines, today_iso, keep_expiries=3):
         kind = row.get("SEM_INSTRUMENT_NAME")
         if kind not in ("OPTIDX", "OPTSTK"):
             continue
-        name = str(row.get("SEM_TRADING_SYMBOL", "")).split("-")[0].strip().upper()
+        name = fno_name(row.get("SEM_TRADING_SYMBOL", ""))
         if kind == "OPTIDX" and name not in CONTRACT_UNDERLYINGS:
             continue
         if kind == "OPTSTK" and (name not in STOCK_ROSTER or str(row.get("SEM_EXM_EXCH_ID", "")).strip().upper() != "NSE"):
@@ -927,7 +940,7 @@ def parse_future_contracts(lines, today_iso):
         kind = row.get("SEM_INSTRUMENT_NAME")
         if kind not in ("FUTIDX", "FUTSTK"):
             continue
-        name = str(row.get("SEM_TRADING_SYMBOL", "")).split("-")[0].strip().upper()
+        name = fno_name(row.get("SEM_TRADING_SYMBOL", ""))
         exch = str(row.get("SEM_EXM_EXCH_ID", "")).strip().upper()
         expiry = str(row.get("SEM_EXPIRY_DATE", ""))[:10]
         try:
@@ -971,7 +984,7 @@ def load_lot_sizes(now):
         has_stock_opt = '"stocks":1' in CONTRACT_FILE.read_text(encoding="utf-8")[:80] if CONTRACT_FILE.exists() else False
     except OSError:
         has_stock_opt = False
-    if (now - float(cached.get("fetched", 0) or 0) < LOT_REFRESH_S and cached.get("lots")
+    if (now - float(cached.get("fetched", 0) or 0) < LOT_REFRESH_S and cached.get("lots") and (cached.get("hyphen") or not FNO_HYPHEN_FIX)   # B549: one forced re-read so BAJAJ-AUTO futures/options appear
             and CONTRACT_FILE.exists() and has_stock_fut and has_stock_opt and VIX_ID_FILE.exists()):
         return cached["lots"]
     try:
@@ -980,7 +993,7 @@ def load_lot_sizes(now):
         text = raw.decode("utf-8", "replace")
         lots = parse_lot_sizes(io.StringIO(text, newline=""))
         if lots.get("NIFTY"):
-            atomic_write(LOT_FILE, json.dumps({"fetched": int(now), "lots": lots}) + "\n")
+            atomic_write(LOT_FILE, json.dumps({"fetched": int(now), "lots": lots, "hyphen": 1}) + "\n")
             try:
                 today = datetime.fromtimestamp(now, IST).date().isoformat()
                 contracts = parse_option_contracts(io.StringIO(text, newline=""), today)

@@ -172,6 +172,12 @@ NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiti
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
 BENCH = {x.strip().upper() for x in os.environ.get("BOTKING_BENCH", "TECHM,HEROMOTOCO,SHRIRAMFIN,TRENT,GRASIM").split(",") if x.strip()}   # B537: no real trade in these names until BENCH_UNTIL (IST date, not included)
 BENCH_UNTIL = os.environ.get("BOTKING_BENCH_UNTIL", "2026-12-17")
+POOL_NEED_VOTE = os.environ.get("BOTKING_POOL_NEED_VOTE", "1") != "0"   # B549: no new pool slot for a name with fewer than MIN_BOXES voting boxes
+BENCH_POOL = os.environ.get("BOTKING_BENCH_POOL", "1") != "0"   # B549: a benched name does not take one of the pool's share slots (it could not trade anyway)
+
+
+def benched(name, now):
+    return name in BENCH and datetime.fromtimestamp(now, IST).date().isoformat() < BENCH_UNTIL
 TREND_REAL = os.environ.get("BOTKING_TREND_REAL", "1") != "0"   # B538 (owner 12 Dec, test): in the safe zone, when NIFTY is >= TREND_PCT from its open, real paper trades WITH that direction are allowed
 TREND_DIR_MAX = int(os.environ.get("BOTKING_TREND_DIR_MAX", "4") or 4)   # B538: open trades allowed in the trend direction on such a day (normal: SAME_DIR_MAX)
 SHADOW_VOTE = os.environ.get("BOTKING_SHADOW_VOTE", "1") != "0"   # B539: weighted-vote paper track on/off
@@ -841,7 +847,8 @@ def night_lines(doc):
         return "%s(दायरा %.1f%%, 15मि चाल %s, अपने सौदे %d/%d %+d)" % (k, v["atr"], ("%.2f%%" % v["m15"]) if v["m15"] is not None else "—", v["w"], v["n"], v["net"])
     out = ["रात का शोध — पूल-इंजन का रात-रूप (डेटा %s तक, 54 नाम; सुबह का पूल-स्कोर इसी से हल्का झुकता है, सौदे सीधे इससे नहीं):" % doc.get("day")]
     out.append("  जाँच-कवरेज: %d/%d नाम जाँचे • दैनिक डेटा कम/ख़राब से छूटे: %s • 15मि-चाल का मिनट-डेटा नहीं (दायरे से काम चला): %s • जाँच के पैमाने: चाल+दायरा+अपने सौदों का नतीजा (दिन के बॉक्स/फ़िल्टर-वोट रात में नहीं गिने)" % (len(r), doc.get("total", len(r)), ", ".join(doc.get("skipped") or []) or "कोई नहीं", ", ".join(doc.get("no_m15") or []) or "कोई नहीं"))
-    out.append("  A-सूची (पूरा ध्यान): " + " • ".join(fmt(k) for k in doc["A"]))
+    _bt = doc.get("at") or time.time()
+    out.append("  A-सूची (पूरा ध्यान): " + " • ".join(fmt(k) + (" [बाहर %s तक, सौदा नहीं]" % BENCH_UNTIL if benched(k, _bt) else "") for k in doc["A"]))
     out.append("  B-सूची (धीमी लेन): " + ", ".join(doc["B"]))
     weak = list(reversed(doc["rest"]))[:8]
     if weak:
@@ -1210,7 +1217,7 @@ class AutoBot:
             pass
         doc["scores"] = {k: v["score"] for k, v in doc["rows"].items()}
         self.state["night"] = doc
-        self._log("रात का शोध: A-सूची %s" % ", ".join(doc["A"]))
+        self._log("रात का शोध: A-सूची %s" % ", ".join(k + ("(बाहर)" if benched(k, now) else "") for k in doc["A"]))   # B549: benched names marked
         self._save()
 
     @staticmethod
@@ -1252,7 +1259,24 @@ class AutoBot:
         want = int(pc.get("extras", POOL_EXTRAS))
         keep_open = {t["name"] for t in mine_open}
         cur = list(cur0)                           # B326: sticky - a member missing from one ranking (no fresh data) is not dropped for it
-        if not pool.get("extras"):
+        if POOL_NEED_VOTE and order:   # B549 (owner 12 Dec): a name whose boxes cannot make the bot's vote (e.g. TMCV: no F/O) never trades -> it gets no new pool slot
+            _nb = {}
+            for n in order:
+                try:
+                    _nb[n] = box_confidence(self.deps["signals"](n)[0])[2]
+                except Exception:
+                    _nb[n] = MIN_BOXES
+            if sum(1 for v in _nb.values() if v >= MIN_BOXES) >= 10:   # only once the box table is filled (not during the morning warm-up)
+                _nv = [n for n in order if _nb[n] < MIN_BOXES]
+                order = [n for n in order if _nb[n] >= MIN_BOXES]
+                pool["no_vote"] = _nv[:20]
+        if BENCH_POOL:   # B549: benched names leave the pool (unless a trade is open) and are not picked; the free slot goes to the next best name
+            order = [n for n in order if not benched(n, now)]
+            _out = [c for c in cur if benched(c, now) and c not in keep_open]
+            if _out:
+                cur = [c for c in cur if c not in _out]
+                self._log("पूल से बाहर (कुछ दिन के लिए बाहर वाले नाम): %s" % ", ".join(_out))
+        if not cur:
             cur = order[:want]
             if cur:                                # B324: nothing to pick (no optionable stocks yet) -> try again, no empty "first pick" log
                 pool["picked"] = int(now)
@@ -2831,7 +2855,7 @@ class AutoBot:
             self._fstat("entry_block", name)
             self.state["seen"].pop(name, None)
             return
-        if name in BENCH and datetime.fromtimestamp(now, IST).date().isoformat() < BENCH_UNTIL:   # B537 (owner 12 Dec): names that lost again and again sit out a few days; their paper shadows still record
+        if benched(name, now):   # B537 (owner 12 Dec): names that lost again and again sit out a few days; their paper shadows still record
             st["why"] = "कुछ दिन के लिए बाहर (%s तक) — इसके नुकसान बार-बार हुए" % BENCH_UNTIL
             self._fstat("entry_block", name)
             self.state["seen"].pop(name, None)
@@ -3443,6 +3467,11 @@ def pool_summary(cfg, state):
     ex = pool.get("extras") or []
     out = ["पूल (3 पक्के + %d चुने) • %s • चुने: %s" % (
         int(pc.get("extras", POOL_EXTRAS)), "11 नामों पर सौदा चालू (चुने स्टॉक 1 लॉट)" if pc.get("trade_stocks") else "शैडो (चुने नामों पर सिर्फ़ निगरानी, सौदा सिर्फ़ NIFTY/BANKNIFTY/SENSEX)", ", ".join(ex) or "अभी नहीं")]
+    if pool.get("no_vote"):   # B549
+        out.append("  वोट नहीं बनता (पूल में नहीं): " + ", ".join(pool["no_vote"]))
+    _bn = [n for n in sorted(BENCH) if datetime.fromtimestamp(time.time(), IST).date().isoformat() < BENCH_UNTIL]
+    if _bn:
+        out.append("  कुछ दिन बाहर (%s तक, पूल और सौदे में नहीं): %s" % (BENCH_UNTIL, ", ".join(_bn)))
     if pool.get("ranks"):
         out.append("  रैंक (टॉप): " + ", ".join("%s %s" % kv for kv in list(pool["ranks"].items())[:8]))
     cy = pool.get("cycle") or {}

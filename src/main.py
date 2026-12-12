@@ -3605,6 +3605,11 @@ def app_main(page:ft.Page):
             change_cell=txt(("सर्वर डेटा" if clone_v2_gateway.connected else "CONNECT DHAN") if dhan_offline() else
                             quote_change(sym) if quote_source==expected_quote_source else "SOURCE MISMATCH",
                             10,price_color(sym) if quote_source==expected_quote_source else MUTED)
+            _cw=prefs.get("compact_watch",True)   # B549 (owner 12 Dec): dense watch card - name on one line, smaller price, thin fold row (prefs compact_watch=False = old card)
+            if _cw:
+                price_cell.size=14
+                if change_cell.value=="सर्वर डेटा":change_cell.value=""
+                change_cell.size=10
             _bb=prefs.get("bot_boxes",True)   # B547: the card shows only the bot's server boxes; the phone's own notes are gone
             five_cell=ft.Container(content=ft.Column([five_engine_chips(sym,display_timeframe="1m")]+([] if _bb else [
                 canonical_live_final_note(sym,"1m"),scanner_historical_final_vote(sym,"1m")]),spacing=2))
@@ -3618,7 +3623,23 @@ def app_main(page:ft.Page):
             # instead of a narrow text column beside a wide price column.
             _lean=server_lean(sym)
             _pcol=(("#16C784","#0B5E3C") if _lean and _lean[0]=="BULLISH" else ("#FF3B55","#6E1B28") if _lean and _lean[0]=="BEARISH" else ("#3A4A55","#3A4A55"))
-            _card=ft.Container(content=ft.Column([
+            if _cw:
+                _card=ft.Container(content=ft.Column([
+                    ft.Row([ft.Container(content=ft.Text(sym,size=14,color=WHITE,weight=ft.FontWeight.BOLD,no_wrap=True,max_lines=1,overflow=ft.TextOverflow.ELLIPSIS),expand=True),
+                        server_badge(sym),
+                        ft.Column([price_cell]+([change_cell] if change_cell.value else []),spacing=0,horizontal_alignment=ft.CrossAxisAlignment.END),
+                        ft.IconButton(icon=ft.Icons.CLOSE,icon_size=14,icon_color=RED,width=28,height=28,style=ft.ButtonStyle(padding=0),
+                                      tooltip="Remove from this list",on_click=lambda e,v=sym:remove_stock(v))],
+                        spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    server_bar(sym),
+                    ft.ExpansionTile(title=ft.Text("T C F O M S • चाल",size=11,color=MUTED),dense=True,min_tile_height=24,visual_density=ft.VisualDensity.COMPACT,
+                        tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),
+                        controls=[move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=1),
+                    bgcolor=PANEL,border_radius=8,padding=ft.padding.only(left=6,right=2,top=2,bottom=0),expand=True,
+                    border=ft.border.only(left=ft.border.BorderSide(4,_pcol[0])),animate=ft.Animation(900,ft.AnimationCurve.EASE_IN_OUT),
+                    on_click=lambda e,v=sym:open_stock(v))
+            else:
+              _card=ft.Container(content=ft.Column([
                     ft.Row([ft.Icon(ft.Icons.CANDLESTICK_CHART,color=GOLD,size=18),
                         ft.Column([txt(sym,16,WHITE,True)],expand=True),server_badge(sym),
                         ft.Column([price_cell,change_cell],spacing=0,
@@ -4463,6 +4484,7 @@ def app_main(page:ft.Page):
                     same=q.get("source")==expected
                     p=watch_price_and_status(sym)[0] if prefs.get("source")=="Dhan" else quote_price(sym) if same else "—"
                     c=("सर्वर डेटा" if clone_v2_gateway.connected else "CONNECT DHAN") if dhan_offline() else quote_change(sym) if same else "SOURCE MISMATCH"
+                    if c=="सर्वर डेटा" and prefs.get("compact_watch",True):c=""   # B549: dense card - no filler line under the price
                     color=price_color(sym) if same else MUTED
                     for cell,val,col in ((price,p,color),(change,c,color)):
                         if cell.value!=val or cell.color!=col:
@@ -12248,6 +12270,7 @@ console.log('BOT KING Lightweight Charts ready');
                  "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now")),
                  "scanner_hidden":not prefs.get("show_scanner"),   # B443: the hidden Scanner/Chart page is not checked
                  "phone_scan_off":bool(clone_v2_gateway.connected) and prefs.get("phone_scan") is not True,   # B547: phone scan/3m warmup off -> server table feeds the Watchlist
+                 "options_hidden":bool(prefs.get("light_layout",True)) and not prefs.get("show_options"),   # B549: Options tab hidden -> an empty phone chain cache is by design
                  "recent_errors":[str(x) for x in list(diagnostics[-10:])]+["पिछला अटका: "+x for x in freeze_prev[-6:]]}
             stamp=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
             result=doctor_sum.build(master,active,checks,ctx,stamp)
@@ -12972,14 +12995,21 @@ console.log('BOT KING Lightweight Charts ready');
             page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट बन रही है…")))
             parts=["BOT KING V3 • पूरी रिपोर्ट • "+datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")+" • ऐप "+str(APP_VERSION)]
             parts.append("== हिसाब ==\n"+("\n".join(desk_period_lines()) or "—"))
+            seen_lines=set()   # B549: the three server reports share most lines; each line is copied once (the 20:47 copy was 131k chars, 3x the same)
             for kind,label in (("health","रोज़ की जाँच / सर्वर"),("market","मार्केट जाँच"),("orders","सौदे और ऑर्डर")):
                 res=await desk_fetch("server_report",kind)
-                parts.append("== "+label+" ==\n"+str((res or {}).get("text") or "नहीं मिली: "+str((res or {}).get("reason","UNAVAILABLE"))))
+                body=str((res or {}).get("text") or "")
+                if body:
+                    keep=[ln for ln in body.splitlines() if not ln.strip() or ln not in seen_lines]
+                    seen_lines.update(body.splitlines())
+                    body="\n".join(keep).strip() or "ऊपर वाले हिस्से में ही है"
+                parts.append("== "+label+" ==\n"+(body or "नहीं मिली: "+str((res or {}).get("reason","UNAVAILABLE"))))
             r=doctor_cache.get("result") or {}
             doc=["%s • %s • %s"%(f.get("level"),f.get("area"),f.get("what")) for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]
             parts.append("== डॉक्टर ("+str(doctor_cache.get("at") or "—")+") ==\n"+("\n".join(doc) or "कोई गड़बड़ी नहीं"))
             parts.append("== ट्रैक / ऑटो-बोट ==\n"+("\n".join(str(x) for x in (doctor_cache.get("server_lines") or [])) or "—"))
-            parts.append("== शैडो जाँच ==\n"+("\n".join(str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "—"))
+            if not desk_cache.get("shadow") and clone_v2_gateway.connected:desk_cache["shadow"]=await desk_fetch("server_shadow") or desk_cache.get("shadow")
+            parts.append("== शैडो जाँच ==\n"+("\n".join(str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "आज का कोई नमूना नहीं (बाज़ार बंद / संकेत नहीं)"))
             text="\n\n".join(parts)
             page.set_clipboard(text)
             page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))))
