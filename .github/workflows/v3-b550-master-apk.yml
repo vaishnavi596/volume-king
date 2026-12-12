@@ -3,6 +3,7 @@ run-name: BOT KING V3 B550 MASTER • v2.4.0
 # B550 (owner 12 Dec): fresh APK 2.4.0 - every OTA change built in, the app reopens itself after an update (native helper),
 # phone settings kept on the server. Same package + persistent owner key as B345, so later APKs install over it.
 # The full test suite runs in the exact-SHA B3 gate (5 shards); this job only waits for that gate to pass, then builds and signs.
+# B550b: rerun after the route-count test fix.
 on:
   push:
     branches:
