@@ -170,6 +170,8 @@ REAL_STRAIGHT = os.environ.get("BOTKING_REAL_STRAIGHT", "1") != "0"   # B533 (ow
 SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
+BENCH = {x.strip().upper() for x in os.environ.get("BOTKING_BENCH", "TECHM,HEROMOTOCO,SHRIRAMFIN,TRENT,GRASIM").split(",") if x.strip()}   # B537: no real trade in these names until BENCH_UNTIL (IST date, not included)
+BENCH_UNTIL = os.environ.get("BOTKING_BENCH_UNTIL", "2026-12-17")
 HALF_BEFORE = os.environ.get("BOTKING_HALF_BEFORE", "14:00")   # B536: before this IST time new trades take half the lots ("" = off)
 EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
@@ -2748,6 +2750,11 @@ class AutoBot:
         _ext = plan.get("ext")
         if EXT_MAX > 0 and not inv and isinstance(_ext, (int, float)) and _ext > EXT_MAX:   # B535 (owner 12 Dec): the underlying already ran more than 3 ATR past VWAP in the trade's direction -> no chase (journal 2-11 Dec: 48 such trades, 21% won, -Rs45k)
             st["why"] = "अंडरलाइंग VWAP से %.1f ATR आगे निकल चुका (सीमा %g) — देर हो चुकी, सौदा नहीं" % (_ext, EXT_MAX)
+            self._fstat("entry_block", name)
+            self.state["seen"].pop(name, None)
+            return
+        if name in BENCH and datetime.fromtimestamp(now, IST).date().isoformat() < BENCH_UNTIL:   # B537 (owner 12 Dec): names that lost again and again sit out a few days; their paper shadows still record
+            st["why"] = "कुछ दिन के लिए बाहर (%s तक) — इसके नुकसान बार-बार हुए" % BENCH_UNTIL
             self._fstat("entry_block", name)
             self.state["seen"].pop(name, None)
             return
