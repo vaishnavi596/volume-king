@@ -1,6 +1,6 @@
 name: botking_installer
-description: BOT KING native helper for Flet - hands a downloaded APK to the Android installer and closes the app cleanly
-version: 1.0.0
+description: BOT KING native helper for Flet - hands a downloaded APK to the Android installer, closes the app cleanly and reopens it fresh
+version: 1.1.0
 publish_to: none
 
 environment:
@@ -12,3 +12,10 @@ dependencies:
     sdk: flutter
   open_filex: ^4.5.0
   flet: any
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.botking.installer
+        pluginClass: BotkingRestartPlugin

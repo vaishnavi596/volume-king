@@ -61,6 +61,7 @@ import v3_pin_ui
 import v3_oi_lock_ui
 import v3_app_update
 import v3_native
+import v3_prefs_sync
 import uuid
 import v3_f18_ui
 import v3_server_scan
@@ -11814,6 +11815,56 @@ console.log('BOT KING Lightweight Charts ready');
     # ---- B298: in-app update from GitHub Releases (check + download link only; Android asks for one install tap) ----
     upd={"res":None,"busy":False,"auto":False,"dl":None,"path":None,"msg":""}
     native={"bridge":None}   # B345: set below when this APK has the native helper
+    prefs_sync_state={"at":"","error":"","restored":"","last":""}   # B550: phone settings kept on the server for a clean install
+    app_started_at=[time.time()]
+    ota_resume_tried=set()
+    def ota_resume_apply():
+        """B550: staged OTA code + the app comes back to the front -> reopen itself once (2.4.0+ only, never in the first minute)."""
+        try:
+            on=ota_next_staged()
+            if not on or on in ota_resume_tried or time.time()-app_started_at[0]<60:return
+            if native.get("bridge") is None or not v3_native.restart_ok(APP_VERSION):return
+            ota_resume_tried.add(on)
+            diagnostics.append(time.strftime("%H:%M:%S")+" नया कोड %s: ऐप लौटते ही खुद दोबारा खुल रहा है"%on)
+            app_restart()
+        except Exception as exc:log_error("ota_resume_apply",exc)
+    async def prefs_sync_loop():
+        """B550: first connected run on a fresh install restores the settings from the server; after that every change is kept there."""
+        if BUILD_ROLE!="master":return
+        while True:
+            try:
+                if clone_v2_gateway.connected:
+                    if v3_prefs_sync.needs_restore_check(prefs):
+                        got=await asyncio.to_thread(clone_v2_gateway.app_prefs_get)
+                        if got is not None:
+                            upd_rows=v3_prefs_sync.restore_updates(got.get("prefs"))
+                            prefs[v3_prefs_sync.DONE_FLAG]=1
+                            if upd_rows:
+                                prefs.update(upd_rows);save()
+                                prefs_sync_state["restored"]=time.strftime("%H:%M")
+                                prefs_sync_state["last"]=v3_prefs_sync.digest(v3_prefs_sync.payload(prefs))
+                                diagnostics.append(time.strftime("%H:%M:%S")+" सेटिंग्स सर्वर से वापस आईं (%d)"%len(upd_rows))
+                                try:
+                                    page.open(ft.SnackBar(ft.Text("आपकी सेटिंग्स सर्वर से वापस आईं • ऐप एक बार खुद दोबारा खुलेगा"),duration=4000))
+                                    page.update()
+                                except Exception:pass
+                                await asyncio.sleep(4)
+                                if native.get("bridge") is not None and v3_native.restart_ok(APP_VERSION):app_restart()
+                            else:
+                                save()
+                    else:
+                        data=v3_prefs_sync.payload(prefs)
+                        h=v3_prefs_sync.digest(data)
+                        if h!=prefs_sync_state["last"]:
+                            res=await asyncio.to_thread(clone_v2_gateway.app_prefs_save,data)
+                            if res.get("ok"):
+                                prefs_sync_state.update(last=h,at=time.strftime("%d %b %H:%M"),error="")
+                            else:
+                                prefs_sync_state["error"]=str(res.get("reason") or "?")[:24]
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:log_error("prefs_sync",exc)
+            await asyncio.sleep(60)
     def ota_next_staged():
         """B345: newer OTA code is downloaded and waits for the next start."""
         try:
@@ -11827,6 +11878,12 @@ console.log('BOT KING Lightweight Charts ready');
             if ota_boot:ota_boot.mark_ok()
         except Exception:pass
         b=native.get("bridge")
+        if b is not None and v3_native.restart_ok(APP_VERSION):   # B550: 2.4.0+ closes AND reopens itself
+            try:
+                out=b.restart_app()
+                if str(out).startswith("ok"):return
+                log_error("app_restart_relaunch",RuntimeError(str(out)[:80]))
+            except Exception as exc:log_error("app_restart_relaunch",exc)
         if b is not None:
             try:b.exit_app();return
             except Exception as exc:log_error("app_restart_native",exc)
@@ -11912,9 +11969,11 @@ console.log('BOT KING Lightweight Charts ready');
                 rows.append(ft.ElevatedButton("नया वर्ज़न %s डाउनलोड करें"%res.get("version"),on_click=update_open,bgcolor=GOLD,color=BG))
         _on=ota_next_staged()
         if _on:
-            rows.append(note("नया कोड %s तैयार है • अभी लागू करने के लिए ऐप बंद करके दोबारा खोलना होगा"%_on))
-            rows.append(ft.ElevatedButton("अभी लागू करें (ऐप बंद होगा)",on_click=app_restart,bgcolor=GOLD,color=BG))
+            _self_open=v3_native.restart_ok(APP_VERSION) and native.get("bridge") is not None
+            rows.append(note(("नया कोड %s तैयार है • बटन दबाएँ या ऐप से बाहर जाकर लौटें, ऐप 2-3 सेकंड में खुद दोबारा खुलेगा" if _self_open else "नया कोड %s तैयार है • अभी लागू करने के लिए ऐप बंद करके दोबारा खोलना होगा")%_on))
+            rows.append(ft.ElevatedButton("अभी लागू करें (ऐप खुद दोबारा खुलेगा)" if _self_open else "अभी लागू करें (ऐप बंद होगा)",on_click=app_restart,bgcolor=GOLD,color=BG))
         if ota_boot:rows.append(note(ota_boot.status()+((" • जाँच: "+OTA_LAST["text"]) if OTA_LAST["text"] else "")))
+        if BUILD_ROLE=="master":rows.append(note(v3_prefs_sync.status_line(prefs_sync_state)))   # B550
         rows.append(ft.OutlinedButton("अपडेट जाँचें",on_click=update_run_check,disabled=upd["busy"]))
         return ft.Column(rows,spacing=4)
     def update_tile():
@@ -15360,6 +15419,7 @@ console.log('BOT KING Lightweight Charts ready');
                 return
             app_active[0]=True
             lifecycle_background[0]=False
+            ota_resume_apply()   # B550
         elif state=="inactive" or state.endswith(".inactive"):
             # Android briefly enters inactive during overlays and focus changes.
             # Only a confirmed background/hidden state should suspend scanning.
@@ -15395,6 +15455,8 @@ console.log('BOT KING Lightweight Charts ready');
             page.overlay.append(native["bridge"])
     except Exception as exc:
         native["bridge"]=None;log_error("native_bridge",exc)
+    try:page.run_task(prefs_sync_loop)   # B550
+    except Exception as exc:log_error("prefs_sync_start",exc)
     select(current[0])   # B314: repaint once everything is defined (the first render used placeholders)
 
 OTA_LAST={"text":"","failed":False}

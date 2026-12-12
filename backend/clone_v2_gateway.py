@@ -1528,6 +1528,34 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 
+    class AppPrefs(BaseModel):
+        prefs: dict = {}
+    globals()['AppPrefs'] = AppPrefs
+
+    def _app_prefs_mod():
+        try:
+            from . import app_prefs as ap
+        except ImportError:
+            import app_prefs as ap
+        return ap
+
+    def _app_prefs_path():
+        return os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "app-prefs.json")
+
+    @app.get("/clone-v2/app/prefs")
+    def app_prefs_get(x_botking_key: Optional[str] = Header(default=None)):
+        """B550: the phone's own settings (no keys or PINs), so a clean install refills them after login."""
+        authorized(x_botking_key)
+        return paper_json(_app_prefs_mod().read(_app_prefs_path()))
+
+    @app.post("/clone-v2/app/prefs")
+    def app_prefs_post(body: AppPrefs, x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        try:
+            return paper_json(_app_prefs_mod().save(_app_prefs_path(), body.prefs))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
     @app.post("/clone-v2/paper/open")
     def paper_open(body: PaperOpen, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)

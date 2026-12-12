@@ -8,6 +8,7 @@ import urllib.request
 import zipfile
 
 MIN_NATIVE = (2, 3, 345)
+MIN_RESTART = (2, 4, 0)   # B550: APKs from 2.4.0 reopen themselves after "apply now" (native relaunch)
 
 
 def _vt(text):
@@ -20,6 +21,11 @@ def _vt(text):
 def native_ok(app_version):
     v = _vt(app_version)
     return bool(v and v >= MIN_NATIVE)
+
+
+def restart_ok(app_version):
+    v = _vt(app_version)
+    return bool(v and v >= MIN_RESTART)
 
 
 def storage_dir():
@@ -91,6 +97,10 @@ def bridge_class(ft):
 
         def exit_app(self):
             self.invoke_method("exit")
+
+        def restart_app(self, wait_timeout=6):
+            """B550: close and reopen the app (a fresh start applies staged OTA code). -> 'ok' or a reason."""
+            return str(self.invoke_method("restart", wait_for_result=True, wait_timeout=wait_timeout))
 
     _CLASS.append(BotKingInstaller)
     return BotKingInstaller

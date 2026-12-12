@@ -1,7 +1,7 @@
 import 'dart:io' show Platform, exit;
 
 import 'package:flet/flet.dart';
-import 'package:flutter/services.dart' show SystemNavigator;
+import 'package:flutter/services.dart' show MethodChannel, SystemNavigator;
 import 'package:flutter/widgets.dart';
 import 'package:open_filex/open_filex.dart';
 
@@ -40,6 +40,16 @@ class _BotKingInstallerControlState extends State<BotKingInstallerControl> {
               final res = await OpenFilex.open(args["path"] ?? "",
                   type: "application/vnd.android.package-archive");
               return "${res.type}|${res.message}";
+            } catch (e) {
+              return "error|$e";
+            }
+          case "restart":
+            // B550: native helper ends this process and opens the app fresh (staged OTA code is applied).
+            if (!Platform.isAndroid) return "not_android";
+            try {
+              final res = await const MethodChannel("botking_restart")
+                  .invokeMethod<String>("restart");
+              return res ?? "no_result";
             } catch (e) {
               return "error|$e";
             }

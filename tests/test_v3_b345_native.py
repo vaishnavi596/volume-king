@@ -55,7 +55,7 @@ class NativeB345(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(root, "flutter_ext", "botking_installer", "lib", "src", "installer.dart")))
         py = open(os.path.join(root, "pyproject.toml"), encoding="utf-8").read()
         self.assertIn("REQUEST_INSTALL_PACKAGES", py); self.assertIn("botking_installer", py)
-        self.assertIn('version = "2.3.345"', py)
+        self.assertIn('version = "2.4.0"', py)   # B550 fresh APK
         ob = open(os.path.join(root, "src", "ota_boot.py"), encoding="utf-8").read()
         self.assertIn("MAX_BAD_STARTS = 5", ob)
 
