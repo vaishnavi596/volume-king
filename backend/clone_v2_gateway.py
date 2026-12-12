@@ -732,9 +732,30 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             from .dhan_renewal_health import renewal_health_report
         except ImportError:
             from dhan_renewal_health import renewal_health_report
-        return JSONResponse(renewal_health_report(
-            os.environ.get("BOTKING_CLONE_RENEWAL_EXPIRY_FILE") or "/home/opc/botking-clone-v2-private/dhan-expiry-view.json"),   # B490: the mirrored expiry file (same trusted format) when the env is not set - the doctor no longer shows UNVERIFIED
-            headers={"Cache-Control": "no-store"})
+        rep = renewal_health_report(
+            os.environ.get("BOTKING_CLONE_RENEWAL_EXPIRY_FILE") or "/home/opc/botking-clone-v2-private/dhan-expiry-view.json")   # B490: the mirrored expiry file (same trusted format) when the env is not set
+        if rep.get("state") != "VALID" and os.environ.get("BOTKING_RENEWAL_FROM_KEEPER", "1") != "0":
+            rep = keeper_renewal_view(rep)
+        return JSONResponse(rep, headers={"Cache-Control": "no-store"})
+
+    def keeper_renewal_view(rep, now=None):
+        """B544 (owner 12 Dec): the B531 token keeper asks Dhan's own profile every 10 min and writes its verdict
+        (dhan-token-health.json, no token in it). The old mirrored expiry stamp is no longer refreshed, so the doctor
+        kept showing UNVERIFIED. A fresh keeper verdict with a future expiry is the real answer. Same contract keys."""
+        now = time.time() if now is None else now
+        path = os.environ.get("BOTKING_TOKEN_HEALTH_FILE", "/home/opc/botking-clone-v2-private/dhan-token-health.json")
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                kh = json.loads(fh.read(8193)[:8192])
+            fresh = isinstance(kh.get("checked_at"), (int, float)) and 0 <= now - kh["checked_at"] < 45 * 60
+            exp = datetime.fromisoformat(str(kh.get("expires_at"))).timestamp()
+        except (OSError, ValueError, TypeError, AttributeError):
+            return rep
+        if not (fresh and kh.get("profile_ok") is True):
+            return rep
+        if exp <= now:
+            return dict(rep, state="EXPIRED", metadata_verified=True)
+        return dict(rep, state="VALID", metadata_verified=True)
 
     @app.get("/clone-v2/health")
     def health():
