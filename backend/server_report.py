@@ -172,6 +172,21 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     lines.append("बॉक्स टेबल: %s नाम • %s सेकंड पुराना • खाली: %s • न्यूज़ रंग %s" % (
         b.get("count", "?"), ba if ba is not None else "?", {k: len(v) for k, v in miss.items()}, tones))
     check("boxes_fresh", ba is not None and (ba <= 180 if market_open else ba <= 21600), "age=%s" % ba)
+    try:   # B546 (owner 12 Dec): which of the 54 names the bot can vote on, and which box is missing for the rest
+        try:
+            from . import auto_bot as _abv
+        except ImportError:
+            import auto_bot as _abv
+        _rows = b.get("rows") or {}
+        _no = {}
+        for _n, _r in _rows.items():
+            if isinstance(_r, dict) and not _abv.box_confidence(_r)[2] >= _abv.MIN_BOXES:
+                _no[_n] = "".join(k for k in _abv.BOXES if not (isinstance(_r.get(k), dict) and type(_r[k].get("b")) in (int, float))) or "?"
+        _counted = [k for k in _abv.BOXES if k != "M"]   # the M cell has only 30/60-minute parts, so box_confidence never counts it
+        lines.append("बोट-वोट वाले नाम: %d/%d • असल में गिने बॉक्स: %s%s" % (len(_rows) - len(_no), len(_rows), ",".join(_counted),
+                     (" • वोट नहीं: " + ", ".join("%s(%s खाली)" % (k, v.replace("M", "") or "?") for k, v in sorted(_no.items())[:12])) if _no else ""))
+    except Exception:
+        pass
     _why = {}
     for r in (b.get("rows") or {}).values():   # B317: most common reasons for an empty T/C box
         for k_, v_ in ((r.get("why") or {}) if isinstance(r, dict) else {}).items():
