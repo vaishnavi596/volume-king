@@ -5,6 +5,9 @@ import time
 import unittest
 from pathlib import Path
 
+from unittest import mock
+
+import auto_bot
 import server_report
 
 
@@ -18,7 +21,8 @@ class ReportVoteNames(unittest.TestCase):
                 "INFY": {"T": cell(60), "C": cell(60), "O": cell(60), "M": {"h30": cell(60)}}}
         with tempfile.TemporaryDirectory() as d:
             Path(d, "boxes-latest.json").write_text(json.dumps({"at": time.time(), "count": 2, "rows": rows}))
-            text = server_report.build(Path(d), time.time(), True, kind="health")["text"]
+            with mock.patch.object(auto_bot, "BOXES", ("T", "C", "M", "F", "O")), mock.patch.object(auto_bot, "MIN_BOXES", 4):
+                text = server_report.build(Path(d), time.time(), True, kind="health")["text"]
         self.assertIn("बोट-वोट वाले नाम: 1/2", text)
         self.assertIn("INFY(F खाली)", text)
 
