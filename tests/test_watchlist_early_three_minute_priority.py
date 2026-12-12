@@ -55,7 +55,7 @@ class EarlyThreeMinutePriorityTests(unittest.TestCase):
                     "candle_fetched_at":time.time()}
         scope={
             "current":[4],"app_active":[True],"lifecycle_background":[False],
-            "prefs":{"source":"Dhan"},"dhan_feed":feed,
+            "prefs":{"source":"Dhan","phone_scan":True},"dhan_feed":feed,
             "clone_v2_gateway":SimpleNamespace(connected=True),
             "provider_generation":[0],"refresh_hours":lambda:window["open"],
             "watch_three_minute_warm_busy":[False],

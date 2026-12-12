@@ -586,6 +586,8 @@ def app_main(page:ft.Page):
     def fetch_news(symbol,global_news=False):
         key="GLOBAL" if global_news else symbol
         now=datetime.now(timezone.utc).timestamp()
+        if prefs.get("phone_news") is not True:   # B547 (owner 12 Dec): news is retired on the phone too - no headline download at all
+            return {"items":[],"fetched":now,"status":"न्यूज़ बंद","source":"off"}
         health_key="news:"+key;request_id=health.begin(health_key)
         with news_lock:
             cached=news_cache.get(key) or market_store.get("news",key)
@@ -2346,8 +2348,57 @@ def app_main(page:ft.Page):
                     partial_label+
                     (" | "+option_label if option_label else ""))
 
+    def bot_box_chips(sym):
+        """B547 (owner 12 Dec): the boxes exactly as the BOT votes with them - all from the server box table (V box vote, FV filter vote, S shadow).
+        Order T C F O M S; N (news) is gone. Nothing is calculated on the phone."""
+        t=srv_table();row=srv_box_row(sym)
+        def chip(text,color):
+            return ft.Container(content=ft.Text(text,size=10,color=color,weight=ft.FontWeight.BOLD,text_align=ft.TextAlign.CENTER),
+                                border=ft.border.all(1,color),border_radius=8,padding=5,bgcolor=PANEL2,expand=True)
+        if not row:
+            at=(server_boxes_cache.get("table") or {}).get("at")
+            why=("सर्वर बॉक्स टेबल पुरानी ("+datetime.fromtimestamp(at,timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M")+")") if type(at) in (int,float) else "सर्वर बॉक्स टेबल अभी नहीं आई"
+            if t and not row:why="सर्वर टेबल में यह नाम नहीं"
+            return ft.Column([txt("बॉक्स: "+why,10,MUTED)],spacing=2)
+        counted=[k for k in (t.get("vote_boxes") or ["T","C","M","F","O"]) if k!="M"]   # M has only 30/60-min parts; the bot never counts it today
+        cards=[]
+        for k in ("T","C","F","O"):
+            e=row.get(k) or {}
+            tag="" if k in counted else " • वोट में नहीं"
+            if type(e.get("b")) in (int,float) and type(e.get("s")) in (int,float):
+                cards.append(chip(k+" B"+str(round(e["b"]))+"/S"+str(round(e["s"]))+tag,GREEN if e["b"]>e["s"] else RED if e["s"]>e["b"] else GOLD))
+            else:
+                reason={"T":"कैंडल वोट नहीं","C":"कैंडल कम","F":"फ़्यूचर्स नहीं","O":"ऑप्शन चेन नहीं"}[k]
+                if k in ("T","C") and (row.get("why") or {}).get(k):reason=str(row["why"][k])[:22]
+                cards.append(chip(k+" खाली • "+reason,MUTED))
+        m=row.get("M") or {};a=m.get("h30") if isinstance(m,dict) else None
+        if isinstance(a,dict) and type(a.get("b")) in (int,float):
+            cards.append(chip("M 30मि B"+str(a["b"])+"/S"+str(a.get("s"))+" • वोट में नहीं",GREEN if a.get("lean")=="BULLISH" else RED if a.get("lean")=="BEARISH" else GOLD))
+        else:
+            cards.append(chip("M खाली (14:30 के बाद नहीं बनता)",MUTED))
+        sv=row.get("S") or {}
+        if type(sv.get("p")) in (int,float) and sv.get("d"):
+            lim=int(t.get("shadow_min") or 70)
+            cards.append(chip(("S शैडो "+("तेज़ी " if sv["d"]>0 else "मंदी ")+str(int(round(sv["p"])))+"% • "+("वोट हाँ" if sv.get("on") else "वोट नहीं ("+str(lim)+" से कम)")),
+                              (GREEN if sv["d"]>0 else RED) if sv.get("on") else GOLD))
+        else:
+            cards.append(chip("S शैडो • F/C/T पूरे नहीं",MUTED))
+        v=row.get("V") or {};fv=row.get("FV") or {}
+        if v.get("d"):
+            head="बोट का बॉक्स-वोट: "+("तेज़ी " if v["d"]>0 else "मंदी ")+str(int(round(v.get("p") or 0)))+"% ("+str(v.get("n"))+" बॉक्स: "+",".join(counted)+")"
+            hc=GREEN if v["d"]>0 else RED
+        elif v:
+            head="बोट का बॉक्स-वोट: नहीं बनता • "+str(v.get("n",0))+"/"+str(v.get("need",4))+" बॉक्स भरे";hc=MUTED
+        else:
+            head="बोट का बॉक्स-वोट: सर्वर ने अभी नहीं भेजा";hc=MUTED
+        if fv.get("d"):head+=" • फ़िल्टर "+("तेज़ी " if fv["d"]>0 else "मंदी ")+str(int(round(fv.get("p") or 0)))+"% ("+str(fv.get("n"))+" वोट)"
+        elif fv:head+=" • फ़िल्टर वोट कम ("+str(fv.get("n",0))+")"
+        return ft.Column([txt(head+srv_tag(),10,hc,True),ft.Row(cards[:3],spacing=4),ft.Row(cards[3:],spacing=4)],spacing=4)
     def five_engine_chips(sym, display_timeframe=None):
         """Five independent evidence slots; percentages only when justified."""
+        if prefs.get("bot_boxes",True):   # B547 kill switch: prefs bot_boxes=False brings the old phone-calculated boxes back
+            try:return bot_box_chips(sym)
+            except Exception as exc:log_error("bot_box_chips",exc)
         from v3_four_box_source_readiness import valid_news_context_count
         names=(("technical","T"),("candle","C"),("news","N"),
                ("futures","F"),("options","O"))
@@ -3347,7 +3398,17 @@ def app_main(page:ft.Page):
                               overflow=ft.TextOverflow.ELLIPSIS)
     watch_refresh_button=[None]
     def server_lean(sym):
-        """B316: (bias, percent) for a share from the server: scanner table 5m row first, else the average of the server boxes T/C/M/O that carry B/S numbers; None when the server has nothing."""
+        """B316: (bias, percent) for a share from the server: scanner table 5m row first, else the average of the server boxes T/C/M/O that carry B/S numbers; None when the server has nothing.
+        B547 (owner 12 Dec): the bot's own box vote V comes first - the badge shows what the bot votes, not the scanner score."""
+        if prefs.get("bot_boxes",True):
+            try:
+                v=srv_box_row(sym).get("V")
+                if isinstance(v,dict) and "d" in v:
+                    px=(v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],"5m").get(sym) or {}).get("price")
+                    if v.get("d")==1:return "BULLISH",float(v.get("p") or 0),px
+                    if v.get("d")==-1:return "BEARISH",float(v.get("p") or 0),px
+                    return "WAIT",0.0,px
+            except Exception:pass
         try:
             r=v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],"5m").get(sym)
             if r and r["bias"] in ("BULLISH","BEARISH"):return r["bias"],float(r.get("score") or 0),r.get("price")
@@ -3371,7 +3432,7 @@ def app_main(page:ft.Page):
         if not r:return ft.Container()
         bias,pct,_px=r
         up=bias=="BULLISH";dn=bias=="BEARISH"
-        return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%",size=11,
+        return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%" if (up or dn or pct) else "• वोट नहीं",size=11,
                             color=BG,weight=ft.FontWeight.BOLD,no_wrap=True),
                             bgcolor=GREEN if up else RED if dn else GOLD,border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2))   # B336: 3 colours - green call side, red put side, yellow equal
     def server_bar(sym,height=5):
@@ -3390,8 +3451,8 @@ def app_main(page:ft.Page):
             r=(doc.get("rows") or {}).get(sym) if isinstance(doc,dict) else None
             if not r:
                 return txt("📜 चाल: लोड हो रहा…" if not isinstance(doc,dict) else "📜 चाल: इस नाम का इतिहास अभी नहीं",10,MUTED)
-            days=(r.get("days") or [])[-7:]
-            n=len(r.get("days") or [])
+            days=list(r.get("days") or [])   # B547 (owner 12 Dec): every stored day (was the last 7); scroll sideways for older days
+            n=len(days)
             def tile(v,up,w=44,dim=False):
                 if not isinstance(v,(int,float)):return ft.Container(width=w,content=txt("–",11,MUTED),alignment=ft.alignment.center,padding=2)
                 if dim:return ft.Container(width=w,border=ft.border.all(1,"#3DDC84" if up else "#FF5C70"),border_radius=4,padding=1,alignment=ft.alignment.center,content=txt("~%.1f"%v,10,"#3DDC84" if up else "#FF5C70"))
@@ -3403,7 +3464,8 @@ def app_main(page:ft.Page):
                 elif kind=="d":col,tx="#B3202F","-%.1f"%abs(v)
                 else:col,tx=("#0E7A32" if v>=0 else "#B3202F"),"%+.1f"%v
                 return ft.Container(width=w,bgcolor=col,border_radius=4,padding=2,alignment=ft.alignment.center,content=txt(tx,11,"#FFFFFF",True))
-            cols=[ft.Column([txt("",9,MUTED),txt("▲",11,"#3DDC84",True),txt("●",11,GOLD,True),txt("▼",11,"#FF5C70",True),txt("30मि",9,MUTED)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER)]
+            label_col=ft.Column([txt("",9,MUTED),txt("▲",11,"#3DDC84",True),txt("●",11,GOLD,True),txt("▼",11,"#FF5C70",True),txt("30मि",9,MUTED)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER)
+            cols=[]
             big=0;dn_n=up_n=0
             for d in days:
                 u=d[4] if len(d)>4 else None;dd=d[5] if len(d)>5 else None;dr=d[7] if len(d)>7 else None
@@ -3416,8 +3478,8 @@ def app_main(page:ft.Page):
                 m30=("↑%.1f"%u if dr=="U" else "↓%.1f"%dd) if isinstance(u,(int,float)) and isinstance(dd,(int,float)) else "–"
                 cols.append(ft.Column([txt(lab,9,MUTED),tile2(hi_,"u"),tile2(cl_,"c"),tile2(lo_,"d"),txt(m30,9,"#3DDC84" if dr=="U" else "#FF5C70" if dr=="D" else MUTED,True)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
             have=sum(1 for d in days if len(d)>5 and isinstance(d[4],(int,float)))
-            lines=[ft.Row([txt("📜 चाल",11,GOLD,True),txt("%d दिन%s"%(n," ⚠" if n<5 else ""),10,MUTED),txt("A" if r.get("list")=="A" else "B" if r.get("list")=="B" else "",10,GOLD,True)],spacing=6),
-                   ft.Row(cols,spacing=3,scroll=ft.ScrollMode.AUTO)]
+            lines=[ft.Row([txt("📜 चाल",11,GOLD,True),txt("%d दिन%s%s"%(n," ⚠" if n<5 else ""," • ← पुराने दिन स्क्रॉल करें" if n>6 else ""),10,MUTED),txt("A" if r.get("list")=="A" else "B" if r.get("list")=="B" else "",10,GOLD,True)],spacing=6),
+                   ft.Row([label_col,ft.Row(cols,spacing=3,scroll=ft.ScrollMode.AUTO,auto_scroll=True,expand=True)],spacing=3)]   # B547: labels stay put, the newest day shows first
             if have:lines.append(ft.Row([txt("30मि में >0.5%%: %d/%d"%(big,have),10,WHITE,True),txt("▼%d"%dn_n,10,"#FF5C70",True),txt("▲%d"%up_n,10,"#3DDC84",True)],spacing=8))
             else:lines.append(txt("▲ऊँचा ●बंद ▼नीचा (खुलने के भाव से %) • 30 मिनट की चाल रात की जाँच के बाद भरेगी",10,MUTED))
             nt,w,net=r.get("n"),r.get("w"),r.get("net")
@@ -3462,9 +3524,32 @@ def app_main(page:ft.Page):
             rows.append(txt("टोली %d (%d)%s: %s"%(k+1,len(b),tag,", ".join(b)),11,GREEN if tag.startswith(" ◀") else MUTED))
         rows.append(note("हर ~90 सेकंड चुने नामों की तुलना एक टोली से • ज़्यादा से ज़्यादा 2 नाम बदलते हैं • आख़िरी चक्र "+str(bd.get("cycle_at") or "—")))
         return ft.Container(content=ft.Column(rows,spacing=2),padding=6,border=ft.border.all(1,BORDER),border_radius=8)
+    def watch_vote_coverage():
+        """B547 (owner 12 Dec): are all 54 names (3 indices + the watchlist shares) joined to their OWN server row, and which cannot get a bot vote and why."""
+        t=srv_table();rows=t.get("rows") or {}
+        if not rows:return note("54 नाम: सर्वर बॉक्स टेबल अभी नहीं आई / पुरानी")
+        names=list(dict.fromkeys(["NIFTY","BANKNIFTY","SENSEX"]+list(watch_symbols)))
+        absent=[n for n in names if not isinstance(rows.get(n),dict)]
+        novote=[];voted=0
+        counted=[k for k in (t.get("vote_boxes") or ["T","C","M","F","O"]) if k!="M"]
+        for n in names:
+            r=rows.get(n)
+            if not isinstance(r,dict):continue
+            v=r.get("V") or {}
+            if v.get("d") or (v and v.get("n",0)>=v.get("need",4)):voted+=1
+            elif v:novote.append(n+"("+"".join(k for k in counted if not (isinstance(r.get(k),dict) and type(r[k].get("b")) in (int,float)))+" खाली)")
+        if not any(isinstance(r,dict) and "V" in r for r in rows.values()):
+            return note("54 नाम: %d/%d सर्वर से जुड़े • बोट-वोट अभी सर्वर नहीं भेज रहा (पुराना सर्वर कोड)"%(len(names)-len(absent),len(names)))
+        text="%d/%d नाम अपनी सर्वर-पंक्ति से जुड़े • %d पर बोट-वोट बनता"%(len(names)-len(absent),len(names),voted)
+        if absent:text+=" • पंक्ति नहीं: "+", ".join(absent[:8])
+        if novote:text+=" • वोट नहीं: "+", ".join(novote[:8])
+        return ft.Container(content=txt(text+srv_tag(),10,GREEN if not absent and not novote else GOLD,True),padding=4,border=ft.border.all(1,BORDER),border_radius=6)
     def fill_watch(_=None):
         watch_row_cells.clear();pulse_bars.clear()
         watch_list.controls.clear()
+        if prefs.get("bot_boxes",True):
+            try:watch_list.controls.append(watch_vote_coverage())
+            except Exception as exc:log_error("watch_vote_coverage",exc)
         visible_count=0
         _chosen=watch_pool_names() if not prefs.get("watch_show_pool") else set()   # B442: chosen shares live on Home, not here
         for sym in sorted(watch_groups[active_watch[0]],key=watch_agree_key):   # B315: strongest agreement first
@@ -3518,11 +3603,11 @@ def app_main(page:ft.Page):
             change_cell=txt(("सर्वर डेटा" if clone_v2_gateway.connected else "CONNECT DHAN") if dhan_offline() else
                             quote_change(sym) if quote_source==expected_quote_source else "SOURCE MISMATCH",
                             10,price_color(sym) if quote_source==expected_quote_source else MUTED)
-            five_cell=ft.Container(content=ft.Column([
-                five_engine_chips(sym,display_timeframe="1m"),
-                canonical_live_final_note(sym,"1m"),scanner_historical_final_vote(sym,"1m")],spacing=2))
-            assessment_cell=ft.Container(content=note(oracle_assessment_notes(sym,"watchlist")[0]))
-            signal_cell=ft.Container(content=compact_watch_signal(signal_row,signal_available,signal_fresh))
+            _bb=prefs.get("bot_boxes",True)   # B547: the card shows only the bot's server boxes; the phone's own notes are gone
+            five_cell=ft.Container(content=ft.Column([five_engine_chips(sym,display_timeframe="1m")]+([] if _bb else [
+                canonical_live_final_note(sym,"1m"),scanner_historical_final_vote(sym,"1m")]),spacing=2))
+            assessment_cell=ft.Container(content=None if _bb else note(oracle_assessment_notes(sym,"watchlist")[0]))
+            signal_cell=ft.Container(content=None if _bb else compact_watch_signal(signal_row,signal_available,signal_fresh))
             freshness_cell=ft.Text((watch_price_and_status(sym)[1] or ("LTP cached • not live" if not quote_fresh else "LTP time unverified"))+
                                    (" • refresh failed" if watch_batch_status[0].startswith("Dhan batch failed:") else ""),
                                    size=11,color=MUTED)
@@ -3541,7 +3626,7 @@ def app_main(page:ft.Page):
                                       on_click=lambda e,v=sym:remove_stock(v))],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     server_bar(sym),
-                    ft.ExpansionTile(title=txt("6 बॉक्स • विवरण",11,MUTED),tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),
+                    ft.ExpansionTile(title=txt("बॉक्स T C F O M S • चाल • विवरण",11,MUTED),tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),
                         controls=[move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316 / B492: move history first: thin row, details collapsed
                     bgcolor=PANEL,border_radius=8,padding=5,expand=True,
                     border=ft.border.only(left=ft.border.BorderSide(5,_pcol[0])),animate=ft.Animation(900,ft.AnimationCurve.EASE_IN_OUT),
@@ -4366,7 +4451,8 @@ def app_main(page:ft.Page):
                                       id(five_engine_snapshots.get(sym)),
                                       (oracle_assessment_cache.get(
                                           (provider_generation[0],sym,"3m",None)) or {}).get("fetched"),watch_assessment_expired(sym),
-                                      watch_cell_age_flags(sym,precomputed_signal=tick_signals[sym]),watch_batch_status[0])
+                                      watch_cell_age_flags(sym,precomputed_signal=tick_signals[sym]),watch_batch_status[0],
+                                      srv_table().get("at"))   # B547: a new server box table repaints the bot boxes
                     if last_cell_signatures.get(sym)==symbol_signature:
                         continue
                     last_cell_signatures[sym]=symbol_signature
@@ -4408,7 +4494,7 @@ def app_main(page:ft.Page):
                             (provider_generation[0],sym,"3m",None)) or {}).get("fetched"),watch_assessment_expired(sym),
                         watch_cell_age_flags(sym,precomputed_signal=tick_signals[sym]),watch_batch_status[0],
                         provider_generation[0],tuple(filter_selected),
-                        tuple(sorted(filter_modes.items())))
+                        tuple(sorted(filter_modes.items())),srv_table().get("at"))
                     if last_evidence_signatures.get(sym)!=evidence_signature:
                         if chips_budget[0]<=0:
                             # B327: at most 3 rows rebuild their five-engine chips per tick (51 at once froze the page 1.6-2 s); the rest follow on the
@@ -4420,11 +4506,14 @@ def app_main(page:ft.Page):
                         last_evidence_signatures[sym]=evidence_signature
                         # Replace child content inside persistent mounted containers,
                         # not the symbol label/row or the whole Watchlist page.
-                        five.content=ft.Column([
-                            five_engine_chips(sym,display_timeframe="1m"),
-                            canonical_live_final_note(sym,"1m"),scanner_historical_final_vote(sym,"1m")],spacing=2)
-                        assessment.content=note(oracle_assessment_notes(sym,"watchlist")[0])
-                        signal.content=compact_watch_signal(row,available,fresh)
+                        _bb=prefs.get("bot_boxes",True)   # B547: server boxes only
+                        five.content=ft.Column([five_engine_chips(sym,display_timeframe="1m")]+([] if _bb else [
+                            canonical_live_final_note(sym,"1m"),scanner_historical_final_vote(sym,"1m")]),spacing=2)
+                        if _bb:
+                            assessment.content=None;signal.content=None
+                        else:
+                            assessment.content=note(oracle_assessment_notes(sym,"watchlist")[0])
+                            signal.content=compact_watch_signal(row,available,fresh)
                         for cell in (five,assessment,signal):
                             if cell.page is not None:cell.update()
                     age=time.time()-q.get("fetched_at",0) if isinstance(q.get("fetched_at"),(int,float)) else None
@@ -12148,6 +12237,7 @@ console.log('BOT KING Lightweight Charts ready');
             ctx={"market_open":doctor_market_open(),"server_connected":bool(clone_v2_gateway.connected),
                  "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now")),
                  "scanner_hidden":not prefs.get("show_scanner"),   # B443: the hidden Scanner/Chart page is not checked
+                 "phone_scan_off":bool(clone_v2_gateway.connected) and prefs.get("phone_scan") is not True,   # B547: phone scan/3m warmup off -> server table feeds the Watchlist
                  "recent_errors":[str(x) for x in list(diagnostics[-10:])]+["पिछला अटका: "+x for x in freeze_prev[-6:]]}
             stamp=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
             result=doctor_sum.build(master,active,checks,ctx,stamp)
@@ -13152,6 +13242,8 @@ console.log('BOT KING Lightweight Charts ready');
     async def warm_selected_watch_three_minute_early(generation,*,explicit_closed=False,closed_retry_baseline=None):
         # A closed-session 1m history read is allowed only through the explicit
         # Watchlist manual callback, never through either automatic scheduler.
+        if clone_v2_gateway.connected and prefs.get("phone_scan") is not True:
+            return False   # B547: no phone 3m warmup (it only produced ServerOnlyError entries in the Doctor)
         if (not app_active[0] or lifecycle_background[0]
                 or prefs.get("source")!="Dhan"
                 or not (dhan_feed.connected or
@@ -13378,6 +13470,13 @@ console.log('BOT KING Lightweight Charts ready');
                 # B295: the server already scanned all 54 names; skip the paced name-by-name Dhan history pass (it stays as the fallback).
                 try:server_scan_apply(desk_cache.get("scanner"))
                 except Exception as exc:log_error("server_scan_loop",exc)
+                initial=False;last_scanned_generation=current_generation
+                await asyncio.sleep(20 if refresh_hours() else 5)
+                continue
+            if clone_v2_gateway.connected and prefs.get("phone_scan") is not True:
+                # B547 (owner 12 Dec): the phone no longer scans 51 names itself (it has no Dhan lane since B310 - every call
+                # ended in ServerOnlyError). The server scanner and box table are the only source. prefs phone_scan=True brings it back.
+                scan_progress["state"]="फ़ोन-स्कैन बंद • सर्वर स्कैनर की तालिका इस्तेमाल होती है"
                 initial=False;last_scanned_generation=current_generation
                 await asyncio.sleep(20 if refresh_hours() else 5)
                 continue

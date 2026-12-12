@@ -378,7 +378,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(v['combine_analysis']('SBIN','5m',candle,local,{'items':[]})['news']['bias'],'UNCLASSIFIED')
 
     def test_news_fetch_failure_does_not_invent_headlines(self):
-        _,v=start()
+        _,v=start({"phone_news":True})   # B547: phone news is off by default
         with patch('urllib.request.urlopen',side_effect=OSError('test failure')):
             result=v['fetch_news']('HDFCBANK')
         self.assertEqual(result['items'],[]);self.assertIn('Unavailable',result['status'])

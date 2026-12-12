@@ -89,6 +89,7 @@ class RemainingFilterBatchTests(unittest.TestCase):
 
     def test_complete_scheduler_attempts_selected_symbols_only(self):
         _, v, bars = self.setup_app()
+        v["prefs"]["phone_scan"] = True   # B547: the phone scan is off by default when the server feeds the app
         for group in v["watch_groups"]: group.clear()
         v["watch_groups"][0].extend(["TCS", "HDFCBANK"])
         v["dhan_batch_cache"].update(generation=v["provider_generation"][0],

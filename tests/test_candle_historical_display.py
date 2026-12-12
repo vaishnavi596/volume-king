@@ -28,7 +28,7 @@ class HistoricalVoteUiTests(unittest.TestCase):
         self.assertNotIn('note("OI/PCR/Dhan Max Pain not connected; unavailable filters never vote.")',source)
 
     def test_offline_technical_engine_keeps_last_valid_historical_vote(self):
-        page,v=start({"source":"Dhan","scanner_live":False,"last_page":2})
+        page,v=start({"source":"Dhan","scanner_live":False,"last_page":2,"bot_boxes":False})   # B547: legacy phone chips
         v["watch_signal_cache"]["HDFCBANK"]={
             "source":"Dhan","symbol":"HDFCBANK","timestamp":time.time()-1000,
             "historical":True,"freshness":"unverified","live_verified":False,

@@ -64,6 +64,8 @@ def phone_findings(master, active, ctx):
         if market and ctx.get("phone_dhan") and (wl.get("selected_valid_dhan_prices") or 0) == 0:
             out.append(_f("warn", "वॉचलिस्ट", "0 नामों के Dhan भाव", "बाज़ार खुला है पर भाव नहीं आए", "सर्वर भाव देखें / रनर रीस्टार्ट", "server:restart_runner", "wl_prices"))
     ct = seg.get("CANDLE_TIMEFRAMES") or {}
+    if ct and ((ctx or {}).get("scanner_hidden") or (ctx or {}).get("phone_scan_off")):   # B547: phone scanner is off -> its candle history is not used
+        ct = {}
     if ct:
         if ct.get("scanner_matching_history") is False or (ct.get("selected_scanner_history_bars") or 0) < 60:
             out.append(_f("warn", "कैंडल", "Scanner के लिए कैंडल इतिहास कम (%s बार)" % ct.get("selected_scanner_history_bars"), "चुने टाइमफ़्रेम का इतिहास नहीं मिला", "Scanner में Refresh दबाएँ", None, "candle_hist"))
@@ -117,7 +119,7 @@ def phone_findings(master, active, ctx):
     if er:
         if er.get("active_display_failure_areas"):
             out.append(_f("error", "स्क्रीन", "ये हिस्से दिखने में फेल: " + ", ".join(map(str, er["active_display_failure_areas"][:5])), "डेटा पेज तक नहीं पहुँचा", "सुधारें दबाएँ", "safe_repair", "disp_fail"))
-        if (er.get("scanner_fetch_failure_count") or 0) > 0 and not (ctx or {}).get("scanner_hidden"):
+        if (er.get("scanner_fetch_failure_count") or 0) > 0 and not (ctx or {}).get("scanner_hidden") and not (ctx or {}).get("phone_scan_off"):
             out.append(_f("warn", "Scanner", "%s बार डेटा-फ़ेच फेल" % er["scanner_fetch_failure_count"], "स्कैन के दौरान डेटा नहीं मिला", "सुधारें दबाएँ", "safe_repair", "scan_fetch"))
         if (er.get("recent_error_count") or 0) > 3:
             names = [str(x)[:70] for x in (ctx.get("recent_errors") or [])][-3:]
@@ -154,6 +156,8 @@ def phone_findings(master, active, ctx):
         name = str(it.get("check"))
         if name == "CONNECTION":
             out.append(_f("error", "कनेक्शन", "कनेक्शन अधूरा", str(it.get("connected")), "Settings में SSK जाँचें", None, "act_conn"))
+        elif name == "WATCHLIST_SIGNAL_CACHE" and (ctx or {}).get("phone_scan_off"):
+            ok.append("वॉचलिस्ट सिग्नल सर्वर-टेबल से (फ़ोन-स्कैन बंद)")   # B547
         elif name in ("EQUITY_QUOTE_COVERAGE", "INDEX_QUOTE_COVERAGE", "WATCHLIST_SIGNAL_CACHE"):
             out.append(_f("warn", "भाव/सिग्नल", "%s: %s/%s" % (name, it.get("available"), it.get("selected") or it.get("required")), "कुछ नामों के भाव/सिग्नल नहीं", "सुधारें दबाएँ", "safe_repair", "act_" + name))
         elif name == "OBSERVED_ERRORS":

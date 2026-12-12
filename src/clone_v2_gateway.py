@@ -258,7 +258,7 @@ class CloneV2Gateway:
 
     def server_movehist(self):
         """B492: nightly move history per share (watchlist card)."""
-        out=self._paper_call("GET","snapshot/move-history",limit=262144)
+        out=self._paper_call("GET","snapshot/move-history",limit=1048576)
         return out if out.get("ok") and isinstance(out.get("rows"),dict) and out["rows"] else None
 
     def server_chains(self, symbol=None):

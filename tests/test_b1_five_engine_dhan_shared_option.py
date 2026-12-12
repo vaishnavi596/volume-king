@@ -20,7 +20,7 @@ class FiveEngineDhanReadOnlyTests(unittest.TestCase):
         self.assertNotIn('quotes[sym]=hist',block)
 
     def test_options_are_context_only_even_with_pcr(self):
-        _,v=start({"scanner_live":False,"source":"Dhan"})
+        _,v=start({"scanner_live":False,"source":"Dhan","bot_boxes":False})   # B547: legacy phone chips
         v["dhan_option_metrics"].update(source="dhan",symbol="NIFTY",
             expiry=v["expiry"].value,pcr=0.83,max_pain=25000,
             freshness="unverified",signal_eligible=False)

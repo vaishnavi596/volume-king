@@ -86,7 +86,7 @@ class A3RegressionTests(unittest.TestCase):
         for site in ('five_engine_chips(sym,display_timeframe="1m")',
                      'five_engine_chips(row["symbol"],display_timeframe="1m")'):
             self.assertIn(site,source)
-        _,views=start({"scanner_live":False,"source":"Dhan"})
+        _,views=start({"scanner_live":False,"source":"Dhan","bot_boxes":False})   # B547: legacy phone chips
         chips=views["five_engine_chips"]("NIFTY")
         labels=[card.content.value for group in chips.controls for card in group.controls]
         self.assertEqual(labels[-1],"6  —")
