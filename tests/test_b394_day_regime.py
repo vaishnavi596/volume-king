@@ -86,6 +86,8 @@ class BotUnderRegime(unittest.TestCase):
         self.assertTrue(got[0][1])                                    # averaging level present
 
     def test_safe_zone_blocks_new_trades(self):
+        self.addCleanup(setattr, ab, "TREND_REAL", ab.TREND_REAL)
+        ab.TREND_REAL = False   # B538: the trend-day exception has its own test
         bot, got = self._run(WILD)
         self.assertFalse(got)
         self.assertIn("सुरक्षित क्षेत्र", bot.status()["names"]["NIFTY"]["why"])

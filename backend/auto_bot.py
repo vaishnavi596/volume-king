@@ -172,6 +172,8 @@ NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiti
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
 BENCH = {x.strip().upper() for x in os.environ.get("BOTKING_BENCH", "TECHM,HEROMOTOCO,SHRIRAMFIN,TRENT,GRASIM").split(",") if x.strip()}   # B537: no real trade in these names until BENCH_UNTIL (IST date, not included)
 BENCH_UNTIL = os.environ.get("BOTKING_BENCH_UNTIL", "2026-12-17")
+TREND_REAL = os.environ.get("BOTKING_TREND_REAL", "1") != "0"   # B538 (owner 12 Dec, test): in the safe zone, when NIFTY is >= TREND_PCT from its open, real paper trades WITH that direction are allowed
+TREND_DIR_MAX = int(os.environ.get("BOTKING_TREND_DIR_MAX", "4") or 4)   # B538: open trades allowed in the trend direction on such a day (normal: SAME_DIR_MAX)
 HALF_BEFORE = os.environ.get("BOTKING_HALF_BEFORE", "14:00")   # B536: before this IST time new trades take half the lots ("" = off)
 EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
@@ -2636,7 +2638,9 @@ class AutoBot:
             st["why"] = "इस नाम का सौदा पहले से खुला"
             return
         _rg = self._regime(now)
-        if int(_rg.get("level") or 0) >= 2:      # B394: a wild NIFTY day - the safe zone: no new trade until the market is calm again
+        _mv = _rg.get("move_pct")
+        _tday = (1 if _mv > 0 else -1) if (TREND_REAL and int(_rg.get("level") or 0) >= 2 and isinstance(_mv, (int, float)) and abs(_mv) >= TREND_PCT) else 0   # B538 (owner 12 Dec, test): a one-sided NIFTY day in the safe zone allows trades WITH NIFTY's direction only
+        if int(_rg.get("level") or 0) >= 2 and not _tday:      # B394: a wild NIFTY day - the safe zone: no new trade until the market is calm again
             try:   # B522: the safe zone blocks exactly the one-sided trend days - still record the straight trend shadow (paper only) before returning
                 if _alt_on_now(now):
                     _br, _sr = self.deps["signals"](name)
@@ -2721,6 +2725,11 @@ class AutoBot:
                 self._fstat("trend_block", name)
                 self.state["seen"].pop(name, None)
                 return
+        if _tday and bd != _tday:   # B538: on a trend day only NIFTY's own direction
+            st["why"] = "रुझान-दिन (NIFTY खुले से %+.2f%%): सिर्फ़ %s के सौदे" % (_mv, "तेज़ी" if _tday > 0 else "मंदी")
+            self._fstat("dir_block", name)
+            self.state["seen"].pop(name, None)
+            return
         side = "CE" if bd > 0 else "PE"
         gside = side   # B493: the side the signal/gates judged
         pick = self.deps["strikes"](name)
@@ -2765,8 +2774,8 @@ class AutoBot:
             return
         _open_ids = {m.get("id") for m in mine_open}
         _same = sum(1 for tk in self.state["taken"] if tk.get("id") in _open_ids and tk.get("side") == side)
-        if _same >= SAME_DIR_MAX:   # B410 (owner 4 Dec): 4-5 trades in one direction at the same minute are really one big bet - at most SAME_DIR_MAX open (or waiting) per direction
-            st["why"] = "एक ही दिशा (%s) के %d सौदे पहले से खुले — और नहीं" % ("तेज़ी" if side == "CE" else "मंदी", _same)
+        if _same >= (TREND_DIR_MAX if _tday else SAME_DIR_MAX):   # B538: a trend day allows TREND_DIR_MAX in its direction   # B410 (owner 4 Dec): 4-5 trades in one direction at the same minute are really one big bet - at most SAME_DIR_MAX open (or waiting) per direction
+            st["why"] = "एक ही दिशा (%s) के %d सौदे पहले से खुले — और नहीं%s" % ("तेज़ी" if side == "CE" else "मंदी", _same, " (रुझान-दिन)" if _tday else "")
             self._fstat("dir_block", name)
             return
         _fv0 = self._flow({"name": name, "side": gside}, now)   # B403 (owner 4 Dec): before buying, the money must not be against the trade; strongly with it -> no waiting
