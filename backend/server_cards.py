@@ -44,7 +44,7 @@ def build(book, now, price_age=None, bot_ids=None):
     for o in closed:
         p = o.get("pnl") or 0
         lines.append({"t": "%s%s %s×%s • %s • निकास %s • %+.2f" % (tag(o), o.get("symbol"), o.get("side"), o.get("qty"),
-                     REASON_HI.get(o.get("reason"), "बंद"), o.get("exit"), p), "c": _col(p)})
+                     ("स्टॉप लगा (ऊपर उठा स्टॉप, मुनाफ़ा बचा)" if o.get("reason") == "STOP_LOSS" and p >= 0 else REASON_HI.get(o.get("reason"), "बंद")), o.get("exit"), p), "c": _col(p)})   # B540: a raised stop hit in profit is not a loss
     for o in cancelled:
         lines.append({"t": "%s • प्रतीक्षा रद्द • %s" % (o.get("symbol"), REASON_HI.get(o.get("reason"), "रद्द")), "c": "yellow"})
     if len(lines) == 1:

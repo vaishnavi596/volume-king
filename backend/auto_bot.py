@@ -1736,6 +1736,10 @@ class AutoBot:
                     pass
                 continue
             px = px_get(w["seg"], w["sid"])
+            if w.get("entry") is not None and (not isinstance(px, (int, float)) or px <= 0) and ((hm.hour, hm.minute) >= (15, 15) or datetime.fromtimestamp(w["t"], IST).date() < hm.date()):
+                ex = w.get("lp") or w["entry"]   # B540 (owner 12 Dec): no tick at 15:15 (or a shadow left from an earlier day) -> close at the last price seen, never left "चल रहा"
+                w["exit"] = {"t": int(now), "px": round(float(ex), 2), "reason": "BOT_SQUARE_OFF", "pnl": round((float(ex) - w["entry"]) * (w.get("qty") or 1) - 50.0, 2), "no_tick": True}
+                continue
             if w.get("entry") is None:   # the first live tick is the entry; no tick for 3 minutes -> dropped
                 if isinstance(px, (int, float)) and px > 0:
                     w["entry"], w["t0"] = round(float(px), 2), int(now)
@@ -1746,6 +1750,9 @@ class AutoBot:
             if not isinstance(px, (int, float)) or px <= 0:
                 continue
             age = now - w.get("t0", w["t"])
+            w["lp"] = round(float(px), 2)
+            if EXP_BE_PCT > 0 and not w.get("be") and px >= w["entry"] * (1 + EXP_BE_PCT / 100.0):   # B540: same +3% stop-to-entry rule as the real trades (B534)
+                w["be"], w["stop"] = True, max(w["stop"], w["entry"])
             if px > w.get("hi", 0):   # B525: best / worst premium and when (for profit-booking research)
                 w["hi"], w["hi_t"] = round(float(px), 2), int(now)
             if px < w.get("lo", 1e18):
@@ -1755,7 +1762,9 @@ class AutoBot:
                 reason, ex = "STOP_LOSS", w["stop"]
             elif px >= w["target"]:
                 reason, ex = "TARGET", w["target"]
-            elif 180 <= age <= 420 and not w.get("ec"):
+            elif EXP_CUT5 and 60 <= age <= 300 and px <= w["entry"] * 0.97:   # B540: same 5-minute -3% cut as the real trades (B534)
+                reason, ex = "BOT_EARLY_CUT5", px
+            elif not EXP_CUT5 and 180 <= age <= 420 and not w.get("ec"):
                 w["ec"] = True
                 if px <= w["entry"] * 0.97:
                     reason, ex = "BOT_EARLY_CUT", px
@@ -1848,6 +1857,8 @@ class AutoBot:
             out.append("  एंट्री के समय: " + " | ".join(_wn))
         reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़",
                   "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_EARLY_CUT": "बोट: 3 मिनट बाद -3%", "BOT_EARLY_CUT5": "बोट: 5 मिनट में -3%", "BOT_RED_CHECK": "बोट: शुरू में लाल", "BOT_NO_PROGRESS": "बोट: 15 मिनट चाल नहीं", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास", "BOT_SQUARE_OFF": "बोट: 15:15 स्क्वायर-ऑफ़", "BOT_STALE_EXIT": "बोट: पिछले दिन का सौदा निकाला"}.get(ex["reason"], str(ex["reason"]))
+        if ex["reason"] == "STOP_LOSS" and isinstance(ex.get("pnl"), (int, float)) and ex["pnl"] >= 0:   # B540 (owner 12 Dec, TITAN): a stop raised above the entry and hit = profit kept, not a stop-loss
+            reason = "ऊपर उठा स्टॉप लगा (मुनाफ़ा बचा)"
         xpx = ex.get("px")
         out.append("निकास %s • %s%s • नतीजा %s" % (hm(ex["t"]), reason, (" @ %.2f" % xpx) if isinstance(xpx, (int, float)) else "",
                                                     ("%+.0f" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "—"))

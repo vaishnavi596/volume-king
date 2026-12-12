@@ -139,7 +139,7 @@ class TwinTests(unittest.TestCase):
         b._twin_tick(T0 + 5)
         px[0] = 96.5
         b._twin_tick(T0 + 200)
-        self.assertEqual(b.state["twins"][0]["exit"]["reason"], "BOT_EARLY_CUT")
+        self.assertEqual(b.state["twins"][0]["exit"]["reason"], "BOT_EARLY_CUT5")   # B540: same 5-minute rule as the real trades
 
     def test_instant_shadows_open_both_sides_once(self):
         px = [100.0]
