@@ -470,6 +470,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         except Exception:
             pass
         try:
+            if os.environ.get("BOTKING_920_LOCKS", "0") != "1":   # B543: retired 9:20 locks are not reported
+                raise ImportError
             import filter18 as _f18
             _d = _f18.Filter18Lock(str(base / "filter18-lock.json")).snapshot()["cur"]
             _lk = (_d or {}).get("lock") or {}
@@ -477,14 +479,14 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                                                                        max(r.get("bull", 0), r.get("bear", 0)), r.get("total") or len(r.get("ind") or {}) or 12) for n, r in _lk.items()) if _lk else "आज का लॉक अभी नहीं"))
         except Exception:
             pass
-    if kind in ("health", "market"):   # B294: today's OI lock (display only)
+    if kind in ("health", "market") and os.environ.get("BOTKING_920_LOCKS", "0") == "1":   # B294: today's OI lock (display only); B543 retired by default
         try:
             import oi_lock as _ol
             _v = _ol.OiLock(str(base / "oi-lock.json"))
             lines.extend(_ol.summary_lines(_v.snapshot(), _v.history()))
         except Exception:
             pass
-    if kind in ("health", "market"):   # B308: whole-day OI timeline + 25-day study of the 9:20 lean
+    if kind in ("health", "market") and os.environ.get("BOTKING_920_LOCKS", "0") == "1":   # B308: whole-day OI timeline + 25-day study of the 9:20 lean; B543 retired by default
         try:
             import oi_timeline as _ot
             lines.extend(_ot.report_lines(base))

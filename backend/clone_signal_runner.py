@@ -107,6 +107,7 @@ FLOW_REC = market_flow.Recorder(FLOW_FILE) if market_flow else None
 ARCHIVE_STATE = {"t": 0.0}
 BOX_STATE = {"rows": {}, "cursor": 0, "oi": {}, "oi_cursor": 0, "chains": {}, "bars": {}, "last_out": {}}
 CHAINS_FILE = Path(os.environ.get("BOTKING_CHAINS_OUT", str(OUT_FILE.parent / "chains-latest.json")))
+LOCKS_920_ON = os.environ.get("BOTKING_920_LOCKS", "0") == "1"   # B543 (owner 12 Dec): the 9:15/9:20/9:25 OI lock, its whole-day OI timeline and the 12/18-filter 9:20 lock are display-only and retired; BOTKING_920_LOCKS=1 brings all three back
 try:   # B294: OI lock (display only, never a vote); the runner keeps working without it
     import oi_lock as _oi_lock
     OI_LOCK = _oi_lock.OiLock(os.environ.get("BOTKING_OI_LOCK_OUT", str(OUT_FILE.parent / "oi-lock.json")))
@@ -122,6 +123,8 @@ try:   # B299: 18-filter lock for the 3 indices at 9:20 (display only, never a v
     F18 = _filter18.Filter18Lock(os.environ.get("BOTKING_F18_OUT", str(OUT_FILE.parent / "filter18-lock.json")))
 except Exception:
     F18 = None
+if not LOCKS_920_ON:   # B543: nothing is recorded; the auto bot never read any of them
+    OI_LOCK = OI_TIMELINE = F18 = None
 try:   # B297: history bank (daily snapshots + full-day 1m candles); the runner keeps working without it
     import history_bank as _history_bank
     HISTORY = _history_bank.HistoryBank(os.environ.get("BOTKING_HISTORY_DIR", str(OUT_FILE.parent)))
