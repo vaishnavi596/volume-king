@@ -132,10 +132,12 @@ class NewsCue(unittest.TestCase):
             def open(s, req, timeout=0): return R(NewsCue.RSS)
         now = calendar.timegm(datetime.datetime(2026, 11, 30, 6, 0).timetuple())
         rn.NEWS_STATE.update(at=0.0, cue={})
-        cue = rn.news_refresh(now, O())
-        self.assertEqual(sorted(cue), ["BANKNIFTY", "NIFTY", "SENSEX"])
-        again = rn.news_refresh(now + 60, O())      # inside 10 min: no new fetch, same cue
-        self.assertIs(again, rn.NEWS_STATE["cue"])
+        from unittest import mock as _m
+        with _m.patch.object(rn, "NEWS_ON", True):   # B542: news is off by default; the fetch itself still works when brought back
+            cue = rn.news_refresh(now, O())
+            self.assertEqual(sorted(cue), ["BANKNIFTY", "NIFTY", "SENSEX"])
+            again = rn.news_refresh(now + 60, O())      # inside 10 min: no new fetch, same cue
+            self.assertIs(again, rn.NEWS_STATE["cue"])
 
     def test_news_morning_ledger(self):
         led = rn.oi_morning_step({}, {"news_cue": {"NIFTY": {"bullish": 67}}, "spot": {"NIFTY": 100.0}}, ist(9, 40), "news_cue", "news_morning", "news_stats")

@@ -59,6 +59,7 @@ FRAMES = (("1m", 1), ("5m", 5))
 OI_EXPIRY_CACHE = {}
 NEWS_STATE = {"at": 0.0, "cue": {}}
 NEWS_EVERY_S = 600
+NEWS_ON = os.environ.get("BOTKING_NEWS", "0") == "1"   # B542 (owner 12 Dec): news box N retired, no headline fetch at all; BOTKING_NEWS=1 brings it back
 # B260: the 51 roster shares (same list as the phone); their F and N leans are rotated through a few per cycle.
 STOCK_ROSTER = ('ADANIENT', 'ADANIPORTS', 'APOLLOHOSP', 'ASIANPAINT', 'AXISBANK', 'BAJAJ-AUTO', 'BAJAJFINSV', 'BAJFINANCE', 'BEL', 'BHARTIARTL', 'BPCL', 'BRITANNIA', 'CIPLA', 'COALINDIA', 'DIVISLAB', 'DRREDDY', 'EICHERMOT', 'GRASIM', 'HCLTECH', 'HDFCBANK', 'HDFCLIFE', 'HEROMOTOCO', 'HINDALCO', 'HINDUNILVR', 'ICICIBANK', 'INDUSINDBK', 'INFY', 'ITC', 'JSWSTEEL', 'KOTAKBANK', 'LT', 'M&M', 'MARUTI', 'NESTLEIND', 'NTPC', 'ONGC', 'POWERGRID', 'RELIANCE', 'SBILIFE', 'SBIN', 'SHRIRAMFIN', 'SUNPHARMA', 'TATASTEEL', 'TCS', 'TECHM', 'TITAN', 'TMCV', 'TMPV', 'TRENT', 'ULTRACEMCO', 'WIPRO')
 STOCK_STATE = {"fut": {}, "news": {}, "cursor": 0}
@@ -422,6 +423,9 @@ def oi_snapshot(key, symbol, today_iso, expiry_cache, gap_s=0, chain_sink=None):
 
 def news_refresh(now, opener=None):
     """Every 10 min: Google News RSS headline cue for the 3 indices. Read-only, display + ledger only."""
+    if not NEWS_ON:
+        NEWS_STATE["cue"] = {}
+        return {}
     if v3_news_cue is None or now - NEWS_STATE["at"] < NEWS_EVERY_S:
         return NEWS_STATE["cue"]
     NEWS_STATE["at"] = now
@@ -1067,7 +1071,9 @@ def stock_refresh(key, now, today_iso):
     for name in _prio + [n for n in _rot if n not in _prio]:
         fut_refresh_name(key, name, futures, lo, today_iso, now)
     STOCK_STATE["cursor"] = (start + len(_rot)) % max(1, len(names) or 1)
-    if v3_news_cue is not None:
+    if not NEWS_ON:
+        STOCK_STATE["news"] = {}   # B542: no fetch, and no old headline leans left in the table
+    if v3_news_cue is not None and NEWS_ON:
         opener = urllib.request.build_opener()
         base = int(now // 60) * STOCK_NEWS_PER_CYCLE
         for k in range(STOCK_NEWS_PER_CYCLE):
@@ -1723,7 +1729,9 @@ def box_publish(now):
     market_open = bool(out.get("market_open"))
     stats = BOX_STATE.setdefault("oi_stats", {"ok": 0, "fail": 0, "none": 0, "last": ""})
     futs = _copy(STOCK_STATE["fut"]); futs.update(out.get("fut_lean") or {})
-    news = _copy(STOCK_STATE["news"]); news.update(out.get("news_cue") or {})
+    news = _copy(STOCK_STATE["news"]) if NEWS_ON else {}
+    if NEWS_ON:
+        news.update(out.get("news_cue") or {})
     oi = _copy(BOX_STATE["oi"]); oi.update(out.get("oi_lean") or {})
     rows = {}
     for name in list(SYMBOLS) + list(STOCK_ROSTER):
@@ -1764,7 +1772,7 @@ def box_publish(now):
             market_flow.archive_days(str(FLOW_FILE), str(OUT_FILE.parent / "flow-archive"), now)
         except Exception:
             pass
-    table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats), "missing": {b: [k for k in rows if not rows[k].get(b)] for b in "TCMFNO"},
+    table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats), "missing": {b: [k for k in rows if not rows[k].get(b)] for b in ("TCMFNO" if NEWS_ON else "TCMFO")},
                                                     "news_n_only": [k for k in rows if isinstance(rows[k].get("N"), dict) and "b" not in rows[k]["N"]],
                                                     "sweep_s": (list(BOX_STATE.get("sweeps") or [])[-60:])})
     text = json.dumps(table, separators=(",", ":"))
