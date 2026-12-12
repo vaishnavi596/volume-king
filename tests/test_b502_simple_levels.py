@@ -54,7 +54,7 @@ class ExperimentExitTests(unittest.TestCase):   # B507
 
     def test_cut_when_still_3pct_down_after_3_minutes(self):
         closed = self._run(96.5)
-        self.assertEqual([c[2] for c in closed], ["BOT_EARLY_CUT"])
+        self.assertEqual([c[2] for c in closed], ["BOT_EARLY_CUT5"])
 
     def test_no_cut_when_only_2pct_down(self):
         self.assertEqual(self._run(98.0), [])

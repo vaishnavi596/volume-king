@@ -170,6 +170,8 @@ REAL_STRAIGHT = os.environ.get("BOTKING_REAL_STRAIGHT", "1") != "0"   # B533 (ow
 SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
+EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
+EXP_BE_PCT = float(os.environ.get("BOTKING_EXP_BE_PCT", "3") or 0)   # B534: simple-mode trades: stop to the entry price at +3% (0 = off)
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
 LOCK_SHARE = 0.5         # ... but only while the money is NOT with us (FAVOUR = let it run, as before)
 MIN_STOP_PCT = 10.0
@@ -1786,7 +1788,7 @@ class AutoBot:
         if _wn:
             out.append("  एंट्री के समय: " + " | ".join(_wn))
         reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़",
-                  "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_EARLY_CUT": "बोट: 3 मिनट बाद -3%", "BOT_RED_CHECK": "बोट: शुरू में लाल", "BOT_NO_PROGRESS": "बोट: 15 मिनट चाल नहीं", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास", "BOT_SQUARE_OFF": "बोट: 15:15 स्क्वायर-ऑफ़", "BOT_STALE_EXIT": "बोट: पिछले दिन का सौदा निकाला"}.get(ex["reason"], str(ex["reason"]))
+                  "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_EARLY_CUT": "बोट: 3 मिनट बाद -3%", "BOT_EARLY_CUT5": "बोट: 5 मिनट में -3%", "BOT_RED_CHECK": "बोट: शुरू में लाल", "BOT_NO_PROGRESS": "बोट: 15 मिनट चाल नहीं", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास", "BOT_SQUARE_OFF": "बोट: 15:15 स्क्वायर-ऑफ़", "BOT_STALE_EXIT": "बोट: पिछले दिन का सौदा निकाला"}.get(ex["reason"], str(ex["reason"]))
         xpx = ex.get("px")
         out.append("निकास %s • %s%s • नतीजा %s" % (hm(ex["t"]), reason, (" @ %.2f" % xpx) if isinstance(xpx, (int, float)) else "",
                                                     ("%+.0f" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "—"))
@@ -2081,7 +2083,24 @@ class AutoBot:
                 else:
                     t.pop("nodata_since", None)
                     t.pop("nodata_logged", None)
-                if t.get("exp") and not t.get("ec") and 180 <= now - (t.get("t") or now) <= 420 and first > 0:   # B507 (owner 10 Dec): 3 minutes after entry the premium is still 3% or more below the entry -> cut (journal: only 2 of 33 such trades recovered; 13 of 15 above +3% won)
+                if t.get("exp") and EXP_CUT5 and not t.get("ec") and first > 0 and 60 <= now - (t.get("t") or now) <= 300:   # B534 (owner 12 Dec): any time in the first 5 minutes at -3% or worse -> out (journal 2-11 Dec: 43 trades red at 5 min, only 4 won, -Rs74k)
+                    if px <= first * 0.97:
+                        t["ec"] = True
+                        self._close_with(t["id"], px, "BOT_EARLY_CUT5")
+                        t["closed_by_bot"] = True
+                        self._log("%s: 5 मिनट के अंदर भाव खरीद से %.1f%% नीचे — जल्दी निकास @ %.2f" % (t["name"], 100.0 * (px / first - 1.0), px))
+                        self._jev(t["id"], "बोट ने पहले 5 मिनट में -3%% देखकर निकाला @ %.2f" % px)
+                        continue
+                if t.get("exp") and EXP_BE_PCT > 0 and not t.get("be") and first > 0 and px >= first * (1 + EXP_BE_PCT / 100.0):   # B534 (owner 12 Dec): +3% reached -> stop to the entry price (39 losers had been +3% first: -Rs42k)
+                    try:
+                        if first > float(p.get("stop") or 0):
+                            self.deps["edit_stop"](t["id"], round(first, 2))
+                        t["be"] = True
+                        self._log("%s: +%g%% पहुँचा → स्टॉप खरीद-भाव पर (%.2f)" % (t["name"], EXP_BE_PCT, first))
+                        self._jev(t["id"], "बोट ने +%g%% पर स्टॉप खरीद-भाव (%.2f) पर किया" % (EXP_BE_PCT, first))
+                    except Exception:
+                        pass
+                if t.get("exp") and not EXP_CUT5 and not t.get("ec") and 180 <= now - (t.get("t") or now) <= 420 and first > 0:   # B507 (owner 10 Dec): 3 minutes after entry the premium is still 3% or more below the entry -> cut (journal: only 2 of 33 such trades recovered; 13 of 15 above +3% won)
                     t["ec"] = True
                     if px <= first * 0.97:
                         self._close_with(t["id"], px, "BOT_EARLY_CUT")
