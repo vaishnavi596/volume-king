@@ -25,7 +25,19 @@ class Page:
     def run_task(self,fn,*args): self.tasks.append((fn,args))
     def launch_url(self,url): pass
 
+def _phone_modules_first():
+    """B547: server tests put backend/ first on sys.path; backend has modules with the same names as src/ (clone_v2_gateway).
+    The phone app must always import its own src/ copy, whatever ran before in the same process."""
+    src=str(ROOT/'src')
+    while src in sys.path:sys.path.remove(src)
+    sys.path.insert(0,src)
+    for name,mod in list(sys.modules.items()):
+        f=getattr(mod,'__file__',None) or ''
+        if f and Path(f).resolve().parent==(ROOT/'backend').resolve() and (ROOT/'src'/(name+'.py')).exists():
+            sys.modules.pop(name,None)
+
 def start(prefs=None,cache_path=None):
+    _phone_modules_first()
     source=(ROOT/'src/main.py').read_text()
     tree=ast.parse(source)
     assert isinstance(tree.body[-1],ast.Expr)
@@ -384,7 +396,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(result['items'],[]);self.assertIn('Unavailable',result['status'])
 
     def test_scroll_layout_page_saves_and_no_tools(self):
-        _,v=start({'scanner_live':False})
+        _,v=start({'scanner_live':False,'light_layout':False})   # B548: old Home behind the kill switch
         def texts(controls):
             out=[]
             def walk(c):

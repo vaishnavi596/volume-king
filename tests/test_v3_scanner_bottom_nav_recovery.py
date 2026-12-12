@@ -9,7 +9,7 @@ from test_audit import start,event
 
 class ScannerNavigationRecoveryTests(unittest.TestCase):
     def test_scanner_deep_report_does_not_drop_last_bottom_tab(self):
-        page,ui=start({"scanner_live":False,"source":"Dhan"})
+        page,ui=start({"scanner_live":False,"source":"Dhan","light_layout":False})   # B548: old bar positions
         ui["select"](3)
         scanner=ui["scan_result"]
         original=list(scanner.controls)
@@ -46,7 +46,7 @@ class ScannerNavigationRecoveryTests(unittest.TestCase):
             scanner.controls=original
 
     def test_navigation_worker_exception_clears_busy_and_recovers_later_tap(self):
-        page,ui=start({"scanner_live":False,"source":"Dhan"})
+        page,ui=start({"scanner_live":False,"source":"Dhan","light_layout":False})   # B548: old bar positions
         ui["select"](3)
         jobs=[]
         page.run_thread=lambda fn,*a:jobs.append((fn,a))

@@ -3119,12 +3119,12 @@ def app_main(page:ft.Page):
                 color=GREEN if bias=="BULLISH" else RED if bias=="BEARISH" else MUTED
                 ctr.append(ft.Row([txt(sym+" "+frame+" ",14,MUTED),txt(bias or "WAIT",14,color,True),
                     txt(" • "+(("B"+str(row.get("bullish"))+"/S"+str(row.get("bearish"))) if bias else str(state or "")),14,MUTED)],spacing=0,wrap=True))
-        mled=(latest.get("m_ledger") or {}).get("scored") or {}
+        mled=((latest.get("m_ledger") or {}).get("scored") or {}) if not prefs.get("light_layout",True) else {}   # B548: the M ledger lines are retired from the phone
         for sym_,row_ in mled.items():
             if isinstance(row_,dict) and row_.get("n"):
                 ctr.append(note("M lean ledger "+str(sym_)+": "+str(row_.get("hits"))+"/"+str(row_.get("n"))+" hit"+
                                 (" • "+str(row_.get("hit_rate"))+"%" if row_.get("hit_rate") is not None else "")+" • "+("20" if "@" not in str(sym_) else str(sym_).split("@")[1])+" min • not a vote"))
-        events=[e for e in sig.get("events",[]) if isinstance(e,dict)][-8:]
+        events=[e for e in sig.get("events",[]) if isinstance(e,dict)][-8:] if not prefs.get("light_layout",True) else []   # B548: old flip list retired
         if events:
             ctr.append(txt("Changes while you were away",14,GOLD,True))
             for e in reversed(events):
@@ -3142,6 +3142,8 @@ def app_main(page:ft.Page):
         # made ordinary card taps look like an implicit refresh action.
         # Diagnostics and news data remain available in their dedicated views.
         repair_board_signature[0]=None
+        if prefs.get("light_layout",True):   # B548 (owner 12 Dec): light Home = top strip, live/pending trades, market board, pick board; everything else lives in the Reports tab
+            return [update_bar(),desk_positions_card(),doctor_home_strip(),desk_alert_card(),market_board_card(),picks_card()]
         return [
             update_bar(),
             desk_positions_card(),   # B320 (owner 02 Dec): orders / profit / loss is the fixed heading at the very top
@@ -9364,10 +9366,13 @@ def app_main(page:ft.Page):
         if not angel_feed.connected and str(connection_status.value).startswith("Angel One connected"):
             connection_status.value="Broker disconnected or session expired; reconnect.";connection_status.color=GOLD
         content=[heading("Settings"),status,note("Market connection and app settings; Paper Bot controls are together in the Options trading page.")]
-        content.append(doctor_card_host())   # B279: ONE smart Doctor replaces the old test/diagnostic panels
+        if not prefs.get("light_layout",True):
+            content.append(doctor_card_host())   # B279: ONE smart Doctor replaces the old test/diagnostic panels
         if BUILD_ROLE!="clone":content.append(server_control_card())   # B316: server card (2 buttons) right under the Doctor
         content.append(update_tile())
         content.append(capital_card())       # B282
+        if prefs.get("light_layout",True):   # B548: the server auto-bot switch/rule moved here from the retired Options auto mode
+            content.append(ft.Container(content=ft.ExpansionTile(title=txt("ऑटो-बोट सेटिंग (सर्वर) • दबाकर खोलें",12,GOLD,True),controls=[auto_bot_card()]),bgcolor=PANEL,border_radius=10))
         adv=[]   # B316: rarely used items live in one collapsed 'उन्नत' tile
         # Old SENSEX-only probe removed; filter/engine errors now live in main Doctor.
         def toggle_compact_ui(e):
@@ -9377,7 +9382,12 @@ def app_main(page:ft.Page):
         if BUILD_ROLE=="clone":
             content.append(section('सर्वर से जुड़ें • CLONE', ft.Column([note('मालिक से मिला कोड एक बार डालें। उसके बाद ऐप अपने-आप जुड़ा रहेगा।'), device_code_field, ft.Row([ft.ElevatedButton('कोड से जुड़ें', on_click=lambda ev:page.run_task(redeem_clone_code), bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect', on_click=disconnect_clone_v2_gateway)], wrap=True), connection_status, ssk_remember])))
         else:
-            adv.append(section('Broker & Data Source', ft.Column([broker, broker_info, source, credential_column, ft.Row([pin_mobile, pin_code], spacing=6, wrap=True), ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True), connection_status, note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
+            _pin_top=bool(prefs.get("light_layout",True) and not clone_v2_gateway.connected)   # B548: a fresh install shows mobile + PIN at the very top of Settings
+            if _pin_top:
+                content.insert(1,section('सर्वर से जुड़ें • मोबाइल + पिन',ft.Column([ft.Row([pin_mobile, pin_code], spacing=6, wrap=True),
+                    ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG),connection_status,
+                    note('नए इंस्टॉल में बस यही दो चीज़ें • पिन सर्वर पर पहले से बना है • जुड़ते ही सर्वर से सब डेटा आएगा')],spacing=6)))
+            adv.append(section('Broker & Data Source', ft.Column([broker, broker_info, source, credential_column] + ([] if _pin_top else [ft.Row([pin_mobile, pin_code], spacing=6, wrap=True)]) + [ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True)] + ([] if _pin_top else [connection_status]) + [note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
             adv.append(device_control_section())
             content.append(paper_settings_card())
         adv.extend([
@@ -12387,7 +12397,7 @@ console.log('BOT KING Lightweight Charts ready');
             text,color=doctor_status_text()
             at=doctor_cache.get("at")
             return ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • Settings → पूरी जाँच",10,MUTED)],spacing=0,wrap=True),
-                bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:select(2))
+                bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:select(6 if prefs.get("light_layout",True) else 2))
         return desk_host("doctor_strip",build)
     def doctor_fix_run(fix):
         def run(e):
@@ -12914,9 +12924,92 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_cache["at"]=time.monotonic()
             if not desk_cache.get("typing") and not desk_data_unchanged():desk_hosts_refresh("advice","orders","positions","open_live_*","oilock","f18","board")   # B279 (B366: skipped when nothing changed): repaint tiles in place, never the page under the keyboard
         page.run_task(run)
+    # ---- B548 (owner 12 Dec): ONE Reports page; every part is closed until tapped; one button copies everything ----
+    report_boxes={}
+    def report_kind_box(kind):
+        box=report_boxes.get(kind)
+        if box is None:box=report_boxes[kind]=ft.Text(value="",size=11,color=WHITE,selectable=True)
+        return box
+    async def report_kind_run(kind):
+        box=report_kind_box(kind)
+        box.value="रिपोर्ट बन रही है…"
+        if box.page is not None:box.update()
+        res=await desk_fetch("server_report",kind)
+        box.value=(res or {}).get("text") or "सर्वर रिपोर्ट नहीं मिली: "+str((res or {}).get("reason","UNAVAILABLE"))
+        if box.page is not None:box.update()
+    def report_kind_body(kind,label):
+        return ft.Column([ft.ElevatedButton(label+" लाएँ",on_click=lambda e:page.run_task(report_kind_run,kind)),
+                          ft.Container(content=report_kind_box(kind),padding=6,border=ft.border.all(1,BORDER),border_radius=6)],spacing=4)
+    def desk_period_lines():
+        rep_=desk_cache.get("report") or {}
+        period=desk_cache["period"]
+        out=[]
+        for d in (rep_.get("days") or [])[:6 if period=="day" else 4]:out.append(desk.report_line(d))
+        if rep_.get("days"):out.append("कुल लाभ-हानि (दिखे हुए): %+.2f"%(rep_.get("total_pnl") or 0))
+        return out
+    def desk_period_body():
+        period=desk_cache["period"]
+        def pick_period(value):
+            def run(e):
+                desk_cache["period"]=value;desk_cache["report"]=None;request_desk_refresh(True)
+            return run
+        bar=ft.Row([ft.TextButton(label,on_click=pick_period(v),style=ft.ButtonStyle(color=GOLD if period==v else MUTED)) for label,v in (("आज","day"),("हफ़्ता","week"),("महीना","month"))],spacing=0,wrap=True)
+        rep_=desk_cache.get("report") or {}
+        body=[bar]
+        for line,d in zip(desk_period_lines(),(rep_.get("days") or [])+[{}]):
+            pnl=d.get("pnl") or 0
+            body.append(txt(line,12,GREEN if pnl>0 else RED if pnl<0 else GOLD if d else WHITE,not d))
+        if not rep_:body.append(note("रिपोर्ट आ रही है…"))
+        elif not rep_.get("days"):body.append(note("इस अवधि में कोई बंद सौदा नहीं"))
+        return ft.Column(body,spacing=2)
+    def report_track_body():
+        lines=[str(x) for x in (doctor_cache.get("server_lines") or []) if str(x).strip()]
+        body=[txt(l,11,WHITE) for l in lines[-20:]] or [note("सर्वर की ऑटो-बोट स्थिति अभी नहीं आई • डॉक्टर की जाँच चलने पर भरेगी")]
+        body.append(ab_status)
+        return ft.Column(body,spacing=2)
+    async def copy_full_report():
+        try:
+            page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट बन रही है…")))
+            parts=["BOT KING V3 • पूरी रिपोर्ट • "+datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")+" • ऐप "+str(APP_VERSION)]
+            parts.append("== हिसाब ==\n"+("\n".join(desk_period_lines()) or "—"))
+            for kind,label in (("health","रोज़ की जाँच / सर्वर"),("market","मार्केट जाँच"),("orders","सौदे और ऑर्डर")):
+                res=await desk_fetch("server_report",kind)
+                parts.append("== "+label+" ==\n"+str((res or {}).get("text") or "नहीं मिली: "+str((res or {}).get("reason","UNAVAILABLE"))))
+            r=doctor_cache.get("result") or {}
+            doc=["%s • %s • %s"%(f.get("level"),f.get("area"),f.get("what")) for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]
+            parts.append("== डॉक्टर ("+str(doctor_cache.get("at") or "—")+") ==\n"+("\n".join(doc) or "कोई गड़बड़ी नहीं"))
+            parts.append("== ट्रैक / ऑटो-बोट ==\n"+("\n".join(str(x) for x in (doctor_cache.get("server_lines") or [])) or "—"))
+            parts.append("== शैडो जाँच ==\n"+("\n".join(str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "—"))
+            text="\n\n".join(parts)
+            page.set_clipboard(text)
+            page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))))
+        except Exception as exc:
+            log_error("copy_full_report",exc)
+            page.open(ft.SnackBar(content=ft.Text("रिपोर्ट कॉपी नहीं हो पाई: "+type(exc).__name__)))
+    def reports():
+        request_desk_refresh(False)
+        def fold(title,controls):
+            return ft.Container(content=ft.ExpansionTile(title=txt(title,13,GOLD,True),initially_expanded=False,
+                controls=[ft.Container(content=c,padding=ft.padding.only(left=6,right=6,bottom=6)) for c in controls]),bgcolor=PANEL,border_radius=10)
+        if not clone_v2_gateway.connected:
+            head=[note("सर्वर से जुड़ा नहीं • Settings में जोड़ें • तब तक सिर्फ़ फ़ोन की जाँच दिखेगी")]
+        else:head=[]
+        return head+[
+            ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GOLD,color=BG,on_click=lambda e:page.run_task(copy_full_report)),
+            note("सब हिस्से एक साथ • मुझे भेजने के लिए • कोई चाबी या टोकन नहीं"),
+            fold("हिसाब • आज/हफ़्ता/महीना",[desk_period_body()]),
+            fold("सौदे और ऑर्डर • रोज़ की जाँच",[desk_tile("review","सौदा-जाँच • कैसे/क्यों",desk_review_body,desk_review_sub,lazy=True),report_kind_body("orders","ऑर्डर रिपोर्ट"),server_paper_section(False)]),
+            fold("मार्केट जाँच",[report_kind_body("market","मार्केट जाँच")]),
+            fold("ट्रैक तुलना • ऑटो-बोट",[report_track_body()]),
+            fold("सर्वर • स्थिति • अपडेट • पीछे क्या हुआ",[report_kind_body("health","रोज़ की जाँच"),server_away_section()]),
+            fold("डॉक्टर • सिर्फ़ नई गड़बड़ी",[doctor_card_host()]),
+            fold("शैडो जाँच",[shadow_card()]),
+            note("हर हिस्सा बंद रहता है • दबाने पर खुलता है"),
+        ]
     pages=[dashboard,options,settings,scanner,watchlist,charts]
     icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]
     names=["Home","Options","Settings","Scanner","Watchlist","Chart"]
+    pages.append(reports);icons.append(ft.Icons.ASSESSMENT);names.append("रिपोर्ट")   # B548: page 6 = Reports
     last_scroll_monotonic=[0.0]
     def remember_scroll(e):
         prefs.setdefault("page_scroll",{})[str(current[0])]=max(0,float(e.pixels))
@@ -12986,6 +13079,7 @@ console.log('BOT KING Lightweight Charts ready');
     nav_items=[]
     navbar_buttons={}
     NAV_ORDER=(0,1,3,4,2)   # B315: Home, Options, Scanner, Watchlist, Settings last; the Chart tab is gone (chart lives in Scanner)
+    if prefs.get("light_layout",True):NAV_ORDER=(0,6,1,3,4,2)   # B548: Reports takes the Options slot (Options stays reachable from a share tap; prefs show_options=True shows its tab)
     for j in range(len(pages)):
         icon=ft.Icon(icons[j],color=MUTED,size=19)
         label=ft.Text(names[j],size=12,color=MUTED,max_lines=1,no_wrap=True,overflow=ft.TextOverflow.ELLIPSIS,text_align=ft.TextAlign.CENTER)
@@ -12997,6 +13091,8 @@ console.log('BOT KING Lightweight Charts ready');
     # prefs["show_scanner"]=True brings the tab back.
     if not prefs.get("show_scanner"):
         navbar_buttons[3].visible=False
+    if prefs.get("light_layout",True) and not prefs.get("show_options"):
+        navbar_buttons[1].visible=False
     first_render=[True]
     # Mounted data sections survive ordinary refreshes. No page-tree replacement.
     delta_hosts={}
@@ -13091,7 +13187,7 @@ console.log('BOT KING Lightweight Charts ready');
                             _scanner_timeframe=timeframe.value,historical=True,
                             live_verified=False,freshness="historical_unverified")
             # Construct the new page first; a builder error must not erase the old page.
-            controls=([language_panel(),pulse_panel()] if i==2 else [note(quote_caption(chain_symbol.value if i==1 else (scan_symbol.value or "NIFTY")))])+[decorate_help(c) for c in pages[i]()]
+            controls=([language_panel(),pulse_panel()] if i==2 else [] if i==6 else [note(quote_caption(chain_symbol.value if i==1 else (scan_symbol.value or "NIFTY")))])+[decorate_help(c) for c in pages[i]()]
         except Exception as exc:
             log_error("navigation",exc)
             page.open(ft.AlertDialog(title=txt("Page could not open",17,GOLD,True),content=note("A page error was recorded in Diagnostics. The previous page remains available. • कारण: "+type(exc).__name__+" "+str(exc)[:60].replace("\n"," ")))) if hasattr(page,"open") else None
