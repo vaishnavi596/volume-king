@@ -1,4 +1,5 @@
 import gzip, json, sys, tempfile, unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +78,8 @@ class Stores(unittest.TestCase):
                 runner.BOX_STATE["rows"] = {"SBIN": {"t": 1, "bars": 5, "T": {"b": 60, "s": 40, "n": 5}}}
                 runner.STOCK_STATE["news"] = {"SBIN": {"bullish": 85, "bearish": 15, "n": 6}}
                 runner.BOX_STATE["last_out"] = {"market_open": False}
-                runner.box_publish(1000)
+                with mock.patch.object(runner, "NEWS_ON", True):   # B542: news is off by default; the tone still works when it is brought back
+                    runner.box_publish(1000)
                 table = json.loads(runner.BOX_FILE.read_text())
                 self.assertEqual(table["rows"]["SBIN"]["news_tone"], "GOOD")
                 self.assertEqual(table["rows"]["ITC"]["news_tone"], "NEUTRAL")
