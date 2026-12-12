@@ -253,6 +253,14 @@ if [ "$GATE_STATE" != "CI_PASS" ]; then   # B425: the B3 workflow moves branch c
   GREEN="$(curl -fsSL -m 25 "https://github.com/$REPO/commits/ci-green.atom" 2>/dev/null | grep -o 'Commit/[0-9a-f]\{40\}' | head -1 | cut -d/ -f2)"
   [ "$GREEN" = "$SHA" ] && GATE_STATE="CI_PASS"
 fi
+# B532 (owner 12 Dec): never hang on the branch head. A docs/journal-only commit gets NO gate run at all (path filter), and a
+# run can still be going or have failed - then the server keeps / moves to the LAST FULLY GREEN commit (branch ci-green) and retries
+# every minute on its own. Before B532 the 11 Dec docs commit 85fb6e2 left the updater on WAITING_FOR_CI_STATUS for ever.
+if [ "$GATE_STATE" != "CI_PASS" ] && echo "$GREEN" | grep -Eq '^[0-9a-f]{40}$' && [ "$GREEN" != "$SHA" ]; then
+  echo "head ${SHA:0:7} ${GATE_STATE:-WAITING_FOR_CI}; using last green ${GREEN:0:7}"
+  SHA="$GREEN"; GATE_STATE="CI_PASS"
+  [ "$SHA" = "$(cat "$STATE" 2>/dev/null)" ] && { status "$SHA" "UP_TO_DATE"; exit 0; }
+fi
 [ "$GATE_STATE" = "CI_PASS" ] || { status "$SHA" "${GATE_STATE:-WAITING_FOR_CI_STATUS}"; exit 0; }
 if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
 mark_running update
