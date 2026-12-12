@@ -166,6 +166,7 @@ PM_FROM_MIN = 14 * 60
 INVERT_SIGNALS = os.environ.get("BOTKING_INVERT", "1") != "0"   # B493 (owner 10 Dec): 1-hour experiment - every gate/decision stays the same, only the bought side flips (call signal -> put, put signal -> call). Set BOTKING_INVERT=0 / False to undo.
 ALT_FROM = os.environ.get("BOTKING_ALT_FROM", "2026-12-11")
 ALT_ONLY_INV = os.environ.get("BOTKING_ALT_ONLY_INV", "1") != "0"   # B503
+REAL_STRAIGHT = os.environ.get("BOTKING_REAL_STRAIGHT", "1") != "0"   # B533 (owner 12 Dec "ओके, सीधा"): real paper trades buy the SIGNAL's own side again; the simple mode stays and the inverted side is kept only as a paper twin (kind I) for comparison. BOTKING_REAL_STRAIGHT=0 goes back to inverted real trades.
 SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
@@ -2687,7 +2688,7 @@ class AutoBot:
             return
         _gb = self.deps.get("day_bars")   # B457: no trade against a clean 30-minute NIFTY trend
         _exp_on = bool(INVERT_SIGNALS and ALT_FROM and datetime.fromtimestamp(now, IST).date().isoformat() >= ALT_FROM)
-        if _gb and not _exp_on:   # B507 (owner 10 Dec): in the experiment the signal is inverted, so a signal against a clean trend becomes a trade WITH it - the gate must not block those
+        if _gb and not (_exp_on and not REAL_STRAIGHT):   # B533: straight real trades are judged by the trend gate again   # B507 (owner 10 Dec): in the experiment the signal is inverted, so a signal against a clean trend becomes a trade WITH it - the gate must not block those
             try:
                 _tg = trend_gate(_gb("NIFTY"), "CE" if bd > 0 else "PE")
             except Exception:
@@ -2716,7 +2717,7 @@ class AutoBot:
             return
         _alt = bool(INVERT_SIGNALS and ALT_FROM and datetime.fromtimestamp(now, IST).date().isoformat() >= ALT_FROM)
         simple = _alt                                  # B496: simple mode = no advisor, fixed stop/target, no averaging
-        inv = (True if ALT_ONLY_INV else int(self.state.get("alt_n") or 0) % 2 == 1) if _alt else INVERT_SIGNALS   # B503 (owner 10 Dec): from 11 Dec only inverted trades (BOTKING_ALT_ONLY_INV=0 brings back the alternation)   # B496: alternate straight / inverted
+        inv = (False if REAL_STRAIGHT else True if ALT_ONLY_INV else int(self.state.get("alt_n") or 0) % 2 == 1) if _alt else INVERT_SIGNALS   # B503 (owner 10 Dec): from 11 Dec only inverted trades (BOTKING_ALT_ONLY_INV=0 brings back the alternation)   # B496: alternate straight / inverted
         if inv:
             side = "PE" if side == "CE" else "CE"   # B493: bought side is the opposite of the signal
         plan = self.deps["plan"](name, expiry, strike, side)
@@ -2924,11 +2925,12 @@ class AutoBot:
         self.state["seen"].pop(name, None)
         mine_open.append({"id": pos["id"], "name": name, **({"exp": True} if simple else {}), **({"wait": True, "filled": False} if wait_px is not None else {})})
         try:   # B519 (owner 11 Dec): paper "twin" of every inverted experiment trade = the STRAIGHT trade (signal's own side), same +-5% levels, early cut and costs; the entry is the first live tick of that contract. Records only.
-            if inv and simple and self.deps.get("contract") and self.deps.get("px_raw"):
-                _tc = self.deps["contract"](name, expiry, strike, gside)
+            if simple and self.deps.get("contract") and self.deps.get("px_raw"):   # B533: a straight real trade gets the INVERTED twin (kind I)
+                _ts = gside if inv else ("PE" if gside == "CE" else "CE")
+                _tc = self.deps["contract"](name, expiry, strike, _ts)
                 if isinstance(_tc, dict) and _tc.get("seg") is not None and _tc.get("sid") is not None:
                     self.deps["watch_raw"]("twin:%s" % pos["id"], _tc["seg"], _tc["sid"], 8 * 3600)
-                    self._twin_add({"id": pos["id"], "kind": "S", "name": name, "side": gside, "real_side": side, "strike": strike, "t": int(now),
+                    self._twin_add({"id": pos["id"], "kind": "S" if inv else "I", "name": name, "side": _ts, "real_side": side, "strike": strike, "t": int(now),
                                     "qty": pos.get("qty"), "seg": str(_tc["seg"]), "sid": str(_tc["sid"])})
         except Exception:
             pass
@@ -3122,22 +3124,22 @@ def twin_lines(twins, journal, day_start=None):
     if not tw:
         return ["चार चाल की तुलना (कागज़ पर): अभी कोई सौदा नहीं"]
     real = {j.get("id"): j for j in journal or [] if isinstance(j, dict)}
-    acc = {"A": [], "S": [], "CI": [], "CS": [], "TR": []}
+    acc = {"A": [], "S": [], "AS": [], "I": [], "CI": [], "CS": [], "TR": []}
     pairs = []
     for w in tw:
         ex = w.get("exit") or {}
         if w.get("entry") and isinstance(ex.get("pnl"), (int, float)):
             acc[w.get("kind") or "S"].append((ex["pnl"], 100.0 * ex["pnl"] / (w["entry"] * (w.get("qty") or 1))))
-        if w.get("kind") == "S":
+        if w.get("kind") in ("S", "I"):
             j = real.get(w["id"]) or {}
             rp = (j.get("exit") or {}).get("pnl")
             if isinstance(rp, (int, float)) and j.get("entry"):
-                acc["A"].append((rp, 100.0 * rp / (j["entry"] * (w.get("qty") or 1))))
-            pairs.append("  %s %s • असली उल्टा %s %s • सीधा-जुड़वाँ %s %s" % (
-                datetime.fromtimestamp(w["t"], IST).strftime("%H:%M"), w["name"], w.get("real_side"),
+                acc["A" if w["kind"] == "S" else "AS"].append((rp, 100.0 * rp / (j["entry"] * (w.get("qty") or 1))))
+            pairs.append("  %s %s • %s %s %s • %s %s %s" % (
+                datetime.fromtimestamp(w["t"], IST).strftime("%H:%M"), w["name"], "असली उल्टा" if w["kind"] == "S" else "असली सीधा", w.get("real_side"),
                 ("%+d (%s)" % (rp, (j.get("exit") or {}).get("reason"))) if isinstance(rp, (int, float)) else "चल रहा",
-                w.get("side"), ("%+d (%s)" % (ex["pnl"], ex.get("reason"))) if isinstance(ex.get("pnl"), (int, float)) else "चल रहा"))
-    names = (("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT))
+                "सीधा-जुड़वाँ" if w["kind"] == "S" else "उल्टा-जुड़वाँ", w.get("side"), ("%+d (%s)" % (ex["pnl"], ex.get("reason"))) if isinstance(ex.get("pnl"), (int, float)) else "चल रहा"))
+    names = (("AS", "असली सीधा (वेट के बाद)"), ("I", "उल्टा-जुड़वाँ (वेट के बाद)"), ("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT))
     out = ["चार चाल की तुलना (कागज़ पर; वही ±5%% / 3-मिनट कटौती / ₹25 खर्च; %% = प्रीमियम पर):"]
     for k, title in names:
         v = acc[k]
@@ -3150,9 +3152,9 @@ def twin_lines(twins, journal, day_start=None):
 
 def grid_lines(twins, day_start=None):
     """B527: for each track, the stop/target pairs ranked by total after Rs50 per trade (1 lot); 5/5 shown for reference. Pair = stop%/target% on the premium."""
-    tit = {"S": "सीधा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन"}
     out = []
-    for kind in ("CI", "CS", "S", "TR"):
+    for kind in ("CI", "CS", "S", "I", "TR"):
         ws = [w for w in twins or [] if isinstance(w, dict) and w.get("kind") == kind and w.get("entry") and w.get("gd") and (day_start is None or w.get("t", 0) >= day_start)]
         if not ws:
             continue
@@ -3179,7 +3181,7 @@ def twin_market_lines(twins, day_start=None):
     tw = [w for w in twins or [] if isinstance(w, dict) and w.get("entry") and (w.get("exit") or {}).get("pnl") is not None and (day_start is None or w.get("t", 0) >= day_start)]
     if not tw:
         return ["बाज़ार की दिशा के हिसाब से ट्रैक: अभी कोई बंद सौदा नहीं"]
-    tit = {"S": "सीधा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन"}
     grp = {}
     for w in tw:
         mv = w.get("mv")
