@@ -101,7 +101,7 @@ class CloneV2Gateway:
         except (OSError,URLError,ValueError,UnicodeError,RecursionError):
             return {"reachable":False,"reason":"HEARTBEAT_UNAVAILABLE"}
 
-    _READ_ONLY_EXTRA=("snapshot/oi-lock","snapshot/shadow","snapshot/scanner","snapshot/move-history","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result","review")
+    _READ_ONLY_EXTRA=("snapshot/oi-lock","snapshot/shadow","snapshot/digest","snapshot/scanner","snapshot/move-history","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result","review")
     _ACTIONS=("status","update_now","restart_runner","restart_gateway","restart_all","log_runner","log_gateway","log_updater","replay_now")
 
     def _paper_call(self, method, path, body=None, params=None, limit=65536, timeout=10):
@@ -234,6 +234,11 @@ class CloneV2Gateway:
         """B512: today's shadow-measurement lines (display only, never a vote)."""
         out=self._paper_call("GET","snapshot/shadow",limit=65536)
         return out if out.get("ok") and isinstance(out.get("lines"),list) else None
+
+    def server_digest(self):
+        """B553: the compact coded digest (BK1 ... line + the day's half-hourly lines); never a key or token."""
+        out=self._paper_call("GET","snapshot/digest",limit=65536,timeout=15)
+        return out if out.get("ok") and (out.get("line") or out.get("day")) else out
 
     def app_heartbeat(self, payload):
         """B300: tiny status slip for the server report (no keys, PINs or URLs)."""

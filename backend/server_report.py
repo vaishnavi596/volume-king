@@ -48,6 +48,17 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("  अपडेट क्यों रुका: %s" % " | ".join(x[:140] for x in _bad))
         except Exception:
             pass
+    try:   # B553 (owner 13 Dec): the coded digest first (copy-friendly, few bytes), then how old each kind of data is
+        try:
+            from . import data_digest as _dd
+        except ImportError:
+            import data_digest as _dd
+        _dg = _dd.read(base)
+        if _dg.get("line"):
+            lines.append("छोटी रिपोर्ट: %s" % _dg["line"])
+        lines.append(_dd.age_line(base, now))
+    except Exception as exc:
+        lines.append("डेटा-उम्र पढ़ नहीं सके (%s)" % type(exc).__name__)
     try:   # B440: Dhan live tick feed (WebSocket)
         _ws = _json(base / "ws-status.json") or {}
         if _ws.get("at"):

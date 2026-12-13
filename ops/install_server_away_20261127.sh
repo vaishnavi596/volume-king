@@ -60,6 +60,7 @@ grep -q "def summary_lines" "$WORK/app_status.py" || { echo "BLOCKED: wrong app-
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/app_prefs.py" -o "$WORK/app_prefs.py" && python3 -m py_compile "$WORK/app_prefs.py" && grep -q "def clean" "$WORK/app_prefs.py" || { echo "BLOCKED: app_prefs.py download/compile failed"; exit 1; }   # B550 phone settings on the server
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/deep_record.py" -o "$WORK/deep_record.py" && python3 -m py_compile "$WORK/deep_record.py" && grep -q "class DeepRecord" "$WORK/deep_record.py" || { echo "BLOCKED: deep_record.py download/compile failed"; exit 1; }   # B551 deep record (record only)
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/arm_watch.py" -o "$WORK/arm_watch.py" && python3 -m py_compile "$WORK/arm_watch.py" && grep -q "def cached" "$WORK/arm_watch.py" || { echo "BLOCKED: arm_watch.py download/compile failed"; exit 1; }   # B552 ARM machine caption
+curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/data_digest.py" -o "$WORK/data_digest.py" && python3 -m py_compile "$WORK/data_digest.py" && grep -q "def age_line" "$WORK/data_digest.py" || { echo "BLOCKED: data_digest.py download/compile failed"; exit 1; }   # B553 coded digest + data ages
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/filter18.py" -o "$WORK/filter18.py"
 python3 -m py_compile "$WORK/filter18.py"
 grep -q "class Filter18Lock" "$WORK/filter18.py" || { echo "BLOCKED: wrong filter18 candidate"; exit 1; }
@@ -121,6 +122,8 @@ for f in auto_bot.py filter_lab.py server_doctor.py journal_stats.py; do [ -f "$
 [ -f "$ROOT/app_prefs.py" ] && cp -p "$ROOT/app_prefs.py" "$ROOT/app_prefs.py.rollback-$TS"; install -m 640 "$WORK/app_prefs.py" "$ROOT/app_prefs.py"   # B550
 [ -f "$ROOT/deep_record.py" ] && cp -p "$ROOT/deep_record.py" "$ROOT/deep_record.py.rollback-$TS"; install -m 640 "$WORK/deep_record.py" "$ROOT/deep_record.py"   # B551
 [ -f "$ROOT/arm_watch.py" ] && cp -p "$ROOT/arm_watch.py" "$ROOT/arm_watch.py.rollback-$TS"; install -m 640 "$WORK/arm_watch.py" "$ROOT/arm_watch.py"   # B552
+[ -f "$ROOT/data_digest.py" ] && cp -p "$ROOT/data_digest.py" "$ROOT/data_digest.py.rollback-$TS"; install -m 640 "$WORK/data_digest.py" "$ROOT/data_digest.py"   # B553
+_bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q '"digest.json"' "$_bk"; then sudo -n sed -i 's/("market-flow.jsonl", PRIV)\]/("market-flow.jsonl", PRIV), ("digest.json", PRIV)]/' "$_bk" || true; fi   # B553: the nightly backup keeps the coded digest too
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/oci_arm_retry.py" -o "$WORK/oci_arm_retry.py" && python3 -m py_compile "$WORK/oci_arm_retry.py" && for _arm in /home/opc/oci_arm_retry.py /home/opc/ops/oci_arm_retry.py /home/opc/botking-clone-v2-runtime/oci_arm_retry.py; do [ -f "$_arm" ] && cp -p "$_arm" "$_arm.rollback-$TS" && install -m 750 "$WORK/oci_arm_retry.py" "$_arm"; done; true   # B552: the retry script (where a copy already runs) also writes its latest result
 for f in filter_lab.py server_doctor.py; do [ -f "$SIG/$f" ] && cp -p "$SIG/$f" "$SIG/$f.rollback-$TS"; install -m 600 "$WORK/$f" "$SIG/$f"; done   # B318 (runner imports)
 [ -f "$ROOT/trade_review.py" ] && cp -p "$ROOT/trade_review.py" "$ROOT/trade_review.py.rollback-$TS"; install -m 640 "$WORK/trade_review.py" "$ROOT/trade_review.py"

@@ -27,6 +27,10 @@ from scanner_engine import analyze, DEFAULT_FILTERS, server_filters, rank_candid
 from v3_live_candle_bridge import completed_live_history  # noqa: E402
 from v3_equity_session_calendar import regular_equity_hours  # noqa: E402
 try:
+    from v3_equity_session_calendar import equity_refresh_window, regular_equity_day  # B553
+except ImportError:
+    equity_refresh_window = regular_equity_day = None
+try:
     from v3_fut_buildup import futures_buildup
     from v3_heavyweights import heavy_lean, constituents
 except ImportError:   # older installs: features stay off
@@ -141,6 +145,40 @@ CYCLE_DELAY_S = 3           # B263: run the signal cycle 3 s after each minute c
 def in_session(now):
     ist = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
     return ist.weekday() < 5 and (9, 14) <= (ist.hour, ist.minute) < (15, 32)
+
+
+# ---- B553 (owner 13 Dec): no data calls while the market is closed once a name holds the last session's final data ----
+QUIET_OFF = os.environ.get("BOTKING_QUIET_OFF", "0") == "1"
+
+
+def last_close_end(now):
+    """Epoch of the most recent trading-day 15:45 IST that is <= now (None when no trading day in the last 10 days)."""
+    if regular_equity_day is None:
+        return None
+    d = datetime.fromtimestamp(now, IST)
+    for back in range(0, 11):
+        day = (d - timedelta(days=back)).replace(hour=15, minute=45, second=0, microsecond=0)
+        if day.timestamp() <= now and regular_equity_day(day):
+            return day.timestamp()
+    return None
+
+
+def data_quiet(now):
+    """True outside the 09:10-15:45 refresh window of a trading day (weekends, holidays, nights)."""
+    if QUIET_OFF or equity_refresh_window is None:
+        return False
+    try:
+        return not equity_refresh_window(datetime.fromtimestamp(now, IST))
+    except Exception:
+        return False
+
+
+def quiet_skip(t, now):
+    """True when the market is closed AND this data was fetched after the last close (it cannot change until the next open)."""
+    if not data_quiet(now) or type(t) not in (int, float):
+        return False
+    end = last_close_end(now)
+    return end is not None and t >= end
 
 
 QUOTE_PREV = {}
@@ -1024,6 +1062,31 @@ def load_lot_sizes(now):
     return cached.get("lots") or {}
 
 
+FUT_TAIL = {}   # B553: name -> {"day", "expiry", "bars": last ~90 futures 1m bars, "oi": same length or None} (memory only)
+FUT_TAIL_KEEP = 90
+LIVE_F_MAX_GAP_S = 600   # the candle tail must end within 10 min of the live sample, else live bars would leave a hole
+
+
+def fut_row(day_bars, day_oi, expiry, now, day):
+    """The F row (futures lean + build-up) from one day's futures bars. Same maths as before B553, shared by the candle and live paths."""
+    lean = m_lean(day_bars, 30, now=now)
+    if not lean:
+        return None
+    row = {"expiry": expiry, "bullish": lean["bullish"], "bearish": lean["bearish"],
+           "lean": lean["lean"], "strength": lean["strength"], "t": int(now), "day": day}
+    bu = futures_buildup(day_bars, day_oi) if futures_buildup and day_oi else None
+    if bu:
+        row["buildup"] = bu["state"]; row["oi_change_pct"] = bu["oi_change_pct"]
+        sign = 1 if bu["direction"] == "BULLISH" else -1
+        tilt = row["bullish"] - 50
+        if tilt != 0 and (tilt > 0) == (sign == 1):
+            row["bullish"] = max(0, min(100, round(50 + tilt * (1 + 0.25 * bu["weight"]))))
+        elif tilt != 0:
+            row["bullish"] = round(50 + tilt / 2)
+        row["bearish"] = 100 - row["bullish"]
+    return row
+
+
 def fut_refresh_name(key, name, futures, lo, today_iso, now):
     """One name's futures lean + build-up (1 Dhan call). Never raises."""
     try:
@@ -1035,25 +1098,57 @@ def fut_refresh_name(key, name, futures, lo, today_iso, now):
         day_bars = [bars[k] for k in idx]
         oi_all = resp.get("oi")
         day_oi = [oi_all[k] for k in idx] if isinstance(oi_all, list) and len(oi_all) == len(bars) else None
-        lean = m_lean(day_bars, 30)
-        if not lean:
+        if day_bars:
+            FUT_TAIL[name] = {"day": last_day, "expiry": futures[name][3], "bars": [list(b[:6]) for b in day_bars[-FUT_TAIL_KEEP:]],
+                              "oi": (list(day_oi[-FUT_TAIL_KEEP:]) if day_oi else None)}
+        row = fut_row(day_bars, day_oi, futures[name][3], now, last_day)
+        if not row:
             return False
-        row = {"expiry": futures[name][3], "bullish": lean["bullish"], "bearish": lean["bearish"],
-               "lean": lean["lean"], "strength": lean["strength"], "t": int(now), "day": last_day}
-        bu = futures_buildup(day_bars, day_oi) if futures_buildup and day_oi else None
-        if bu:
-            row["buildup"] = bu["state"]; row["oi_change_pct"] = bu["oi_change_pct"]
-            sign = 1 if bu["direction"] == "BULLISH" else -1
-            tilt = row["bullish"] - 50
-            if tilt != 0 and (tilt > 0) == (sign == 1):
-                row["bullish"] = max(0, min(100, round(50 + tilt * (1 + 0.25 * bu["weight"]))))
-            elif tilt != 0:
-                row["bullish"] = round(50 + tilt / 2)
-            row["bearish"] = 100 - row["bullish"]
+        row["src"] = "c"
         STOCK_STATE["fut"][name] = row
         return True
     except Exception:
         return False   # one share failing never stops the rotation
+
+
+def fut_live_update(name, live, now):
+    """B553 (owner 13 Dec): the live futures price + OI (WebSocket, seconds old) extend the last candle tail by the current minute and the
+    F lean is recomputed with the SAME maths. Before, B417 skipped the candle refresh for exactly these names and nothing turned the live
+    data into F - so the names that mattered most had the oldest F (median 228 s at entry). Returns True when F was refreshed."""
+    tail = FUT_TAIL.get(name)
+    try:
+        lt, px, oi = live.get("t"), float(live.get("px")), float(live.get("oi") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return False
+    if not tail or type(lt) not in (int, float) or not px > 0 or not tail.get("bars"):
+        return False
+    if datetime.fromtimestamp(lt, IST).date().isoformat() != tail.get("day"):
+        return False
+    old = (STOCK_STATE["fut"].get(name) or {}).get("t")
+    if type(old) in (int, float) and old >= lt:
+        return False   # nothing newer than what F already has
+    bars, ois = tail["bars"], tail.get("oi")
+    m = int(lt // 60) * 60
+    last = bars[-1]
+    if m < last[0] or m - last[0] > LIVE_F_MAX_GAP_S:
+        return False
+    if m == last[0]:
+        last[2] = max(last[2], px); last[3] = min(last[3], px); last[4] = px
+        if ois and oi > 0:
+            ois[-1] = oi
+    else:
+        bars.append([m, px, px, px, px, 0])
+        if ois is not None:
+            ois.append(oi if oi > 0 else ois[-1])
+        del bars[:-FUT_TAIL_KEEP]
+        if ois is not None:
+            del ois[:-FUT_TAIL_KEEP]
+    row = fut_row(bars, ois if ois and len(ois) == len(bars) else None, tail.get("expiry"), lt, tail["day"])
+    if not row:
+        return False
+    row["src"] = "live"
+    STOCK_STATE["fut"][name] = row
+    return True
 
 
 def load_futures():
@@ -1081,10 +1176,12 @@ def stock_refresh(key, now, today_iso):
              + market_flow.due(market_flow.read_batch(PRIORITY_FILE, now), {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 300, 4) if n in futures] if market_flow else []   # B442
     _prio = list(dict.fromkeys(_prio))
     _livef = market_flow.read_live(str(OUT_FILE.parent / market_flow.LIVE_FILE_NAME), now) if market_flow else {}   # B417
-    _prio = [n for n in _prio if n not in _livef]
+    _prio = [n for n in _prio if n not in _livef or n not in FUT_TAIL]   # B553: a live name still needs one candle tail to extend
     _prio = [n for n in _prio if n not in SYMBOLS]   # the indices' futures come from the minute cycle itself
     _rot = picked[:max(3, STOCK_FUT_PER_CYCLE - len(_prio))]   # the rotation keeps at least 3 names a cycle; the cursor advances only by what was used
     for name in _prio + [n for n in _rot if n not in _prio]:
+        if quiet_skip((STOCK_STATE["fut"].get(name) or {}).get("t"), now):   # B553: market closed, F already from the final candles
+            continue
         fut_refresh_name(key, name, futures, lo, today_iso, now)
     STOCK_STATE["cursor"] = (start + len(_rot)) % max(1, len(names) or 1)
     if not NEWS_ON:
@@ -1179,6 +1276,7 @@ def chains_save():
 
 FOCUS_FILE = CHAINS_FILE.parent / "chain-focus.json"
 PRIORITY_FILE = CHAINS_FILE.parent / "flow-priority.json"   # B406: written by the bot: names with an open/waiting trade + the chosen shortlist
+WANT_FILE = CHAINS_FILE.parent / "fresh-want.json"   # B553: written by the gateway when the bot wants fresh F/O for an entry
 FOCUS_MAX_AGE_S = 25
 
 
@@ -1212,6 +1310,20 @@ def order_lane_loop(key):
                 continue
             focus = open_order_names(key, set(names))
             BOX_STATE["order_names"] = focus
+            _wants = [n for n in (market_flow.read_want(WANT_FILE, time.time()) if market_flow else {}) if n in names and n not in focus]
+            if _wants:   # B553: an entry waits for fresh futures: refresh them now (a live name only needs its candle tail once)
+                try:
+                    _fut = load_futures()
+                    _now = time.time()
+                    _lo = (datetime.fromtimestamp(_now, IST).date() - timedelta(days=4)).isoformat()
+                    _ti = datetime.fromtimestamp(_now, IST).date().isoformat()
+                    _ft = {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}
+                    for name in market_flow.due([n for n in _wants if n in _fut], _ft, _now, 45, 3):
+                        fut_refresh_name(key, name, _fut, _lo, _ti, time.time())
+                        time.sleep(0.45)
+                    box_publish(time.time())
+                except Exception:
+                    pass
             if not focus:
                 time.sleep(6)
                 continue
@@ -1226,6 +1338,7 @@ def order_lane_loop(key):
                     if raw:
                         BOX_STATE["rows"][name] = box_table.build_row(raw, time.time())
                         BOX_STATE["bars"][name] = [list(b[:6]) for b in raw[-CANDLE_KEEP_BARS:]]
+                        BOX_STATE.setdefault("c_t", {})[name] = time.time()
                 except urllib.error.HTTPError as exc:
                     if exc.code == 429:
                         time.sleep(OI_BACKOFF_S)
@@ -1282,7 +1395,9 @@ def oi_loop(key):
                 _po, _pp = market_flow.read_priority(PRIORITY_FILE, now)
                 _pb = market_flow.read_batch(PRIORITY_FILE, now)   # B442
                 _last = {k: (v or {}).get("t") for k, v in BOX_STATE["chains"].items()}
-                _d = (market_flow.due([x for x in _po if x in names], _last, now, 30, 1) or market_flow.due([x for x in _pp if x in names], _last, now, 90, 1)
+                _want = list(market_flow.read_want(WANT_FILE, now))   # B553: a name the bot is about to enter gets its chain first (when > 20 s old)
+                _d = (market_flow.due([x for x in _want if x in names], _last, now, 20, 1)
+                      or market_flow.due([x for x in _po if x in names], _last, now, 15, 1) or market_flow.due([x for x in _pp if x in names], _last, now, 60, 1)   # B553: open trades 30 -> 15 s, shortlist 90 -> 60 s
                       or market_flow.due([x for x in _pb if x in names], _last, now, 90, 1))
                 if _d:
                     fx = _d[0]
@@ -1297,6 +1412,11 @@ def oi_loop(key):
             name = names[BOX_STATE["oi_cursor"] % n]
             BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] + 1) % n
             BOX_STATE["oi_focus_turn"] = True
+            if quiet_skip((BOX_STATE["chains"].get(name) or {}).get("t"), now):   # B553: market closed and this chain is already the final one
+                BOX_STATE["oi_quiet"] = BOX_STATE.get("oi_quiet", 0) + 1
+                time.sleep(60 if BOX_STATE["oi_quiet"] >= n else 1)   # a whole lap with nothing to fetch: look again in a minute
+                continue
+            BOX_STATE["oi_quiet"] = 0
         try:
             today_iso = datetime.fromtimestamp(now, IST).date().isoformat()
             sink = {}
@@ -1679,6 +1799,8 @@ def box_fetch_loop(key):
             now = time.time()
             if _open_now and name not in _tier_a and sweep % 12 != 0:   # B442: the batches cover the other shares now; a full sweep only as a safety net
                 continue   # B325 -> B422: shares outside tier A get candles every 6th sweep while the market is open (was every 2nd): fewer Dhan Data-API calls, the names that matter stay fresh
+            if quiet_skip(BOX_STATE.setdefault("c_t", {}).get(name), now):   # B553: market closed and this name already has the final candles
+                continue
             for _try in (0, 1):   # B437: a refused name is retried once after the short cooldown (it used to stay old for the rest of the sweep)
                 try:
                     resp = with_integrity(post("/clone-v2/market/candles", {
@@ -1687,6 +1809,7 @@ def box_fetch_loop(key):
                     if raw:
                         BOX_STATE["rows"][name] = box_table.build_row(raw, now)
                         BOX_STATE["bars"][name] = [list(b[:6]) for b in raw[-CANDLE_KEEP_BARS:]]
+                        BOX_STATE.setdefault("c_t", {})[name] = now   # B553: candle fetch time (quiet skip + report age)
                     break
                 except urllib.error.HTTPError as exc:
                     if exc.code == 429:
@@ -1744,7 +1867,20 @@ def box_publish(now):
     out = BOX_STATE.get("last_out") or {}
     market_open = bool(out.get("market_open"))
     stats = BOX_STATE.setdefault("oi_stats", {"ok": 0, "fail": 0, "none": 0, "last": ""})
-    futs = _copy(STOCK_STATE["fut"]); futs.update(out.get("fut_lean") or {})
+    if market_flow is not None and not data_quiet(now):   # B553: live futures -> F for every name with a seconds-old WebSocket sample
+        try:
+            _lvf = market_flow.read_live(str(OUT_FILE.parent / market_flow.LIVE_FILE_NAME), now)
+            BOX_STATE["live_n"] = len(_lvf)
+            for _n, _s in _lvf.items():
+                if _n in STOCK_ROSTER:
+                    fut_live_update(_n, _s, now)
+        except Exception:
+            pass
+    futs = _copy(STOCK_STATE["fut"])
+    for _k, _v in (out.get("fut_lean") or {}).items():   # B553: the minute cycle's copy may be older than a live update - the newer row wins
+        _o = futs.get(_k)
+        if not (isinstance(_o, dict) and isinstance(_v, dict) and type(_o.get("t")) in (int, float) and type(_v.get("t")) in (int, float) and _o["t"] > _v["t"]):
+            futs[_k] = _v
     news = _copy(STOCK_STATE["news"]) if NEWS_ON else {}
     if NEWS_ON:
         news.update(out.get("news_cue") or {})
@@ -1755,7 +1891,7 @@ def box_publish(now):
         row = dict(base) if base else {"t": int(now), "bars": 0}
         if name in futs and type(futs[name].get("bullish")) in (int, float):
             row["F"] = {"b": futs[name]["bullish"], "s": futs[name]["bearish"],
-                        "buildup": futs[name].get("buildup"), "day": futs[name].get("day")}
+                        "buildup": futs[name].get("buildup"), "day": futs[name].get("day"), "t": futs[name].get("t")}   # B553: t = when F was computed
         nw = news.get(name)
         if isinstance(nw, dict):
             if type(nw.get("bullish")) in (int, float):
@@ -1767,7 +1903,7 @@ def box_publish(now):
         row["news_tone"] = news_tone(nw)   # B268: separate news colour (not a vote)
         o = oi.get(name)
         if isinstance(o, dict) and type(o.get("bullish")) in (int, float):
-            row["O"] = {"b": o["bullish"], "s": o["bearish"], "expiry": o.get("expiry"), "pcr": o.get("pcr")}
+            row["O"] = {"b": o["bullish"], "s": o["bearish"], "expiry": o.get("expiry"), "pcr": o.get("pcr"), "t": o.get("t")}
         rows[name] = row
     if market_open and market_flow is not None:   # B401: "where did the money go" recorder (shadow; never trades)
         try:
@@ -1790,7 +1926,9 @@ def box_publish(now):
             pass
     table = box_table.assemble_table(rows, now, market_open, {"oi_stats": dict(stats), "missing": {b: [k for k in rows if not rows[k].get(b)] for b in ("TCMFNO" if NEWS_ON else "TCMFO")},
                                                     "news_n_only": [k for k in rows if isinstance(rows[k].get("N"), dict) and "b" not in rows[k]["N"]],
-                                                    "sweep_s": (list(BOX_STATE.get("sweeps") or [])[-60:])})
+                                                    "sweep_s": (list(BOX_STATE.get("sweeps") or [])[-60:]),
+                                                    "c_t": {k: int(v) for k, v in (BOX_STATE.get("c_t") or {}).items()},   # B553: candle fetch time per name (report ages)
+                                                    "live_n": BOX_STATE.get("live_n", 0), "quiet": data_quiet(now)})
     text = json.dumps(table, separators=(",", ":"))
     if len(text.encode("utf-8")) < 250000:
         atomic_write(BOX_FILE, text + "\n")

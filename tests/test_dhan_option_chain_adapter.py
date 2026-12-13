@@ -11,11 +11,15 @@ class OptionChainAdapterTests(unittest.TestCase):
     def test_option_chain_pacing_is_shared_across_instances(self):
         with patch("backend.dhan_feed.time.monotonic", return_value=1000.0):
             with patch.object(DhanFeed, "_option_next_allowed", 0.0):
-                with patch.object(DhanFeed, "_post", return_value={"data": {}}) as post:
+                with patch.object(DhanFeed, "_post", return_value={"data": {}}) as post, patch("backend.dhan_feed.time.sleep") as slp:
                     self.feed.option_chain("IDX_I", 13, "2099-12-31")
+                    # B553: the next slot (3 s away) is reserved and waited for instead of a local refusal
+                    DhanFeed("client", "token").option_chain("IDX_I", 13, "2099-12-31")
+                    slp.assert_called_once_with(3.0)
+                    # a slot more than 3.5 s away is still refused at once (shared across instances)
                     with self.assertRaises(DhanRateLimitError):
                         DhanFeed("client", "token").option_chain("IDX_I", 13, "2099-12-31")
-                    post.assert_called_once()
+                    self.assertEqual(post.call_count, 2)
 
     def test_valid_underlying_routes_only_to_optionchain(self):
         with patch.object(self.feed, "_post", return_value={"data": {}}) as post:

@@ -98,7 +98,9 @@ class DhanFeed:
     _history_next_allowed = 0.0
     # B268: Dhan's published limit for Data APIs is 5 requests/second (support page, Nov 2026); the old 1.1 s floor was
     # for the 1/s Quote API. 0.35 s (about 3/s) keeps a wide margin; any 429 still starts the 30 s cooldown.
-    HISTORY_MIN_INTERVAL_SECONDS = 0.7   # B421 (was 0.35): the Data APIs share ONE 5/s window with quotes and chain; bursts above it made real 429s
+    # B553 (owner 13 Dec, "data faster"): 0.7 -> 0.45 (about 2.2/s). Dhan's own 429 count was 0 for days at 0.7, and chain (1/3 s)
+    # + candles stay under the 5/s Data window. Any real 429 still starts the 12 s cooldown.
+    HISTORY_MIN_INTERVAL_SECONDS = 0.45
     _retry_after = 0.0
     _history_retry_after = 0.0   # B353: a 429 on the candle lane must not freeze the price (quote) lane - they are separate Dhan limits
     _chain_retry_after = 0.0   # B309: a 429 on the option-chain lane (1 call / 3 s) must not freeze index/stock quotes and candles
@@ -275,6 +277,20 @@ class DhanFeed:
             raise DhanFeedError("Dhan instrument mapping required")
         return self._post("/charts/historical", payload)
 
+    OPTION_WAIT_MAX_SECONDS = 3.5
+
+    def _option_slot(self):
+        """B553: reserve the next 1-per-3 s option slot and wait for it (outside the lock) when it is <= 3.5 s away.
+        Before, a call 1 s early raised DhanLocalPacingError at once, the gateway answered 429 and the runner slept 14 s."""
+        with self._rate_lock:
+            now = time.monotonic()
+            wait = self._option_next_allowed - now
+            if wait > self.OPTION_WAIT_MAX_SECONDS:
+                raise DhanLocalPacingError(wait)
+            type(self)._option_next_allowed = max(now, self._option_next_allowed) + self.OPTION_CHAIN_INTERVAL_SECONDS
+        if wait > 0:
+            time.sleep(wait)
+
     def option_expiries(self, underlying_segment, underlying_security_id):
         """Read-only broker-listed expiry dates, not guessed calendar expiries."""
         from datetime import date
@@ -282,11 +298,7 @@ class DhanFeed:
             raise DhanFeedError("Verified underlying segment required")
         if (type(underlying_security_id) is not int or underlying_security_id <= 0):
             raise DhanFeedError("Verified underlying security ID required")
-        with self._rate_lock:
-            now = time.monotonic()
-            if now < self._option_next_allowed:
-                raise DhanLocalPacingError(self._option_next_allowed - now)
-            type(self)._option_next_allowed = now + self.OPTION_CHAIN_INTERVAL_SECONDS
+        self._option_slot()
         response = self._post("/optionchain/expirylist", {
             "UnderlyingScrip": underlying_security_id,
             "UnderlyingSeg": underlying_segment,
@@ -327,11 +339,7 @@ class DhanFeed:
             raise DhanFeedError("Expired option chain requested")
         # Dhan option-chain quota is stricter than LTP. Reject rapid requests
         # across instances rather than blocking the server worker or sleeping.
-        with self._rate_lock:
-            now = time.monotonic()
-            if now < self._option_next_allowed:
-                raise DhanLocalPacingError(self._option_next_allowed - now)
-            type(self)._option_next_allowed = now + self.OPTION_CHAIN_INTERVAL_SECONDS
+        self._option_slot()
         return self._post("/optionchain", {
             "UnderlyingScrip": int(underlying_security_id),
             "UnderlyingSeg": underlying_segment,

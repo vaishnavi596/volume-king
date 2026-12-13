@@ -291,31 +291,82 @@ def trade_view(ev, d):
     return {"s": s, "state": "FAVOUR" if s >= 2 else ("ADVERSE" if s <= -2 else "NEUTRAL"), "t": ev["t"], "ev": ev}
 
 
-_cache = {"key": None, "data": {}}
+RECENT_KEEP_S = 1800   # flow() looks back at most 2 x SPAN_S = 1200 s
+_rc = {"sig": None, "pos": 0, "part": b"", "names": {}, "path": None}
+try:
+    import threading as _thr
+    _rc_lock = _thr.Lock()
+except ImportError:   # pragma: no cover
+    _rc_lock = None
+
+
+def _rc_match(line, wanted):
+    for n in wanted:
+        if ('"n":"%s"' % n).encode() in line or ('"n": "%s"' % n).encode() in line:
+            return True
+    return False
+
+
+def _rc_add(line, wanted):
+    try:
+        r = json.loads(line)
+    except ValueError:
+        return
+    if isinstance(r, dict) and r.get("n") in wanted and type(r.get("t")) is int:
+        rows = wanted[r["n"]]
+        rows.append(r)
+        cut = r["t"] - RECENT_KEEP_S
+        while rows and rows[0]["t"] < cut:
+            rows.pop(0)
 
 
 def recent(path, name, max_bytes=1500000):
-    """Rows of one name from the tail of the recorder file; cached by file size/mtime so a 3 s manage loop is cheap."""
+    """Rows of one name (last ~30 min) from the recorder file.
+
+    B553 (RAM): the old version parsed the WHOLE 1.5 MB tail into dicts for every name each time the file grew (once a minute):
+    +17 MB and 220k objects in the 12 Dec memory profile. Now only the names asked for are kept, new bytes are read
+    incrementally, and a line is parsed only when it belongs to one of those names. A trimmed/replaced file starts over."""
     path = Path(path)
+    lock = _rc_lock
+    if lock:
+        lock.acquire()
     try:
-        st = path.stat()
-        key = (st.st_mtime_ns, st.st_size, str(path))
-        if _cache["key"] != key:
+        try:
+            st = path.stat()
             with open(path, "rb") as fh:
-                fh.seek(max(0, st.st_size - max_bytes))
-                raw = fh.read().decode("utf-8", "ignore").splitlines()[1:]
-            data = {}
-            for ln in raw:
-                try:
-                    r = json.loads(ln)
-                except ValueError:
-                    continue
-                if isinstance(r, dict) and r.get("n") and type(r.get("t")) is int:
-                    data.setdefault(r["n"], []).append(r)
-            _cache["key"], _cache["data"] = key, data
-    except OSError:
-        return []
-    return _cache["data"].get(name, [])
+                sig = (st.st_ino, fh.read(64))
+                if _rc["path"] != str(path) or _rc["sig"] != sig or st.st_size < _rc["pos"]:
+                    _rc.update(sig=sig, path=str(path), pos=st.st_size, part=b"", names={})
+                wanted = _rc["names"]
+                if name not in wanted:
+                    # first ask for this name: one filtered scan of the tail up to the current read position
+                    rows = []
+                    wanted[name] = rows
+                    lo = max(0, _rc["pos"] - max_bytes)
+                    fh.seek(lo)
+                    raw = fh.read(_rc["pos"] - lo)
+                    lines = raw.split(b"\n")
+                    if lo > 0:
+                        lines = lines[1:]
+                    one = {name: rows}
+                    for ln in lines:
+                        if _rc_match(ln, one):
+                            _rc_add(ln, one)
+                if st.st_size > _rc["pos"]:
+                    fh.seek(_rc["pos"])
+                    raw = _rc["part"] + fh.read(st.st_size - _rc["pos"])
+                    _rc["pos"] = st.st_size
+                    lines = raw.split(b"\n")
+                    _rc["part"] = lines.pop()
+                    for ln in lines:
+                        if _rc_match(ln, wanted):
+                            _rc_add(ln, wanted)
+        except OSError:
+            return []
+        return list(_rc["names"].get(name) or [])
+    finally:
+        if lock:
+            lock.release()
 
 
 def outcomes(data, horizon=1800):
@@ -422,6 +473,38 @@ def read_priority(path, now, max_age=900):
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return [], []
+
+
+# ---- B553: "fresh data first" - the bot asks the data runner for a name's futures + chain right before an entry ----
+WANT_FILE_NAME = "fresh-want.json"
+WANT_MAX_AGE_S = 120
+
+
+def write_want(path, name, now):
+    """Add one name to the want list (older wants are dropped). Never raises."""
+    path = Path(path)
+    try:
+        try:
+            d = json.loads(path.read_text(encoding="utf-8")).get("names") or {}
+        except (OSError, ValueError, AttributeError):
+            d = {}
+        d = {n: t for n, t in d.items() if type(t) in (int, float) and 0 <= now - t <= WANT_MAX_AGE_S}
+        d[str(name)] = int(now)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"at": int(now), "names": d}), encoding="utf-8")
+        tmp.replace(path)
+        return True
+    except OSError:
+        return False
+
+
+def read_want(path, now, max_age=WANT_MAX_AGE_S):
+    """name -> asked-at, only wants younger than max_age (newest first order not guaranteed)."""
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8")).get("names") or {}
+        return {n: t for n, t in d.items() if type(t) in (int, float) and 0 <= now - t <= max_age}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 # ---- B414: live futures (price + OI) taken from the gateway's own batch quote call - no extra Dhan call while a trade is open ----

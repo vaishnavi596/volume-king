@@ -148,6 +148,20 @@
 - 5) सौदा खुला रहते हर मिनट प्रीमियम, OI, IV, bid/ask (k=p)। OI/IV chain से है, जो हर नाम के लिए लगभग 10 मिनट में ताज़ा होती है।
 - वोट, प्रवेश, निकास में कोई बदलाव नहीं। रिपोर्ट में नई लाइन "गहरा रिकॉर्ड (सिर्फ़ दर्ज, सौदे पर असर नहीं)"।
 
+## B553 (13 Dec 2026): data faster + fresher, no off-hours calls, coded digest (owner: "सुधार लगाएँ")
+Same vote method; only data timing/freshness changes. Each part has an env switch back.
+1. Off-hours: runner skips candle / futures / chain calls for a name whose data was fetched after the last trading-day 15:45 while outside 09:10-15:45 (`quiet_skip`; `BOTKING_QUIET_OFF=1` = old). Was ~220 calls / 10 min on closed days.
+2. RAM: `market_flow.recent` keeps only the asked names (last 30 min), reads new bytes incrementally, parses only matching lines (was the whole 1.5 MB tail every minute, +17 MB).
+3. Live F: futures candle tail kept in memory (90 bars + OI); every seconds-old WebSocket futures sample extends it by the current minute and F is recomputed with the same m_lean + build-up maths (`fut_live_update`). Gateway live futures for all names (cap 60, was 24). F and O rows now carry `t`; the newer F row wins over the minute cycle's copy.
+4. Candles: history lane 0.7 s -> 0.45 s (Dhan Data 5/s; Dhan's own 429 count was 0).
+5. Chains: want 20 s > open trades 15 s (was 30) > shortlist 60 s (was 90) > batch 90 s.
+6. Server report: "छोटी रिपोर्ट: BK1 ..." + data-age line (F/O/candle median/p90, quote age, live futures, WS).
+7. Entry gate: after confirmation, F > 60 s or O > 120 s -> bot writes fresh-want.json and decides on the next check (20 s); runner fetches that chain/futures first. Max 3 waits, then old behaviour. Missing time = no wait. `BOTKING_FRESH_GATE=0` = off. Skip code `refresh`.
+8. Chain lane: next slot <= 3.5 s away is reserved and waited for (outside the lock) instead of a local 429 + 14 s sleep.
+9. Deep record minute rows add `src` (tick/rest) and `sa` (seconds old) of the option price.
+10. `backend/data_digest.py`: digest.json every 10 min (last line + half-hourly lines), `/clone-v2/snapshot/digest`, app Reports page button "छोटी रिपोर्ट (कोड) कॉपी" (OTA), nightly backup FILES + digest.json (installer patches it).
+Tests: tests/test_v3_b553_data_speed.py (18); option-chain pacing test updated; full local suite 3072 OK.
+
 ## B552 (13 Dec 2026): ARM machine caption (owner: temporary, remove later)
 - `backend/arm_watch.py`: one line - "ARM मशीन मिल गई" from ~/arm-created.json, else the latest retry result (~/arm-last.json, then the newest journal line of the last 20 min). Only the latest result; nothing stored. Oracle ids hidden. Cached 60 s.
 - `ops/oci_arm_retry.py`: every log line also overwrites ~/arm-last.json. Installer replaces a running copy only where one already exists (/home/opc, /home/opc/ops, runtime dir).

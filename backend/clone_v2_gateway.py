@@ -1638,6 +1638,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return None
 
     opt_px_seen = {}   # B347: (seg, sid) -> (price, monotonic time) of the last option price any Dhan call returned
+    px_src_seen = {}   # B553: paper symbol -> ("tick" | "rest", epoch) of the last price the paper engine got for it
 
     def opt_px_recent(seg, sid, max_age):
         hit = opt_px_seen.get((seg, str(sid)))
@@ -1907,6 +1908,18 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             h, n = f18.score(d)
             week.append({"day": d.get("day"), "hits": h, "total": n})
         return paper_json({"day": out["cur"], "week": week, "labels": [[k, v] for k, v in f18.INDICATORS]})
+
+    @app.get("/clone-v2/snapshot/digest")
+    def snapshot_digest(key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
+        """B553: the compact coded digest (last line + the day's half-hourly lines + the code key) for the phone's copy button."""
+        authorized(key)
+        try:
+            from . import data_digest as _dd
+        except ImportError:
+            import data_digest as _dd
+        digest_at[0] = 0.0
+        digest_write()   # always the newest numbers when the owner presses copy
+        return paper_json(_dd.read(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")))
 
     @app.get("/clone-v2/snapshot/shadow")
     def snapshot_shadow(key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
@@ -2425,6 +2438,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 if _t:
                     prices[sym] = _t
                     opt_px_seen[(opt_inst[sym][0], str(opt_inst[sym][1]))] = (_t, time.monotonic())
+                    px_src_seen[sym] = ("tick", time.time())
                 continue
             hit = server_quote_price(sym)
             if hit:
@@ -2460,6 +2474,44 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except Exception:
             pass
 
+    digest_at = [0.0]
+
+    def digest_write():
+        """B553: the compact coded digest (digest.json) every ~10 minutes; never raises."""
+        try:
+            try:
+                from . import data_digest as _dd
+            except ImportError:
+                import data_digest as _dd
+            now = time.time()
+            if now - digest_at[0] < _dd.WRITE_EVERY_S:
+                return
+            digest_at[0] = now
+            trades = wins = None
+            try:
+                day = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+                tk = [t for t in (auto.state.get("taken") or []) if str(datetime.fromtimestamp(t.get("t") or 0, timezone(timedelta(hours=5, minutes=30))).date()) == day] if isinstance(auto.state.get("taken"), list) else None
+                trades = len(tk) if tk is not None else None
+                jr = [j for j in (auto.state.get("journal") or []) if isinstance(j.get("exit"), dict) and str(datetime.fromtimestamp(j["exit"].get("t") or 0, timezone(timedelta(hours=5, minutes=30))).date()) == day]
+                wins = sum(1 for j in jr if type(j["exit"].get("pnl")) in (int, float) and j["exit"]["pnl"] > 0)
+            except Exception:
+                pass
+            try:
+                pnl = paper._today_net()
+            except Exception:
+                pnl = None
+            try:
+                try:
+                    from . import arm_watch as _aw
+                except ImportError:
+                    import arm_watch as _aw
+                arm = bool(_aw.cached(now).get("got"))
+            except Exception:
+                arm = None
+            _dd.write(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), now, trades=trades, wins=wins, pnl=pnl, arm=arm)
+        except Exception:
+            pass
+
     def paper_fast_loop():
         k = 0
         while True:
@@ -2471,9 +2523,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 paper.last_error = type(exc).__name__
             if k % 10 == 0:
                 ws_status_write()
+                digest_write()
 
     live_fut = {"obj": None}
     live_fut_off = [0.0]
+    LIVE_FUT_MAX = 60
 
     def live_fut_targets(opt_inst):
         """B414: name -> (segment, security id) of the futures of every name with an open/waiting option trade plus the bot's shortlist."""
@@ -2484,7 +2538,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             names = [str(s).split()[0] for s in opt_inst]
             _o, _p = mflow.read_priority(os.path.join(base, "flow-priority.json"), time.time())
             out = {}
-            for n in list(dict.fromkeys(names + list(_o) + list(_p)))[:24]:
+            # B553 (owner 13 Dec): ALL names with futures (open/shortlist first), not just 24 - the runner turns these seconds-old ticks into
+            # the F vote of every share. The WebSocket already carries every future, so this adds no Dhan call while ticks arrive.
+            _all = [k for k in known if k != "INDIAVIX"]
+            for n in list(dict.fromkeys(names + list(_o) + list(_p) + _all))[:LIVE_FUT_MAX]:
                 c = future_contract(n)
                 if c:
                     out[n] = (c["seg"], c["sid"])
@@ -2560,6 +2617,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 try:
                     prices[sym] = float(result["data"][seg][str(sid)]["last_price"])
                     opt_px_seen[(seg, str(sid))] = (prices[sym], time.monotonic())   # B347
+                    px_src_seen[sym] = ("rest", time.time())   # B553
                 except (KeyError, TypeError, ValueError):
                     pass
         return paper.observe(prices)
@@ -2685,6 +2743,26 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def auto_flow(name):   # B402: the recorded money rows (futures build-up + call/put option money) of one name
         return mflow.recent(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "market-flow.jsonl"), name)
+
+    def auto_fresh(name):
+        """B553: (age of F, age of O) in seconds from the boxes table row of this name; None for a box that has no time."""
+        box = (advice_file("BOTKING_BOXES_FILE", "/home/opc/botking-clone-v2-private/boxes-latest.json").get("rows") or {}).get(name) or {}
+        now = time.time()
+
+        def _age(b):
+            t = (box.get(b) or {}).get("t") if isinstance(box.get(b), dict) else None
+            return (now - t) if type(t) in (int, float) else None
+        return _age("F"), _age("O")
+
+    def auto_want(name):   # B553: ask the data runner for this name's futures + chain right now
+        return mflow.write_want(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), mflow.WANT_FILE_NAME), name, time.time())
+
+    def auto_px_src(pos_id):
+        """B553: where the open trade's price came from: ("tick" | "rest", seconds ago) or None."""
+        with paper.lock:
+            p = next((x for x in paper.open_positions() if x.get("id") == pos_id), None)
+        hit = px_src_seen.get(p["symbol"]) if p else None
+        return (hit[0], round(time.time() - hit[1], 1)) if hit else None
 
     def auto_priority(open_names, pool_names, now, batch=None):   # B406: names the data runner should refresh first
         mflow.write_priority(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "flow-priority.json"), open_names, pool_names, now, batch)
@@ -2813,6 +2891,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "tag": auto_tag, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
+                    "fresh": auto_fresh, "want_fresh": auto_want, "px_src": auto_px_src,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
 
     class AutoRuleIn(BaseModel):

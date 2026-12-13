@@ -13078,6 +13078,19 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception as exc:
             log_error("copy_full_report",exc)
             page.open(ft.SnackBar(content=ft.Text("रिपोर्ट कॉपी नहीं हो पाई: "+type(exc).__name__)))
+    async def copy_digest():
+        """B553 (owner 13 Dec): one short coded line (+ the day's half-hourly lines) instead of the long word report - few bytes to send."""
+        try:
+            res=await desk_fetch("server_digest") or {}
+            if not res.get("line"):
+                page.open(ft.SnackBar(content=ft.Text("छोटी रिपोर्ट नहीं मिली: "+str(res.get("reason","अभी बनी नहीं - 1 मिनट बाद")))));return
+            day=[str(x) for x in (res.get("day") or []) if str(x)!=str(res.get("line"))]
+            text="\n".join([str(res.get("line"))]+day[-16:]+([str(res.get("key"))] if res.get("key") else []))
+            page.set_clipboard(text)
+            page.open(ft.SnackBar(content=ft.Text("छोटी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))))
+        except Exception as exc:
+            log_error("copy_digest",exc)
+            page.open(ft.SnackBar(content=ft.Text("छोटी रिपोर्ट कॉपी नहीं हो पाई: "+type(exc).__name__)))
     def reports():
         request_desk_refresh(False)
         def fold(title,controls):
@@ -13087,7 +13100,8 @@ console.log('BOT KING Lightweight Charts ready');
             head=[note("सर्वर से जुड़ा नहीं • Settings में जोड़ें • तब तक सिर्फ़ फ़ोन की जाँच दिखेगी")]
         else:head=[]
         return head+[
-            ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GOLD,color=BG,on_click=lambda e:page.run_task(copy_full_report)),
+            ft.Row([ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GOLD,color=BG,on_click=lambda e:page.run_task(copy_full_report)),
+                    ft.OutlinedButton("छोटी रिपोर्ट (कोड) कॉपी",icon=ft.Icons.CONTENT_COPY,on_click=lambda e:page.run_task(copy_digest))],wrap=True,spacing=6),   # B553
             note("सब हिस्से एक साथ • मुझे भेजने के लिए • कोई चाबी या टोकन नहीं"),
             fold("हिसाब • आज/हफ़्ता/महीना",[desk_period_body()]),
             fold("सौदे और ऑर्डर • रोज़ की जाँच",[desk_tile("review","सौदा-जाँच • कैसे/क्यों",desk_review_body,desk_review_sub,lazy=True),report_kind_body("orders","ऑर्डर रिपोर्ट"),server_paper_section(False)]),

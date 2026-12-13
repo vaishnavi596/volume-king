@@ -47,6 +47,13 @@ ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the 
 B484 = os.environ.get("BOTKING_B484", "1") != "0"   # B484 (owner 09 Dec): data-driven bundle from the 131-trade journal back-test; BOTKING_B484=0 restores the old behaviour (old tests)
 BE_AT_PCT = 3.0 if B484 else 7.0         # B484: stop to cost already at +3% (20 of 30 stop-outs had been >= +3% first). Before: B346: once the premium is +10% the stop moves to cost (also for 1-lot trades that cannot book half)
 CONFIRM_CYCLES = 2
+# B553 (owner 13 Dec, "सौदा अप टू डेट रहे"): before a NEW entry the futures box F must be <= 60 s old and the chain box O <= 120 s; older ->
+# the bot asks the data runner for fresh data and decides on the next check (20 s later). After FRESH_MAX_WAITS waits it goes on with what
+# it has (old behaviour) so a data outage never blocks the bot. Missing F/O (no time) is not a reason to wait. BOTKING_FRESH_GATE=0 = off.
+FRESH_GATE = os.environ.get("BOTKING_FRESH_GATE", "1") != "0"
+FRESH_F_S = 60
+FRESH_O_S = 120
+FRESH_MAX_WAITS = 3
 # B394 (owner 04 Dec 10:52): "आज की चाल" - a wild NIFTY day (250-point swing, 150-point recovery, repeated) must change how the bot behaves. Levels from NIFTY's own 1-minute bars
 # of today (zig-zag of closes); the limits come from the 27-day swing study (NIFTY avg swing 66 pts, 90% <=120, only 1% >205 = 0.8%).
 REG_ZZ_PCT = 0.25            # a reversal of this size (percent of price) closes a swing
@@ -1086,7 +1093,7 @@ class AutoBot:
                           ("ठहराव", "cooldown"), ("सुरक्षित क्षेत्र", "regime"), ("पुष्टि", "confirming"), ("समय-सीमा", "time"), ("पहले से खुला", "open"), ("सौदे पूरे", "day_limit"),
                           ("एक साथ", "max_open"), ("ATR आगे", "ext"), ("कुछ दिन के लिए बाहर", "benched"), ("आज इस नाम की दिशा", "name_bad"),   # B551: every block has its own code
                           ("एक ही दिशा", "dir_limit"), ("इसी दिशा का सौदा", "dir_recent"), ("पैसा उलटी", "flow"), ("रुझान-दिन", "trend_day"),
-                          ("अपेक्षित कमाई", "ev"), ("प्रतीक्षा-ऑर्डर बंद", "no_wait")):
+                          ("अपेक्षित कमाई", "ev"), ("प्रतीक्षा-ऑर्डर बंद", "no_wait"), ("ताज़ा डेटा मँगाया", "refresh")):
             if key in why:
                 return code
         return why[:14] or "-"
@@ -1581,7 +1588,12 @@ class AutoBot:
                     if len(j["path"]) > 160:
                         j["path"] = j["path"][::2]
                     try:   # B551: once a minute while open - premium, and the contract's OI / IV / bid / ask from the stored chain (records only)
-                        self.deep.minute(j["id"], {"name": j.get("name"), "px": px, "q": self._deep_quote(j)}, now)
+                        _mrow = {"name": j.get("name"), "px": px, "q": self._deep_quote(j)}
+                        _ps = self.deps.get("px_src")
+                        _src = _ps(j["id"]) if _ps else None   # B553: where this price came from (live tick / REST quote) and how old it was
+                        if _src:
+                            _mrow["src"], _mrow["sa"] = _src[0], _src[1]
+                        self.deep.minute(j["id"], _mrow, now)
                     except Exception:
                         pass
                 if px > j["peak"]:
@@ -2854,6 +2866,26 @@ class AutoBot:
             self._fstat("dir_block", name)
             self.state["seen"].pop(name, None)
             return
+        if FRESH_GATE and self.deps.get("fresh"):
+            try:
+                _fa, _oa = self.deps["fresh"](name)
+            except Exception:
+                _fa = _oa = None
+            _old = []
+            if _fa is not None and _fa > FRESH_F_S:
+                _old.append("F %d से." % _fa)
+            if _oa is not None and _oa > FRESH_O_S:
+                _old.append("O %d से." % _oa)
+            if _old and seen.get("fw", 0) < FRESH_MAX_WAITS:
+                seen["fw"] = seen.get("fw", 0) + 1
+                try:
+                    if self.deps.get("want_fresh"):
+                        self.deps["want_fresh"](name)
+                except Exception:
+                    pass
+                st["why"] = "ताज़ा डेटा मँगाया (%s पुराना) - अगली जाँच में फ़ैसला" % ", ".join(_old)
+                return
+            seen.pop("fw", None)
         side = "CE" if bd > 0 else "PE"
         gside = side   # B493: the side the signal/gates judged
         pick = self.deps["strikes"](name)
