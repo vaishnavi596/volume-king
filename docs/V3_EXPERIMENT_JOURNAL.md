@@ -148,6 +148,10 @@
 - 5) सौदा खुला रहते हर मिनट प्रीमियम, OI, IV, bid/ask (k=p)। OI/IV chain से है, जो हर नाम के लिए लगभग 10 मिनट में ताज़ा होती है।
 - वोट, प्रवेश, निकास में कोई बदलाव नहीं। रिपोर्ट में नई लाइन "गहरा रिकॉर्ड (सिर्फ़ दर्ज, सौदे पर असर नहीं)"।
 
+## B555 - 14 Dec 2026 03:52 IST (owner: "9:30 तक सौदा नहीं होगा, 9:30 के बाद से सौदा होगा") - no new trade before 09:30
+
+Owner looked at the deep check (before 14:00: 171 trades, 27% won, -1.44 lakh, 8 of 10 days negative; after 14:00 flat once two big single trades are left out) and chose to let today run as it is, with one change: no new trade before 09:30 IST. The 09:17-09:25 morning window takes no trade either. Data, boxes, shadows and the 15:15 close are unchanged. BOTKING_ENTRY_FROM ("" = off). The 14:00-only idea was NOT applied.
+
 ## B554 - 13 Dec 2026 (owner: पूरी अंदरूनी जाँच सोमवार से पहले) - market-open data fixes
 
 Audit of the whole day (09:10 data window, 09:17 bot start, 09:17-09:25 morning window for indices, 09:20 first shortlist, 14:00 premium floor 80 -> 30, 15:15 square-off) found three real breaks, all at the open:

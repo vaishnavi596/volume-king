@@ -41,6 +41,7 @@ MAX_LOSS_PCT = 25.0     # stop is never more than -25% below the entry premium
 MIN_BOXES = 4
 MIN_VOTES = 4            # B371 (owner 03 Dec 13:28): was 5 (B346). Only ~4-6 of the 10 counted filters vote at a time; the 3-of-4-categories rule stays the real guard
 MORNING_FROM = 9 * 60 + 16   # B346 (owner 03 Dec): the bot is active from 09:16
+ENTRY_FROM = os.environ.get("BOTKING_ENTRY_FROM", "09:30")   # B555 (owner 14 Dec 03:52): no new trade before 09:30 IST (the 09:17-09:25 morning window takes no trade either); "" = off
 PICK_EVERY_S = 60        # B346: the 11-name 'what is worth buying now' board is recomputed this often
 PICK_FRESH_S = 150       # a tap on the board only trades a row at most this old
 ADVICE_EXIT_S = 60       # B346: an EXIT opinion must hold this long before the bot closes on it
@@ -2758,6 +2759,10 @@ class AutoBot:
         return n
 
     def _one(self, rule, name, st, now, minute, mine_open):
+        if ENTRY_FROM and minute < _hhmm(ENTRY_FROM, 0):   # B555 (owner 14 Dec): the first 15 minutes are left alone
+            st["why"] = "%s से पहले नया सौदा नहीं" % ENTRY_FROM
+            self.state["seen"].pop(name, None)
+            return
         morn = self.cfg.get("morning") or {}
         in_morning = bool(morn.get("enabled")) and min(_hhmm(morn.get("start"), MORNING_FROM), MORNING_FROM) <= minute < _hhmm(morn.get("last_entry"), 0)
         if not in_morning and not (_hhmm(rule["start"], 0) <= minute < _hhmm(rule["end"], 0)):

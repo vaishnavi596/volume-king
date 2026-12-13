@@ -248,8 +248,9 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 from . import auto_bot as _abp
             except ImportError:
                 import auto_bot as _abp
-            lines.append("ऑटो-बोट: %s • नियम %s • आज %s/%s सौदे (एक साथ ≤%s)" % (
+            lines.append("ऑटो-बोट: %s • नियम %s%s • आज %s/%s सौदे (एक साथ ≤%s)" % (
                 "चालू" if cfg.get("enabled") else "बंद", ", ".join("%s %s%%/%s%% %s–%s %sलॉट" % (x["name"], int(x["min_box"]), int(x["min_filter"]), x["start"], x["end"], x["lots"]) for x in cfg.get("rules", [])) or "—",
+                (" • नए सौदे %s से" % _abp.ENTRY_FROM) if getattr(_abp, "ENTRY_FROM", "") else "",
                 len(ast.get("taken") or []), cfg.get("max_day"), (((cfg.get("max_open") if cfg.get("max_open", 0) > 2 else _abp.POOL_MAX_OPEN)) if (cfg.get("pool") or {}).get("enabled", True) else cfg.get("max_open"))))
             _rg = ast.get("regime") or {}
             if _rg:   # B394: today's NIFTY move level

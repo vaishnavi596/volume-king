@@ -5,6 +5,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "backend"))
@@ -114,6 +115,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(opened2, [])                     # two flips in 15 min = choppy
         self.assertIn("झूल", bot2.state["status"]["NIFTY"]["why"])
 
+    @mock.patch.object(ab, "ENTRY_FROM", "")   # B555: the morning window itself is still tested with the 09:30 start switched off
     def test_morning_window_half_lots_stricter_and_forced_exit(self):
         t = [ts(9, 18)]
         weak = {k: {"b": 75, "s": 25} for k in ab.BOXES}
