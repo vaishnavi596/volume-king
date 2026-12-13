@@ -121,6 +121,10 @@ def listed_atm_window(response, *, spot, wings=3):
             theta = greeks.get("theta") if isinstance(greeks, dict) else None
             if type(theta) in (int, float) and math.isfinite(theta):
                 row[side]["theta"] = float(theta)
+            for src, dst in (("top_bid_price", "bid"), ("top_ask_price", "ask")):   # B551: best bid / ask (for the real cost of a paper fill; skipped if missing or zero)
+                quote = leg.get(src)
+                if type(quote) in (int, float) and math.isfinite(quote) and quote > 0:
+                    row[side][dst] = float(quote)
         result.append(row)
     return {"atm": indexed[atm][0], "rows": tuple(result),
             "freshness": "unverified", "signal_eligible": False, "source": "dhan"}

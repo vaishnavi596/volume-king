@@ -272,6 +272,14 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.append("अभिलेख-फ़ाइलें (दिन भर का डेटा): " + (" • ".join("%s %d KB" % (f.name.replace("paper_state.json.auto.json.", ""), f.stat().st_size // 1024) for f in _arch) or "अभी कोई नहीं"))
             except Exception as exc:
                 lines.append("अभिलेख-फ़ाइलें पढ़ नहीं सके (%s)" % type(exc).__name__)
+            try:   # B551 (owner 12 Dec): the deep record (entry / exit / every minute / every shadow) - proof it is being written
+                try:
+                    from . import deep_record as _dr
+                except ImportError:
+                    import deep_record as _dr
+                lines.append(_dr.DeepRecord(str(Path(base).parent / "botking-clone-v2-runtime")).status_line(now))
+            except Exception as exc:
+                lines.append("गहरा रिकॉर्ड पढ़ नहीं सके (%s)" % type(exc).__name__)
             try:   # B320: shadow scout over all optionable names
                 scout = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json.scout.json") or []
                 lines.extend(_ab.scout_summary(scout, day0))

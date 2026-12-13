@@ -58,6 +58,7 @@ curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/app_status.py" -o "$WORK/app_stat
 python3 -m py_compile "$WORK/app_status.py"
 grep -q "def summary_lines" "$WORK/app_status.py" || { echo "BLOCKED: wrong app-status candidate"; exit 1; }
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/app_prefs.py" -o "$WORK/app_prefs.py" && python3 -m py_compile "$WORK/app_prefs.py" && grep -q "def clean" "$WORK/app_prefs.py" || { echo "BLOCKED: app_prefs.py download/compile failed"; exit 1; }   # B550 phone settings on the server
+curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/deep_record.py" -o "$WORK/deep_record.py" && python3 -m py_compile "$WORK/deep_record.py" && grep -q "class DeepRecord" "$WORK/deep_record.py" || { echo "BLOCKED: deep_record.py download/compile failed"; exit 1; }   # B551 deep record (record only)
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/filter18.py" -o "$WORK/filter18.py"
 python3 -m py_compile "$WORK/filter18.py"
 grep -q "class Filter18Lock" "$WORK/filter18.py" || { echo "BLOCKED: wrong filter18 candidate"; exit 1; }
@@ -117,6 +118,7 @@ grep -q "snapshot/boxes" "$WORK/clone_v2_gateway.py" && grep -q "def box_refresh
 for f in oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_v2_gateway.py device_registry.py dhan_option_metrics.py dhan_feed.py server_paper_positions.py trade_advisor.py server_report.py brain_memory.py pin_login.py oi_backtest.py oi_lock.py history_bank.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done
 for f in auto_bot.py filter_lab.py server_doctor.py journal_stats.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done   # B318
 [ -f "$ROOT/app_prefs.py" ] && cp -p "$ROOT/app_prefs.py" "$ROOT/app_prefs.py.rollback-$TS"; install -m 640 "$WORK/app_prefs.py" "$ROOT/app_prefs.py"   # B550
+[ -f "$ROOT/deep_record.py" ] && cp -p "$ROOT/deep_record.py" "$ROOT/deep_record.py.rollback-$TS"; install -m 640 "$WORK/deep_record.py" "$ROOT/deep_record.py"   # B551
 for f in filter_lab.py server_doctor.py; do [ -f "$SIG/$f" ] && cp -p "$SIG/$f" "$SIG/$f.rollback-$TS"; install -m 600 "$WORK/$f" "$SIG/$f"; done   # B318 (runner imports)
 [ -f "$ROOT/trade_review.py" ] && cp -p "$ROOT/trade_review.py" "$ROOT/trade_review.py.rollback-$TS"; install -m 640 "$WORK/trade_review.py" "$ROOT/trade_review.py"
 for f in oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_replay.py clone_signal_runner.py box_table.py oi_lock.py history_bank.py trade_review.py scanner_engine.py v3_live_candle_bridge.py v3_equity_session_calendar.py v3_m_forward.py v3_option_oi_flow.py v3_news_cue.py v3_fut_buildup.py v3_heavyweights.py analysis_quality.py historical_session_window.py five_engine.py filter_wiring_audit.py; do

@@ -28,6 +28,10 @@ try:
     from . import market_flow
 except ImportError:
     import market_flow
+try:
+    from . import deep_record
+except ImportError:
+    import deep_record
 
 IST = timezone(timedelta(hours=5, minutes=30))
 NAMES = ("NIFTY", "BANKNIFTY", "SENSEX")
@@ -906,6 +910,7 @@ class AutoBot:
         self.tape = []
         self._tape_saved = 0.0
         self._spots = {}
+        self.deep = deep_record.DeepRecord(os.path.dirname(os.path.abspath(path)) if path else None, clock)   # B551: deep record (records only)
         self._load()
         self._tape_load()
         self._scout_load()
@@ -1079,7 +1084,9 @@ class AutoBot:
         for key, code in (("सौदा लिया", "taken"), ("झूल", "choppy"), ("दिशा अभी बनी", "unstable"), ("भरोसा कम", "low_conf"), ("वर्ग", "categories"),
                           ("उल्टी दिशा", "disagree"), ("आँकड़े पुराने", "stale"), ("आँकड़े अधूरे", "incomplete"), ("VIX", "vix"), ("प्लान", "plan"),
                           ("ठहराव", "cooldown"), ("सुरक्षित क्षेत्र", "regime"), ("पुष्टि", "confirming"), ("समय-सीमा", "time"), ("पहले से खुला", "open"), ("सौदे पूरे", "day_limit"),
-                          ("एक साथ", "max_open")):
+                          ("एक साथ", "max_open"), ("ATR आगे", "ext"), ("कुछ दिन के लिए बाहर", "benched"), ("आज इस नाम की दिशा", "name_bad"),   # B551: every block has its own code
+                          ("एक ही दिशा", "dir_limit"), ("इसी दिशा का सौदा", "dir_recent"), ("पैसा उलटी", "flow"), ("रुझान-दिन", "trend_day"),
+                          ("अपेक्षित कमाई", "ev"), ("प्रतीक्षा-ऑर्डर बंद", "no_wait")):
             if key in why:
                 return code
         return why[:14] or "-"
@@ -1138,6 +1145,8 @@ class AutoBot:
                     r["mn"] = round(_pc, 3)
             if "o15" not in r and 900 <= age <= 2700:
                 r["o15"] = round(100.0 * (px - r["s"]) / r["s"], 3)
+            if "o30" not in r and 1800 <= age <= 3600:   # B551 (owner 12 Dec): what a skipped / taken name did over 30 minutes
+                r["o30"] = round(100.0 * (px - r["s"]) / r["s"], 3)
 
     def _watch_moves(self, name, spot, now, st, mine_open):
         """A fast move (>= MOVE_PCT in 3 minutes) is recorded with what the bot knew and did at that moment."""
@@ -1571,6 +1580,10 @@ class AutoBot:
                     j["path"].append([int(now), px])
                     if len(j["path"]) > 160:
                         j["path"] = j["path"][::2]
+                    try:   # B551: once a minute while open - premium, and the contract's OI / IV / bid / ask from the stored chain (records only)
+                        self.deep.minute(j["id"], {"name": j.get("name"), "px": px, "q": self._deep_quote(j)}, now)
+                    except Exception:
+                        pass
                 if px > j["peak"]:
                     j["peak"], j["peak_t"] = px, int(now)
                 if px < j["trough"]:
@@ -1593,6 +1606,12 @@ class AutoBot:
                         info = None
                 info = info or {}
                 j["exit"] = {"t": int(info.get("closed_at") or now), "px": info.get("exit"), "reason": info.get("reason") or "?", "pnl": info.get("pnl")}
+                try:   # B551: deep record of the exit (records only)
+                    self.deep.write("exit", {"id": j["id"], "name": j.get("name"), "side": j.get("side"), "strike": j.get("strike"), "entry": j.get("entry"),
+                                             "exit": j["exit"], "peak": j.get("peak"), "peak_t": j.get("peak_t"), "trough": j.get("trough"),
+                                             "trough_t": j.get("trough_t"), "q": self._deep_quote(j)}, now)
+                except Exception:
+                    pass
                 try:   # B477: a losing exit starts a watch on the underlying (15 / 30 / 60 minutes) to measure "stopped out, then it came back"
                     if isinstance(j["exit"]["pnl"], (int, float)) and j["exit"]["pnl"] < 0 and self.deps.get("spot"):
                         _s0 = self.deps["spot"](j["name"])
@@ -1608,6 +1627,12 @@ class AutoBot:
                 except Exception:
                     pass
                 j["lines"] = self._jlines(j, j["exit"])
+
+    def _deep_quote(self, j):
+        """B551: OI / IV / bid / ask of a journal trade's own contract from the stored chain window (None when not stored)."""
+        cr = self.deps.get("chain_rows")
+        ch = cr(j.get("name")) if cr else None
+        return deep_record.leg_quote(ch, j.get("strike"), j.get("side")) if ch else None
 
     def _twin_add(self, w):
         w.update({"entry": None, "exit": None})
@@ -1749,6 +1774,12 @@ class AutoBot:
             except Exception:
                 pass
             if w.get("exit") is not None:
+                if not w.get("dr") and now - (w["exit"].get("t") or now) >= 1800:   # B551: every closed shadow goes to the deep record once (after its 30-minute after-watch), kept for ever
+                    w["dr"] = 1
+                    try:
+                        self.deep.write("twin", {k: v for k, v in w.items() if k not in ("seg", "sid", "dr")}, now)
+                    except Exception:
+                        pass
                 try:   # B525: keep watching 30 minutes after the exit - how far it went afterwards (high / low vs the exit price)
                     ex0 = w["exit"]
                     if ex0.get("px") and now - ex0["t"] <= 1800:
@@ -2977,6 +3008,7 @@ class AutoBot:
                             notes.append("अपेक्षित कमाई कमज़ोर → आधे लॉट (%d)" % lots)
                 except Exception:
                     pass
+        _ps_now = None
         if self.deps.get("chain_rows"):          # B384: the strength of this contract itself (weak -> half lots, at most once; the trade is still taken)
             try:
                 _ch = self.deps["chain_rows"](name)
@@ -2987,6 +3019,7 @@ class AutoBot:
                         lots = max(1, lots // 2)
                         notes.append("प्रीमियम कमज़ोर → आधे लॉट (%d)" % lots)
                     self._ps_last = _ps
+                    _ps_now = {"score": _ps.get("score"), "label": _ps.get("label")}
             except Exception:
                 pass
         _gate = self._entry_gate(wait_px if wait_px is not None else premium, plan.get("lot_size"), lots, minute) if B484 else None
@@ -3079,6 +3112,20 @@ class AutoBot:
                 self.deps["tag"](pos["id"], "🔄उल्टा" if inv else "सीधा")   # B498: the order card shows which kind it is
             except Exception:
                 pass
+        try:   # B551 (owner 12 Dec "जोड़ दें"): deep record of this entry - each box's lean, each filter's vote, ADX / VIX / IV / OI, NIFTY move, bid / ask (records only)
+            _chq = self.deps["chain_rows"](name) if self.deps.get("chain_rows") else None
+            _vxg = self.deps.get("vix")
+            _vxv = _vxg() if _vxg else None
+            _gbd = self.deps.get("day_bars")
+            _sxd = shadow_extra(_gbd(name), _gbd("NIFTY") if name not in NAMES else None, _chq, (_vxv or {}).get("ltp") if isinstance(_vxv, dict) else None) if _gbd else {}
+            self.deep.write("entry", {"id": pos["id"], "name": name, "side": side, "sig": gside, "strike": strike, "expiry": str(expiry)[:10], "lots": lots,
+                                      "prem": premium, "wait": wait_px, "stop": stop, "target": target, "label": label, "morning": in_morning,
+                                      "box": bp, "box_dir": bd, "flt": fp, "flt_dir": fd, "cats": ncat, "advisor": plan.get("agree_pct"),
+                                      "leans": box_leans(box_row), "fv": deep_record.votes_by_filter(scan_row), "sx": _sxd,
+                                      "nifty_mv": _mv, "regime": _rg.get("level"), "trend_day": _tday, "ext": _ext, "ps": _ps_now,
+                                      "q": deep_record.leg_quote(_chq, strike, side) if _chq else None}, now)
+        except Exception:
+            pass
         try:
             self._jopen(pos, name, side, strike, lots, premium, stop, target, partial, label + (" सुबह" if in_morning else ""),
                         {"box": bp, "filter": fp, "cats": ncat, "advisor": plan.get("agree_pct"), "notes": [n for n in notes if n]}, now)
