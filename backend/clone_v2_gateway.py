@@ -1464,7 +1464,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     @app.get("/clone-v2/paper/state")
     def paper_state(x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
-        return paper_json(paper.state())
+        _st = paper.state()
+        try:   # B552 (owner 13 Dec): one-line ARM machine status for the Home caption (latest result only)
+            try:
+                from . import arm_watch as _aw
+            except ImportError:
+                import arm_watch as _aw
+            _st["arm"] = _aw.cached()
+        except Exception:
+            pass
+        return paper_json(_st)
 
     class PaperSettings(BaseModel):
         daily_loss: float

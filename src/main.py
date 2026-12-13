@@ -12478,7 +12478,10 @@ console.log('BOT KING Lightweight Charts ready');
         def build():
             text,color=doctor_status_text()
             at=doctor_cache.get("at")
-            return ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • Settings → पूरी जाँच",10,MUTED)],spacing=0,wrap=True),
+            row=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • Settings → पूरी जाँच",10,MUTED)],spacing=0,wrap=True)
+            arm=paper_hb_cache.get("arm") or {}
+            body=ft.Column([row,txt(str(arm.get("line"))[:150],10,GREEN if arm.get("got") else MUTED)],spacing=1) if arm.get("line") else row   # B552 (owner 13 Dec): temporary ARM caption, remove later
+            return ft.Container(content=body,
                 bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:select(6 if prefs.get("light_layout",True) else 2))
         return desk_host("doctor_strip",build)
     def doctor_fix_run(fix):
@@ -14926,7 +14929,8 @@ console.log('BOT KING Lightweight Charts ready');
             log_error("server_signals",exc)
             sig={"ok":False,"latest":None,"events":[]}
         paper_hb_cache.clear()
-        paper_hb_cache.update(at=time.monotonic(),report=result,positions=positions,signals=sig,window_stats=(state.get("window_stats") if isinstance(state.get("window_stats"),dict) else {}))
+        paper_hb_cache.update(at=time.monotonic(),report=result,positions=positions,signals=sig,window_stats=(state.get("window_stats") if isinstance(state.get("window_stats"),dict) else {}),
+                              arm=(state.get("arm") if isinstance(state.get("arm"),dict) else None))   # B552: free ARM machine caption (latest result only)
     async def paper_server_open(side):
         sym=chain_symbol.value
         try:

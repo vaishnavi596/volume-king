@@ -147,3 +147,8 @@
 - 4) खरीदे कॉन्ट्रैक्ट का bid/ask (Dhan chain के top_bid_price/top_ask_price) प्रवेश व निकास पर।
 - 5) सौदा खुला रहते हर मिनट प्रीमियम, OI, IV, bid/ask (k=p)। OI/IV chain से है, जो हर नाम के लिए लगभग 10 मिनट में ताज़ा होती है।
 - वोट, प्रवेश, निकास में कोई बदलाव नहीं। रिपोर्ट में नई लाइन "गहरा रिकॉर्ड (सिर्फ़ दर्ज, सौदे पर असर नहीं)"।
+
+## B552 (13 Dec 2026): ARM machine caption (owner: temporary, remove later)
+- `backend/arm_watch.py`: one line - "ARM मशीन मिल गई" from ~/arm-created.json, else the latest retry result (~/arm-last.json, then the newest journal line of the last 20 min). Only the latest result; nothing stored. Oracle ids hidden. Cached 60 s.
+- `ops/oci_arm_retry.py`: every log line also overwrites ~/arm-last.json. Installer replaces a running copy only where one already exists (/home/opc, /home/opc/ops, runtime dir).
+- Gateway `/clone-v2/paper/state` adds `arm`; app Home shows it under the Doctor strip (green when got). Server report line too.

@@ -23,6 +23,13 @@ SHAPE = "VM.Standard.A1.Flex"
 
 def log(*a):
     print(time.strftime("%d %b %H:%M:%S"), *a, flush=True)
+    try:   # B552: the latest result only (overwritten every pass) - the app shows it as one caption line
+        tmp = os.path.expanduser("~/arm-last.json.tmp")
+        with open(tmp, "w") as f:
+            json.dump({"at": int(time.time()), "msg": " ".join(str(x) for x in a)[:140]}, f)
+        os.replace(tmp, os.path.expanduser("~/arm-last.json"))
+    except OSError:
+        pass
 
 
 def main():

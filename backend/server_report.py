@@ -280,6 +280,14 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.append(_dr.DeepRecord(str(Path(base).parent / "botking-clone-v2-runtime")).status_line(now))
             except Exception as exc:
                 lines.append("गहरा रिकॉर्ड पढ़ नहीं सके (%s)" % type(exc).__name__)
+            try:   # B552 (owner 13 Dec): free ARM machine - latest result of the retry script only
+                try:
+                    from . import arm_watch as _aw
+                except ImportError:
+                    import arm_watch as _aw
+                lines.append(_aw.cached(now)["line"])
+            except Exception as exc:
+                lines.append("ARM जाँच पढ़ नहीं सके (%s)" % type(exc).__name__)
             try:   # B320: shadow scout over all optionable names
                 scout = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json.scout.json") or []
                 lines.extend(_ab.scout_summary(scout, day0))
