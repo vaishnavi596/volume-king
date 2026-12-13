@@ -54,6 +54,7 @@ FRESH_GATE = os.environ.get("BOTKING_FRESH_GATE", "1") != "0"
 FRESH_F_S = 60
 FRESH_O_S = 120
 FRESH_MAX_WAITS = 3
+LAST_BAR_MAX_S = float(os.environ.get("BOTKING_LAST_BAR_MAX", "300") or 0)   # B554 (owner 13 Dec audit): no entry when a name's newest 1m candle is older than this (at the open the rows still held the last session's candles); 0 = off
 # B394 (owner 04 Dec 10:52): "आज की चाल" - a wild NIFTY day (250-point swing, 150-point recovery, repeated) must change how the bot behaves. Levels from NIFTY's own 1-minute bars
 # of today (zig-zag of closes); the limits come from the 27-day swing study (NIFTY avg swing 66 pts, 90% <=120, only 1% >205 = 0.8%).
 REG_ZZ_PCT = 0.25            # a reversal of this size (percent of price) closes a swing
@@ -72,7 +73,11 @@ TREND_GATE_EFF = 0.75        # net move / range of those minutes; >= this = a cl
 def trend_gate(bars, side):
     """B457 (owner 08 Dec): never trade against a clean trend. Pure. bars = 1-minute [ts, o, h, l, c, v]. Returns a Hindi reason string when blocked, else None."""
     try:
-        rows = [b for b in (bars or []) if len(b) >= 5][-(TREND_GATE_W + 1):]
+        rows = [b for b in (bars or []) if len(b) >= 5]
+        if rows:   # B554 (owner 13 Dec audit): only the last bar's own session - before 09:46 the window used to reach back into the previous day (overnight gap read as a "clean trend")
+            _d = datetime.fromtimestamp(rows[-1][0], IST).date()
+            rows = [b for b in rows if datetime.fromtimestamp(b[0], IST).date() == _d]
+        rows = rows[-(TREND_GATE_W + 1):]
         if len(rows) < TREND_GATE_W + 1:
             return None
         hi, lo = max(b[2] for b in rows), min(b[3] for b in rows)
@@ -2800,6 +2805,11 @@ class AutoBot:
                 self.state["seen"].pop(name, None)
                 return
         box_row, scan_row = self.deps["signals"](name)
+        _lb = (box_row or {}).get("last_bar")
+        if LAST_BAR_MAX_S > 0 and type(_lb) in (int, float) and now - (_lb + 60) > LAST_BAR_MAX_S:   # B554: the boxes/votes were built on old candles (e.g. the last session's, before today's first fetch)
+            st["why"] = "कैंडल पुरानी (आख़िरी 1-मिनट कैंडल %d सेकंड पहले) — आज की कैंडल आने तक सौदा नहीं" % int(now - _lb - 60)
+            self.state["seen"].pop(name, None)
+            return
         bd, bp, bn = box_confidence(box_row)
         fd, fp, fn = filter_confidence(scan_row)
         st.update({"box": bp, "box_dir": bd, "boxes": bn, "filter": fp, "filter_dir": fd, "votes": fn, "at": int(now), "bx": box_leans(box_row)})

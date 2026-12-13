@@ -148,6 +148,16 @@
 - 5) सौदा खुला रहते हर मिनट प्रीमियम, OI, IV, bid/ask (k=p)। OI/IV chain से है, जो हर नाम के लिए लगभग 10 मिनट में ताज़ा होती है।
 - वोट, प्रवेश, निकास में कोई बदलाव नहीं। रिपोर्ट में नई लाइन "गहरा रिकॉर्ड (सिर्फ़ दर्ज, सौदे पर असर नहीं)"।
 
+## B554 - 13 Dec 2026 (owner: पूरी अंदरूनी जाँच सोमवार से पहले) - market-open data fixes
+
+Audit of the whole day (09:10 data window, 09:17 bot start, 09:17-09:25 morning window for indices, 09:20 first shortlist, 14:00 premium floor 80 -> 30, 15:15 square-off) found three real breaks, all at the open:
+
+1. Candle sweep and quote lane slept 300 s while closed, so the first open-market candle fetch could start as late as ~09:20 (Friday 11 Dec: no trade in the 09:17-09:25 morning window). Now a closed wait never runs past 09:15:02 on a trading day, and the candle loop also trusts the clock (the minute cycle's open flag lags).
+2. The bot checked only the age of the boxes FILE, not of each name's candles. Rows built before the first fetch of the day (last session's candles) looked fresh. New entry guard: newest 1m candle older than 300 s -> no entry (BOTKING_LAST_BAR_MAX, 0 = off).
+3. The 30-minute trend gate took the last 31 bars across days, so before 09:46 the overnight gap counted as a "clean trend". It now uses only the last bar's own session.
+
+Unchanged: voting (T C M F O boxes, 4 of 5, filters >= 4 votes, 3 of 4 categories, thresholds), straight real trades, simple mode, 15:15 close. Tests: tests/test_v3_b554_open_audit.py; full local suite 3078 OK.
+
 ## B553 (13 Dec 2026): data faster + fresher, no off-hours calls, coded digest (owner: "सुधार लगाएँ")
 Same vote method; only data timing/freshness changes. Each part has an env switch back.
 1. Off-hours: runner skips candle / futures / chain calls for a name whose data was fetched after the last trading-day 15:45 while outside 09:10-15:45 (`quiet_skip`; `BOTKING_QUIET_OFF=1` = old). Was ~220 calls / 10 min on closed days.

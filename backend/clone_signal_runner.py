@@ -173,6 +173,18 @@ def data_quiet(now):
         return False
 
 
+def closed_sleep(now, default_s):
+    """B554 (owner 13 Dec audit): a closed-market wait never runs past the next 09:15 open (a 300 s wait at 09:14 used to delay the first sweep to ~09:20)."""
+    try:
+        d = datetime.fromtimestamp(now, IST)
+        o = d.replace(hour=9, minute=15, second=2, microsecond=0)
+        if d.weekday() < 5 and now < o.timestamp() and (regular_equity_day is None or regular_equity_day(o)):
+            return max(1.0, min(float(default_s), o.timestamp() - now))
+    except Exception:
+        pass
+    return default_s
+
+
 def quiet_skip(t, now):
     """True when the market is closed AND this data was fetched after the last close (it cannot change until the next open)."""
     if not data_quiet(now) or type(t) not in (int, float):
@@ -220,7 +232,7 @@ def quote_loop(key):
             quote_once(key, now)
         except Exception:
             pass   # the lane never stops; the phone falls back to its own quotes
-        time.sleep(QUOTE_EVERY_S if live else QUOTE_CLOSED_EVERY_S)
+        time.sleep(QUOTE_EVERY_S if live else closed_sleep(time.time(), QUOTE_CLOSED_EVERY_S))
 
 
 try:
@@ -1828,7 +1840,7 @@ def box_fetch_loop(key):
         except Exception:
             pass
         market_open = bool((BOX_STATE.get("last_out") or {}).get("market_open"))
-        time.sleep(2 if market_open else 300)
+        time.sleep(2 if (market_open or in_session(time.time())) else closed_sleep(time.time(), 300))   # B554: the clock also counts (the minute cycle's open flag can lag the 09:15 open)
 
 
 def box_refresh(key, now, today_iso, market_open, out):
