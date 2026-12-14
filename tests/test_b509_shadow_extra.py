@@ -207,6 +207,18 @@ class TwinTests(unittest.TestCase):
         finally:
             ab.EARLY_CUT_ON = True
 
+    def test_plain_twin_kind_ap_in_report(self):   # B560
+        px = [100.0]
+        ab, b = self._bot(px)
+        b.state["twins"] = [{"id": "r1-AP", "kind": "AP", "name": "X", "side": "CE", "real_side": "CE", "strike": 100, "t": T0, "qty": 10, "seg": "NSE_FNO", "sid": "1", "exit": None}]
+        b._twin_tick(T0 + 5)
+        px[0] = 106.0
+        b._twin_tick(T0 + 60)
+        self.assertEqual(b.state["twins"][0]["exit"]["reason"], "TARGET")
+        out = "\n".join(ab.twin_lines(b.state["twins"], []))
+        self.assertIn("असली का सादा जुड़वाँ", out)
+        self.assertIn("±5%, बिना", out)
+
     def test_report_builds_are_serialised(self):   # B523
         import sys
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))

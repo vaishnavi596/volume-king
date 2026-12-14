@@ -3210,6 +3210,15 @@ class AutoBot:
                                     "qty": pos.get("qty"), "seg": str(_tc["seg"]), "sid": str(_tc["sid"])})
         except Exception:
             pass
+        try:   # B560 (owner 14 Dec "हाँ"): PLAIN twin of every real simple trade = SAME contract, only +-SIMPLE_PCT stop/target (no +3%% break-even stop, no money-flow exit), same costs. Records only: shows what the +3%% BE and the flow exit cost or save.
+            if simple and self.deps.get("contract") and self.deps.get("px_raw"):
+                _pc = self.deps["contract"](name, expiry, strike, side)
+                if isinstance(_pc, dict) and _pc.get("seg") is not None and _pc.get("sid") is not None:
+                    self.deps["watch_raw"]("twin:%s-AP" % pos["id"], _pc["seg"], _pc["sid"], 8 * 3600)
+                    self._twin_add({"id": "%s-AP" % pos["id"], "kind": "AP", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
+                                    "qty": pos.get("qty"), "seg": str(_pc["seg"]), "sid": str(_pc["sid"])})
+        except Exception:
+            pass
         self.state["alt_n"] = int(self.state.get("alt_n") or 0) + 1   # B496: next trade takes the other side
         if (inv or simple) and self.deps.get("tag"):
             try:
@@ -3414,7 +3423,7 @@ def twin_lines(twins, journal, day_start=None):
     if not tw:
         return ["चार चाल की तुलना (कागज़ पर): अभी कोई सौदा नहीं"]
     real = {j.get("id"): j for j in journal or [] if isinstance(j, dict)}
-    acc = {"A": [], "S": [], "AS": [], "I": [], "CI": [], "CS": [], "TR": [], "WV": [], "PB": []}
+    acc = {"A": [], "S": [], "AS": [], "I": [], "CI": [], "CS": [], "TR": [], "WV": [], "PB": [], "AP": []}
     pairs = []
     for w in tw:
         ex = w.get("exit") or {}
@@ -3429,7 +3438,7 @@ def twin_lines(twins, journal, day_start=None):
                 datetime.fromtimestamp(w["t"], IST).strftime("%H:%M"), w["name"], "असली उल्टा" if w["kind"] == "S" else "असली सीधा", w.get("real_side"),
                 ("%+d (%s)" % (rp, (j.get("exit") or {}).get("reason"))) if isinstance(rp, (int, float)) else "चल रहा",
                 "सीधा-जुड़वाँ" if w["kind"] == "S" else "उल्टा-जुड़वाँ", w.get("side"), ("%+d (%s)" % (ex["pnl"], ex.get("reason"))) if isinstance(ex.get("pnl"), (int, float)) else "चल रहा"))
-    names = (("AS", "असली सीधा (वेट के बाद)"), ("I", "उल्टा-जुड़वाँ (वेट के बाद)"), ("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT), ("WV", "शैडो वोट F0.8/C0.4/T0.2 ≥%g (फ़िल्टर सिर्फ़ दिखाने को)" % SHADOW_MIN), ("PB", "पुलबैक के बाद एंट्री (संकेत के बाद %.2f%% उल्टा गिरा, फिर %.2f%% लौटा)" % (float(os.environ.get("BOTKING_PB_DIP", "0.10") or 0.10), float(os.environ.get("BOTKING_PB_BOUNCE", "0.04") or 0.04))))
+    names = (("AS", "असली सीधा (वेट के बाद)"), ("I", "उल्टा-जुड़वाँ (वेट के बाद)"), ("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT), ("WV", "शैडो वोट F0.8/C0.4/T0.2 ≥%g (फ़िल्टर सिर्फ़ दिखाने को)" % SHADOW_MIN), ("AP", "असली का सादा जुड़वाँ (सिर्फ़ ±5%, बिना +3% BE / बहाव-निकास)"), ("PB", "पुलबैक के बाद एंट्री (संकेत के बाद %.2f%% उल्टा गिरा, फिर %.2f%% लौटा)" % (float(os.environ.get("BOTKING_PB_DIP", "0.10") or 0.10), float(os.environ.get("BOTKING_PB_BOUNCE", "0.04") or 0.04))))
     out = ["चार चाल की तुलना (कागज़ पर; वही ±5%% / 3-मिनट कटौती / ₹25 खर्च; %% = प्रीमियम पर):"]
     for k, title in names:
         v = acc[k]
@@ -3442,9 +3451,9 @@ def twin_lines(twins, journal, day_start=None):
 
 def grid_lines(twins, day_start=None):
     """B527: for each track, the stop/target pairs ranked by total after Rs50 per trade (1 lot); 5/5 shown for reference. Pair = stop%/target% on the premium."""
-    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री", "AP": "असली-सादा"}
     out = []
-    for kind in ("CI", "CS", "S", "I", "TR", "WV", "PB"):
+    for kind in ("CI", "CS", "S", "I", "TR", "WV", "PB", "AP"):
         ws = [w for w in twins or [] if isinstance(w, dict) and w.get("kind") == kind and w.get("entry") and w.get("gd") and (day_start is None or w.get("t", 0) >= day_start)]
         if not ws:
             continue
@@ -3471,7 +3480,7 @@ def twin_market_lines(twins, day_start=None):
     tw = [w for w in twins or [] if isinstance(w, dict) and w.get("entry") and (w.get("exit") or {}).get("pnl") is not None and (day_start is None or w.get("t", 0) >= day_start)]
     if not tw:
         return ["बाज़ार की दिशा के हिसाब से ट्रैक: अभी कोई बंद सौदा नहीं"]
-    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री", "AP": "असली-सादा"}
     grp = {}
     for w in tw:
         mv = w.get("mv")
