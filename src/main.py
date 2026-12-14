@@ -12484,6 +12484,8 @@ console.log('BOT KING Lightweight Charts ready');
             da=paper_hb_cache.get("data_age") or {}
             if da.get("line"):   # B569 (owner 14 Dec): F/O data age of the names that matter + entries held by old data in 15 min
                 body=ft.Column([body,txt(str(da.get("line"))[:180],10,GOLD if da.get("warn") else GREEN)],spacing=1)
+            if da.get("feed"):   # B572 (owner 14 Dec): red line while the live feed is down > 10 s in market hours
+                body=ft.Column([body,txt(str(da.get("feed"))[:150],11,RED,True)],spacing=1)
             return ft.Container(content=body,
                 bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:select(6 if prefs.get("light_layout",True) else 2))
         return desk_host("doctor_strip",build)

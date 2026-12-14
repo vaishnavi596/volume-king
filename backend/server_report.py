@@ -67,6 +67,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 _ws.get("errors"), (" • " + str(_ws.get("error"))[:90]) if _ws.get("error") else ""))
             if market_open:
                 check("ws_feed", bool(_ws.get("connected")) and (_ws.get("age") or 99) <= 30, "connected=%s age=%s" % (_ws.get("connected"), _ws.get("age")))
+            try:   # B572: drops, options connection, 09:10 check, live O
+                _fl = _dd.feed_line(base, now) if hasattr(_dd, "feed_line") else None
+                if _fl:
+                    lines.append(_fl)
+            except Exception:
+                pass
     except Exception:
         pass
     _sim_off = False

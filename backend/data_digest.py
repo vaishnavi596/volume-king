@@ -11,6 +11,8 @@ Code key (also printed by key_line()):
   live=names with seconds-old live futures  sw=median candle sweep s  rs=gateway RSS MB  av=server RAM free MB
   arm=1 when the ARM machine was obtained  qt=1 when the market is closed and data calls are paused
   cy/sf/so=seconds since the last complete minute cycle / good futures refresh / good chain lean (B556)  e=last cycle/futures error
+  B572: dr=feed drops today:longest s  wo=options connection 1/0:tick age:contracts  po=09:10/09:14 check (1 ok, 0 re-opened, - none)
+        lo=names on live O:chain checks agreeing/compared (off = chain-only)  su=ATM option volume surges recorded today
 """
 import json
 import os
@@ -66,6 +68,7 @@ def ages(base, now):
     for k, src in (("cy", "cy_t"), ("sf", "sr_ok_t"), ("so", "oi_ok_t")):
         out[k] = int(now - dg[src]) if type(dg.get(src)) in (int, float) else None
     out["e"] = ",".join(str(dg[k]) for k in ("cy_err", "sr_err") if dg.get(k)) or None
+    out["feed"] = feed_stats(ws, b, now)   # B572
     ox = dg.get("ox") if isinstance(dg.get("ox"), list) else []   # B557: names with no O lean today and why
     out["ox"] = ",".join("%s:%s" % (str(x[0])[:10], str(x[1])[:6]) for x in ox if isinstance(x, (list, tuple)) and len(x) == 2) or None
     return out
@@ -73,6 +76,51 @@ def ages(base, now):
 
 def _fmt(t):
     return "-" if t is None else str(t)
+
+
+def feed_stats(ws, boxes, now):
+    """B572: drops today, options connection, 09:10/09:14 check, live O use + match with the chain, volume surges."""
+    day = datetime.fromtimestamp(now, IST).date()
+    drops = [d for d in (ws.get("drops") or []) if isinstance(d, dict) and type(d.get("at")) in (int, float)
+             and datetime.fromtimestamp(d["at"], IST).date() == day]
+    longest = max([d.get("s") or 0 for d in drops], default=None)
+    opt = ws.get("opt") if isinstance(ws.get("opt"), dict) else None
+    pre = ws.get("preopen") if isinstance(ws.get("preopen"), dict) and ws["preopen"].get("day") == day.isoformat() else {}
+    lo = boxes.get("lo") if isinstance(boxes.get("lo"), dict) else {}
+    los = ws.get("lo") if isinstance(ws.get("lo"), dict) else {}
+    return {"dr": len(drops), "drmax": (int(longest) if longest is not None else None), "down_s": ws.get("down_s"), "resubs": ws.get("resubs"),
+            "silence": ws.get("silence"), "opt": opt, "pre": pre, "lo": lo, "win": los.get("names"), "win_ok": los.get("ok"), "su": los.get("surges")}
+
+
+def _pre_code(pre):
+    def one(d):
+        if not isinstance(d, dict) or not d:
+            return "-"
+        return "1" if all(d.values()) else "0"
+    return one(pre.get("first")) + "/" + one(pre.get("last"))
+
+
+def feed_line(base, now):
+    """B572: one Hindi line for the server report (feed drops, options connection, 09:10 check, live O)."""
+    base = Path(base)
+    ws = _json(base / "ws-status.json") or {}
+    b = _json(base / "boxes-latest.json") or {}
+    if not ws.get("at"):
+        return None
+    f = feed_stats(ws, b, now)
+    o = f["opt"] or {}
+    lo = f["lo"]
+    if lo.get("on") is False:
+        lop = "बंद (सिर्फ़ चेन)"
+    else:
+        lop = "%s नाम (विंडो %s, पूरी %s)" % (_fmt(lo.get("n")), _fmt(f["win"]), _fmt(f["win_ok"]))
+    cmp_ = ("%s/%s एक ही तरफ़" % (lo.get("cmp_same"), lo.get("cmp_n"))) if lo.get("cmp_n") else "अभी तुलना नहीं"
+    pre = f["pre"]
+    return ("फ़ीड (B572): आज रुकी %d बार%s • चुप्पी पर दोबारा जुड़ी %s • रुके कॉन्ट्रैक्ट दोबारा माँगे %s • ऑप्शन कनेक्शन %s (सदस्य %s, ताज़ा %s, रुकी %s बार)"
+            " • 09:10/09:14 जाँच %s • लाइव O: %s • चेन से मेल %s • ऑप्शन वॉल्यूम उछाल %s (सिर्फ़ दर्ज)" % (
+                f["dr"], (", सबसे लंबी %s s" % f["drmax"]) if f["drmax"] is not None else "", _fmt(f["silence"]), _fmt(f["resubs"]),
+                ("जुड़ा" if o.get("connected") else "नहीं जुड़ा") if o else "नहीं है", _fmt(o.get("subs")), _fmt(o.get("fresh5")), _fmt(o.get("drops_n")),
+                _pre_code(pre) if pre else "आज नहीं हुई", lop, cmp_, _fmt(f["su"])))
 
 
 def age_line(base, now):
@@ -127,13 +175,24 @@ def line(base, now, trades=None, wins=None, pnl=None, arm=None):
     parts.append("on=%s" % a["O"][2])   # B557: how many names have today's O lean
     if a.get("ox"):
         parts.append("ox=" + a["ox"].replace(" ", ""))
+    fd = a.get("feed") or {}
+    if fd:   # B572
+        o = fd.get("opt") or {}
+        lo = fd.get("lo") or {}
+        parts.append("dr=%s:%s" % (fd.get("dr"), _fmt(fd.get("drmax"))))
+        parts.append("wo=" + ("%d:%s:%s" % (1 if o.get("connected") else 0, _fmt(o.get("age")), _fmt(o.get("subs"))) if o else "-"))
+        if fd.get("pre"):
+            parts.append("po=" + _pre_code(fd["pre"]))
+        parts.append("lo=" + ("off" if lo.get("on") is False else "%s:%s/%s" % (_fmt(lo.get("n")), _fmt(lo.get("cmp_same")), _fmt(lo.get("cmp_n")))))
+        parts.append("su=" + _fmt(fd.get("su")))
     return " ".join(parts)
 
 
 def key_line():
     return ("कोड: tr=सौदे/जीत pnl=आज का P&L ws=WS(1/0):टिक-उम्र F/O/C=बीच/90%% उम्र (s) q=भाव-तालिका उम्र "
             "live=लाइव फ्यूचर्स नाम sw=कैंडल चक्र s rs=गेटवे RAM MB av=खाली RAM MB arm=ARM मिली qt=बाज़ार बंद "
-            "cy/sf/so=मिनट-चक्र/फ्यूचर्स/चेन आख़िरी सफल (s पहले) e=आख़िरी गड़बड़ी on=आज की O वाले नाम ox=बिना O वाले नाम:वजह")
+            "cy/sf/so=मिनट-चक्र/फ्यूचर्स/चेन आख़िरी सफल (s पहले) e=आख़िरी गड़बड़ी on=आज की O वाले नाम ox=बिना O वाले नाम:वजह "
+            "dr=आज फ़ीड रुकी:सबसे लंबी s wo=ऑप्शन कनेक्शन:टिक-उम्र:सदस्य po=09:10/09:14 जाँच lo=लाइव O नाम:चेन से मेल/तुलना su=वॉल्यूम उछाल")
 
 
 def write(base, now, **kw):

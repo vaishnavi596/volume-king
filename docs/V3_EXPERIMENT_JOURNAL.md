@@ -327,3 +327,13 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - EXP_BE_PCT default 3 -> 0: real simple trades keep only the fixed +-5% stop/target (BOTKING_EXP_BE_PCT=3 brings the rule back). Other twins follow the real trades (no BE).
 - The AP twin of every real trade now records the OLD rule (TWIN_BE_PCT=3, stop to entry at +3%), so 5 days can compare with/without. Report label: "असली का पुराने-नियम वाला जुड़वाँ (±5% + 3% पर स्टॉप एंट्री पर)".
 - Found while doing this: before B571 the AP twin was not really "plain" - the twin loop applied the +3% BE to every twin kind, AP included.
+
+## B572 (14 Dec, owner "हाँ, आज रात बनाओ"): item 4 - feed recovery, options connection, live O box
+- Feed (dhan_ws): reconnect 1 s doubling to 15 s max (was 5 -> 120 s); no message for 10 s in 09:15-15:30 = drop (60 s at the edges; was 30 s); every 30 s contracts with no tick for 60 s are unsubscribed + subscribed again (max 200); each drop is timed (ws-status drops/down_s); level-1 bid/ask parsed from the full packet.
+- Second Dhan WebSocket ("opt", BOTKING_WS_OPT=0 off): the 7 ATM strikes CE+PE (nearest listed expiry, same as the chain call) of NIFTY/BANKNIFTY/SENSEX + open-trade and shortlist names (max 24), window re-centred every 30 s from 09:10. Gateway writes live-oi.json every 5 s (OI, previous-day OI, premium per leg; ATM spread and volume). Option prices fall back to this connection.
+- Runner: O box = window_oi_change on the live window while it is <=20 s old (row O "src":"live", chain PCR kept); otherwise the chain lean as before. Names with a live O get the chain only every ~120 s (check + backup); when the live file goes stale they are back in the 15/45 s chain lanes at once. Each new chain lean is compared with the live lean (same side count) -> report "चेन से मेल".
+- Switch back: slip action live_o_off (file live-o-off) or BOTKING_LIVE_O=0 -> chain-only O within seconds; live_o_on undoes it.
+- 09:10-09:14 check: each connection open + subscribed + packets; if not, it is re-opened at 09:10 and looked at again at 09:14 (report po=).
+- Home (OTA): red line when a feed is down > 10 s in 09:15-15:30.
+- ATM option volume surges (>=3x the earlier minutes' average) and spread go to opt-surge.jsonl - record only.
+- Report/digest: dr= drops today:longest s, wo= options connection, po= 09:10/09:14, lo= live O names:agree/compared, su= surges; plus one Hindi line "फ़ीड (B572)".

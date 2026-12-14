@@ -1500,13 +1500,23 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 if a is not None and a > lim and (worst is None or a - lim > worst[2] - worst[3]):
                     worst = (n, b, a, lim)
         held, hn = auto.stale_holds(now) if hasattr(auto, "stale_holds") else (0, 0)
+        feed = None
+        try:   # B572: red Home line while the live feed has been down > 10 s in 09:15-15:30
+            for _lab, _f in (("लाइव फ़ीड", ws_feed["obj"]), ("ऑप्शन फ़ीड", ws_feed.get("opt"))):
+                _st = getattr(_f, "st", None) or {}
+                _ds = _st.get("down_since")
+                if _f is not None and _ds is not None and now - _ds > 10 and dhan_ws.core_hours(now):
+                    feed = "%s %d s से रुकी है - दोबारा जोड़ रहा हूँ, तब तक O/भाव पुराने रास्ते (चेन/REST) से" % (_lab, now - _ds)
+                    break
+        except Exception:
+            feed = None
         if not names:
-            return None
+            return {"line": None, "warn": False, "feed": feed} if feed else None
         line = "डेटा (%d नाम): F ताज़ा %d/%d • O ताज़ा %d/%d" % (len(names), sum(1 for a in fs if a <= 60), len(fs), sum(1 for a in os_ if a <= 120), len(os_))
         if worst:
             line += " • सबसे पुराना %s %s %d से." % (worst[0], worst[1], worst[2])
         line += " • 15 मि में पुराने डेटा से रुके %d (%d नाम)" % (held, hn)
-        return {"line": line, "warn": bool(worst or held)}
+        return {"line": line, "warn": bool(worst or held), "feed": feed}
 
     class PaperSettings(BaseModel):
         daily_loss: float
@@ -2064,7 +2074,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     except ImportError:
         import market_flow as mflow
     # ---- B440: Dhan live tick feed (WebSocket). Prices / OI pushed by Dhan; every reader falls back to the old REST path when it has nothing fresh ----
-    ws_feed = {"obj": None}
+    ws_feed = {"obj": None, "opt": None}
+    opt_win = {"at": 0.0, "names": {}}   # B572: name -> (expiry, atm, [(strike, CE pair, PE pair) x 7]) for the options connection
     app_post_watch = {}   # B518: pos_id -> (seg, sid, until) for the 60-minute premium watch after an exit
     try:
         try:
@@ -2102,15 +2113,25 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 pass
             return list(dict.fromkeys((str(a), str(b)) for a, b in pairs))
 
+        def _ws_opt_wants():   # B572: the 7 ATM strikes (CE + PE) of every name in the live-O window list
+            return [p for w in list(opt_win["names"].values()) for _k, ce, pe in w[2] for p in (ce, pe)]
+
         if os.environ.get("BOTKING_PAPER_POLL") == "1" and market_feed_factory is None:
             ws_feed["obj"] = dhan_ws.LiveFeed(_ws_creds, _ws_wants, off_file=os.path.join(
                 os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "ws-off"))
+            if os.environ.get("BOTKING_WS_OPT", "1") != "0":   # B572: options on their own connection (BOTKING_WS_OPT=0 switches it off)
+                ws_feed["opt"] = dhan_ws.LiveFeed(_ws_creds, _ws_opt_wants, off_file=os.path.join(
+                    os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "ws-off"), label="opt")
     except Exception:
         ws_feed["obj"] = None
+        ws_feed["opt"] = None
 
     def ws_px(seg, sid, max_age=5.0):
         f = ws_feed["obj"]
-        return f.fresh(str(seg), str(sid), max_age) if f is not None else None
+        hit = f.fresh(str(seg), str(sid), max_age) if f is not None else None
+        if hit is None and ws_feed.get("opt") is not None:   # B572: an option the main connection has no fresh tick for may be on the options connection
+            hit = ws_feed["opt"].fresh(str(seg), str(sid), max_age)
+        return hit
     # ---- B286: memory bank (records trades, advice and outcomes; never touches an order) ----
     brain = None
     if os.environ.get("BOTKING_PAPER_POLL") == "1" or os.environ.get("BOTKING_BRAIN_FILE"):
@@ -2526,11 +2547,115 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         try:
             p = os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "ws-status.json")
             tmp = p + ".tmp"
+            extra = {"at": time.time(), "preopen": dict(ws_preopen), "lo": dict(live_oi_st)}   # B572
+            o = ws_feed.get("opt")
+            if o is not None:
+                os_ = o.status()
+                extra["opt"] = {k: os_.get(k) for k in ("connected", "age", "subs", "fresh5", "connects", "errors", "drops_n", "down_s", "resubs", "silence", "error")}
             with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(dict(f.status(), at=time.time()), fh)
+                json.dump(dict(f.status(), **extra), fh)
             os.replace(tmp, p)
         except Exception:
             pass
+
+    ws_preopen = {}
+    live_oi_st = {"names": 0, "ok": 0, "surges": 0, "at": None}
+    surge_rec = {"obj": None}
+    ATM_INDEXES = ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY")
+
+    def opt_window_refresh(now):
+        """B572: every 30 s - which names get a live O window (indices + open trades + shortlist, at most 24) and their 7 ATM strikes
+        around the spot price from the main connection. A name with no fresh spot keeps its last window."""
+        if now - opt_win["at"] < 30:
+            return
+        opt_win["at"] = now
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        _o, _p = mflow.read_priority(os.path.join(base, "flow-priority.json"), now)
+        names = [n for n in dict.fromkeys(list(ATM_INDEXES) + list(_o) + list(_p)) if n in option_known][:24]
+        f = ws_feed["obj"]
+        new = {}
+        for n in names:
+            try:
+                seg, sid = option_known[n]
+                r = f.row(str(seg), str(sid)) if f is not None else None
+                spot = r.get("ltp") if r and now - r.get("t", 0) <= 300 else None
+                if spot is None:
+                    if n in opt_win["names"]:
+                        new[n] = opt_win["names"][n]
+                    continue
+                _day = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+                _c = opt_win.setdefault("es", {}).get(n)
+                if _c and _c[0] == _day:
+                    es = _c[1]
+                else:
+                    es = auto_strikes(n, nearest=True)   # the chain call's expiry (the nearest listed one), so the two leans compare
+                    opt_win["es"][n] = (_day, es)
+                if not es:
+                    continue
+                w = mflow.atm_window_pairs(es[1], spot, lambda k, side, _n=n, _e=es[0]: option_contract(_n, _e, k, side))
+                if w:
+                    new[n] = (es[0], w[0], w[1])
+            except Exception:
+                continue
+        opt_win["names"] = new
+
+    def live_oi_write(now):
+        """B572: every ~5 s in the session - one entry per window with every leg's OI / previous OI / premium (the runner makes the O lean),
+        plus ATM spread and volume surges (record only). Nothing is written when the options connection is not live."""
+        o = ws_feed.get("opt")
+        if o is None:
+            return
+        try:
+            _i = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
+            if _i.weekday() < 5 and 9 * 60 + 10 <= _i.hour * 60 + _i.minute < 15 * 60 + 30:
+                opt_window_refresh(now)   # from 09:10, so the options connection is subscribed (and checked) before the open
+            if not regular_session_now():
+                return
+            if not _ws_alive(o, now):
+                live_oi_st.update(ok=0, names=len(opt_win["names"]))
+                return
+            base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+            if surge_rec["obj"] is None:
+                surge_rec["obj"] = mflow.SurgeRec(os.path.join(base, mflow.SURGE_FILE))
+            day = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+            out = {}
+            for n, (exp, atm, pairs) in list(opt_win["names"].items()):
+                e = mflow.live_oi_entry((atm, pairs), o.row, now)
+                if e:
+                    e["exp"] = exp
+                    out[n] = e
+                    surge_rec["obj"].add(n, now, e.get("vol"), e.get("spr"), day=day)
+            mflow.write_live_oi(os.path.join(base, mflow.LIVE_OI_FILE), out, now)
+            live_oi_st.update(names=len(opt_win["names"]), ok=len(out), surges=surge_rec["obj"].n, at=int(now))
+        except Exception as exc:
+            live_oi_st["err"] = type(exc).__name__
+
+    def ws_preopen_check(now):
+        """B572: 09:10-09:14 - is each connection open with contracts subscribed and packets coming? If not, re-open it once
+        (09:10 check) and look again at 09:14. The result goes to ws-status.json (report line)."""
+        ist = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
+        hm = ist.hour * 60 + ist.minute
+        if ist.weekday() >= 5 or not (9 * 60 + 10 <= hm < 9 * 60 + 15):
+            return
+        day = ist.date().isoformat()
+        if ws_preopen.get("day") != day:
+            ws_preopen.clear()
+            ws_preopen["day"] = day
+
+        def ok(f):
+            st = getattr(f, "st", None) or {}
+            return bool(st.get("connected")) and len(getattr(f, "subs", ()) or ()) > 0 and st.get("last") is not None \
+                and st.get("since") is not None and st["last"] >= st["since"]
+        feeds = [("main", ws_feed["obj"]), ("opt", ws_feed.get("opt"))]
+        if "first" not in ws_preopen:
+            res = {k: ok(f) for k, f in feeds if f is not None}
+            ws_preopen["first"] = res
+            ws_preopen["kick"] = [k for k, v in res.items() if not v]
+            for k, f in feeds:
+                if f is not None and k in ws_preopen["kick"]:
+                    f.reconnect()
+        elif hm >= 9 * 60 + 14 and "last" not in ws_preopen:
+            ws_preopen["last"] = {k: ok(f) for k, f in feeds if f is not None}
 
     digest_at = [0.0]
 
@@ -2579,6 +2704,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 paper_fast_once()
             except Exception as exc:
                 paper.last_error = type(exc).__name__
+            if k % 5 == 0 and ws_feed["obj"] is not None:   # B572: live O windows (options connection) + the 09:10-09:14 check
+                _n5 = time.time()
+                live_oi_write(_n5)
+                ws_preopen_check(_n5)
             if k % 10 == 0:
                 ws_status_write()
                 digest_write()
@@ -2755,7 +2884,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     IDX_NEXT_EXP = os.environ.get("BOTKING_IDX_NEXT_EXP", "1") != "0"   # B568: BOTKING_IDX_NEXT_EXP=0 goes back to the nearest expiry
 
-    def auto_strikes(name):
+    def auto_strikes(name, nearest=False):
         option_contract(name, "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
         today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
         by_expiry = {}
@@ -2770,7 +2899,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return None
         exps = sorted(by_expiry)
         expiry = exps[0]
-        if IDX_NEXT_EXP and name in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY") and len(exps) > 1 \
+        if not nearest and IDX_NEXT_EXP and name in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY") and len(exps) > 1 \
                 and (date.fromisoformat(expiry) - date.fromisoformat(today)).days <= 1:
             expiry = exps[1]   # B568 (owner 14 Dec item 13): index options with 0-1 day left won 44% (16 trades) vs 59% - take the next expiry
         return expiry, sorted(by_expiry[expiry])
@@ -3071,6 +3200,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         threading.Thread(target=paper_fast_loop, name="paper-fast", daemon=True).start()
         if ws_feed["obj"] is not None:
             ws_feed["obj"].start()   # B440
+            if ws_feed.get("opt") is not None:
+                ws_feed["opt"].start()   # B572: options connection
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
         # B422: the OI-at-9:20 test is switched off - every run answered "Dhan token expired or data access not entitled" (rollingoption) and fed nothing to the bot
         threading.Thread(target=auto_loop, name="auto-bot", daemon=True).start()

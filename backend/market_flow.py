@@ -6,6 +6,7 @@ window as MONEY (open interest x premium) for calls and puts. Later lines give t
 `flow(...)` turns that into a plain verdict; `outcomes(...)` checks what the price did next, so the owner can see from a
 report whether the verdict is worth acting on before it is allowed to touch a trade."""
 import json
+import os
 import time
 from pathlib import Path
 
@@ -685,3 +686,149 @@ def merge_tick_bars(api_bars, tick_bars, now):
     first = int(tick_bars[0][0])
     keep = [list(b) for b in api_bars if int(b[0]) < first]   # a tick-built minute replaces the API's (maybe half-finished) bar
     return keep + [list(b) for b in tick_bars]
+
+
+# ---- B572 (owner 14 Dec, item 4): live O box from the tick feed's option contracts ----
+# The gateway keeps a second Dhan WebSocket for the 7 ATM strikes (CE + PE) of the indices and the names that matter
+# (open trades + shortlist) and writes their OI / previous-day OI / premium here every ~5 s. The runner turns each
+# window into the same premium-weighted O lean the option-chain call gives (window_oi_change) - seconds old instead of
+# 45-120 s. The chain call stays as the backup and as the check line. Read-only market data; never places an order.
+LIVE_OI_FILE = "live-oi.json"
+LIVE_OI_MAX_AGE_S = 20
+LIVE_O_OFF_FILE = "live-o-off"   # this file in the private dir (or BOTKING_LIVE_O=0) = back to the chain-only O box
+SURGE_FILE = "opt-surge.jsonl"
+SURGE_MULT, SURGE_MIN_HIST = 3.0, 5
+
+
+def atm_window_pairs(strikes, spot, contract):
+    """7 listed strikes centred on the one nearest `spot`: (atm, [(strike, (seg, sid) CE, (seg, sid) PE), ...]) or None.
+    contract(strike, side) -> {"seg","sid"} or None."""
+    ks = sorted(set(float(k) for k in (strikes or []) if type(k) in (int, float) and k > 0))
+    if len(ks) < 7 or not (type(spot) in (int, float) and spot > 0):
+        return None
+    i = min(range(len(ks)), key=lambda j: (abs(ks[j] - spot), ks[j]))
+    i = max(3, min(len(ks) - 4, i))
+    out = []
+    for k in ks[i - 3:i + 4]:
+        ce, pe = contract(k, "CE"), contract(k, "PE")
+        if not ce or not pe:
+            return None
+        out.append((k, (str(ce["seg"]), str(ce["sid"])), (str(pe["seg"]), str(pe["sid"]))))
+    return ks[i], out
+
+
+def live_oi_entry(window, row, now):
+    """window = (atm, pairs) from atm_window_pairs; row(seg, sid) -> feed row. Every leg needs OI, previous-day OI and a premium,
+    else None. Adds the ATM best bid/ask spread % (median of the legs that have one) and the ATM CE+PE day volume (record only)."""
+    atm, pairs = window
+    rows, sprs, vol = [], [], 0
+    for k, ce, pe in pairs:
+        leg = {}
+        for side, p in (("ce", ce), ("pe", pe)):
+            r = row(p[0], p[1]) or {}
+            oi, poi, ltp = r.get("oi"), r.get("poi"), r.get("ltp")
+            if not (type(oi) in (int, float) and type(poi) in (int, float) and type(ltp) in (int, float) and ltp > 0):
+                return None
+            leg[side] = {"oi": oi, "previous_oi": poi, "last_price": ltp}
+            if k == atm:
+                b, a = r.get("bid"), r.get("ask")
+                if type(b) in (int, float) and type(a) in (int, float) and 0 < b <= a:
+                    sprs.append(round(200.0 * (a - b) / (a + b), 2))
+                vol += int(r.get("vol") or 0)
+        rows.append({"strike": k, "ce": leg["ce"], "pe": leg["pe"]})
+    sprs.sort()
+    return {"t": int(now), "atm": atm, "rows": rows, "spr": sprs[len(sprs) // 2] if sprs else None, "vol": vol}
+
+
+def live_o_metrics(entry):
+    """The chain-shaped metrics window_oi_change reads."""
+    return {"atm_window": {"source": "dhan", "atm": entry.get("atm"), "rows": entry.get("rows") or []}}
+
+
+def live_o_on(private_dir):
+    return os.environ.get("BOTKING_LIVE_O", "1") != "0" and not os.path.exists(os.path.join(str(private_dir), LIVE_O_OFF_FILE))
+
+
+def write_live_oi(path, names, now, extra=None):
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(dict(extra or {}, at=int(now), names=names), separators=(",", ":")), encoding="utf-8")
+    tmp.replace(path)
+
+
+def read_live_oi(path, now, max_age=LIVE_OI_MAX_AGE_S):
+    """name -> entry (with its "exp"), only for entries younger than max_age seconds."""
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        return {n: s for n, s in (d.get("names") or {}).items() if isinstance(s, dict) and type(s.get("t")) in (int, float) and 0 <= now - s["t"] <= max_age}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+class SurgeRec:
+    """ATM option volume per minute per name; a minute whose volume is >= SURGE_MULT x the average of the earlier minutes
+    (at least SURGE_MIN_HIST of them) is written to opt-surge.jsonl with the spread. Record only - nothing reads it to trade."""
+
+    def __init__(self, path, keep=15):
+        self.path, self.keep = str(path), keep
+        self.cur = {}    # name -> (minute, first vol seen in the minute, last vol)
+        self.hist = {}   # name -> [per-minute volume, ...]
+        self.day = None
+        self.n = 0
+
+    def add(self, name, now, vol, spr=None, day=None):
+        if day is not None and day != self.day:
+            self.day, self.n, self.cur, self.hist = day, 0, {}, {}
+        if type(vol) not in (int, float) or vol <= 0:
+            return None
+        m = int(now // 60)
+        c = self.cur.get(name)
+        if c is None:
+            self.cur[name] = (m, vol, vol)
+            return None
+        if m == c[0]:
+            self.cur[name] = (m, c[1], vol)
+            return None
+        dv = max(0, c[2] - c[1])
+        self.cur[name] = (m, c[2], vol)
+        if name not in self.hist:   # the first minute seen is only part of a minute: it starts the history, it is not counted
+            self.hist[name] = []
+            return None
+        h = self.hist[name]
+        ev = None
+        if len(h) >= SURGE_MIN_HIST:
+            avg = sum(h) / len(h)
+            if avg > 0 and dv >= SURGE_MULT * avg:
+                ev = {"t": int(now), "name": name, "dv": int(dv), "avg": int(avg), "x": round(dv / avg, 1), "spr": spr}
+                self.n += 1
+                try:
+                    p = Path(self.path)
+                    if p.exists() and p.stat().st_size > 2000000:
+                        lines = p.read_text(encoding="utf-8").splitlines()[-2000:]
+                        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    with open(self.path, "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(ev) + "\n")
+                except OSError:
+                    pass
+        h.append(dv)
+        del h[:-self.keep]
+        return ev
+
+
+class LiveOCompare:
+    """Runner side: each new chain O lean is compared with the live O lean of the same name at that moment (same side?)."""
+
+    def __init__(self):
+        self.day, self.n, self.same, self.seen = None, 0, 0, {}
+
+    def add(self, day, name, chain_t, chain_bull, live_bull):
+        if day != self.day:
+            self.day, self.n, self.same, self.seen = day, 0, 0, {}
+        if self.seen.get(name) == chain_t or type(chain_bull) not in (int, float) or type(live_bull) not in (int, float):
+            return
+        self.seen[name] = chain_t
+        if chain_bull == 50 or live_bull == 50:
+            return
+        self.n += 1
+        if (chain_bull > 50) == (live_bull > 50):
+            self.same += 1

@@ -25,6 +25,16 @@ SEG_NAME = {v: k for k, v in SEG_CODE.items()}
 REQ_TICKER, REQ_QUOTE, REQ_FULL = 15, 17, 21
 MAX_PER_MSG = 100
 MAX_INSTRUMENTS = 4900
+# B572 (owner 14 Dec, item 4): a dropped feed comes back in 1-15 s (was 5 s doubling to 120 s); 10 s with no message in
+# 09:15-15:30 counts as a drop (was 30 s); a subscribed contract with no tick for 60 s is asked for again (every 30 s, at most 200).
+BACK_MIN_S = float(os.environ.get("BOTKING_WS_BACK_MIN_S", "1"))
+BACK_MAX_S = float(os.environ.get("BOTKING_WS_BACK_MAX_S", "15"))
+SILENCE_S = float(os.environ.get("BOTKING_WS_SILENCE_S", "10"))
+SILENCE_EDGE_S = 60.0          # 09:00-09:15 and 15:30-15:35: few ticks, so only a long silence is a drop
+STALE_RESUB_S = 60.0
+RESUB_EVERY_S = 30.0
+RESUB_CAP = 200
+DROPS_KEEP = 20
 
 
 # ---------------- packet parsing (little-endian, Dhan v2) ----------------
@@ -59,13 +69,17 @@ def parse_packets(buf, now, store):
                 if pc > 0:
                     row["pc"] = round(pc, 2)
                 row["poi"] = poi
-            elif code == 8 and len(pkt) >= 62:                   # full: quote + OI
+            elif code == 8 and len(pkt) >= 62:                   # full: quote + OI (+ 5-level depth)
                 ltp, _q, _ltt, _atp, vol, _ts, _tb, oi, _hoi, _loi, o, c, h, l = struct.unpack_from("<fHIfIIIIIIffff", pkt, 8)
                 _set_px(row, ltp, now)
                 row["vol"] = vol
                 row["oi"] = oi
                 row["oi_t"] = now
                 row["day"] = (o, h, l)
+                if len(pkt) >= 82:                               # B572: best bid / ask (level 1 of the depth) - recorded only
+                    bq, aq, _bo, _ao, bid, ask = struct.unpack_from("<iiHHff", pkt, 62)
+                    if bid > 0 and ask > 0 and bid == bid and ask == ask:
+                        row["bid"], row["ask"], row["bq"], row["aq"] = round(bid, 2), round(ask, 2), bq, aq
             elif code == 50:                                     # server asks us to disconnect
                 reason = struct.unpack_from("<H", pkt, 8)[0] if len(pkt) >= 10 else 0
                 raise FeedDisconnect("Dhan disconnect code %s" % reason)
@@ -181,16 +195,47 @@ def market_hours(now):
     return ist.weekday() < 5 and 9 * 60 <= hm <= 15 * 60 + 35
 
 
+def core_hours(now):
+    """09:15-15:30 IST on a weekday: the part of the day when a 10 s silence means the feed is broken."""
+    ist = datetime.fromtimestamp(now, IST)
+    hm = ist.hour * 60 + ist.minute
+    return ist.weekday() < 5 and 9 * 60 + 15 <= hm < 15 * 60 + 30
+
+
+def silence_limit(now):
+    return SILENCE_S if core_hours(now) else SILENCE_EDGE_S
+
+
+def stale_subs(subs, sub_at, store, now, age=STALE_RESUB_S, cap=RESUB_CAP):
+    """B572: subscribed contracts with no tick for `age` s (or none since they were subscribed `age` s ago), oldest first, at most `cap`."""
+    out = []
+    for p in subs:
+        r = store.get(p) or {}
+        sa = sub_at.get(p, now)
+        last = r.get("t") if r.get("t") is not None else sa
+        if now - last >= age and now - sa >= age:
+            out.append((last, p))
+    out.sort()
+    return [p for _t, p in out[:cap]]
+
+
 class LiveFeed:
     """wants() -> iterable of (seg, sid) to keep subscribed; creds() -> (client_id, token)."""
 
-    def __init__(self, creds, wants, off_file=None, clock=time.time):
-        self.creds, self.wants, self.off_file, self.clock = creds, wants, off_file, clock
+    def __init__(self, creds, wants, off_file=None, clock=time.time, label="main"):
+        self.creds, self.wants, self.off_file, self.clock, self.label = creds, wants, off_file, clock, label
         self.store = {}
         self.subs = set()
+        self.sub_at = {}
         self.ws = None
-        self.st = {"connected": False, "since": None, "msgs": 0, "packets": 0, "last": None, "error": None, "errors": 0, "subs": 0, "connects": 0}
+        self.st = {"connected": False, "since": None, "msgs": 0, "packets": 0, "last": None, "error": None, "errors": 0, "subs": 0, "connects": 0,
+                   "drops": [], "drops_n": 0, "down_since": None, "resubs": 0, "silence": 0}
         self._thread = None
+        self._kick = False
+
+    def reconnect(self):
+        """B572: ask the loop to drop and re-open the connection (the 09:10-09:14 check uses it); never blocks."""
+        self._kick = True
 
     # -- readers --
     def fresh(self, seg, sid, max_age=5.0):
@@ -209,12 +254,15 @@ class LiveFeed:
         s["subs"] = len(self.subs)
         s["age"] = round(self.clock() - s["last"], 1) if s.get("last") else None
         s["fresh5"] = sum(1 for r in list(self.store.values()) if r.get("t") and self.clock() - r["t"] <= 5)
+        s["drops"] = list(s.get("drops") or [])[-DROPS_KEEP:]
+        s["down_s"] = round(self.clock() - s["down_since"], 1) if s.get("down_since") else None
+        s["label"] = self.label
         return s
 
     # -- loop --
     def start(self):
         if self._thread is None:
-            self._thread = threading.Thread(target=self._run, name="dhan-ws", daemon=True)
+            self._thread = threading.Thread(target=self._run, name="dhan-ws" if self.label == "main" else "dhan-ws-" + self.label, daemon=True)
             self._thread.start()
 
     def _off(self):
@@ -229,34 +277,98 @@ class LiveFeed:
                 self.ws.send(json.dumps({"RequestCode": code, "InstrumentCount": len(part),
                                          "InstrumentList": [{"ExchangeSegment": s, "SecurityId": str(i)} for s, i in part]}))
                 self.subs.update(part)
+                _t = self.clock()
+                for p in part:
+                    self.sub_at[p] = _t
+
+    def _resubscribe(self, pairs):
+        """B572: unsubscribe + subscribe again the given (already subscribed) contracts so Dhan sends them afresh."""
+        for code in (REQ_TICKER, REQ_FULL):
+            group = [p for p in pairs if (p[0] == "IDX_I") == (code == REQ_TICKER)]
+            for k in range(0, len(group), MAX_PER_MSG):
+                part = group[k:k + MAX_PER_MSG]
+                body = [{"ExchangeSegment": s, "SecurityId": str(i)} for s, i in part]
+                self.ws.send(json.dumps({"RequestCode": code + 1, "InstrumentCount": len(part), "InstrumentList": body}))
+                self.ws.send(json.dumps({"RequestCode": code, "InstrumentCount": len(part), "InstrumentList": body}))
+        _t = self.clock()
+        for p in pairs:
+            self.sub_at[p] = _t
+        self.st["resubs"] += len(pairs)
+
+    def _note_down(self, why):
+        if self.st.get("down_since") is None and market_hours(self.clock()):
+            self.st["down_since"] = self.clock()
+            self.st["down_why"] = str(why)[:60]
+
+    def _note_up(self):
+        t0 = self.st.get("down_since")
+        if t0 is not None:
+            d = self.st.setdefault("drops", [])
+            d.append({"at": round(t0, 1), "s": round(self.clock() - t0, 1), "why": self.st.get("down_why")})
+            del d[:-DROPS_KEEP]
+            self.st["drops_n"] += 1
+        self.st["down_since"] = None
 
     def _run(self):
-        back = 5
+        back = BACK_MIN_S
         while True:
             now = self.clock()
             if self._off() or not market_hours(now):
                 self.st["connected"] = False
+                self.st["down_since"] = None
+                self._kick = False
                 time.sleep(20)
+                continue
+            try:   # B572: nothing to subscribe yet (the options connection before its first ATM windows) - no connection, no drop
+                _has = bool(self.wants())
+            except Exception:
+                _has = True
+            if not _has:
+                self.st["connected"] = False
+                self.st["down_since"] = None
+                time.sleep(5)
                 continue
             try:
                 client, token = self.creds()
                 self.ws = WS(HOST, "/?version=2&token=%s&clientId=%s&authType=2" % (token, client))
                 self.subs = set()
+                self.sub_at = {}
+                self._kick = False
                 self.st.update(connected=True, since=self.clock(), error=None)
                 self.st["connects"] += 1
-                self.ws.sock.settimeout(30)
-                back = 5
+                self._note_up()
+                lim = silence_limit(self.clock())
+                self.ws.sock.settimeout(lim)
+                back = BACK_MIN_S
                 next_sub = 0.0
+                next_resub = self.clock() + RESUB_EVERY_S
                 while market_hours(self.clock()) and not self._off():
-                    if self.clock() >= next_sub:
+                    if self._kick:
+                        raise FeedDisconnect("reconnect asked")
+                    t = self.clock()
+                    if t >= next_sub:
                         try:
                             self._subscribe([(s, str(i)) for s, i in (self.wants() or ())])
                         except FeedDisconnect:
                             raise
                         except Exception as exc:   # a bad 'wants' list never kills the feed
                             self.st["error"] = "wants: %s" % type(exc).__name__
-                        next_sub = self.clock() + 5
-                    msg = self.ws.recv()
+                        next_sub = t + 5
+                        _l = silence_limit(t)
+                        if _l != lim:
+                            lim = _l
+                            self.ws.sock.settimeout(lim)
+                    if t >= next_resub:
+                        next_resub = t + RESUB_EVERY_S
+                        if core_hours(t):
+                            _st = stale_subs(self.subs, self.sub_at, self.store, t)
+                            if _st:
+                                self._resubscribe(_st)
+                    try:
+                        msg = self.ws.recv()
+                    except socket.timeout:
+                        self.st["silence"] += 1
+                        raise FeedDisconnect("no message for %d s" % lim)
                     t = self.clock()
                     self.st["msgs"] += 1
                     self.st["last"] = t
@@ -265,8 +377,12 @@ class LiveFeed:
             except Exception as exc:
                 self.st.update(connected=False, error=("%s: %s" % (type(exc).__name__, exc))[:120])
                 self.st["errors"] += 1
+                self._note_down(self.st["error"])
+                if self.ws is not None:
+                    self.ws.close()
+                    self.ws = None
                 time.sleep(back)
-                back = min(120, back * 2)
+                back = min(BACK_MAX_S, back * 2)
             finally:
                 if self.ws is not None:
                     self.ws.close()

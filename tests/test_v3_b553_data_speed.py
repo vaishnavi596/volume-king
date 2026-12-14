@@ -134,7 +134,7 @@ class Lanes(unittest.TestCase):
         s = src("backend", "clone_signal_runner.py")
         self.assertIn("_last, now, 15, 1)", s)    # open trades' chains every 15 s
         self.assertIn("_last, now, OI_POOL_DUE_S, 1)", s)    # shortlist every 60 s (B564: 45 s)
-        self.assertIn("_want if x in names], _last, now, 20, 1)", s)
+        self.assertIn("_want if x in names and x not in _lv], _last, now, 20, 1)", s)   # B572: names with a fresh live O are checked by the chain only every ~2 min
 
 
 class Gate(unittest.TestCase):

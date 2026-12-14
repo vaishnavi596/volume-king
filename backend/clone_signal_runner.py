@@ -1459,9 +1459,13 @@ def oi_loop(key):
                 _pb = market_flow.read_batch(PRIORITY_FILE, now)   # B442
                 _last = {k: (v or {}).get("t") for k, v in BOX_STATE["chains"].items()}
                 _want = list(market_flow.read_want(WANT_FILE, now))   # B553: a name the bot is about to enter gets its chain first (when > 20 s old)
-                _d = (market_flow.due([x for x in _want if x in names], _last, now, 20, 1)
-                      or market_flow.due([x for x in _po if x in names], _last, now, 15, 1) or market_flow.due([x for x in _pp if x in names], _last, now, OI_POOL_DUE_S, 1)   # B553: open trades 30 -> 15 s, shortlist 90 -> 60 s (B564: 45 s)
-                      or market_flow.due([x for x in _pb if x in names], _last, now, 90, 1))
+                _lv = set()
+                if hasattr(market_flow, "read_live_oi") and market_flow.live_o_on(OUT_FILE.parent):   # B572: a name with a fresh live O needs its chain only as a check, about every 2 min
+                    _lv = set(market_flow.read_live_oi(str(OUT_FILE.parent / market_flow.LIVE_OI_FILE), now))
+                _d = (market_flow.due([x for x in _want if x in names and x not in _lv], _last, now, 20, 1)
+                      or market_flow.due([x for x in _po if x in names and x not in _lv], _last, now, 15, 1) or market_flow.due([x for x in _pp if x in names and x not in _lv], _last, now, OI_POOL_DUE_S, 1)   # B553: open trades 30 -> 15 s, shortlist 90 -> 60 s (B564: 45 s)
+                      or market_flow.due([x for x in _pb if x in names], _last, now, 90, 1)
+                      or market_flow.due([x for x in names if x in _lv], _last, now, 120, 1))
                 if _d:
                     fx = _d[0]
                     BOX_STATE["oi_focus_turn"] = True
@@ -2029,6 +2033,28 @@ def box_publish(now):
     if NEWS_ON:
         news.update(out.get("news_cue") or {})
     oi = _copy(BOX_STATE["oi"]); oi.update(out.get("oi_lean") or {})
+    live_o = {}
+    if market_flow is not None and window_oi_change is not None and in_session(now) and hasattr(market_flow, "read_live_oi"):
+        try:   # B572 (owner 14 Dec, item 4): the O lean from the live options connection (seconds old); the chain lean stays as backup + check
+            _lo_on = market_flow.live_o_on(OUT_FILE.parent)
+            _cmp = BOX_STATE.get("lo_cmp")
+            if _cmp is None:
+                _cmp = BOX_STATE["lo_cmp"] = market_flow.LiveOCompare()
+            _day = datetime.fromtimestamp(now, IST).date().isoformat()
+            for _n, _e in market_flow.read_live_oi(str(OUT_FILE.parent / market_flow.LIVE_OI_FILE), now).items():
+                _sh, _why = window_oi_change(market_flow.live_o_metrics(_e))
+                if not _sh:
+                    continue
+                live_o[_n] = {"bullish": _sh[0], "bearish": _sh[1], "expiry": _e.get("exp"), "t": _e["t"]}
+                _c = oi.get(_n)
+                if isinstance(_c, dict) and type(_c.get("t")) in (int, float) and abs(_e["t"] - _c["t"]) <= 60 and _c.get("expiry") == _e.get("exp"):
+                    _cmp.add(_day, _n, _c["t"], _c.get("bullish"), _sh[0])
+            BOX_STATE["lo_stat"] = {"on": _lo_on, "n": len(live_o), "cmp_n": _cmp.n, "cmp_same": _cmp.same}
+            if not _lo_on:
+                live_o = {}
+        except Exception as exc:
+            live_o = {}
+            BOX_STATE["lo_stat"] = {"err": type(exc).__name__}
     rows = {}
     for name in list(SYMBOLS) + list(STOCK_ROSTER):
         base = BOX_STATE["rows"].get(name)
@@ -2050,6 +2076,10 @@ def box_publish(now):
             o = None   # B557 (owner 14 Dec 09:54 report, O p90 16 h): an O lean from an earlier session is not shown or voted as today's
         if isinstance(o, dict) and type(o.get("bullish")) in (int, float):
             row["O"] = {"b": o["bullish"], "s": o["bearish"], "expiry": o.get("expiry"), "pcr": o.get("pcr"), "t": o.get("t")}
+        lo = live_o.get(name)
+        if lo:   # B572: live O wins while it is fresh; the chain's PCR stays; "src" says where the lean came from
+            row["O"] = {"b": lo["bullish"], "s": lo["bearish"], "expiry": lo.get("expiry"), "pcr": (o or {}).get("pcr") if isinstance(o, dict) else None,
+                        "t": lo["t"], "src": "live"}
         rows[name] = row
     if market_open and market_flow is not None:   # B401: "where did the money go" recorder (shadow; never trades)
         try:
@@ -2074,7 +2104,7 @@ def box_publish(now):
                                                     "news_n_only": [k for k in rows if isinstance(rows[k].get("N"), dict) and "b" not in rows[k]["N"]],
                                                     "sweep_s": (list(BOX_STATE.get("sweeps") or [])[-60:]),
                                                     "c_t": {k: int(v) for k, v in (BOX_STATE.get("c_t") or {}).items()},   # B553: candle fetch time per name (report ages)
-                                                    "live_n": BOX_STATE.get("live_n", 0), "quiet": data_quiet(now),
+                                                    "live_n": BOX_STATE.get("live_n", 0), "quiet": data_quiet(now), "lo": BOX_STATE.get("lo_stat"),
                                                     "diag": dict({k: BOX_STATE.get(k) for k in ("cy_t", "cy_err", "sr_t", "sr_ok_t", "sr_err", "oi_ok_t")},   # B556
                                                                  ox=sorted([[k, (BOX_STATE.get("oi_why") or {}).get(k, "-")] for k in rows if k in STOCK_ROSTER and not rows[k].get("O")], key=lambda x: x[1] == "-")[:6])})   # B557: names with no O today + why
     text = json.dumps(table, separators=(",", ":"))
