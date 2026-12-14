@@ -12481,6 +12481,9 @@ console.log('BOT KING Lightweight Charts ready');
             row=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • Settings → पूरी जाँच",10,MUTED)],spacing=0,wrap=True)
             arm=paper_hb_cache.get("arm") or {}
             body=ft.Column([row,txt(str(arm.get("line"))[:150],10,GREEN if arm.get("got") else MUTED)],spacing=1) if arm.get("line") else row   # B552 (owner 13 Dec): temporary ARM caption, remove later
+            da=paper_hb_cache.get("data_age") or {}
+            if da.get("line"):   # B569 (owner 14 Dec): F/O data age of the names that matter + entries held by old data in 15 min
+                body=ft.Column([body,txt(str(da.get("line"))[:180],10,GOLD if da.get("warn") else GREEN)],spacing=1)
             return ft.Container(content=body,
                 bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:select(6 if prefs.get("light_layout",True) else 2))
         return desk_host("doctor_strip",build)
@@ -14944,7 +14947,8 @@ console.log('BOT KING Lightweight Charts ready');
             sig={"ok":False,"latest":None,"events":[]}
         paper_hb_cache.clear()
         paper_hb_cache.update(at=time.monotonic(),report=result,positions=positions,signals=sig,window_stats=(state.get("window_stats") if isinstance(state.get("window_stats"),dict) else {}),
-                              arm=(state.get("arm") if isinstance(state.get("arm"),dict) else None))   # B552: free ARM machine caption (latest result only)
+                              arm=(state.get("arm") if isinstance(state.get("arm"),dict) else None),   # B552: free ARM machine caption (latest result only)
+                              data_age=(state.get("data_age") if isinstance(state.get("data_age"),dict) else None))   # B569: F/O data age + entries held by old data
     async def paper_server_open(side):
         sym=chain_symbol.value
         try:

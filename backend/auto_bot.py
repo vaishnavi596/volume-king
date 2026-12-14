@@ -2864,12 +2864,14 @@ class AutoBot:
                 age = None
             if isinstance(age, (int, float)) and age > STALE_S:
                 st["why"] = "आँकड़े पुराने (%d सेकंड) — लाइव नहीं, सौदा नहीं" % age
+                self.stale_hold(name, now)
                 self.state["seen"].pop(name, None)
                 return
         box_row, scan_row = self.deps["signals"](name)
         _lb = (box_row or {}).get("last_bar")
         if LAST_BAR_MAX_S > 0 and type(_lb) in (int, float) and now - (_lb + 60) > LAST_BAR_MAX_S:   # B554: the boxes/votes were built on old candles (e.g. the last session's, before today's first fetch)
             st["why"] = "कैंडल पुरानी (आख़िरी 1-मिनट कैंडल %d सेकंड पहले) — आज की कैंडल आने तक सौदा नहीं" % int(now - _lb - 60)
+            self.stale_hold(name, now)
             self.state["seen"].pop(name, None)
             return
         bd, bp, bn = box_confidence(box_row)
@@ -2957,6 +2959,7 @@ class AutoBot:
                 except Exception:
                     pass
                 st["why"] = "ताज़ा डेटा मँगाया (%s पुराना) - अगली जाँच में फ़ैसला" % ", ".join(_old)
+                self.stale_hold(name, now)
                 return
             seen.pop("fw", None)
         side = "CE" if bd > 0 else "PE"
@@ -3266,6 +3269,19 @@ class AutoBot:
 
 def _alt_on_now(now):
     return bool(INVERT_SIGNALS and ALT_FROM and datetime.fromtimestamp(now, IST).date().isoformat() >= ALT_FROM)
+
+
+def _stale_hold(self, name, now):
+    """B569 (owner 14 Dec): remember an entry held by old/missing data (for the Home data-age line)."""
+    h = self.__dict__.setdefault("_stale_holds", [])
+    h.append((now, name))
+    del h[:-400]
+
+
+def stale_holds(self, now, window=900):
+    """(holds in the last `window` seconds, distinct names) - entries held by old data."""
+    h = [x for x in self.__dict__.get("_stale_holds", []) if now - x[0] <= window]
+    return len(h), len({x[1] for x in h})
 
 
 def tape_summary(rows, day_start=None):
@@ -3677,3 +3693,7 @@ def pool_summary(cfg, state):
         out.append("  समीक्षा: चुने %d/%d सही %.0f%% (औसत %+.2f%%) • न चुने %d/%d सही %.0f%% (औसत %+.2f%%) — चुनाव %s" % (
             s_["hit"], s_["n"], rs, s_["avg"], n_["hit"], n_["n"], rn, n_["avg"], verdict))
     return out
+
+
+AutoBot.stale_hold = _stale_hold   # B569
+AutoBot.stale_holds = stale_holds

@@ -1479,7 +1479,34 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _st["arm"] = _aw.cached()
         except Exception:
             pass
+        try:   # B569 (owner 14 Dec): Home line - F/O data age of the names that matter + entries held by old data (15 min)
+            _st["data_age"] = data_age_line(time.time())
+        except Exception:
+            pass
         return paper_json(_st)
+
+    def data_age_line(now):
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        _o, _p = mflow.read_priority(os.path.join(base, "flow-priority.json"), now)
+        names = list(dict.fromkeys(list(_o) + list(_p)))[:15]
+        fs, os_, worst = [], [], None
+        for n in names:
+            fa, oa = auto_fresh(n)
+            if fa is not None:
+                fs.append(fa)
+            if oa is not None:
+                os_.append(oa)
+            for b, a, lim in (("F", fa, 60), ("O", oa, 120)):
+                if a is not None and a > lim and (worst is None or a - lim > worst[2] - worst[3]):
+                    worst = (n, b, a, lim)
+        held, hn = auto.stale_holds(now) if hasattr(auto, "stale_holds") else (0, 0)
+        if not names:
+            return None
+        line = "डेटा (%d नाम): F ताज़ा %d/%d • O ताज़ा %d/%d" % (len(names), sum(1 for a in fs if a <= 60), len(fs), sum(1 for a in os_ if a <= 120), len(os_))
+        if worst:
+            line += " • सबसे पुराना %s %s %d से." % (worst[0], worst[1], worst[2])
+        line += " • 15 मि में पुराने डेटा से रुके %d (%d नाम)" % (held, hn)
+        return {"line": line, "warn": bool(worst or held)}
 
     class PaperSettings(BaseModel):
         daily_loss: float
