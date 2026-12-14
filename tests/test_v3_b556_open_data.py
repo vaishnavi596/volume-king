@@ -148,3 +148,43 @@ class CycleAndDigest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OldSessionO(unittest.TestCase):
+    """B557 (owner 14 Dec 09:54 report: O p90 16 h): yesterday's O lean is not today's vote; the report names the names without one."""
+
+    def test_why_codes(self):
+        self.assertEqual(runner.oi_why_code("Seven listed strikes unavailable"), "7k")
+        self.assertEqual(runner.oi_why_code("Previous OI missing for a listed leg"), "pOI")
+        self.assertEqual(runner.oi_why_code(None), "nc")
+
+    def test_publish_drops_earlier_session_o(self):
+        now = ist(2026, 12, 14, 9, 54)
+        saved = (dict(runner.BOX_STATE["oi"]), runner.BOX_STATE.get("last_out"))
+        try:
+            runner.BOX_STATE["oi"].clear()
+            runner.BOX_STATE["oi"]["SBIN"] = {"bullish": 60, "bearish": 40, "t": int(ist(2026, 12, 13, 17, 46))}
+            runner.BOX_STATE["oi"]["TCS"] = {"bullish": 60, "bearish": 40, "t": int(now - 30)}
+            runner.BOX_STATE.setdefault("oi_why", {})["SBIN"] = "pOI"
+            runner.BOX_STATE["last_out"] = {"market_open": True}
+            written = {}
+            with mock.patch.object(runner, "atomic_write", lambda p, t: written.setdefault("t", t)), \
+                    mock.patch.object(runner, "market_flow", None):
+                runner.box_publish(now)
+            table = json.loads(written["t"])
+            self.assertNotIn("O", table["rows"]["SBIN"])
+            self.assertIn("O", table["rows"]["TCS"])
+            self.assertIn(["SBIN", "pOI"], table["diag"]["ox"])
+        finally:
+            runner.BOX_STATE["oi"].clear(); runner.BOX_STATE["oi"].update(saved[0])
+            runner.BOX_STATE["last_out"] = saved[1]
+            runner.BOX_STATE["oi_why"].pop("SBIN", None)
+
+    def test_digest_counts_and_names(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        now = 1_800_000_000
+        rows = {"TCS": {"O": {"t": now - 30}}, "SBIN": {}}
+        (d / "boxes-latest.json").write_text(json.dumps({"at": now, "rows": rows, "diag": {"ox": [["SBIN", "pOI"]]}}), encoding="utf-8")
+        ln = dd.line(str(d), now)
+        self.assertIn("on=1 ox=SBIN:pOI", ln)

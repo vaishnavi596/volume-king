@@ -1416,6 +1416,24 @@ def oi_focus(now, names):
     return None
 
 
+OI_WHY_SHORT = (("Seven listed strikes", "7k"), ("Previous OI missing", "pOI"), ("Invalid strike", "stk"), ("no chain", "nc"))
+
+
+def oi_why_code(reason):
+    """B557: a 2-4 letter code for why a chain gave no O lean (shown in the short report next to the name)."""
+    r = str(reason or "no chain")
+    for k, v in OI_WHY_SHORT:
+        if r.startswith(k):
+            return v
+    return (r.split() or ["?"])[0][:6]
+
+
+def session_start(now):
+    """B557: 09:00 IST of today - an O lean older than this is from an earlier session."""
+    d = datetime.fromtimestamp(now, IST)
+    return d.replace(hour=9, minute=0, second=0, microsecond=0).timestamp()
+
+
 def oi_loop(key):
     """B264/B268: option-chain OI leans and the full chain summaries in their own thread, one name every ~OI_CALL_GAP_S s
     (Dhan allows one chain call per ~3 s), so the minute cycle is never delayed. Phones read the result, not Dhan."""
@@ -1488,9 +1506,11 @@ def oi_loop(key):
                 BOX_STATE["oi"][name] = dict(snap, t=int(now))
                 stats["ok"] += 1
                 BOX_STATE["oi_ok_t"] = int(now)   # B556: report shows how long ago the last O lean was refreshed
+                BOX_STATE.setdefault("oi_why", {}).pop(name, None)
             else:
                 stats["none"] += 1
                 stats["last"] = ("%s: %s" % (name, (snap or {}).get("reason") or "no chain"))[:80]
+                BOX_STATE.setdefault("oi_why", {})[name] = oi_why_code((snap or {}).get("reason") or "no chain")   # B557
         except urllib.error.HTTPError as exc:
             stats["fail"] += 1
             try:
@@ -1498,6 +1518,7 @@ def oi_loop(key):
             except Exception:
                 _body = ""
             stats["last"] = ("%s: HTTP %s %s" % (name, exc.code, _body)).strip()[:140]
+            BOX_STATE.setdefault("oi_why", {})[name] = str(exc.code)   # B557
             if exc.code == 429:   # shared Dhan limit (phones, index lane): retry the same name after a longer pause
                 if not picked_focus:
                     BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] - 1) % n
@@ -1505,6 +1526,7 @@ def oi_loop(key):
         except Exception as exc:
             stats["fail"] += 1
             stats["last"] = "%s: %s" % (name, type(exc).__name__)
+            BOX_STATE.setdefault("oi_why", {})[name] = type(exc).__name__[:8]   # B557
         if BOX_STATE["oi_cursor"] % 8 == 0:
             stock_state_save()
             chains_save()
@@ -1946,6 +1968,8 @@ def box_publish(now):
                 row["N"]["heads"] = nw["heads"]
         row["news_tone"] = news_tone(nw)   # B268: separate news colour (not a vote)
         o = oi.get(name)
+        if (isinstance(o, dict) and in_session(now) and type(o.get("t")) in (int, float) and o["t"] < session_start(now)):
+            o = None   # B557 (owner 14 Dec 09:54 report, O p90 16 h): an O lean from an earlier session is not shown or voted as today's
         if isinstance(o, dict) and type(o.get("bullish")) in (int, float):
             row["O"] = {"b": o["bullish"], "s": o["bearish"], "expiry": o.get("expiry"), "pcr": o.get("pcr"), "t": o.get("t")}
         rows[name] = row
@@ -1973,7 +1997,8 @@ def box_publish(now):
                                                     "sweep_s": (list(BOX_STATE.get("sweeps") or [])[-60:]),
                                                     "c_t": {k: int(v) for k, v in (BOX_STATE.get("c_t") or {}).items()},   # B553: candle fetch time per name (report ages)
                                                     "live_n": BOX_STATE.get("live_n", 0), "quiet": data_quiet(now),
-                                                    "diag": {k: BOX_STATE.get(k) for k in ("cy_t", "cy_err", "sr_t", "sr_ok_t", "sr_err", "oi_ok_t")}})   # B556
+                                                    "diag": dict({k: BOX_STATE.get(k) for k in ("cy_t", "cy_err", "sr_t", "sr_ok_t", "sr_err", "oi_ok_t")},   # B556
+                                                                 ox=sorted([[k, (BOX_STATE.get("oi_why") or {}).get(k, "-")] for k in rows if k in STOCK_ROSTER and not rows[k].get("O")], key=lambda x: x[1] == "-")[:6])})   # B557: names with no O today + why
     text = json.dumps(table, separators=(",", ":"))
     if len(text.encode("utf-8")) < 250000:
         atomic_write(BOX_FILE, text + "\n")

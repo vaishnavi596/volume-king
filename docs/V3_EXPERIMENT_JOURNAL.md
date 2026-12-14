@@ -148,6 +148,15 @@
 - 5) सौदा खुला रहते हर मिनट प्रीमियम, OI, IV, bid/ask (k=p)। OI/IV chain से है, जो हर नाम के लिए लगभग 10 मिनट में ताज़ा होती है।
 - वोट, प्रवेश, निकास में कोई बदलाव नहीं। रिपोर्ट में नई लाइन "गहरा रिकॉर्ड (सिर्फ़ दर्ज, सौदे पर असर नहीं)"।
 
+## B557 — no earlier-session O counted as today's (owner 14 Dec 09:54 report)
+
+After B556 (applied 09:50): F=290/470 (fresh), O median 975 s but p90 ~16 h (a few names still showing Sunday's 17:46 O), so=3, e=429.
+The O row kept its last lean whenever a fresh chain call gave no lean (fewer than 7 listed strikes, a leg without previous OI, a refused
+call), so those names kept Sunday's lean and its vote. e=429 comes from the futures lane (sr_err), not the chains (so=3 s).
+Fix: during the session an O lean older than today 09:00 IST is not published (not shown, not voted); the oi loop keeps a short reason per
+name; the short report adds on= (names with today's O) and ox= (up to 6 names without it, with the reason code: 7k / pOI / stk / nc /
+HTTP code). Votes, thresholds and trade rules unchanged - only stale input is withheld.
+
 ## B556 — fresh F and O after the open (owner 14 Dec 09:22, "हाँ, अभी लगाओ")
 
 Report 09:22/09:31 IST: O median ~15.6 h old, F median ~21 min (from the 09:10 pre-open fetch) with p90 still Sunday, live=11-13.

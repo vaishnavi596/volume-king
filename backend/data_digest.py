@@ -66,6 +66,8 @@ def ages(base, now):
     for k, src in (("cy", "cy_t"), ("sf", "sr_ok_t"), ("so", "oi_ok_t")):
         out[k] = int(now - dg[src]) if type(dg.get(src)) in (int, float) else None
     out["e"] = ",".join(str(dg[k]) for k in ("cy_err", "sr_err") if dg.get(k)) or None
+    ox = dg.get("ox") if isinstance(dg.get("ox"), list) else []   # B557: names with no O lean today and why
+    out["ox"] = ",".join("%s:%s" % (str(x[0])[:10], str(x[1])[:6]) for x in ox if isinstance(x, (list, tuple)) and len(x) == 2) or None
     return out
 
 
@@ -122,13 +124,16 @@ def line(base, now, trades=None, wins=None, pnl=None, arm=None):
              "cy=" + _fmt(a.get("cy")), "sf=" + _fmt(a.get("sf")), "so=" + _fmt(a.get("so"))]
     if a.get("e"):
         parts.append("e=" + str(a["e"]).replace(" ", ""))
+    parts.append("on=%s" % a["O"][2])   # B557: how many names have today's O lean
+    if a.get("ox"):
+        parts.append("ox=" + a["ox"].replace(" ", ""))
     return " ".join(parts)
 
 
 def key_line():
     return ("कोड: tr=सौदे/जीत pnl=आज का P&L ws=WS(1/0):टिक-उम्र F/O/C=बीच/90%% उम्र (s) q=भाव-तालिका उम्र "
             "live=लाइव फ्यूचर्स नाम sw=कैंडल चक्र s rs=गेटवे RAM MB av=खाली RAM MB arm=ARM मिली qt=बाज़ार बंद "
-            "cy/sf/so=मिनट-चक्र/फ्यूचर्स/चेन आख़िरी सफल (s पहले) e=आख़िरी गड़बड़ी")
+            "cy/sf/so=मिनट-चक्र/फ्यूचर्स/चेन आख़िरी सफल (s पहले) e=आख़िरी गड़बड़ी on=आज की O वाले नाम ox=बिना O वाले नाम:वजह")
 
 
 def write(base, now, **kw):
