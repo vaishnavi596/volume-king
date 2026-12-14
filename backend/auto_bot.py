@@ -185,6 +185,7 @@ ALT_FROM = os.environ.get("BOTKING_ALT_FROM", "2026-12-11")
 ALT_ONLY_INV = os.environ.get("BOTKING_ALT_ONLY_INV", "1") != "0"   # B503
 REAL_STRAIGHT = os.environ.get("BOTKING_REAL_STRAIGHT", "1") != "0"   # B533 (owner 12 Dec "ओके, सीधा"): real paper trades buy the SIGNAL's own side again; the simple mode stays and the inverted side is kept only as a paper twin (kind I) for comparison. BOTKING_REAL_STRAIGHT=0 goes back to inverted real trades.
 EARLY_CUT_ON = os.environ.get("BOTKING_EARLY_CUT", "0") == "1"   # B559 (owner 14 Dec): the 3/5-minute -3% early cut is OFF; a trade ends only at target, stop (or the 15:15 square-off). BOTKING_EARLY_CUT=1 brings it back
+PLAN_FALLBACK = os.environ.get("BOTKING_PLAN_FALLBACK", "1") != "0"   # B561: simple mode may trade on the live premium when the advisor plan lacks history
 SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
@@ -2981,6 +2982,18 @@ class AutoBot:
         if inv:
             side = "PE" if side == "CE" else "CE"   # B493: bought side is the opposite of the signal
         plan = self.deps["plan"](name, expiry, strike, side)
+        if (not plan or not plan.get("ok")) and simple and PLAN_FALLBACK and "कम है" in str((plan or {}).get("reason") or ""):
+            # B561 (owner 14 Dec 13:24, no new trade since 11:35): the simple mode never uses the advisor's levels/timing (plan is forced to NOW, fixed +-5%), but a name whose
+            # candle / daily history was still thin got "प्लान नहीं मिला" and was skipped although all boxes and filters agreed. Take the live premium itself instead.
+            try:
+                _fc = self.deps["contract"](name, expiry, strike, side)
+                if isinstance(_fc, dict) and _fc.get("seg") is not None and _fc.get("sid") is not None:
+                    self.deps["watch_raw"]("plan:%s" % name, _fc["seg"], _fc["sid"], 600)
+                    _fp = self.deps["px_raw"](_fc["seg"], _fc["sid"])
+                    if isinstance(_fp, (int, float)) and _fp > 0:
+                        plan = {"ok": True, "plan": "NOW", "premium": float(_fp), "agree_pct": 0, "ext": None, "fallback": True}
+            except Exception:
+                pass
         if not plan or not plan.get("ok"):
             st["why"] = "प्लान नहीं मिला: %s" % ((plan or {}).get("reason") or "अज्ञात")
             return
