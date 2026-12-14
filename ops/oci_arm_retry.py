@@ -11,6 +11,30 @@ import os
 import sys
 import time
 
+from datetime import datetime, timedelta, timezone
+
+IST = timezone(timedelta(hours=5, minutes=30))
+PAUSE_ON = os.environ.get("BOTKING_ARM_MARKET_PAUSE", "1") != "0"
+
+
+def market_pause_left(now=None):
+    """B565 (owner 14 Dec): seconds left in the market-hours pause (Mon-Fri 09:10-15:30 IST), else 0.
+    The retry does not run then, so its ~60 MB (the oci library) never sits in RAM next to the trading services."""
+    if not PAUSE_ON:
+        return 0
+    d = datetime.fromtimestamp(now if now is not None else time.time(), IST)
+    if d.weekday() >= 5:
+        return 0
+    start = d.replace(hour=9, minute=10, second=0, microsecond=0)
+    end = d.replace(hour=15, minute=30, second=0, microsecond=0)
+    return int((end - d).total_seconds()) if start <= d < end else 0
+
+
+if __name__ == "__main__" and market_pause_left():
+    if "--once" in sys.argv:
+        sys.exit(0)   # timer pass during market hours: nothing loaded, nothing asked
+    time.sleep(market_pause_left())
+
 try:
     import oci
 except ImportError:
@@ -70,6 +94,8 @@ def main():
     if a.once and len(sizes) > 1:   # B476: one request per pass (two in a row drew HTTP 429); the passes alternate between the sizes
         sizes = [sizes[(int(time.time()) // max(60, a.every)) % len(sizes)]]
     while True:
+        if not a.once and market_pause_left():
+            time.sleep(market_pause_left())
         for ocpus, mem in sizes:
             n += 1
             det = oci.core.models.LaunchInstanceDetails(
