@@ -582,3 +582,106 @@ def read_live(path, now, max_age=60):
         return {n: s for n, s in (d.get("names") or {}).items() if isinstance(s, dict) and type(s.get("t")) in (int, float) and 0 <= now - s["t"] <= max_age}
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+# ---- B564: 1-minute candles built from the live tick feed (gateway side); the runner uses them between Data-API checks ----
+TICK_BARS_FILE = "tick-bars.json"
+TICK_BARS_KEEP = 20
+
+
+class TickBars:
+    """Per name: the bar of the running minute from tick prices and the day's running volume; closed minutes kept (last 20).
+    A minute is only published when the feed was already running at its start (no half minute after a restart)."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.cur = {}      # name -> [ts, o, h, l, c, cumvol_at_end]
+        self.done = {}     # name -> [[ts, o, h, l, c, v], ...]
+        self.first = {}    # name -> first tick time seen
+        self.endvol = {}   # name -> running volume at the end of the last closed minute
+        self.last_write = 0.0
+
+    def add(self, name, now, px, cumvol=None):
+        try:
+            px = float(px)
+        except (TypeError, ValueError):
+            return
+        if not (px > 0 and px == px):
+            return
+        try:
+            cv = float(cumvol) if cumvol is not None else None
+        except (TypeError, ValueError):
+            cv = None
+        m = int(now // 60) * 60
+        self.first.setdefault(name, now)
+        b = self.cur.get(name)
+        if b is not None and b[0] != m:
+            self._close(name, b)
+            b = None
+        if b is None:
+            self.cur[name] = [m, px, px, px, px, cv]
+        else:
+            b[2] = max(b[2], px)
+            b[3] = min(b[3], px)
+            b[4] = px
+            if cv is not None:
+                b[5] = cv
+
+    def _close(self, name, b):
+        prev = self.endvol.get(name)
+        cv = b[5]
+        if cv is not None:
+            self.endvol[name] = cv
+        if self.first.get(name, b[0] + 1) > b[0]:
+            return   # the feed started inside this minute: open/volume incomplete
+        if cv is not None and prev is None:
+            return   # no volume mark before this minute: its volume is unknown
+        vol = max(0.0, cv - prev) if cv is not None else 0.0   # indices carry no volume
+        lst = self.done.setdefault(name, [])
+        lst.append([b[0], b[1], b[2], b[3], b[4], vol])
+        del lst[:-TICK_BARS_KEEP]
+
+    def roll(self, now):
+        """Close the bars of names that had no tick since their minute ended."""
+        m = int(now // 60) * 60
+        for n, b in list(self.cur.items()):
+            if b[0] < m:
+                self._close(n, b)
+                self.cur.pop(n, None)
+
+    def flush(self, now, every=5):
+        if now - self.last_write < every:
+            return False
+        self.last_write = now
+        self.roll(now)
+        try:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps({"at": int(now), "names": self.done}), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            return False
+        return True
+
+
+def read_tick_bars(path, now, max_age=30):
+    """name -> closed tick bars, only when the file itself is fresh (the feed is running)."""
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not (type(d.get("at")) in (int, float) and 0 <= now - d["at"] <= max_age):
+            return {}
+        return {n: b for n, b in (d.get("names") or {}).items() if isinstance(b, list) and b}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def merge_tick_bars(api_bars, tick_bars, now):
+    """API bars up to the first tick bar, then the tick bars. None when the tick bars do not reach the last closed minute
+    (then the Data API is asked as before)."""
+    if not api_bars or not tick_bars:
+        return None
+    last_closed = int(now // 60) * 60 - 60
+    if int(tick_bars[-1][0]) < last_closed:
+        return None
+    first = int(tick_bars[0][0])
+    keep = [list(b) for b in api_bars if int(b[0]) < first]   # a tick-built minute replaces the API's (maybe half-finished) bar
+    return keep + [list(b) for b in tick_bars]

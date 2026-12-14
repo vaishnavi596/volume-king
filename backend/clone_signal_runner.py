@@ -296,6 +296,8 @@ BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
 OI_CALL_GAP_S = 3.3
+OI_FOCUS_RUN = 3   # B564: 3 of every 4 chain calls go to due priority names (was every other call)
+OI_POOL_DUE_S = 45   # B564: a shortlisted name's chain is due after 45 s (was 60 s)
 OI_BACKOFF_S = 14           # B437: was 31 (gateway cooled 30 s). The gateway cooldown is 12 s since B421 - a 31 s sleep after every 429 stalled the whole candle sweep and the tables went stale (1483 'stale' decisions on 07 Dec)
 OI_STEADY_COUNT = 40
 OI_STEADY_GAP_S = 12        # once most shares have an O lean, refresh slowly and leave Dhan quota to the phones
@@ -1458,7 +1460,7 @@ def oi_loop(key):
                 _last = {k: (v or {}).get("t") for k, v in BOX_STATE["chains"].items()}
                 _want = list(market_flow.read_want(WANT_FILE, now))   # B553: a name the bot is about to enter gets its chain first (when > 20 s old)
                 _d = (market_flow.due([x for x in _want if x in names], _last, now, 20, 1)
-                      or market_flow.due([x for x in _po if x in names], _last, now, 15, 1) or market_flow.due([x for x in _pp if x in names], _last, now, 60, 1)   # B553: open trades 30 -> 15 s, shortlist 90 -> 60 s
+                      or market_flow.due([x for x in _po if x in names], _last, now, 15, 1) or market_flow.due([x for x in _pp if x in names], _last, now, OI_POOL_DUE_S, 1)   # B553: open trades 30 -> 15 s, shortlist 90 -> 60 s (B564: 45 s)
                       or market_flow.due([x for x in _pb if x in names], _last, now, 90, 1))
                 if _d:
                     fx = _d[0]
@@ -1468,11 +1470,14 @@ def oi_loop(key):
         picked_focus = bool(fx) and bool(BOX_STATE.get("oi_focus_turn"))
         if picked_focus:   # B310: every other call goes to the chain a phone is viewing; the round-robin still advances on the other turns
             name = fx
-            BOX_STATE["oi_focus_turn"] = False
+            # B564: up to OI_FOCUS_RUN priority turns in a row (open trades + the 11 shortlisted names first), then one round-robin turn
+            BOX_STATE["oi_focus_run"] = BOX_STATE.get("oi_focus_run", 0) + 1
+            BOX_STATE["oi_focus_turn"] = BOX_STATE["oi_focus_run"] < OI_FOCUS_RUN
         else:
             name = names[BOX_STATE["oi_cursor"] % n]
             BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] + 1) % n
             BOX_STATE["oi_focus_turn"] = True
+            BOX_STATE["oi_focus_run"] = 0
             if quiet_skip((BOX_STATE["chains"].get(name) or {}).get("t"), now):   # B553: market closed and this chain is already the final one
                 BOX_STATE["oi_quiet"] = BOX_STATE.get("oi_quiet", 0) + 1
                 time.sleep(60 if BOX_STATE["oi_quiet"] >= n else 1)   # a whole lap with nothing to fetch: look again in a minute
@@ -1882,6 +1887,29 @@ def telegram_loop(key):
             time.sleep(10)
 
 
+TICK_API_CHECK_S = 300   # B564: the Data API is still asked every 5 minutes per name (check + gap fill)
+_API_RAW = {}   # name -> the last API candles (4 days), the base the tick candles are added to
+
+
+def tick_candles_use(name, tbars, now):
+    """B564: when the last API fetch is under 5 minutes old and the live-tick candles reach the last closed minute,
+    rebuild the name's row from API + tick candles and skip the Data-API call. Any doubt -> False (API as before)."""
+    try:
+        c_t = (BOX_STATE.get("c_t") or {}).get(name)
+        base = _API_RAW.get(name)
+        if not tbars or not base or c_t is None or now - c_t >= TICK_API_CHECK_S:
+            return False
+        merged = market_flow.merge_tick_bars(base, tbars, now)
+        if not merged:
+            return False
+        BOX_STATE["rows"][name] = box_table.build_row(merged, now)
+        BOX_STATE["bars"][name] = merged[-CANDLE_KEEP_BARS:]
+        BOX_STATE.setdefault("tick_n", {})[name] = now
+        return True
+    except Exception:
+        return False
+
+
 def box_fetch_loop(key):
     """B268: every name's 1m candles in their own thread (Dhan Data API: 5/s, we use about 3/s at most), so the table and
     the candle store stay about a minute fresh without delaying the minute cycle."""
@@ -1901,6 +1929,12 @@ def box_fetch_loop(key):
             except Exception:
                 pass
         BOX_STATE["tier_a"] = sorted(_tier_a)
+        _tick = {}   # B564: 1-minute candles the gateway builds from live ticks (empty when the feed is down)
+        if _open_now and market_flow and hasattr(market_flow, "read_tick_bars"):
+            try:
+                _tick = market_flow.read_tick_bars(PRIORITY_FILE.parent / market_flow.TICK_BARS_FILE, started)
+            except Exception:
+                _tick = {}
         _order = [n for n in names if n in _tier_a] + [n for n in names if n not in _tier_a]   # B437: the names that matter (open/waiting trades, shortlist, indices) are fetched FIRST in every sweep
         for i, name in enumerate(_order):
             now = time.time()
@@ -1908,12 +1942,15 @@ def box_fetch_loop(key):
                 continue   # B325 -> B422: shares outside tier A get candles every 6th sweep while the market is open (was every 2nd): fewer Dhan Data-API calls, the names that matter stay fresh
             if quiet_skip(BOX_STATE.setdefault("c_t", {}).get(name), now):   # B553: market closed and this name already has the final candles
                 continue
+            if tick_candles_use(name, _tick.get(name), now):   # B564: ticks cover the newest minutes; the Data API only every 5 minutes
+                continue
             for _try in (0, 1):   # B437: a refused name is retried once after the short cooldown (it used to stay old for the rest of the sweep)
                 try:
                     resp = with_integrity(post("/clone-v2/market/candles", {
                         "symbol": name, "interval": 1, "from_date": lo, "to_date": today_iso}, key))
                     raw = resp.get("bars") or []
                     if raw:
+                        _API_RAW[name] = [list(b[:6]) for b in raw]
                         BOX_STATE["rows"][name] = box_table.build_row(raw, now)
                         BOX_STATE["bars"][name] = [list(b[:6]) for b in raw[-CANDLE_KEEP_BARS:]]
                         BOX_STATE.setdefault("c_t", {})[name] = now   # B553: candle fetch time (quiet skip + report age)

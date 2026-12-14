@@ -1303,16 +1303,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 "fromDate": body.from_date.isoformat() + " 09:15:00",
                 "toDate": (body.to_date + timedelta(days=1)).isoformat() + " 00:00:00"}
         try:
-            quota_guard()
+            quota_guard("candles")   # B564: futures candles are the Data API lane - a quote/chain cooldown no longer blocks them
             try:
                 result = provider().intraday(dict(args, oi=True))   # B253: ask for open interest too
             except HTTPException:
                 raise
-            except Exception:
+            except Exception as _e1:
+                if type(_e1).__name__ in ("DhanRateLimitError", "DhanCooldownError", "DhanLocalPacingError"):
+                    raise
                 result = provider().intraday(args)                  # provider refused the OI flag: plain candles
         except HTTPException:
             raise
         except Exception as exc:
+            if getattr(exc, "lane", None) is None and type(exc).__name__ == "DhanRateLimitError":
+                quota_start(12, "candles")   # B564: a futures-candle 429 pauses only the candle lane (was the 12 s global pause for quotes, chains and paper prices too)
+                raise HTTPException(429, "Clone Dhan request deferred",
+                    headers={"Retry-After": "12", "X-BotKing-429-Stage": "PROVIDER_QUOTA"}) from None
             provider_read_error(exc, "Clone Dhan futures candles unavailable")
         oi_series = None
         try:
@@ -2448,18 +2454,43 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             if f is not None:
                 now = time.time()
                 _added = False
+                _alive = _ws_alive(f, now)
                 for n, (seg, sid) in live_fut_targets(opt_inst).items():
                     r = f.row(str(seg), str(sid))
-                    if r and r.get("ltp") and r.get("oi") and now - r.get("t", 0) <= 10:
+                    if r and r.get("ltp") and r.get("oi") and now - r.get("t", 0) <= (LIVE_FUT_QUIET_S if _alive else 10):
                         if live_fut["obj"] is None:
                             live_fut["obj"] = mflow.LiveFut(os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), mflow.LIVE_FILE_NAME))
                         live_fut["obj"].add(n, now, r["ltp"], r["oi"])
                         _added = True
                 if _added:
                     live_fut["obj"].flush(now)
+                tick_bars_feed(f, now)
         except Exception:
             pass
         return paper.observe(prices) if prices else []
+
+    tick_bars = {"obj": None}
+
+    def tick_bars_feed(f, now):
+        """B564: 1-minute candles from the live ticks for the indices + the names the runner fetches every sweep
+        (open/waiting trades, shortlist, next batch); written every 5 s. The runner uses them between Data-API checks."""
+        if not regular_session_now() or not _ws_alive(f, now):
+            return
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        if tick_bars["obj"] is None:
+            tick_bars["obj"] = mflow.TickBars(os.path.join(base, mflow.TICK_BARS_FILE))
+        tb = tick_bars["obj"]
+        if now - tick_bars.get("names_at", 0) > 30:
+            _pf = os.path.join(base, "flow-priority.json")
+            _o, _p = mflow.read_priority(_pf, now)
+            tick_bars["names"] = [n for n in dict.fromkeys(["NIFTY", "BANKNIFTY", "SENSEX"] + list(_o) + list(_p) + list(mflow.read_batch(_pf, now))) if n in known]
+            tick_bars["names_at"] = now
+        for n in tick_bars.get("names") or []:
+            seg, sid = known[n]
+            r = f.row(str(seg), str(sid))
+            if r and r.get("ltp") and now - r.get("t", 0) <= 2:
+                tb.add(n, now, r["ltp"], r.get("vol"))
+        tb.flush(now)
 
     def ws_status_write():
         f = ws_feed["obj"]
@@ -2528,6 +2559,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     live_fut = {"obj": None}
     live_fut_off = [0.0]
     LIVE_FUT_MAX = 60
+    LIVE_FUT_QUIET_S = 90   # B564: a future with no trade for a while still has its last price - while the feed itself is live (a packet in the last 5 s) a row up to 90 s old counts (was 10 s: only the 11-13 busiest futures qualified)
+
+    def _ws_alive(f, now):
+        try:
+            st = getattr(f, "st", None) or {}   # the plain state dict (status() would also count every row each second)
+            return bool(st.get("connected")) and st.get("last") is not None and now - st["last"] <= 5
+        except Exception:
+            return False
 
     def live_fut_targets(opt_inst):
         """B414: name -> (segment, security id) of the futures of every name with an open/waiting option trade plus the bot's shortlist."""
@@ -2573,7 +2612,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         _futs = live_fut_targets(opt_inst)   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
         _wsf = ws_feed["obj"]
         if _wsf is not None:   # B440: futures already live from ticks (price + OI) are not asked again
-            _futs = {n: p for n, p in _futs.items() if not ((_wsf.row(str(p[0]), str(p[1])) or {}).get("oi") and ws_px(p[0], p[1], 10.0))}   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
+            _qa = LIVE_FUT_QUIET_S if _ws_alive(_wsf, time.time()) else 10.0   # B564: same quiet-future rule as the tick path
+            _futs = {n: p for n, p in _futs.items() if not ((_wsf.row(str(p[0]), str(p[1])) or {}).get("oi") and ws_px(p[0], p[1], _qa))}   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
         # B352: open OPTION trades are first priority - their price may be fetched even while the shared cooldown runs (shares only when no cooldown)
         _has_opt = any(x in opt_inst for x in symbols)
         if not symbols and _futs and regular_session_now() and quota_remaining() <= 0:
