@@ -3278,8 +3278,16 @@ def tape_summary(rows, day_start=None):
         return []
     out = ["ऑटो-बोट टेप (हर मिनट का फ़ैसला और 15 मिनट बाद बाज़ार की चाल):"]
     codes = {}
+    prem = []   # B567 (owner 14 Dec item 25): one line for all "प्रीमियम ₹X" codes (was ~100 lines, one per price)
     for r in dec:
-        codes.setdefault(r["c"], []).append(r)
+        c = str(r.get("c"))
+        if c.startswith("प्रीमियम ₹"):
+            try:
+                prem.append((r.get("t", 0), float(c.split("₹", 1)[1].split()[0])))
+            except (ValueError, IndexError):
+                pass
+            c = "प्रीमियम"
+        codes.setdefault(c, []).append(r)
     for code, rs in sorted(codes.items(), key=lambda kv: -len(kv[1])):
         judged = right = 0
         for r in rs:
@@ -3288,7 +3296,8 @@ def tape_summary(rows, day_start=None):
             if d and o is not None and abs(o) >= 0.03:
                 judged += 1
                 right += 1 if (o > 0) == (d > 0) else 0
-        out.append("  %-11s %3d बार%s" % (code, len(rs), (" • झुकाव 15 मिनट बाद सही %d%% (%d में)" % (round(100.0 * right / judged), judged)) if judged else ""))
+        _pp = (" (सबसे कम ₹%g, सबसे ज़्यादा ₹%g, आख़िरी ₹%g)" % (min(x[1] for x in prem), max(x[1] for x in prem), max(prem)[1])) if code == "प्रीमियम" and prem else ""
+        out.append("  %-11s %3d बार%s%s" % (code, len(rs), _pp, (" • झुकाव 15 मिनट बाद सही %d%% (%d में)" % (round(100.0 * right / judged), judged)) if judged else ""))
     bxr = {}
     for r in dec:   # B508: hit rate of each box on its own (15 minutes later), to decide which boxes to keep
         o = r.get("o15")
