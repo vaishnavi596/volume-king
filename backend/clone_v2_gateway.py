@@ -2726,6 +2726,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _uni["at"], _uni["names"] = time.time(), names
         return names
 
+    IDX_NEXT_EXP = os.environ.get("BOTKING_IDX_NEXT_EXP", "1") != "0"   # B568: BOTKING_IDX_NEXT_EXP=0 goes back to the nearest expiry
+
     def auto_strikes(name):
         option_contract(name, "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
         today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
@@ -2739,7 +2741,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     pass
         if not by_expiry:
             return None
-        expiry = min(by_expiry)
+        exps = sorted(by_expiry)
+        expiry = exps[0]
+        if IDX_NEXT_EXP and name in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY") and len(exps) > 1 \
+                and (date.fromisoformat(expiry) - date.fromisoformat(today)).days <= 1:
+            expiry = exps[1]   # B568 (owner 14 Dec item 13): index options with 0-1 day left won 44% (16 trades) vs 59% - take the next expiry
         return expiry, sorted(by_expiry[expiry])
 
     def auto_plan(name, expiry_iso, strike, side):
