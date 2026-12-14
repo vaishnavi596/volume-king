@@ -113,6 +113,7 @@ class TwinTests(unittest.TestCase):
         import sys
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
         import auto_bot as ab
+        ab.EARLY_CUT_ON = True   # B559: early cut is off by default; these twin tests exercise it
         b = ab.AutoBot.__new__(ab.AutoBot)
         b.deps = {"px_raw": lambda seg, sid: px[0]}
         b.state = {"twins": [{"id": "a", "name": "X", "side": "PE", "real_side": "CE", "strike": 100, "t": T0, "kind": "S", "qty": 10, "seg": "NSE_FNO", "sid": "1", "exit": None}]}
@@ -190,6 +191,21 @@ class TwinTests(unittest.TestCase):
         self.assertEqual([(w["kind"], w["side"]) for w in b.state["twins"]], [("PB", "CE")])
         b._shadow_pullback("X", 1, T0 + 120)           # 30-min dedupe
         self.assertEqual(len(b.state["twins"]), 1)
+
+    def test_early_cut_off_by_default(self):   # B559
+        px = [100.0]
+        ab, b = self._bot(px)
+        ab.EARLY_CUT_ON = False
+        try:
+            b._twin_tick(T0 + 5)
+            px[0] = 96.5
+            b._twin_tick(T0 + 200)
+            self.assertIsNone(b.state["twins"][0]["exit"])      # -3.5% at 3 min: still open, only stop/target end it
+            px[0] = 94.0
+            b._twin_tick(T0 + 260)
+            self.assertEqual(b.state["twins"][0]["exit"]["reason"], "STOP_LOSS")
+        finally:
+            ab.EARLY_CUT_ON = True
 
     def test_report_builds_are_serialised(self):   # B523
         import sys

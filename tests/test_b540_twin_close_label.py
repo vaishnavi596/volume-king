@@ -2,6 +2,7 @@
 import os, sys, unittest
 sys.path[:0] = [os.path.dirname(__file__), os.path.join(os.path.dirname(__file__), "..", "backend")]
 import test_b318_auto_bot as T
+T.ab.EARLY_CUT_ON = True   # B559: these tests exercise the early-cut code (switched off by default since 14 Dec)
 
 
 class TwinCloseTests(unittest.TestCase):

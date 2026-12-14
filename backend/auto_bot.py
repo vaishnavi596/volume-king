@@ -184,6 +184,7 @@ INVERT_SIGNALS = os.environ.get("BOTKING_INVERT", "1") != "0"   # B493 (owner 10
 ALT_FROM = os.environ.get("BOTKING_ALT_FROM", "2026-12-11")
 ALT_ONLY_INV = os.environ.get("BOTKING_ALT_ONLY_INV", "1") != "0"   # B503
 REAL_STRAIGHT = os.environ.get("BOTKING_REAL_STRAIGHT", "1") != "0"   # B533 (owner 12 Dec "ओके, सीधा"): real paper trades buy the SIGNAL's own side again; the simple mode stays and the inverted side is kept only as a paper twin (kind I) for comparison. BOTKING_REAL_STRAIGHT=0 goes back to inverted real trades.
+EARLY_CUT_ON = os.environ.get("BOTKING_EARLY_CUT", "0") == "1"   # B559 (owner 14 Dec): the 3/5-minute -3% early cut is OFF; a trade ends only at target, stop (or the 15:15 square-off). BOTKING_EARLY_CUT=1 brings it back
 SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
@@ -1890,9 +1891,9 @@ class AutoBot:
                 reason, ex = "STOP_LOSS", w["stop"]
             elif px >= w["target"]:
                 reason, ex = "TARGET", w["target"]
-            elif EXP_CUT5 and 60 <= age <= 300 and px <= w["entry"] * 0.97:   # B540: same 5-minute -3% cut as the real trades (B534)
+            elif EARLY_CUT_ON and EXP_CUT5 and 60 <= age <= 300 and px <= w["entry"] * 0.97:   # B540: same 5-minute -3% cut as the real trades (B534)
                 reason, ex = "BOT_EARLY_CUT5", px
-            elif not EXP_CUT5 and 180 <= age <= 420 and not w.get("ec"):
+            elif EARLY_CUT_ON and not EXP_CUT5 and 180 <= age <= 420 and not w.get("ec"):
                 w["ec"] = True
                 if px <= w["entry"] * 0.97:
                     reason, ex = "BOT_EARLY_CUT", px
@@ -2281,7 +2282,7 @@ class AutoBot:
                 else:
                     t.pop("nodata_since", None)
                     t.pop("nodata_logged", None)
-                if t.get("exp") and EXP_CUT5 and not t.get("ec") and first > 0 and 60 <= now - (t.get("t") or now) <= 300:   # B534 (owner 12 Dec): any time in the first 5 minutes at -3% or worse -> out (journal 2-11 Dec: 43 trades red at 5 min, only 4 won, -Rs74k)
+                if EARLY_CUT_ON and t.get("exp") and EXP_CUT5 and not t.get("ec") and first > 0 and 60 <= now - (t.get("t") or now) <= 300:   # B534 (owner 12 Dec): any time in the first 5 minutes at -3% or worse -> out (journal 2-11 Dec: 43 trades red at 5 min, only 4 won, -Rs74k)
                     if px <= first * 0.97:
                         t["ec"] = True
                         self._close_with(t["id"], px, "BOT_EARLY_CUT5")
@@ -2298,7 +2299,7 @@ class AutoBot:
                         self._jev(t["id"], "बोट ने +%g%% पर स्टॉप खरीद-भाव (%.2f) पर किया" % (EXP_BE_PCT, first))
                     except Exception:
                         pass
-                if t.get("exp") and not EXP_CUT5 and not t.get("ec") and 180 <= now - (t.get("t") or now) <= 420 and first > 0:   # B507 (owner 10 Dec): 3 minutes after entry the premium is still 3% or more below the entry -> cut (journal: only 2 of 33 such trades recovered; 13 of 15 above +3% won)
+                if EARLY_CUT_ON and t.get("exp") and not EXP_CUT5 and not t.get("ec") and 180 <= now - (t.get("t") or now) <= 420 and first > 0:   # B507 (owner 10 Dec): 3 minutes after entry the premium is still 3% or more below the entry -> cut (journal: only 2 of 33 such trades recovered; 13 of 15 above +3% won)
                     t["ec"] = True
                     if px <= first * 0.97:
                         self._close_with(t["id"], px, "BOT_EARLY_CUT")
