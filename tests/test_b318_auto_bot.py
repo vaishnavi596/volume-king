@@ -1282,9 +1282,9 @@ class B383Ladder(unittest.TestCase):
         self.assertTrue(placed)
         self.assertEqual(placed[0]["limit"], 99.0)
         ltp[0] = 99.6; bot.step()                       # dipped only to 99.6: the 99.00 order is still waiting
-        t[0] += 6 * 60; ltp[0] = 99.8; bot.step()       # 6 min later: follows the lowest seen (99.6 -> 99.99)
+        t[0] += ab.WAIT_FOLLOW_S + 30; ltp[0] = 99.8; bot.step()       # B573: after the follow step: follows the lowest seen (99.6 -> 99.99)
         self.assertEqual(log[-1], round(99.6 * 1.004, 2))
-        t[0] += 5 * 60; ltp[0] = 100.4; bot.step()      # 11 min: still within 2% of 100 -> taken at the market
+        t[0] += ab.WAIT_CHASE_S - ab.WAIT_FOLLOW_S; ltp[0] = 100.4; bot.step()      # B573: after the chase step: still within 2% of 100 -> taken at the market
         self.assertEqual(log[-1], round(100.4 * 1.003, 2))
         self.assertEqual(cancelled, [])
 
@@ -1296,7 +1296,7 @@ class B383Ladder(unittest.TestCase):
             bot.step(); t[0] += 20
             if placed:
                 break
-        t[0] += 11 * 60; ltp[0] = 108.0; bot.step()
+        t[0] += ab.WAIT_CHASE_S + 30; ltp[0] = 108.0; bot.step()
         self.assertEqual(log, [])
         t[0] += 2 * 60; bot.step()
         self.assertEqual(cancelled[0][1], "BOT_WAIT_EXPIRED")

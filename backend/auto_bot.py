@@ -155,8 +155,8 @@ STOP_CAP_R = float(os.environ.get("BOTKING_STOP_CAP_R", "1.25"))   # B483: stop 
 STOP_FLOOR_PCT = 8.0   # but never tighter than 8% of the premium (option noise)
 STUDY_AVG1_X, STUDY_AVG2_X, STUDY_STOP_X = 1.0, 2.0, 3.0   # B400 (owner 04 Dec 17:48): averaging FAR - level 1 at the 90% pullback, level 2 at twice it, stop at three times it (NIFTY: about 50 / 100 / 150 points); was 50% / 75% / beyond 90%
 STUDY_WIDE = True
-WAIT_FOLLOW_S = 5 * 60     # B383: a waiting order that has not filled in 5 min moves up to the lowest premium actually seen
-WAIT_CHASE_S = 10 * 60     # B383: at 10 min it is taken at the market if the premium is still near where it was placed, else dropped
+WAIT_FOLLOW_S = 2 * 60     # B573 (owner 14 Dec: wait 12 -> 5 min): was 5 min. B383: a waiting order that has not filled in 5 min moves up to the lowest premium actually seen
+WAIT_CHASE_S = 4 * 60      # B573: was 10 min. B383: at 10 min it is taken at the market if the premium is still near where it was placed, else dropped
 WAIT_CHASE_MAX_PCT = 2.0
 COST_FIXED = 47.0          # B383: two orders + GST (rupees), and the per-rupee share of a bought-and-sold option (STT, exchange, stamp, 0.25%/side slippage guess)
 COST_PER_RS = 0.0068
@@ -172,7 +172,7 @@ FLOW_MIN_AGE_S = 180       # B402: a trade younger than this is not judged yet
 WAIT_TREND_NOW_PCT = 101    # B451: advisor agreement at/above this + money FAVOUR + underlying not too stretched -> take it now, do not wait for a pullback
 WAIT_TREND_MAX_EXT = 3.0   # B451: ... "stretched" = ATRs beyond VWAP (the advisor waits from 1.5)
 FLOW_CHASE_MAX_PCT = 10.0  # B402: strong money with us -> a waiting order is taken at the market if the premium is within this % of where it was placed
-WAIT_PENDING_S = 12 * 60   # B383: was 20 min; the ladder below (5 min: follow the dip, 10 min: take it or drop it) runs inside this   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
+WAIT_PENDING_S = 5 * 60    # B573 (owner 14 Dec 'option 2'): pullback wait for 1.5-3 ATR signals 12 -> 5 min; 1.5/3 ATR limits, max 2 waits and the B519 'take now' twin unchanged. B383: was 20 min; the ladder below (5 min: follow the dip, 10 min: take it or drop it) runs inside this   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
 TIME_STOP_S = 25 * 60   # B400 (owner 04 Dec 17:48): the time-stop is OFF by default (cfg["time_stop"]=True turns it on) - no trade is cut because of the clock; the owner cuts by hand
 TIME_STOP_SHARE_S = 90 * 60   # B399 (owner 04 Dec): a share can sit flat for a long time and then move - wait 90 min (was 40, B326); the stop still protects the downside
@@ -2109,14 +2109,14 @@ class AutoBot:
             t["ch2"] = True
             if ref and ltp <= ref * (1 + WAIT_CHASE_MAX_PCT / 100.0) and ltp > lim:
                 if rp(t["id"], round(ltp * 1.003, 2)):
-                    self._log("%s: 10 मिनट में नहीं भरा, भाव %.2f अब भी पास है → बाज़ार-भाव पर ले लिया" % (t["name"], ltp))
+                    self._log("%s: %d मिनट में नहीं भरा, भाव %.2f अब भी पास है → बाज़ार-भाव पर ले लिया" % (t["name"], WAIT_CHASE_S // 60, ltp))
                     return
-            self._log("%s: 10 मिनट में नहीं भरा और भाव दूर है (%.2f) → रद्द होगा" % (t["name"], ltp))
+            self._log("%s: %d मिनट में नहीं भरा और भाव दूर है (%.2f) → रद्द होगा" % (t["name"], WAIT_CHASE_S // 60, ltp))
         elif age >= WAIT_FOLLOW_S and not t.get("ch1"):
             t["ch1"] = True
             new = round(t["low"] * 1.004, 2)
             if ref and t["low"] < ref and new > lim and rp(t["id"], new):
-                self._log("%s: 5 मिनट में भाव %.2f तक ही गिरा, ऑर्डर %.2f से बढ़ाकर %.2f किया" % (t["name"], t["low"], lim, new))
+                self._log("%s: %d मिनट में भाव %.2f तक ही गिरा, ऑर्डर %.2f से बढ़ाकर %.2f किया" % (t["name"], WAIT_FOLLOW_S // 60, t["low"], lim, new))
 
     def _regime(self, now):
         """B394: today's NIFTY move level (0 normal / 1 caution / 2 safe zone), recomputed at most every 20 s; level changes are logged."""

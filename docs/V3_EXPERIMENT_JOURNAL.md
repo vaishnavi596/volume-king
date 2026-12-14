@@ -337,3 +337,8 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Home (OTA): red line when a feed is down > 10 s in 09:15-15:30.
 - ATM option volume surges (>=3x the earlier minutes' average) and spread go to opt-surge.jsonl - record only.
 - Report/digest: dr= drops today:longest s, wo= options connection, po= 09:10/09:14, lo= live O names:agree/compared, su= surges; plus one Hindi line "फ़ीड (B572)".
+
+## B573 — pullback wait 12 -> 5 min (14 Dec 2026 night, owner chose "option 2")
+- Signals 1.5-3 ATR past VWAP still wait for a pullback, but the wait is now 5 min (was 12): follow the lowest premium at 2 min, take at market if still within 2% at 4 min, else cancel at 5 min.
+- Unchanged: 1.5 ATR wait start, 3 ATR block (B535 EXT_MAX), max 2 waits, take-now path off (WAIT_TREND_NOW_PCT 101), B519 "take now" twin recording.
+- Check after 2-3 days: wait fills/cancels vs the B519 twin, to decide whether "take now" (option 1) is better.
