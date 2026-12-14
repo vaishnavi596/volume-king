@@ -207,7 +207,8 @@ SHADOW_VOTE = os.environ.get("BOTKING_SHADOW_VOTE", "1") != "0"   # B539: weight
 HALF_BEFORE = os.environ.get("BOTKING_HALF_BEFORE", "14:00")   # B536: before this IST time new trades take half the lots ("" = off)
 EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
-EXP_BE_PCT = float(os.environ.get("BOTKING_EXP_BE_PCT", "3") or 0)   # B534: simple-mode trades: stop to the entry price at +3% (0 = off)
+EXP_BE_PCT = float(os.environ.get("BOTKING_EXP_BE_PCT", "0") or 0)   # B534: simple-mode trades: stop to the entry price at +3% (0 = off). B571 (owner 14 Dec "17 अभी हटाओ नियम"): OFF - real trades keep only +-5%; BOTKING_EXP_BE_PCT=3 brings it back
+TWIN_BE_PCT = float(os.environ.get("BOTKING_TWIN_BE_PCT", "3") or 0)   # B571: the AP twin of every real trade now records the OLD rule (stop to entry at +3%) so the two can still be compared
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
 LOCK_SHARE = 0.5         # ... but only while the money is NOT with us (FAVOUR = let it run, as before)
 MIN_STOP_PCT = 10.0
@@ -1886,7 +1887,8 @@ class AutoBot:
                 continue
             age = now - w.get("t0", w["t"])
             w["lp"] = round(float(px), 2)
-            if EXP_BE_PCT > 0 and not w.get("be") and px >= w["entry"] * (1 + EXP_BE_PCT / 100.0):   # B540: same +3% stop-to-entry rule as the real trades (B534)
+            _bep = TWIN_BE_PCT if w.get("kind") == "AP" else EXP_BE_PCT   # B571: AP twin = old +3% rule, the others follow the real trades
+            if _bep > 0 and not w.get("be") and px >= w["entry"] * (1 + _bep / 100.0):   # B540: same +3% stop-to-entry rule as the real trades (B534)
                 w["be"], w["stop"] = True, max(w["stop"], w["entry"])
             if px > w.get("hi", 0):   # B525: best / worst premium and when (for profit-booking research)
                 w["hi"], w["hi_t"] = round(float(px), 2), int(now)
@@ -3546,7 +3548,7 @@ def twin_lines(twins, journal, day_start=None):
                 datetime.fromtimestamp(w["t"], IST).strftime("%H:%M"), w["name"], "असली उल्टा" if w["kind"] == "S" else "असली सीधा", w.get("real_side"),
                 ("%+d (%s)" % (rp, (j.get("exit") or {}).get("reason"))) if isinstance(rp, (int, float)) else "चल रहा",
                 "सीधा-जुड़वाँ" if w["kind"] == "S" else "उल्टा-जुड़वाँ", w.get("side"), ("%+d (%s)" % (ex["pnl"], ex.get("reason"))) if isinstance(ex.get("pnl"), (int, float)) else "चल रहा"))
-    names = (("AS", "असली सीधा (वेट के बाद)"), ("I", "उल्टा-जुड़वाँ (वेट के बाद)"), ("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT), ("WV", "शैडो वोट F0.8/C0.4/T0.2 ≥%g (फ़िल्टर सिर्फ़ दिखाने को)" % SHADOW_MIN), ("AP", "असली का सादा जुड़वाँ (सिर्फ़ ±5%, बिना +3% BE / बहाव-निकास)"), ("PB", "पुलबैक के बाद एंट्री (संकेत के बाद %.2f%% उल्टा गिरा, फिर %.2f%% लौटा)" % (float(os.environ.get("BOTKING_PB_DIP", "0.10") or 0.10), float(os.environ.get("BOTKING_PB_BOUNCE", "0.04") or 0.04))))
+    names = (("AS", "असली सीधा (वेट के बाद)"), ("I", "उल्टा-जुड़वाँ (वेट के बाद)"), ("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT), ("WV", "शैडो वोट F0.8/C0.4/T0.2 ≥%g (फ़िल्टर सिर्फ़ दिखाने को)" % SHADOW_MIN), ("AP", "असली का पुराने-नियम वाला जुड़वाँ (±5%% + %g%% पर स्टॉप एंट्री पर)" % TWIN_BE_PCT), ("PB", "पुलबैक के बाद एंट्री (संकेत के बाद %.2f%% उल्टा गिरा, फिर %.2f%% लौटा)" % (float(os.environ.get("BOTKING_PB_DIP", "0.10") or 0.10), float(os.environ.get("BOTKING_PB_BOUNCE", "0.04") or 0.04))))
     out = ["चार चाल की तुलना (कागज़ पर; वही ±5%% / 3-मिनट कटौती / ₹25 खर्च; %% = प्रीमियम पर):"]
     for k, title in names:
         v = acc[k]
@@ -3559,7 +3561,7 @@ def twin_lines(twins, journal, day_start=None):
 
 def grid_lines(twins, day_start=None):
     """B527: for each track, the stop/target pairs ranked by total after Rs50 per trade (1 lot); 5/5 shown for reference. Pair = stop%/target% on the premium."""
-    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री", "AP": "असली-सादा"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री", "AP": "असली+3%BE"}
     out = []
     for kind in ("CI", "CS", "S", "I", "TR", "WV", "PB", "AP"):
         ws = [w for w in twins or [] if isinstance(w, dict) and w.get("kind") == kind and w.get("entry") and w.get("gd") and (day_start is None or w.get("t", 0) >= day_start)]
@@ -3588,7 +3590,7 @@ def twin_market_lines(twins, day_start=None):
     tw = [w for w in twins or [] if isinstance(w, dict) and w.get("entry") and (w.get("exit") or {}).get("pnl") is not None and (day_start is None or w.get("t", 0) >= day_start)]
     if not tw:
         return ["बाज़ार की दिशा के हिसाब से ट्रैक: अभी कोई बंद सौदा नहीं"]
-    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री", "AP": "असली-सादा"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री", "AP": "असली+3%BE"}
     grp = {}
     for w in tw:
         mv = w.get("mv")

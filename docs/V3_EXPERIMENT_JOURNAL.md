@@ -322,3 +322,8 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - If the asked-for box brought nothing new (its age only grew since the ask), the bot no longer waits again: it goes on with what it has (counted as fresh_nonew).
 - Report guard lines show "ताज़ा डेटा: 8 s बाद दोबारा जाँच N • ... बिना रुके आगे M". Env BOTKING_FRESH_RECHECK_S=0 = old behaviour.
 - Not done (waits for the 15 Dec report): dropping a stale box from the vote.
+
+## B571 (14 Dec, owner "17 अभी हटाओ नियम"): +3% stop-to-entry rule off for real trades
+- EXP_BE_PCT default 3 -> 0: real simple trades keep only the fixed +-5% stop/target (BOTKING_EXP_BE_PCT=3 brings the rule back). Other twins follow the real trades (no BE).
+- The AP twin of every real trade now records the OLD rule (TWIN_BE_PCT=3, stop to entry at +3%), so 5 days can compare with/without. Report label: "असली का पुराने-नियम वाला जुड़वाँ (±5% + 3% पर स्टॉप एंट्री पर)".
+- Found while doing this: before B571 the AP twin was not really "plain" - the twin loop applied the +3% BE to every twin kind, AP included.

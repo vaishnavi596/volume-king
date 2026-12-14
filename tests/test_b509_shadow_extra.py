@@ -216,8 +216,8 @@ class TwinTests(unittest.TestCase):
         b._twin_tick(T0 + 60)
         self.assertEqual(b.state["twins"][0]["exit"]["reason"], "TARGET")
         out = "\n".join(ab.twin_lines(b.state["twins"], []))
-        self.assertIn("असली का सादा जुड़वाँ", out)
-        self.assertIn("±5%, बिना", out)
+        self.assertIn("असली का पुराने-नियम वाला जुड़वाँ", out)   # B571: AP twin now records the old +3% rule
+        self.assertIn("±5% + 3% पर स्टॉप एंट्री पर", out)
 
     def test_report_builds_are_serialised(self):   # B523
         import sys
