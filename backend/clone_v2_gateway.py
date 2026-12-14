@@ -3061,6 +3061,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 auto.fast_manage()
             except Exception:
                 pass
+            try:
+                auto.fresh_recheck()   # B570: a name held for fresh data is looked at again ~8 s after the ask
+            except Exception:
+                pass
 
     if os.environ.get("BOTKING_PAPER_POLL") == "1":
         threading.Thread(target=paper_poll_loop, name="paper-poll", daemon=True).start()

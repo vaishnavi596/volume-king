@@ -55,6 +55,10 @@ FRESH_GATE = os.environ.get("BOTKING_FRESH_GATE", "1") != "0"
 FRESH_F_S = 60
 FRESH_O_S = 120
 FRESH_MAX_WAITS = 3
+# B570 (owner 14 Dec "अभी लगाओ"): after the bot asked for fresh data it looks at that one name again FRESH_RECHECK_S seconds later (the data comes
+# in 3-10 s) instead of waiting for the next 20 s cycle; and when the asked-for box brought nothing new (its time did not move) it does not wait
+# again but goes on with what it has. BOTKING_FRESH_RECHECK_S=0 = old behaviour.
+FRESH_RECHECK_S = float(os.environ.get("BOTKING_FRESH_RECHECK_S", "8") or 0)
 LAST_BAR_MAX_S = float(os.environ.get("BOTKING_LAST_BAR_MAX", "300") or 0)   # B554 (owner 13 Dec audit): no entry when a name's newest 1m candle is older than this (at the open the rows still held the last session's candles); 0 = off
 # B394 (owner 04 Dec 10:52): "आज की चाल" - a wild NIFTY day (250-point swing, 150-point recovery, repeated) must change how the bot behaves. Levels from NIFTY's own 1-minute bars
 # of today (zig-zag of closes); the limits come from the 27-day swing study (NIFTY avg swing 66 pts, 90% <=120, only 1% >205 = 0.8%).
@@ -914,6 +918,7 @@ class AutoBot:
         open_ids()->set of open/pending paper position ids, today_net()->float."""
         self.path, self.deps, self.clock = path, deps, clock
         self.lock = threading.Lock()
+        self._rechk = False   # B570: True while fresh_recheck() re-runs one held name (no shadow records, no tape row)
         self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True}
         self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": [], "pool": {}}
         self.pool_hist = {}
@@ -2208,6 +2213,8 @@ class AutoBot:
                 out.append("  आज: एवरेज रोका %s • पैसे से निकास %s • इंतज़ार-ऑर्डर रद्द %s • इंतज़ार छोड़कर तुरंत लिया %s • सुबह वाला सौदा रखा %s • पैसा उलटा, सौदा नहीं लिया (नाम) %s • एक दिशा की सीमा से रुके (नाम) %s" % (
                     fs.get("avg_stop", 0), fs.get("exit", 0), fs.get("wait_cancel", 0), fs.get("wait_chase", 0) + fs.get("entry_now", 0), fs.get("morning_kept", 0),
                     ",".join(fs.get("entry_block") or []) or "-", ",".join(fs.get("dir_block") or []) or "-"))
+                if fs.get("fresh_recheck") or fs.get("fresh_nonew"):   # B570
+                    out.append("  ताज़ा डेटा: %g s बाद दोबारा जाँच %d • मँगाने पर नया डेटा नहीं आया, बिना रुके आगे %d" % (FRESH_RECHECK_S, fs.get("fresh_recheck", 0), fs.get("fresh_nonew", 0)))
         return out
 
     def _flow(self, t, now):
@@ -2441,6 +2448,59 @@ class AutoBot:
                     self._jev(t["id"], "बोट ने सुबह-खिड़की के समय पर निकाला @ %.2f" % px)
             except Exception:
                 continue
+
+    def fresh_recheck(self):
+        """B570: names held by "ताज़ा डेटा मँगाया" are looked at again FRESH_RECHECK_S after the ask (called every 1-3 s by the gateway), so an entry
+        does not sit out the rest of the 20 s cycle once the data is in. Only those names; the full cycle (shadows, tape, new names) stays at 20 s."""
+        if FRESH_RECHECK_S <= 0 or not FRESH_GATE:
+            return 0
+        now = self.clock()
+        due = [n for n, s in list((self.state.get("seen") or {}).items()) if isinstance(s, dict) and s.get("fw_at") and now - s["fw_at"] >= FRESH_RECHECK_S and not s.get("rk")]
+        if not due:
+            return 0
+        ist = datetime.fromtimestamp(now, IST)
+        if ist.weekday() >= 5 or not self.cfg.get("enabled"):
+            return 0
+        if not self.lock.acquire(timeout=1.0):
+            return 0
+        done = 0
+        try:
+            if self.state.get("day") != ist.date().isoformat():
+                return 0
+            open_ids = set(self.deps["open_ids"]())
+            mine_open = [t for t in self.state["taken"] if t["id"] in open_ids and not t.get("closed_by_bot")]
+            minute = ist.hour * 60 + ist.minute
+            rules = {r["name"]: r for r in self._active_rules()}
+            for name in due:
+                s = self.state["seen"].get(name)
+                if not isinstance(s, dict) or not s.get("fw_at") or now - s["fw_at"] < FRESH_RECHECK_S or name not in rules:
+                    continue
+                s["rk"] = True   # one look per ask (a new ask clears it)
+                st = self.state["status"].setdefault(name, {})
+                before = len(self.state["taken"])
+                self._rechk = True
+                try:
+                    self._one(rules[name], name, st, now, minute, mine_open)
+                except RuntimeError as exc:
+                    st["why"] = "रुका: %s" % str(exc)[:120]
+                except Exception as exc:
+                    st["why"] = "त्रुटि: %s" % type(exc).__name__
+                finally:
+                    self._rechk = False
+                done += 1
+                self._fstat("fresh_recheck")
+                if len(self.state["taken"]) > before:
+                    try:
+                        sp = self.deps["spot"](name)
+                        if isinstance(sp, (int, float)) and sp > 0:
+                            self._tape_row(name, st, now, sp, True)
+                    except Exception:
+                        pass
+            if done:
+                self._save()
+        finally:
+            self.lock.release()
+        return done
 
     def fast_manage(self):
         """B391 (owner 4 Dec): while a bot trade is open its management (advice exit, trail, add/average follow-up, waiting-order ladder, stops to cost) must not wait for the
@@ -2836,7 +2896,7 @@ class AutoBot:
             st["why"] = "इस नाम का सौदा पहले से खुला"
             return
         try:
-            if SHADOW_VOTE and _alt_on_now(now):
+            if SHADOW_VOTE and not self._rechk and _alt_on_now(now):
                 self._shadow_vote(name, now)   # B539: weighted-vote paper track (records only)
         except Exception:
             pass
@@ -2845,7 +2905,7 @@ class AutoBot:
         _tday = (1 if _mv > 0 else -1) if (TREND_REAL and int(_rg.get("level") or 0) >= 2 and isinstance(_mv, (int, float)) and abs(_mv) >= TREND_PCT) else 0   # B538 (owner 12 Dec, test): a one-sided NIFTY day in the safe zone allows trades WITH NIFTY's direction only
         if int(_rg.get("level") or 0) >= 2 and not _tday:      # B394: a wild NIFTY day - the safe zone: no new trade until the market is calm again
             try:   # B522: the safe zone blocks exactly the one-sided trend days - still record the straight trend shadow (paper only) before returning
-                if _alt_on_now(now):
+                if _alt_on_now(now) and not self._rechk:
                     _br, _sr = self.deps["signals"](name)
                     _bd, _bp, _ = box_confidence(_br)
                     _fd, _fp, _ = filter_confidence(_sr)
@@ -2902,12 +2962,12 @@ class AutoBot:
             self.state["seen"].pop(name, None)
             return
         try:
-            if _alt_on_now(now):
+            if _alt_on_now(now) and not self._rechk:
                 self._shadow_instant(name, bd, now)   # B519: instant shadows (no stability / confirmation wait)
         except Exception:
             pass
         try:
-            if _alt_on_now(now):
+            if _alt_on_now(now) and not self._rechk:
                 self._shadow_trend(name, bd, now)   # B522: trend-day straight shadow (records only)
                 self._shadow_pullback(name, bd, now)   # B558: pullback-then-entry shadow (records only)
         except Exception:
@@ -2951,8 +3011,17 @@ class AutoBot:
                 _old.append("F %d से." % _fa)
             if _oa is not None and _oa > FRESH_O_S:
                 _old.append("O %d से." % _oa)
-            if _old and seen.get("fw", 0) < FRESH_MAX_WAITS:
+            _nonew = False
+            if _old and FRESH_RECHECK_S > 0 and seen.get("fw_at"):   # B570: did the fetch we asked for bring anything? (a box whose age only grew = nothing new)
+                _el = now - seen["fw_at"]
+                _chk = [(a, a0) for a, a0, lim in ((_fa, seen.get("fa0"), FRESH_F_S), (_oa, seen.get("oa0"), FRESH_O_S)) if a is not None and a > lim]
+                _nonew = bool(_chk) and all(a0 is not None and a >= a0 + _el - 3 for a, a0 in _chk)
+                if _nonew:
+                    self._fstat("fresh_nonew")
+            if _old and not _nonew and seen.get("fw", 0) < FRESH_MAX_WAITS:
                 seen["fw"] = seen.get("fw", 0) + 1
+                seen["fw_at"], seen["fa0"], seen["oa0"] = now, _fa, _oa
+                seen.pop("rk", None)
                 try:
                     if self.deps.get("want_fresh"):
                         self.deps["want_fresh"](name)
@@ -2961,7 +3030,8 @@ class AutoBot:
                 st["why"] = "ताज़ा डेटा मँगाया (%s पुराना) - अगली जाँच में फ़ैसला" % ", ".join(_old)
                 self.stale_hold(name, now)
                 return
-            seen.pop("fw", None)
+            for _k in ("fw", "fw_at", "fa0", "oa0"):
+                seen.pop(_k, None)
         side = "CE" if bd > 0 else "PE"
         gside = side   # B493: the side the signal/gates judged
         pick = self.deps["strikes"](name)

@@ -316,3 +316,9 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - **क्यों:** 14 Dec को 462 बार एंट्री "ताज़ा डेटा मँगाया" पर रुकी (F >60 s / O >120 s)। मालिक को लाइव दिखे कि दिक्कत बची है या नहीं।
 - **क्या:** `/clone-v2/paper/state` में `data_age`: खुले/चुने नामों (≤15) में कितनों का F (≤60 s) और O (≤120 s) ताज़ा, सबसे पुराना नाम-बॉक्स, और पिछले 15 मिनट में पुराने डेटा से रुकी एंट्री (ताज़ा-डेटा इंतज़ार, आँकड़े पुराने, कैंडल पुरानी)। ऐप: डॉक्टर पट्टी में ARM लाइन के नीचे (OTA), कुछ पुराना हो तो पीला।
 - **नहीं बदला:** कोई नियम, वोट या गेट। प्रस्ताव 2 (पुराना बॉक्स वोट से हटाना, इंतज़ार 1 बार) 15 Dec की रिपोर्ट के बाद तय होगा।
+
+## B570 (14 Dec, owner "अभी लगाओ"): fresh-data gate looks again ~8 s after the ask
+- After "ताज़ा डेटा मँगाया" the bot re-checks only that name FRESH_RECHECK_S=8 s later (gateway auto-fast loop calls auto.fresh_recheck()), instead of waiting the rest of the 20 s cycle. No shadow records / tape row on that look; the full cycle stays at 20 s.
+- If the asked-for box brought nothing new (its age only grew since the ask), the bot no longer waits again: it goes on with what it has (counted as fresh_nonew).
+- Report guard lines show "ताज़ा डेटा: 8 s बाद दोबारा जाँच N • ... बिना रुके आगे M". Env BOTKING_FRESH_RECHECK_S=0 = old behaviour.
+- Not done (waits for the 15 Dec report): dropping a stale box from the vote.
