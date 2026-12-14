@@ -1754,6 +1754,61 @@ class AutoBot:
                         "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
         last[key] = int(now)
 
+    PB_DIP = float(os.environ.get("BOTKING_PB_DIP", "0.10") or 0.10)   # B558: pullback depth (underlying %% against the signal) before the bounce entry
+    PB_BOUNCE = float(os.environ.get("BOTKING_PB_BOUNCE", "0.04") or 0.04)   # B558: bounce back (underlying %% in the signal direction from the dip low) that triggers the entry
+
+    def _shadow_pullback(self, name, bd, now):
+        """B558 (owner 14 Dec, "ok"): PULLBACK-THEN-ENTRY track (kind PB). Money comes after a small correction, not on the chase. When a signal exists we note the underlying
+        price; we wait until it dips PB_DIP%% AGAINST the signal and then bounces PB_BOUNCE%% back in the signal direction, and only then open a STRAIGHT paper shadow
+        (same +-SIMPLE_PCT / 3-min cut / Rs25 costs). Pending ideas expire after 20 minutes; max 1 per name per 30 min, 25/day. Records only, never a real order."""
+        if not (self.deps.get("contract") and self.deps.get("watch_raw") and self.deps.get("strikes") and self.deps.get("spot")):
+            return
+        spot = self.deps["spot"](name)
+        if not isinstance(spot, (int, float)) or spot <= 0:
+            return
+        pend = self.state.setdefault("pb_pend", {})
+        last = self.state.setdefault("sh_last", {})
+        key = "PB|%s|%s" % (name, bd)
+        if now - last.get(key, 0) < 1800:
+            return
+        pb = pend.get(name)
+        if not pb or pb.get("bd") != bd or now - pb.get("t", 0) > 1200:
+            pend[name] = {"bd": bd, "t": int(now), "p0": float(spot), "low": float(spot), "dip": False}
+            return
+        sgn = 1.0 if bd > 0 else -1.0
+        adv = sgn * (float(spot) - pb["p0"]) / pb["p0"] * 100.0     # + = moving our way
+        if not pb["dip"]:
+            if adv < pb.get("worst", 0.0):
+                pb["worst"] = adv
+                pb["low"] = float(spot)
+            if pb.get("worst", 0.0) <= -self.PB_DIP:
+                pb["dip"] = True
+            return
+        if sgn * (float(spot) - pb["low"]) / pb["low"] * 100.0 < self.PB_BOUNCE:
+            if sgn * (float(spot) - pb["low"]) < 0:
+                pb["low"] = float(spot)
+            return
+        tw = self.state.get("twins") or []
+        today = datetime.fromtimestamp(now, IST).date()
+        if sum(1 for w in tw if w.get("exit") is None) >= 12 or sum(1 for w in tw if w.get("kind") == "PB" and datetime.fromtimestamp(w["t"], IST).date() == today) >= 25:
+            return
+        pick = self.deps["strikes"](name)
+        if not pick:
+            return
+        expiry, strikes = pick
+        strike = min(strikes, key=lambda k: abs(k - spot))
+        side = "CE" if bd > 0 else "PE"
+        tc = self.deps["contract"](name, expiry, strike, side)
+        if not (isinstance(tc, dict) and tc.get("seg") is not None and tc.get("sid") is not None):
+            return
+        wid = "%s-PB-%d" % (name, int(now))
+        self.deps["watch_raw"]("twin:%s" % wid, tc["seg"], tc["sid"], 8 * 3600)
+        mv = (self._regime(now) or {}).get("move_pct")
+        self._twin_add({"id": wid, "kind": "PB", "name": name, "side": side, "real_side": None, "strike": strike, "t": int(now), "mv": mv,
+                        "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
+        last[key] = int(now)
+        pend.pop(name, None)
+
     GRID_S = (3, 4, 5)
     GRID_T = (3, 4, 5, 6)
 
@@ -2850,6 +2905,7 @@ class AutoBot:
         try:
             if _alt_on_now(now):
                 self._shadow_trend(name, bd, now)   # B522: trend-day straight shadow (records only)
+                self._shadow_pullback(name, bd, now)   # B558: pullback-then-entry shadow (records only)
         except Exception:
             pass
         if not stable:
@@ -3357,7 +3413,7 @@ def twin_lines(twins, journal, day_start=None):
     if not tw:
         return ["चार चाल की तुलना (कागज़ पर): अभी कोई सौदा नहीं"]
     real = {j.get("id"): j for j in journal or [] if isinstance(j, dict)}
-    acc = {"A": [], "S": [], "AS": [], "I": [], "CI": [], "CS": [], "TR": [], "WV": []}
+    acc = {"A": [], "S": [], "AS": [], "I": [], "CI": [], "CS": [], "TR": [], "WV": [], "PB": []}
     pairs = []
     for w in tw:
         ex = w.get("exit") or {}
@@ -3372,7 +3428,7 @@ def twin_lines(twins, journal, day_start=None):
                 datetime.fromtimestamp(w["t"], IST).strftime("%H:%M"), w["name"], "असली उल्टा" if w["kind"] == "S" else "असली सीधा", w.get("real_side"),
                 ("%+d (%s)" % (rp, (j.get("exit") or {}).get("reason"))) if isinstance(rp, (int, float)) else "चल रहा",
                 "सीधा-जुड़वाँ" if w["kind"] == "S" else "उल्टा-जुड़वाँ", w.get("side"), ("%+d (%s)" % (ex["pnl"], ex.get("reason"))) if isinstance(ex.get("pnl"), (int, float)) else "चल रहा"))
-    names = (("AS", "असली सीधा (वेट के बाद)"), ("I", "उल्टा-जुड़वाँ (वेट के बाद)"), ("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT), ("WV", "शैडो वोट F0.8/C0.4/T0.2 ≥%g (फ़िल्टर सिर्फ़ दिखाने को)" % SHADOW_MIN))
+    names = (("AS", "असली सीधा (वेट के बाद)"), ("I", "उल्टा-जुड़वाँ (वेट के बाद)"), ("A", "असली उल्टा (वेट के बाद)"), ("S", "सीधा-जुड़वाँ (वेट के बाद)"), ("CI", "उल्टा तुरंत (बिना वेट)"), ("CS", "सीधा तुरंत (बिना वेट)"), ("TR", "रुझान-दिन सीधा (NIFTY खुले से ≥%.1f%% उसी दिशा में, VIX नियम बिना)" % TREND_PCT), ("WV", "शैडो वोट F0.8/C0.4/T0.2 ≥%g (फ़िल्टर सिर्फ़ दिखाने को)" % SHADOW_MIN), ("PB", "पुलबैक के बाद एंट्री (संकेत के बाद %.2f%% उल्टा गिरा, फिर %.2f%% लौटा)" % (float(os.environ.get("BOTKING_PB_DIP", "0.10") or 0.10), float(os.environ.get("BOTKING_PB_BOUNCE", "0.04") or 0.04))))
     out = ["चार चाल की तुलना (कागज़ पर; वही ±5%% / 3-मिनट कटौती / ₹25 खर्च; %% = प्रीमियम पर):"]
     for k, title in names:
         v = acc[k]
@@ -3385,9 +3441,9 @@ def twin_lines(twins, journal, day_start=None):
 
 def grid_lines(twins, day_start=None):
     """B527: for each track, the stop/target pairs ranked by total after Rs50 per trade (1 lot); 5/5 shown for reference. Pair = stop%/target% on the premium."""
-    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री"}
     out = []
-    for kind in ("CI", "CS", "S", "I", "TR", "WV"):
+    for kind in ("CI", "CS", "S", "I", "TR", "WV", "PB"):
         ws = [w for w in twins or [] if isinstance(w, dict) and w.get("kind") == kind and w.get("entry") and w.get("gd") and (day_start is None or w.get("t", 0) >= day_start)]
         if not ws:
             continue
@@ -3414,7 +3470,7 @@ def twin_market_lines(twins, day_start=None):
     tw = [w for w in twins or [] if isinstance(w, dict) and w.get("entry") and (w.get("exit") or {}).get("pnl") is not None and (day_start is None or w.get("t", 0) >= day_start)]
     if not tw:
         return ["बाज़ार की दिशा के हिसाब से ट्रैक: अभी कोई बंद सौदा नहीं"]
-    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट"}
+    tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री"}
     grp = {}
     for w in tw:
         mv = w.get("mv")

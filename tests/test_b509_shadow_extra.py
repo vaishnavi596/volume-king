@@ -170,6 +170,27 @@ class TwinTests(unittest.TestCase):
         self.assertEqual(len(b.state["twins"]), 1)
         self.assertIn("रुझान-दिन", "\n".join(ab.twin_lines(b.state["twins"], [])))
 
+    def test_pullback_entry_after_dip_and_bounce(self):   # B558
+        px = [100.0]
+        ab, b = self._bot(px)
+        b.state["twins"] = []
+        sp = [1000.0]
+        b.deps.update({"contract": lambda n, e, s, side: {"seg": "NSE_FNO", "sid": 7, "lot": 50}, "watch_raw": lambda *a: None,
+                       "strikes": lambda n: ("2026-12-29", [90, 100, 110]), "spot": lambda n: sp[0]})
+        b._regime = lambda now: {"move_pct": 0.1}
+        b._shadow_pullback("X", 1, T0)                 # signal noted at 1000
+        sp[0] = 1000.5
+        b._shadow_pullback("X", 1, T0 + 30)            # moved our way: no entry (no chase)
+        self.assertEqual(b.state["twins"], [])
+        sp[0] = 998.5
+        b._shadow_pullback("X", 1, T0 + 60)            # dip -0.15% against: armed
+        self.assertEqual(b.state["twins"], [])
+        sp[0] = 999.1
+        b._shadow_pullback("X", 1, T0 + 90)            # bounce +0.06% from the low: entry
+        self.assertEqual([(w["kind"], w["side"]) for w in b.state["twins"]], [("PB", "CE")])
+        b._shadow_pullback("X", 1, T0 + 120)           # 30-min dedupe
+        self.assertEqual(len(b.state["twins"]), 1)
+
     def test_report_builds_are_serialised(self):   # B523
         import sys
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
