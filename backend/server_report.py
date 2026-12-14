@@ -377,6 +377,32 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         lines.append("सौदा-आँकड़े नहीं बन सके (%s)" % type(exc).__name__)
     dl = _json(base / "daily-latest.json") or {}
     lines.append("दैनिक कैंडल: %s नाम" % len(dl.get("bars") or {}))
+    try:   # B562 (owner 14 Dec): which names the advisor would call "इतिहास कम" (no plan) - candles < 30 / no 5-min ATR / daily history < 5 days. Records only.
+        try:
+            from . import trade_advisor as _ta
+        except ImportError:
+            import trade_advisor as _ta
+        _dbars = dl.get("bars") or {}
+        _thin = {}
+        for _n in sorted(set(bars) | set(_dbars)):
+            try:
+                _c = _ta.build_context(bars.get(_n), _dbars.get(_n), None, None, None, time.time())
+            except Exception:
+                _c = None
+            if _c is None:
+                if bars.get(_n) is None:
+                    _thin[_n] = "कैंडल नहीं"
+                elif not _dbars.get(_n):
+                    _thin[_n] = "कैंडल<30+दैनिक नहीं"
+                else:
+                    _thin[_n] = "कैंडल<30"
+            elif not _c.get("atr5"):
+                _thin[_n] = "ATR नहीं"
+            elif not _c.get("profile"):
+                _thin[_n] = "दैनिक<5 दिन (%d)" % len([b for b in (_dbars.get(_n) or [])])
+        lines.append("इतिहास कम (प्लान नहीं बनेगा): %d नाम%s" % (len(_thin), (" • " + " | ".join("%s: %s" % kv for kv in list(_thin.items())[:30])) if _thin else " • सब नामों का इतिहास पूरा"))
+    except Exception as exc:
+        lines.append("इतिहास-जाँच नहीं बनी (%s)" % type(exc).__name__)
     try:   # B485: the pool engine's night ranking (kept in the auto-bot state; no separate file or module)
         try:
             from . import auto_bot as _ab3
