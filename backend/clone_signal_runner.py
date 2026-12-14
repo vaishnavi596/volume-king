@@ -1566,33 +1566,74 @@ def candles_load():
         pass
 
 
+def daily_file_names():
+    """B563: names present in the daily file (0 when missing)."""
+    try:
+        return set((json.loads(DAILY_FILE.read_text(encoding="utf-8")).get("bars") or {}).keys())
+    except Exception:
+        return set()
+
+
+def daily_collect(names, old, fetch, sleep=time.sleep, passes=4, pause=20.0):
+    """B563 (owner 14 Dec, report: daily candles for only 21 of 54 names -> 33 names "इतिहास कम" all day): a name that fails (429) is retried in later passes
+    and, if it still fails, keeps its bars from the previous file instead of being dropped. `fetch(name)` returns bars or None."""
+    got = {n: v for n, v in (old or {}).items() if n in names and v}
+    fresh = set()
+    todo = list(names)
+    for k in range(passes):
+        nxt = []
+        for name in todo:
+            try:
+                bars = fetch(name)
+            except Exception:
+                bars = None
+            if bars:
+                got[name] = [list(b[:6]) for b in bars[-DAILY_KEEP:]]
+                fresh.add(name)
+            else:
+                nxt.append(name)
+        todo = nxt
+        if not todo:
+            break
+        sleep(pause * (k + 1))
+    return got, fresh, todo
+
+
 def daily_fetch_loop(key):
-    """B274: daily candles (last ~45 sessions) for every name, refreshed about twice a day, for the trade advisor (5/10/30-day ranges and trend)."""
+    """B274: daily candles (last ~45 sessions) for every name, refreshed about twice a day, for the trade advisor (5/10/30-day ranges and trend).
+    B563: failed names are retried and keep their older bars; the file counts as fresh only when (nearly) every name is in it."""
     names = list(SYMBOLS) + list(STOCK_ROSTER)
     while True:
         try:
-            fresh = DAILY_FILE.exists() and time.time() - DAILY_FILE.stat().st_mtime < 12 * 3600
+            age_ok = DAILY_FILE.exists() and time.time() - DAILY_FILE.stat().st_mtime < 12 * 3600
         except OSError:
-            fresh = False
+            age_ok = False
+        have = daily_file_names()
+        fresh = age_ok and len(have & set(names)) >= int(0.9 * len(names))
         if not fresh:
             today = datetime.fromtimestamp(time.time(), IST).date()
             lo = (today - timedelta(days=75)).isoformat()
-            got = {}
-            for name in names:
+            try:
+                old = json.loads(DAILY_FILE.read_text(encoding="utf-8")).get("bars") or {}
+            except Exception:
+                old = {}
+
+            def _fetch(name):
                 try:
                     resp = with_integrity(post("/clone-v2/market/daily", {"symbol": name, "interval": 1, "from_date": lo,
                                                                          "to_date": today.isoformat()}, key))
-                    bars = resp.get("bars") or []
-                    if bars:
-                        got[name] = [list(b[:6]) for b in bars[-DAILY_KEEP:]]
+                    return resp.get("bars") or None
                 except urllib.error.HTTPError as exc:
                     if exc.code == 429:
                         time.sleep(OI_BACKOFF_S)
+                    return None
                 except Exception:
-                    pass
-            if len(got) >= 10:   # never replace a good file with a nearly empty one
+                    return None
+
+            got, got_new, missing = daily_collect(names, old, _fetch)
+            if len(got) >= 10 and got_new:   # never replace a good file with a nearly empty one
                 atomic_write(DAILY_FILE, json.dumps({"v": 1, "at": int(time.time()), "bars": got}, separators=(",", ":")) + "\n")
-        time.sleep(1800)
+        time.sleep(1800 if fresh else 600)
 
 
 MOVE_FILE = Path(os.environ.get("BOTKING_MOVE_OUT", str(OUT_FILE.parent / "move-study.json")))
