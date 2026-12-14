@@ -148,6 +148,24 @@
 - 5) सौदा खुला रहते हर मिनट प्रीमियम, OI, IV, bid/ask (k=p)। OI/IV chain से है, जो हर नाम के लिए लगभग 10 मिनट में ताज़ा होती है।
 - वोट, प्रवेश, निकास में कोई बदलाव नहीं। रिपोर्ट में नई लाइन "गहरा रिकॉर्ड (सिर्फ़ दर्ज, सौदे पर असर नहीं)"।
 
+## B556 — fresh F and O after the open (owner 14 Dec 09:22, "हाँ, अभी लगाओ")
+
+Report 09:22/09:31 IST: O median ~15.6 h old, F median ~21 min (from the 09:10 pre-open fetch) with p90 still Sunday, live=11-13.
+
+Causes found in the code (no server log available):
+- F: the 09:10 pre-open futures fetch holds Friday's bars; `fut_live_update` refuses another day, and stock_refresh dropped every
+  live name that had any tail - so live names were never refreshed. Also a failed index quote call in the minute cycle aborted the
+  whole minute (stock_refresh, box table, signals file all skipped).
+- O: the expiry cache was keyed by the day, so on Monday every name needed an extra expiry call in the 1-per-3 s option lane (first lap
+  ~2x slower, cache empty after the 04:04 restart); a 429 on that call benched the name for 5 minutes; the fast 3.3 s gap depended on the
+  minute cycle's market_open copy.
+
+Fix: live covers a name only with TODAY's tail; after 09:16 up to 8 names whose F is from an older session go first each run; a failed
+index quote uses the quote table and the futures refresh runs even if the cycle fails; the nearest expiry is reused while >= today
+(also from the saved chain, so it survives a restart; dropped when the chain refuses it); a 429 no longer benches a name; the fast chain
+gap applies from 09:14. Digest gains cy/sf/so (seconds since the last good minute cycle / futures refresh / chain lean) and e= (last error).
+No vote, threshold or trade rule changed.
+
 ## B555 - 14 Dec 2026 03:52 IST (owner: "9:30 तक सौदा नहीं होगा, 9:30 के बाद से सौदा होगा") - no new trade before 09:30
 
 Owner looked at the deep check (before 14:00: 171 trades, 27% won, -1.44 lakh, 8 of 10 days negative; after 14:00 flat once two big single trades are left out) and chose to let today run as it is, with one change: no new trade before 09:30 IST. The 09:17-09:25 morning window takes no trade either. Data, boxes, shadows and the 15:15 close are unchanged. BOTKING_ENTRY_FROM ("" = off). The 14:00-only idea was NOT applied.

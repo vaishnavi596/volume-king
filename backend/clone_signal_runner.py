@@ -446,14 +446,25 @@ def oi_snapshot(key, symbol, today_iso, expiry_cache, gap_s=0, chain_sink=None):
     if window_oi_change is None:
         return None
     exp = expiry_cache.get(symbol)
+    reused = False
+    if not exp or exp[0] != today_iso:
+        # B556 (owner 14 Dec 09:22 report, O 15 h old): the nearest listed expiry only changes when it has passed, so the cached one (or the
+        # one saved with the last chain, which survives a restart) is reused while it is still >= today. Before, every name needed a fresh
+        # expiry call each morning - two option calls per name in the slow 1-per-3 s lane, so the first lap after the open took ~2x as long.
+        _old = exp[1] if exp else ((BOX_STATE.get("chains") or {}).get(symbol) or {}).get("expiry")
+        if isinstance(_old, str) and _old >= today_iso:
+            exp = (today_iso, _old)
+            expiry_cache[symbol] = exp
+            reused = True
     if not exp or exp[0] != today_iso:
         _bad = expiry_cache.get(symbol + "!")   # B490: a failed expiry lookup (token, 429, 5xx) is not retried every cycle - wait 5 minutes (it was 79 calls per 10 minutes)
         if _bad and time.time() - _bad < 300:
             return None
         try:
             dates = post("/clone-v2/market/options/expiries", {"symbol": symbol}, key).get("expiries") or []
-        except Exception:
-            expiry_cache[symbol + "!"] = time.time()
+        except Exception as exc:
+            if not (isinstance(exc, urllib.error.HTTPError) and exc.code == 429):   # B556: a pacing refusal is retried after the loop's own back-off, not 5 min later
+                expiry_cache[symbol + "!"] = time.time()
             raise
         nxt = next((d for d in dates if isinstance(d, str) and d >= today_iso), None)
         if not nxt:
@@ -464,7 +475,12 @@ def oi_snapshot(key, symbol, today_iso, expiry_cache, gap_s=0, chain_sink=None):
         expiry_cache[symbol] = exp
         if gap_s:
             time.sleep(gap_s)
-    metrics = post("/clone-v2/market/options/chain", {"symbol": symbol, "expiry": exp[1]}, key)
+    try:
+        metrics = post("/clone-v2/market/options/chain", {"symbol": symbol, "expiry": exp[1]}, key)
+    except Exception as exc:
+        if reused and not (isinstance(exc, urllib.error.HTTPError) and exc.code == 429):
+            expiry_cache.pop(symbol, None)   # B556: a reused expiry the chain refuses is looked up fresh next turn
+        raise
     share, reason = window_oi_change(metrics)
     if chain_sink is not None:   # B268: the whole chain summary is kept on the server (phones read it, not Dhan)
         chain_sink["metrics"] = {k: metrics.get(k) for k in ("ce_oi", "pe_oi", "pcr", "max_pain", "strike_count", "atm_window", "atm_window_status", "source", "freshness", "signal_eligible") if k in metrics}   # B317: the phone rejects a chain without source/freshness/signal_eligible
@@ -556,7 +572,12 @@ def cycle(key, now, minute_index, previous):
                 if snap:
                     out.setdefault("oi_lean", {})[s_] = dict(snap, t=int(now), closed=True)
         return out
-    quotes = post("/clone-v2/market/quotes", {"symbols": list(SYMBOLS)}, key).get("quotes", {})
+    try:
+        quotes = post("/clone-v2/market/quotes", {"symbols": list(SYMBOLS)}, key).get("quotes", {})
+    except Exception as exc:   # B556: the quote lane's own table stands in; before, one refused call skipped the whole minute
+        quotes = {s: {"ltp": float((QUOTE_PREV.get(s) or (None,))[0])} for s in SYMBOLS
+                  if type((QUOTE_PREV.get(s) or (None,))[0]) in (int, float)}
+        out["quote_err"] = ("%s" % (getattr(exc, "code", None) or type(exc).__name__))[:12]
     today = datetime.fromtimestamp(now, IST).date().isoformat()
     m_bars = {}
     out["spot"] = {s: (quotes.get(s) or {}).get("ltp") for s in SYMBOLS
@@ -1118,8 +1139,10 @@ def fut_refresh_name(key, name, futures, lo, today_iso, now):
             return False
         row["src"] = "c"
         STOCK_STATE["fut"][name] = row
+        BOX_STATE["sr_ok_t"] = int(time.time())   # B556: report line sf= (age of the last good futures refresh)
         return True
-    except Exception:
+    except Exception as exc:
+        BOX_STATE["sr_err"] = ("%s" % (getattr(exc, "code", None) or type(exc).__name__))[:12]
         return False   # one share failing never stops the rotation
 
 
@@ -1188,13 +1211,21 @@ def stock_refresh(key, now, today_iso):
              + market_flow.due(market_flow.read_batch(PRIORITY_FILE, now), {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, now, 300, 4) if n in futures] if market_flow else []   # B442
     _prio = list(dict.fromkeys(_prio))
     _livef = market_flow.read_live(str(OUT_FILE.parent / market_flow.LIVE_FILE_NAME), now) if market_flow else {}   # B417
-    _prio = [n for n in _prio if n not in _livef or n not in FUT_TAIL]   # B553: a live name still needs one candle tail to extend
+    # B553: a live name still needs one candle tail to extend. B556 (owner 14 Dec 09:22 report, F stale, live=11): the tail must be from
+    # TODAY - a 09:10 pre-open fetch holds Friday's bars, fut_live_update refuses another day, and this line used to drop the name for good.
+    _prio = [n for n in _prio if n not in _livef or (FUT_TAIL.get(n) or {}).get("day") != today_iso
+             or (STOCK_STATE["fut"].get(n) or {}).get("day") != today_iso]
+    _ist = datetime.fromtimestamp(now, IST)
+    if in_session(now) and (_ist.hour, _ist.minute) >= (9, 16):   # B556: after the open, every F still from an older session is fetched first (8 a run)
+        _old_day = [n for n in names if n not in SYMBOLS and (STOCK_STATE["fut"].get(n) or {}).get("day") != today_iso]
+        _prio = list(dict.fromkeys(_old_day[:8] + _prio))
     _prio = [n for n in _prio if n not in SYMBOLS]   # the indices' futures come from the minute cycle itself
     _rot = picked[:max(3, STOCK_FUT_PER_CYCLE - len(_prio))]   # the rotation keeps at least 3 names a cycle; the cursor advances only by what was used
     for name in _prio + [n for n in _rot if n not in _prio]:
         if quiet_skip((STOCK_STATE["fut"].get(name) or {}).get("t"), now):   # B553: market closed, F already from the final candles
             continue
         fut_refresh_name(key, name, futures, lo, today_iso, now)
+    BOX_STATE["sr_t"] = int(time.time())   # B556: when the last futures refresh run finished
     STOCK_STATE["cursor"] = (start + len(_rot)) % max(1, len(names) or 1)
     if not NEWS_ON:
         STOCK_STATE["news"] = {}   # B542: no fetch, and no old headline leans left in the table
@@ -1456,6 +1487,7 @@ def oi_loop(key):
             if snap and type(snap.get("bullish")) in (int, float):
                 BOX_STATE["oi"][name] = dict(snap, t=int(now))
                 stats["ok"] += 1
+                BOX_STATE["oi_ok_t"] = int(now)   # B556: report shows how long ago the last O lean was refreshed
             else:
                 stats["none"] += 1
                 stats["last"] = ("%s: %s" % (name, (snap or {}).get("reason") or "no chain"))[:80]
@@ -1476,7 +1508,7 @@ def oi_loop(key):
         if BOX_STATE["oi_cursor"] % 8 == 0:
             stock_state_save()
             chains_save()
-        _mo = bool((BOX_STATE.get("last_out") or {}).get("market_open"))
+        _mo = bool((BOX_STATE.get("last_out") or {}).get("market_open")) or in_session(time.time())   # B556: the fast gap from 09:14, even when the minute cycle's copy is stale
         time.sleep(OI_CALL_GAP_S if (_ord or _mo or len(BOX_STATE["oi"]) < OI_STEADY_COUNT) else OI_STEADY_GAP_S)   # B317: order mode keeps the fast gap; B442: market hours too (shortlist + batch chains every ~90 s)
 
 
@@ -1940,7 +1972,8 @@ def box_publish(now):
                                                     "news_n_only": [k for k in rows if isinstance(rows[k].get("N"), dict) and "b" not in rows[k]["N"]],
                                                     "sweep_s": (list(BOX_STATE.get("sweeps") or [])[-60:]),
                                                     "c_t": {k: int(v) for k, v in (BOX_STATE.get("c_t") or {}).items()},   # B553: candle fetch time per name (report ages)
-                                                    "live_n": BOX_STATE.get("live_n", 0), "quiet": data_quiet(now)})
+                                                    "live_n": BOX_STATE.get("live_n", 0), "quiet": data_quiet(now),
+                                                    "diag": {k: BOX_STATE.get(k) for k in ("cy_t", "cy_err", "sr_t", "sr_ok_t", "sr_err", "oi_ok_t")}})   # B556
     text = json.dumps(table, separators=(",", ":"))
     if len(text.encode("utf-8")) < 250000:
         atomic_write(BOX_FILE, text + "\n")
@@ -2185,9 +2218,15 @@ def main():
             except Exception:
                 pass  # journal is best-effort; never stop the runner
             previous = out
+            BOX_STATE["cy_t"] = int(now)   # B556: report line cy= (age of the last complete minute cycle)
             print(summary(out), flush=True)
         except Exception as exc:
             print("CYCLE_FAILED", type(exc).__name__, flush=True)
+            BOX_STATE["cy_err"] = type(exc).__name__[:12]
+            try:   # B556: the futures refresh never waits on a failed cycle
+                stock_refresh_bg(key, now, datetime.fromtimestamp(now, IST).date().isoformat())
+            except Exception:
+                pass
         minute_index += 1
         if once:
             return 0

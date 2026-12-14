@@ -10,6 +10,7 @@ Code key (also printed by key_line()):
   F/O/C=median/p90 age (s) of futures box / chain box / candles over the 54 names  q=quote table age s
   live=names with seconds-old live futures  sw=median candle sweep s  rs=gateway RSS MB  av=server RAM free MB
   arm=1 when the ARM machine was obtained  qt=1 when the market is closed and data calls are paused
+  cy/sf/so=seconds since the last complete minute cycle / good futures refresh / good chain lean (B556)  e=last cycle/futures error
 """
 import json
 import os
@@ -61,6 +62,10 @@ def ages(base, now):
     out["sw"] = _pct(sw, 0.5)
     out["quiet"] = bool(b.get("quiet"))
     out["at"] = int(now - b["at"]) if type(b.get("at")) in (int, float) else None
+    dg = b.get("diag") if isinstance(b.get("diag"), dict) else {}   # B556: which lane is behind (minute cycle / futures refresh / chains)
+    for k, src in (("cy", "cy_t"), ("sf", "sr_ok_t"), ("so", "oi_ok_t")):
+        out[k] = int(now - dg[src]) if type(dg.get(src)) in (int, float) else None
+    out["e"] = ",".join(str(dg[k]) for k in ("cy_err", "sr_err") if dg.get(k)) or None
     return out
 
 
@@ -113,13 +118,17 @@ def line(base, now, trades=None, wins=None, pnl=None, arm=None):
              "ws=" + ("%d:%s" % (ws[0], _fmt(ws[1])) if ws else "-"),
              "F=" + mp("F"), "O=" + mp("O"), "C=" + mp("C"), "q=" + _fmt(a["q"]), "live=" + _fmt(a["live"]),
              "sw=" + _fmt(a["sw"]), "rs=" + _fmt(rss), "av=" + _fmt(av),
-             "arm=" + ("-" if arm is None else ("1" if arm else "0")), "qt=" + ("1" if a["quiet"] else "0")]
+             "arm=" + ("-" if arm is None else ("1" if arm else "0")), "qt=" + ("1" if a["quiet"] else "0"),
+             "cy=" + _fmt(a.get("cy")), "sf=" + _fmt(a.get("sf")), "so=" + _fmt(a.get("so"))]
+    if a.get("e"):
+        parts.append("e=" + str(a["e"]).replace(" ", ""))
     return " ".join(parts)
 
 
 def key_line():
     return ("कोड: tr=सौदे/जीत pnl=आज का P&L ws=WS(1/0):टिक-उम्र F/O/C=बीच/90%% उम्र (s) q=भाव-तालिका उम्र "
-            "live=लाइव फ्यूचर्स नाम sw=कैंडल चक्र s rs=गेटवे RAM MB av=खाली RAM MB arm=ARM मिली qt=बाज़ार बंद")
+            "live=लाइव फ्यूचर्स नाम sw=कैंडल चक्र s rs=गेटवे RAM MB av=खाली RAM MB arm=ARM मिली qt=बाज़ार बंद "
+            "cy/sf/so=मिनट-चक्र/फ्यूचर्स/चेन आख़िरी सफल (s पहले) e=आख़िरी गड़बड़ी")
 
 
 def write(base, now, **kw):
