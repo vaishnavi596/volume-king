@@ -626,7 +626,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         except Exception:
             pass
     try:   # B576: system lines (RAM history, restarts, bank, disk) + the 5-day table
-        if kind in ("health", "market") and _bk2 and _day0:
+        if kind == "health" and _bk2 and _day0:
             _sl, _sx = _sys_hist(base, now, _day0)
             _bank = next((f.stat().st_size // 1024 for f in Path(base).glob("brain-memory.sqlite3") if f.is_file()), None)
             if _bank is None:
@@ -643,7 +643,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     except Exception:
         pass
     try:   # B575: BK2 compact block right under the first lines
-        if kind in ("health", "market") and _bk2:
+        if kind == "health" and _bk2:
             _key = [l for l in _bk2 if l.startswith("कुंजी:")]
             _bk2 = [l for l in _bk2 if not l.startswith("कुंजी:")] + [(_key[0] if _key else "कुंजी:") + " • Z नियम (cut कटौती be BE pf फ़ॉलबैक ent शुरू half आधे-लॉट bench बाहर) • M NIFTY o/h/l/c, T रुझान R दायरा • P बोट नेट/ख़र्च • N नाम|कुल|टॉप-3 कोड|T लिया • G गेट-गिनती • S RAM(minAv न्यूनतम खाली, swapMax, gw/rn प्रोसेस, restart) • D बैंक/बैकअप/डिस्क • H 5 दिन AS/CI/CS/TR/WV/PB/AP n/जीते/कुल"]
             _at = next((i for i, l in enumerate(lines) if l.startswith("डेटा की उम्र")), 3)
