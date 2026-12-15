@@ -388,3 +388,10 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Likely cause (not proven): the previous-day OI (`poi`, Dhan packet code 6) is missing for some legs, and B572 dropped a whole 7-strike window when any leg lacked it.
 - Fix: previous-day OI does not change in the day, so a missing one is taken from the stored chain (same name and expiry, cached per day, a missing leg looks again at most once a minute).
 - New digest token `lw=windows:complete:runner-read:o#p#l#` (first missing field per failed window: OI / prev OI / price, `!Err` on an exception). Tomorrow's report shows where it stops if lo stays 0.
+
+### B582 — one copy button, one coded report with the server (15 Dec 2026 evening)
+- Owner (15 Dec): all reports in ONE button, in code, nothing left out, server included; no separate short report.
+- Server: `server-report?kind=code` = the health build cut to its coded lines: BK0 (time/market), SV (updater status + services gw/rn/tm, uptime, load, free RAM, swap, disk, read directly, no GitHub slip), HS (5 day totals: trades, wins, gross, costs, net), BK1 (last line + all half-hourly lines + key), BK2 block, OR (open orders), SD (server-doctor log), CK (checks), key lines.
+- Every line passes a filter: a line with password/secret/api key/access token/PIN/cloud id is replaced, long key-like runs become `***`.
+- App: "पूरी रिपोर्ट कॉपी करें" asks for the coded report once (was 3 word reports, 15 Dec copy 89 KB) and adds DR (doctor) and SH (shadow). The "छोटी रिपोर्ट (कोड) कॉपी" button is gone. The long word tables (slowness table, night study, app state ...) stay in the Reports tab folds. An older server without `kind=code` gets the old word report.
+- Known open: BK1 `pnl` is ₹500 off `gross - costs` on 15 Dec (₹325 on 14 Dec, ₹400 on 11 Dec); HS shows both, cause to be pinned from the nightly backup.

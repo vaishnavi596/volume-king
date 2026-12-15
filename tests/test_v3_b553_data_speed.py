@@ -213,8 +213,8 @@ class Digest(unittest.TestCase):
         a = src("src", "clone_v2_gateway.py")
         self.assertIn('"snapshot/digest"', a)
         m = src("src", "main.py")
-        self.assertIn("async def copy_digest():", m)
-        self.assertIn("छोटी रिपोर्ट (कोड) कॉपी", m)
+        self.assertNotIn("async def copy_digest():", m)   # B582: one button - the short-code button is gone, its lines are inside the full coded report
+        self.assertIn('desk_fetch("server_report","code")', m)
         i = src("ops", "install_server_away_20261127.sh")
         self.assertIn('"$BASE/$SRC/backend/data_digest.py"', i)
         self.assertIn('install -m 640 "$WORK/data_digest.py" "$ROOT/data_digest.py"', i)

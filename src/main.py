@@ -13060,7 +13060,18 @@ console.log('BOT KING Lightweight Charts ready');
     async def copy_full_report():
         try:
             page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट बन रही है…")))
-            parts=["BOT KING V3 • पूरी रिपोर्ट • "+datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")+" • ऐप "+str(APP_VERSION)]
+            stamp=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
+            code=await desk_fetch("server_report","code")   # B582 (owner 15 Dec): ONE coded report (BK1 day lines, BK2, server, day totals, orders, checks) instead of three long word reports + a separate short button
+            if isinstance(code,dict) and code.get("kind")=="code" and code.get("text"):
+                parts=["BOT KING V3 • पूरी रिपोर्ट (कोड) • "+stamp+" • ऐप "+str(APP_VERSION),str(code.get("text")).strip()]
+                r=doctor_cache.get("result") or {}
+                parts.append("\n".join(["DR|"+str(doctor_cache.get("at") or "—")]+["DR|%s|%s|%s"%(f.get("level"),f.get("area"),f.get("what")) for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]))
+                if not desk_cache.get("shadow") and clone_v2_gateway.connected:desk_cache["shadow"]=await desk_fetch("server_shadow") or desk_cache.get("shadow")
+                parts.append("\n".join("SH|"+str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "SH|आज का नमूना नहीं")
+                text="\n".join(parts)
+                page.set_clipboard(text)
+                page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))));return
+            parts=["BOT KING V3 • पूरी रिपोर्ट • "+stamp+" • ऐप "+str(APP_VERSION)]   # an older server without the coded report: the old word report
             parts.append("== हिसाब ==\n"+("\n".join(desk_period_lines()) or "—"))
             seen_lines=set()   # B549: the three server reports share most lines; each line is copied once (the 20:47 copy was 131k chars, 3x the same)
             for kind,label in (("health","रोज़ की जाँच / सर्वर"),("market","मार्केट जाँच"),("orders","सौदे और ऑर्डर")):
@@ -13083,19 +13094,6 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception as exc:
             log_error("copy_full_report",exc)
             page.open(ft.SnackBar(content=ft.Text("रिपोर्ट कॉपी नहीं हो पाई: "+type(exc).__name__)))
-    async def copy_digest():
-        """B553 (owner 13 Dec): one short coded line (+ the day's half-hourly lines) instead of the long word report - few bytes to send."""
-        try:
-            res=await desk_fetch("server_digest") or {}
-            if not res.get("line"):
-                page.open(ft.SnackBar(content=ft.Text("छोटी रिपोर्ट नहीं मिली: "+str(res.get("reason","अभी बनी नहीं - 1 मिनट बाद")))));return
-            day=[str(x) for x in (res.get("day") or []) if str(x)!=str(res.get("line"))]
-            text="\n".join([str(res.get("line"))]+day[-16:]+([str(res.get("key"))] if res.get("key") else []))
-            page.set_clipboard(text)
-            page.open(ft.SnackBar(content=ft.Text("छोटी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))))
-        except Exception as exc:
-            log_error("copy_digest",exc)
-            page.open(ft.SnackBar(content=ft.Text("छोटी रिपोर्ट कॉपी नहीं हो पाई: "+type(exc).__name__)))
     def reports():
         request_desk_refresh(False)
         def fold(title,controls):
@@ -13105,9 +13103,8 @@ console.log('BOT KING Lightweight Charts ready');
             head=[note("सर्वर से जुड़ा नहीं • Settings में जोड़ें • तब तक सिर्फ़ फ़ोन की जाँच दिखेगी")]
         else:head=[]
         return head+[
-            ft.Row([ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GOLD,color=BG,on_click=lambda e:page.run_task(copy_full_report)),
-                    ft.OutlinedButton("छोटी रिपोर्ट (कोड) कॉपी",icon=ft.Icons.CONTENT_COPY,on_click=lambda e:page.run_task(copy_digest))],wrap=True,spacing=6),   # B553
-            note("सब हिस्से एक साथ • मुझे भेजने के लिए • कोई चाबी या टोकन नहीं"),
+            ft.Row([ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GOLD,color=BG,on_click=lambda e:page.run_task(copy_full_report))],wrap=True,spacing=6),   # B582: one button (the short-code button is gone - its lines are inside)
+            note("एक बटन • सब कोड में (सर्वर, सौदे, हिसाब, जाँच) • कोई चाबी या टोकन नहीं • लंबी शब्द-रिपोर्ट नीचे के हिस्सों में"),
             fold("हिसाब • आज/हफ़्ता/महीना",[desk_period_body()]),
             fold("सौदे और ऑर्डर • रोज़ की जाँच",[desk_tile("review","सौदा-जाँच • कैसे/क्यों",desk_review_body,desk_review_sub,lazy=True),report_kind_body("orders","ऑर्डर रिपोर्ट"),server_paper_section(False)]),
             fold("मार्केट जाँच",[report_kind_body("market","मार्केट जाँच")]),

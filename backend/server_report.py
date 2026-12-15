@@ -4,6 +4,7 @@ The owner copies the text and sends it, instead of running shell commands. Every
 `checks` marks what looks wrong so the reader knows where to look first."""
 import gzip
 import os
+import re
 import json
 import time
 from pathlib import Path
@@ -84,16 +85,21 @@ def _days_update(base, day_iso, ks, extra):
 
 def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health", memory=None, guard=None):
     base = Path(base)
+    code = kind == "code"   # B582 (owner 15 Dec): the one-button coded report = the health build, cut to its coded lines (+ server, day totals, open orders)
+    if code:
+        kind = "health"
     lines, checks = [], []
     _bk2 = []
     _ks = {}
     _day0 = None
+    _dg = {}
+    _upd = {}
 
     def check(name, ok, detail=""):
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
     lines.append("BOT KING सर्वर रिपोर्ट (%s) • %s IST • बाज़ार %s" % (kind, _hm(now), "खुला" if market_open else "बंद"))
-    st = _json(base / "autoupdate-status.json") or {}
+    st = _upd = _json(base / "autoupdate-status.json") or {}
     lines.append("अपडेट: %s • sha %s • लगा %s • जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
     if str(st.get("result", "")).startswith("FAILED") and st.get("sha"):   # B438: say WHY the update failed (the installer log was only on the server)
         try:
@@ -656,7 +662,99 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         pass
     bad =[c for c in checks if not c["ok"]]
     lines.append("जाँच: %d में से %d ठीक%s" % (len(checks), len(checks) - len(bad), (" • ध्यान दें: " + ", ".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else " • सब ठीक"))
+    if code:
+        return {"text": code_text(base, now, market_open, _upd, _dg, _bk2, checks, report, orders, lines), "checks": checks, "kind": "code", "at": int(now)}
     return {"text": "\n".join(lines), "checks": checks, "kind": kind, "at": int(now)}
+
+
+_SECRET_WORD = re.compile(r"(?i)passw|secret|api[_-]?key|access[_-]?token|x-botking-key|client[_-]?id|\bpin\s*[:=]|ocid1\.")
+_SECRET_RUN = re.compile(r"eyJ[A-Za-z0-9_\-.]{10,}|\b[A-Fa-f0-9]{32,}\b|[A-Za-z0-9+/_\-]{40,}")
+CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपडेट (नतीजा|sha|लगा|जाँच) और सर्वर (gw गेटवे rn रनर tm अपडेट-टाइमर|up चालू-समय|load|av खाली RAM|swap|disk भरा) • "
+            "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
+
+
+def safe_line(line):
+    """B582: nothing that looks like a key, token, PIN, password or cloud id leaves the server in the copied report."""
+    line = str(line)
+    if _SECRET_WORD.search(line):
+        return "(एक लाइन छिपाई: चाबी/टोकन जैसी)"
+    return _SECRET_RUN.sub("***", line)
+
+
+def _sv_line(base):
+    """B582: the Settings server slip, read directly (no GitHub round trip): services, uptime, load, free RAM, swap, disk."""
+    parts = []
+    try:
+        import subprocess
+        svc = []
+        for short, unit in (("gw", "botking-clone-v2.service"), ("rn", "botking-clone-signal-runner.service"), ("tm", "botking-autoupdate.timer")):
+            try:
+                st = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True, timeout=3).stdout.strip() or "?"
+            except Exception:
+                st = "?"
+            svc.append("%s %s" % (short, st))
+        parts.append(" ".join(svc))
+    except Exception:
+        parts.append("svc ?")
+    try:
+        up = float(open("/proc/uptime").read().split()[0])
+        parts.append("up %dd%02dh" % (up // 86400, (up % 86400) // 3600))
+    except Exception:
+        parts.append("up ?")
+    try:
+        parts.append("load %s" % open("/proc/loadavg").read().split()[0])
+    except Exception:
+        pass
+    try:
+        mi = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo") if l.split()[1:2] and l.split()[1].isdigit()}
+        parts.append("av %dMB" % (mi.get("MemAvailable", 0) // 1024))
+        parts.append("swap %dMB" % ((mi.get("SwapTotal", 0) - mi.get("SwapFree", 0)) // 1024))
+    except Exception:
+        parts.append("av ?")
+    try:
+        v = os.statvfs(str(base))
+        parts.append("disk %d%%" % round(100.0 * (1 - v.f_bavail / float(v.f_blocks or 1))))
+    except Exception:
+        pass
+    return "SV|" + "|".join(parts)
+
+
+def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines):
+    """B582 (owner 15 Dec): ONE coded report for the one copy button - BK1 day lines, BK2, server state, day totals, open orders,
+    server-doctor log and checks. The long word tables (slowness table, night study, app state ...) stay in the Reports tab folds."""
+    st = st or {}
+    dg = dg or {}
+    out = ["BK0|%s IST|बाज़ार %s" % (datetime.fromtimestamp(now, IST).strftime("%d %b %H:%M"), "खुला" if market_open else "बंद")]
+    out.append("SV|upd %s|sha %s|लगा %s|जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
+    out.append(_sv_line(base))
+    for d in ((report or {}).get("days") or [])[:5]:
+        try:
+            out.append("HS|%s|n%s w%s l%s|कुल %s|ख़र्च %s|नेट %s" % (d.get("day"), d.get("trades"), d.get("wins"), d.get("losses"), d.get("pnl"), d.get("costs", "-"), d.get("net", "-")))
+        except Exception:
+            pass
+    if dg.get("line"):
+        out.append(dg["line"])
+    out.extend(x for x in (dg.get("day") or []) if x and x != dg.get("line"))
+    out.extend(bk2 or [])
+    for o in ((orders or {}).get("orders") or []):
+        if o.get("exit") is None and str(o.get("status", "")).upper() in ("OPEN", "PENDING"):
+            out.append("OR|%s|%s|%s|%s|%s" % (o.get("symbol"), o.get("side"), o.get("qty"), o.get("status"),
+                                             o.get("floating_pnl") if o.get("floating_pnl") is not None else o.get("pnl")))
+    try:
+        i = next(k for k, l in enumerate(lines) if l.startswith("सर्वर-डॉक्टर"))
+        out.append("SD|" + lines[i].split(":", 1)[-1].strip())
+        for l in lines[i + 1:i + 13]:
+            if not l.startswith("  "):
+                break
+            out.append("SD|" + l.strip())
+    except StopIteration:
+        pass
+    bad = [c for c in checks if not c["ok"]]
+    out.append("CK|%d/%d%s" % (len(checks) - len(bad), len(checks), ("|" + ",".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else ""))
+    if dg.get("key"):
+        out.append(dg["key"])
+    out.append(CODE_KEY)
+    return "\n".join(safe_line(l) for l in out)
 
 
 _BUILD_LOCK = None

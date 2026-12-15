@@ -2330,7 +2330,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             from . import server_report as srep
         except ImportError:
             import server_report as srep
-        kind = kind if kind in ("health", "market", "orders") else "health"
+        kind = kind if kind in ("health", "market", "orders", "code") else "health"   # B582: "code" = the one-button coded report
         # B495 (owner 10 Dec): in market hours the report took >20 s and the proxy answered 504. Now the report is built in a background thread;
         # this call waits at most 14 s for it, and a still-running build answers "pending" (the phone asks again). A report < 60 s old is reused.
         job = _rep_jobs.setdefault(kind, {"running": False, "out": None, "at": 0.0})
@@ -2349,8 +2349,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             def _work(job=job, kind=kind):
                 try:
                     base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
-                    orders = paper.orders() if kind in ("orders", "market") else None
-                    rep = paper.report(5) if kind in ("orders", "market") else None
+                    orders = paper.orders() if kind in ("orders", "market", "code") else None
+                    rep = paper.report(5) if kind in ("orders", "market", "code") else None
                     job["out"] = srep.build_isolated(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind,
                                                      memory=(brain.summary() if brain is not None else None), guard=guard_report_lines(base))
                     job["at"] = time.time()
