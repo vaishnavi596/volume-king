@@ -26,7 +26,12 @@ class ReportDepthTests(unittest.TestCase):
         self.assertIn("P|bot n2|net+300|cost~100|gross~+400", out)
         self.assertIn("N|WIPRO|3|refresh:2,सौदा लिया:1|T1", out)
         self.assertIn("G|fresh_nonew:3|x:2", out)
-        self.assertTrue(ab.rules_line().startswith("Z|cut0|"))
+        _old = ab.EARLY_CUT_ON
+        try:
+            ab.EARLY_CUT_ON = False
+            self.assertTrue(ab.rules_line().startswith("Z|cut0|"))
+        finally:
+            ab.EARLY_CUT_ON = _old
 
     def test_sys_hist_and_days_table(self):
         with tempfile.TemporaryDirectory() as d:
