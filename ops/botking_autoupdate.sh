@@ -248,7 +248,7 @@ PYB
 # B427: never deploy a server commit until its B3 regression gate has completed successfully.
 # B418: the CI question is asked at most once per 120 s per commit (it used the whole 60/hour unauthenticated GitHub limit and then stuck on WAITING_FOR_CI_STATUS)
 GATEF="$PRIV/autoupdate-gate-last"
-if [ "$ARG" != "--force" ] && [ -f "$GATEF" ] && [ "$(cut -d' ' -f1 "$GATEF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$GATEF") )) -lt 120 ]; then status "$SHA" "WAITING_FOR_CI_STATUS"; exit 0; fi
+if [ "$ARG" != "--force" ] && [ -f "$GATEF" ] && [ "$(cut -d' ' -f1 "$GATEF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$GATEF") )) -lt 120 ]; then exit 0; fi   # B574: keep the last real check's status (a docs-only head showed WAITING_FOR_CI_STATUS every other minute although the last green build was installed)
 echo "$SHA $(date +%s)" > "$GATEF"
 GATE_JSON="$(curl -fsSL -m 25 "https://api.github.com/repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=100" 2>/dev/null)" || GATE_JSON=""   # B425: a failed/limited GitHub API call no longer ends here - the ci-green branch below is the limit-free second source
 GATE_STATE="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); rs=[r for r in d.get("workflow_runs",[]) if r.get("name")=="BOT KING CLONE B3 Full Regression Gate (No APK)"]; r=max(rs,key=lambda x:x.get("created_at","")) if rs else None; print("WAITING_FOR_CI" if not r or r.get("status")!="completed" else ("CI_PASS" if r.get("conclusion")=="success" else "CI_FAILED"))' <<< "$GATE_JSON" 2>/dev/null)"
