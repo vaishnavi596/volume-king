@@ -382,3 +382,9 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - **सर्वर स्थिति 16:36:** 3 सेवाएँ चालू, UP_TO_DATE, खाली RAM 323 MB, डिस्क 36% भरी।
 - **4G AI (AppForge-AI main):** 2.48.0–2.48.5। Gemini पहला, NVIDIA दूसरा; चाबी-जाँच अब चाबी की अपनी सूची के मॉडल आज़माकर सबसे तेज़ (gemini-3.1-flash-lite, ~7.5 s) अपने-आप चुनती है (`gemini-flash-latest` और 3.1-flash-lite-preview अटके, 2.5/2.0-flash चाबी पर बंद); डायलॉग में चुना/कॉपी बटन; BK1 सार में कोड-अर्थ (qt=1 बाज़ार बंद, e=429 मतलब) और बाज़ार-पंक्ति घड़ी से तय। देखा: हल्के Gemini ने बिना पढ़ी फ़ाइल (`dhan_ws.py`) का सुझाव दिया और ऐप ने "भरोसा ऊँचा" लिखा।
 - **खुली (मालिक की हाँ बाक़ी):** 4G AI — जवाब में बिना पढ़ी फ़ाइल का नाम आए तो भरोसा घटे + चेतावनी; AI की सर्वर-स्थिति में आँकड़े (डिस्क % भरी/खाली) ऐप की पर्ची से सीधे लेना (एक जवाब में "36% खाली" ग़लत लिखा था)।
+
+### B581 — live O: previous-day OI from the chain + reason counts (15 Dec 2026 evening)
+- 15 Dec full-day digest: `lo=0:0/0` all day although the options connection was up (`wo=1`, 232-646 contracts). So the live O box never fed a vote; O stayed chain-only (O age median 500-3400 s).
+- Likely cause (not proven): the previous-day OI (`poi`, Dhan packet code 6) is missing for some legs, and B572 dropped a whole 7-strike window when any leg lacked it.
+- Fix: previous-day OI does not change in the day, so a missing one is taken from the stored chain (same name and expiry, cached per day, a missing leg looks again at most once a minute).
+- New digest token `lw=windows:complete:runner-read:o#p#l#` (first missing field per failed window: OI / prev OI / price, `!Err` on an exception). Tomorrow's report shows where it stops if lo stays 0.

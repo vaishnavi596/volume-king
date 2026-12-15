@@ -2608,6 +2608,29 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 continue
         opt_win["names"] = new
 
+    prev_oi_day = {"day": None, "v": {}}
+
+    def chain_prev_oi(name, exp, strike, side, day):
+        """B581: previous-day OI of one option leg from the stored chain (it does not change in the day), cached per day."""
+        if prev_oi_day["day"] != day:
+            prev_oi_day.update(day=day, v={})
+        key = (name, str(exp), float(strike), side)
+        v = prev_oi_day["v"].get(key)
+        if v is None and time.time() - prev_oi_day["v"].get((name, "_t"), 0) >= 60:   # a missing leg looks in the chain again at most once a minute
+            prev_oi_day["v"][(name, "_t")] = time.time()
+            c = auto_chain_rows(name)
+            if c and str(c.get("expiry")) == str(exp):
+                for r in c.get("rows") or []:
+                    try:
+                        for sd in ("ce", "pe"):
+                            po = (r.get(sd) or {}).get("previous_oi")
+                            if type(po) in (int, float):
+                                prev_oi_day["v"][(name, str(exp), float(r.get("strike")), sd)] = po
+                    except (TypeError, ValueError):
+                        continue
+            v = prev_oi_day["v"].get(key)
+        return v
+
     def live_oi_write(now):
         """B572: every ~5 s in the session - one entry per window with every leg's OI / previous OI / premium (the runner makes the O lean),
         plus ATM spread and volume surges (record only). Nothing is written when the options connection is not live."""
@@ -2627,15 +2650,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             if surge_rec["obj"] is None:
                 surge_rec["obj"] = mflow.SurgeRec(os.path.join(base, mflow.SURGE_FILE))
             day = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
-            out = {}
+            out, why = {}, {}
             for n, (exp, atm, pairs) in list(opt_win["names"].items()):
-                e = mflow.live_oi_entry((atm, pairs), o.row, now)
+                e = mflow.live_oi_entry((atm, pairs), o.row, now, prev_oi=lambda k, side, _n=n, _x=exp: chain_prev_oi(_n, _x, k, side, day), why=why)
                 if e:
                     e["exp"] = exp
                     out[n] = e
                     surge_rec["obj"].add(n, now, e.get("vol"), e.get("spr"), day=day)
             mflow.write_live_oi(os.path.join(base, mflow.LIVE_OI_FILE), out, now)
-            live_oi_st.update(names=len(opt_win["names"]), ok=len(out), surges=surge_rec["obj"].n, at=int(now))
+            live_oi_st.update(names=len(opt_win["names"]), ok=len(out), surges=surge_rec["obj"].n, at=int(now), why=why)
         except Exception as exc:
             live_oi_st["err"] = type(exc).__name__
 

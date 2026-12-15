@@ -2097,7 +2097,8 @@ def box_publish(now):
             if _cmp is None:
                 _cmp = BOX_STATE["lo_cmp"] = market_flow.LiveOCompare()
             _day = datetime.fromtimestamp(now, IST).date().isoformat()
-            for _n, _e in market_flow.read_live_oi(str(OUT_FILE.parent / market_flow.LIVE_OI_FILE), now).items():
+            _rd = market_flow.read_live_oi(str(OUT_FILE.parent / market_flow.LIVE_OI_FILE), now)   # B581: rd = fresh entries read (n = those with a direction)
+            for _n, _e in _rd.items():
                 _sh, _why = window_oi_change(market_flow.live_o_metrics(_e))
                 if not _sh:
                     continue
@@ -2105,7 +2106,7 @@ def box_publish(now):
                 _c = oi.get(_n)
                 if isinstance(_c, dict) and type(_c.get("t")) in (int, float) and abs(_e["t"] - _c["t"]) <= 60 and _c.get("expiry") == _e.get("exp"):
                     _cmp.add(_day, _n, _c["t"], _c.get("bullish"), _sh[0])
-            BOX_STATE["lo_stat"] = {"on": _lo_on, "n": len(live_o), "cmp_n": _cmp.n, "cmp_same": _cmp.same}
+            BOX_STATE["lo_stat"] = {"on": _lo_on, "n": len(live_o), "rd": len(_rd), "cmp_n": _cmp.n, "cmp_same": _cmp.same}
             if not _lo_on:
                 live_o = {}
         except Exception as exc:

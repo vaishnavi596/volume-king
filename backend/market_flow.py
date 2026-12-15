@@ -717,9 +717,11 @@ def atm_window_pairs(strikes, spot, contract):
     return ks[i], out
 
 
-def live_oi_entry(window, row, now):
+def live_oi_entry(window, row, now, prev_oi=None, why=None):
     """window = (atm, pairs) from atm_window_pairs; row(seg, sid) -> feed row. Every leg needs OI, previous-day OI and a premium,
-    else None. Adds the ATM best bid/ask spread % (median of the legs that have one) and the ATM CE+PE day volume (record only)."""
+    else None. Adds the ATM best bid/ask spread % (median of the legs that have one) and the ATM CE+PE day volume (record only).
+    B581: prev_oi(strike, side) gives the previous-day OI from the option chain when the feed has not sent it (15 Dec: lo=0 all day);
+    why (a dict) counts the first missing field per failed window: oi / poi / ltp."""
     atm, pairs = window
     rows, sprs, vol = [], [], 0
     for k, ce, pe in pairs:
@@ -727,7 +729,12 @@ def live_oi_entry(window, row, now):
         for side, p in (("ce", ce), ("pe", pe)):
             r = row(p[0], p[1]) or {}
             oi, poi, ltp = r.get("oi"), r.get("poi"), r.get("ltp")
-            if not (type(oi) in (int, float) and type(poi) in (int, float) and type(ltp) in (int, float) and ltp > 0):
+            if type(poi) not in (int, float) and prev_oi is not None:
+                poi = prev_oi(k, side)
+            bad = "oi" if type(oi) not in (int, float) else "poi" if type(poi) not in (int, float) else "ltp" if not (type(ltp) in (int, float) and ltp > 0) else None
+            if bad:
+                if why is not None:
+                    why[bad] = why.get(bad, 0) + 1
                 return None
             leg[side] = {"oi": oi, "previous_oi": poi, "last_price": ltp}
             if k == atm:

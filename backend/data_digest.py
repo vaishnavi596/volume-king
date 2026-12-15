@@ -89,7 +89,8 @@ def feed_stats(ws, boxes, now):
     lo = boxes.get("lo") if isinstance(boxes.get("lo"), dict) else {}
     los = ws.get("lo") if isinstance(ws.get("lo"), dict) else {}
     return {"dr": len(drops), "drmax": (int(longest) if longest is not None else None), "down_s": ws.get("down_s"), "resubs": ws.get("resubs"),
-            "silence": ws.get("silence"), "opt": opt, "pre": pre, "lo": lo, "win": los.get("names"), "win_ok": los.get("ok"), "su": los.get("surges")}
+            "silence": ws.get("silence"), "opt": opt, "pre": pre, "lo": lo, "win": los.get("names"), "win_ok": los.get("ok"), "su": los.get("surges"),
+            "why": los.get("why") if isinstance(los.get("why"), dict) else {}, "lerr": los.get("err")}
 
 
 def _pre_code(pre):
@@ -185,6 +186,9 @@ def line(base, now, trades=None, wins=None, pnl=None, arm=None):
             parts.append("po=" + _pre_code(fd["pre"]))
         parts.append("lo=" + ("off" if lo.get("on") is False else "%s:%s/%s" % (_fmt(lo.get("n")), _fmt(lo.get("cmp_same")), _fmt(lo.get("cmp_n")))))
         parts.append("su=" + _fmt(fd.get("su")))
+        _w = fd.get("why") or {}   # B581: gateway live-O windows: all/complete:first missing field counts (o=OI p=prev OI l=price) [!error]
+        parts.append("lw=%s:%s:%s:o%sp%sl%s%s" % (_fmt(fd.get("win")), _fmt(fd.get("win_ok")), _fmt(lo.get("rd")), _w.get("oi", 0), _w.get("poi", 0), _w.get("ltp", 0),
+                                              ("!" + str(fd["lerr"])) if fd.get("lerr") else ""))
     return " ".join(parts)
 
 
@@ -192,7 +196,7 @@ def key_line():
     return ("कोड: tr=सौदे/जीत pnl=आज का P&L ws=WS(1/0):टिक-उम्र F/O/C=बीच/90%% उम्र (s) q=भाव-तालिका उम्र "
             "live=लाइव फ्यूचर्स नाम sw=कैंडल चक्र s rs=गेटवे RAM MB av=खाली RAM MB arm=ARM मिली qt=बाज़ार बंद "
             "cy/sf/so=मिनट-चक्र/फ्यूचर्स/चेन आख़िरी सफल (s पहले) e=आख़िरी गड़बड़ी on=आज की O वाले नाम ox=बिना O वाले नाम:वजह "
-            "dr=आज फ़ीड रुकी:सबसे लंबी s wo=ऑप्शन कनेक्शन:टिक-उम्र:सदस्य po=09:10/09:14 जाँच lo=लाइव O नाम:चेन से मेल/तुलना su=वॉल्यूम उछाल")
+            "dr=आज फ़ीड रुकी:सबसे लंबी s wo=ऑप्शन कनेक्शन:टिक-उम्र:सदस्य po=09:10/09:14 जाँच lo=लाइव O नाम:चेन से मेल/तुलना su=वॉल्यूम उछाल lw=लाइव O विंडो:पूरी:रनर ने पढ़ी:कमी o=OI p=पिछला OI l=भाव")
 
 
 def write(base, now, **kw):
