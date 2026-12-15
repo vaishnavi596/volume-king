@@ -218,7 +218,7 @@ def quote_table(resp, now, market_open):
         for sym in list((resp or {}).get("unavailable") or []):
             last = QUOTE_LAST_ROWS.get(sym)
             if sym not in rows and last and now - last[1] <= QUOTE_KEEP_S:
-                rows[sym] = last[0]
+                rows[sym] = dict(last[0], c=int(last[1]))   # B587 33c: "c" = when this carried row was last really priced; readers treat it as that old
     return {"v": 1, "at": int(now), "market_open": bool(market_open), "count": len(rows), "rows": rows,
             "unavailable": list((resp or {}).get("unavailable") or [])[:20]}
 

@@ -671,6 +671,7 @@ _SECRET_WORD = re.compile(r"(?i)passw|secret|api[_-]?key|access[_-]?token|x-botk
 _SECRET_RUN = re.compile(r"eyJ[A-Za-z0-9_\-.]{10,}|\b[A-Fa-f0-9]{32,}\b|[A-Za-z0-9+/_\-]{40,}")
 CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपडेट (नतीजा|sha|लगा|जाँच) और सर्वर (gw गेटवे rn रनर tm अपडेट-टाइमर|up चालू-समय|load|av खाली RAM 5-मिनट नमूना@समय|avR रिपोर्ट बनते समय|swap|disk भरा) • "
             "DH आज की असली Dhan कॉल q भाव/c कैंडल/ch चेन (कॉल/429)|ws टिक से जवाब|पीक सबसे भारी मिनट|429 पहला-आख़िरी|@लिखा • "
+            "DL दैनिक घाटा-सीमा|आज नेट|बचा (रुका = सीमा छू गई, नए सौदे बंद) • G में refused = इंजन ने सौदा मना किया, error = बोट-चक्र त्रुटि • RF ताज़ा-डेटा इंतज़ार के बाद अगला रोक (नाम:बार) • "
             "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ (OR|0 = कोई खुला नहीं) • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
 
 
@@ -741,6 +742,33 @@ def _dh_line(base, now):
         pm[1], pm[0], d.get("first429") or "-", d.get("last429") or "-", _hm(d.get("at", now)))
 
 
+def _dl_line(base, now, report):
+    """B587 33e (owner 15 Dec): the paper engine's daily loss limit (app setting, else BOTKING_PAPER_DAILY_LOSS) and today's
+    net against it - a bot that stops trading because of it now shows why. Counts of engine refusals are in G (refused)."""
+    lim = None
+    try:
+        for d in (Path(base).parent / "botking-clone-v2-runtime", Path(base)):
+            f = d / "paper_state.json.settings.json"
+            if f.is_file():
+                v = (_json(f) or {}).get("daily_loss")
+                if type(v) in (int, float):
+                    lim = float(v)
+                break
+        if lim is None:
+            lim = float(os.environ.get("BOTKING_PAPER_DAILY_LOSS", "0") or 0)
+    except (OSError, ValueError, TypeError):
+        lim = None
+    today = datetime.fromtimestamp(now, IST).date().isoformat()
+    net = next((d.get("net") for d in ((report or {}).get("days") or []) if str(d.get("day")) == today), None)
+    if lim is None:
+        return "DL|सीमा ?"
+    if lim <= 0:
+        return "DL|सीमा नहीं" + ("|आज नेट %+d" % net if type(net) in (int, float) else "")
+    if type(net) in (int, float):
+        return "DL|सीमा %d|आज नेट %+d|बचा %d%s" % (lim, net, max(0, lim + net), "|रुका" if net <= -lim else "")
+    return "DL|सीमा %d|आज नेट -" % lim
+
+
 def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines):
     """B582 (owner 15 Dec): ONE coded report for the one copy button - BK1 day lines, BK2, server state, day totals, open orders,
     server-doctor log and checks. The long word tables (slowness table, night study, app state ...) stay in the Reports tab folds."""
@@ -755,6 +783,7 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
             out.append("HS|%s|n%s w%s l%s|कुल %s|ख़र्च %s|नेट %s" % (d.get("day"), d.get("trades"), d.get("wins"), d.get("losses"), d.get("pnl"), d.get("costs", "-"), d.get("net", "-")))
         except Exception:
             pass
+    out.append(_dl_line(base, now, report))   # B587 33e
     if dg.get("line"):
         out.append(dg["line"])
     night = 0

@@ -425,3 +425,9 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - S6 runner lanes start after 09:15:00: quote 0 s, VIX 20 s, chain 30 s, candles 45 s.
 - S7 daily candles never refetched in session when the file has the names; a report child killed/timed out in market hours is not rebuilt inside the gateway.
 - S8 RAM order: report child oom_score_adj 1000, replay 500, runner -200, gateway -300 (drop-ins). Hard MB caps after 16 Dec numbers.
+
+## B587 (15 Dec night, owner "हाँ, तीनों लगाओ"): audit fixes 33c, 33e, 33f
+- 33c: a quote row the runner carries over for an unavailable name (B586, up to 10 min) now has "c" = when it was last really priced; the gateway's server_quote_price and the phone quote path treat it as that old, not as fresh as the file. No trade rule changed.
+- 33e: report line DL|सीमा L|आज नेट ±N|बचा X (|रुका when the paper engine's daily loss limit is reached; "सीमा नहीं" when off). Engine refusals ("रुका:") and errors now counted in G as refused / error.
+- 33f: when the fresh-data wait clears, the tape row of that "refresh" minute gets nx = the code the same pass met next (taken, ext, prem, ...); report line RF|code:n.
+- Not done (owner did not approve): 33b, 33d.

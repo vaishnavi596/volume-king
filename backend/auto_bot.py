@@ -1144,7 +1144,7 @@ class AutoBot:
     @staticmethod
     def _code(why):
         why = str(why or "")
-        for key, code in (("सौदा लिया", "taken"), ("झूल", "choppy"), ("दिशा अभी बनी", "unstable"), ("भरोसा कम", "low_conf"), ("वर्ग", "categories"),
+        for key, code in (("रुका:", "refused"), ("त्रुटि:", "error"), ("सौदा लिया", "taken"), ("झूल", "choppy"), ("दिशा अभी बनी", "unstable"), ("भरोसा कम", "low_conf"), ("वर्ग", "categories"),
                           ("उल्टी दिशा", "disagree"), ("आँकड़े पुराने", "stale"), ("आँकड़े अधूरे", "incomplete"), ("VIX", "vix"), ("प्लान", "plan"),
                           ("ठहराव", "cooldown"), ("सुरक्षित क्षेत्र", "regime"), ("पुष्टि", "confirming"), ("समय-सीमा", "time"), ("पहले से खुला", "open"), ("सौदे पूरे", "day_limit"),
                           ("एक साथ", "max_open"), ("ATR आगे", "ext"), ("कुछ दिन के लिए बाहर", "benched"), ("आज इस नाम की दिशा", "name_bad"),   # B551: every block has its own code
@@ -1153,6 +1153,13 @@ class AutoBot:
             if key in why:
                 return code
         return why[:14] or "-"
+
+    def _post_fresh(self, st, now, taken):
+        """B587 33f (owner 15 Dec): when a name got past the fresh-data gate, remember which gate decided next, so a later
+        "refresh" wait in the tape shows the real reason it would meet (refresh and the next gate used to take turns)."""
+        if st.pop("_pf", None) == int(now):
+            c = "taken" if taken else self._code(st.get("why"))
+            st["pfc"] = "prem" if str(c).startswith("प्रीमियम") else str(c)[:12]
 
     def _tape_row(self, name, st, now, spot, taken):
         code = "taken" if taken else self._code(st.get("why"))
@@ -1185,7 +1192,8 @@ class AutoBot:
         self.tape.append({"k": "d", "t": int(now), "n": name, "s": spot, "c": code, "sx": _sx or None,
                           "bp": st.get("box") if fresh else None, "fp": st.get("filter") if fresh else None,
                           "bd": st.get("box_dir") if fresh else None, "fd": st.get("filter_dir") if fresh else None,
-                          "cat": st.get("cats") if fresh else None, "bx": st.get("bx") if fresh else None})
+                          "cat": st.get("cats") if fresh else None, "bx": st.get("bx") if fresh else None,
+                          **({"nx": st.get("pfc")} if code == "refresh" and st.get("pfc") else {})})
         del self.tape[:-TAPE_KEEP]
 
     def _tape_resolve(self, prices, now):
@@ -2540,10 +2548,13 @@ class AutoBot:
                     self._one(rules[name], name, st, now, minute, mine_open)
                 except RuntimeError as exc:
                     st["why"] = "रुका: %s" % str(exc)[:120]
+                    self._fstat("refused")   # B587 33e
                 except Exception as exc:
                     st["why"] = "त्रुटि: %s" % type(exc).__name__
+                    self._fstat("error")
                 finally:
                     self._rechk = False
+                self._post_fresh(st, now, len(self.state["taken"]) > before)   # B587 33f
                 done += 1
                 self._fstat("fresh_recheck")
                 if len(self.state["taken"]) > before:
@@ -2888,6 +2899,7 @@ class AutoBot:
                     try:
                         self._one(rule, name, st, now, minute, mine_open)
                     finally:
+                        self._post_fresh(st, now, len(self.state["taken"]) > before)   # B587 33f
                         spot_ = None
                         try:
                             spot_ = self.deps["spot"](name)
@@ -2898,9 +2910,11 @@ class AutoBot:
                             self._watch_moves(name, spot_, now, st, mine_open)
                 except RuntimeError as exc:   # the paper engine refused (daily loss limit, closed market, ...): shown, retried next cycle
                     st["why"] = "रुका: %s" % str(exc)[:120]
+                    self._fstat("refused")   # B587 33e (owner 15 Dec): engine refusals counted in the G line
                     self._log("%s: %s" % (name, st["why"]))
                 except Exception as exc:    # one bad cycle never stops the loop
                     st["why"] = "त्रुटि: %s" % type(exc).__name__
+                    self._fstat("error")
             try:
                 prices = {}
                 for rule in self._active_rules():
@@ -3089,6 +3103,7 @@ class AutoBot:
                 return
             for _k in ("fw", "fw_at", "fa0", "oa0"):
                 seen.pop(_k, None)
+        st["_pf"] = int(now)   # B587 33f: this name got past the fresh-data gate this turn
         side = "CE" if bd > 0 else "PE"
         gside = side   # B493: the side the signal/gates judged
         pick = self.deps["strikes"](name)
@@ -3695,6 +3710,12 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
                 judged += 1
                 right += 1 if (o > 0) == (d > 0) else 0
         out.append("R|%s|%d|%s" % (code[:12], len(rs), ("%d%%/%d" % (round(100.0 * right / judged), judged)) if judged else "-"))
+    _nx = {}
+    for r in codes.get("refresh") or []:   # B587 33f: what the "refresh" waits would meet next (the gate after fresh data)
+        if r.get("nx"):
+            _nx[r["nx"]] = _nx.get(r["nx"], 0) + 1
+    if _nx:
+        out.append("RF|" + ",".join("%s:%d" % kv for kv in sorted(_nx.items(), key=lambda kv: -kv[1])[:6]))
     bxr = {}
     for r in dec:
         o = r.get("o15")

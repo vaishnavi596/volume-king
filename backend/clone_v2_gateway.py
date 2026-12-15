@@ -844,7 +844,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     _qs = {}
                     for _s in symbols:
                         _r = _rows.get(_s)
-                        if not isinstance(_r, dict) or type(_r.get("ltp")) not in (int, float) or not _r["ltp"] > 0:
+                        if not isinstance(_r, dict) or type(_r.get("ltp")) not in (int, float) or not _r["ltp"] > 0 or carried_old(_r, 45):   # B587 33c
                             _qs = None
                             break
                         _q = {"symbol": _s, "ltp": float(_r["ltp"]), "source": "dhan", "freshness": "unverified"}
@@ -2510,6 +2510,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     quote_cache = {"mt": None, "data": {}}
 
+    def carried_old(row, max_age):
+        """B587 (33c, owner 15 Dec): a row the runner CARRIED over (the name had no price this turn) is as old as its "c" time, not the file's."""
+        c = row.get("c") if isinstance(row, dict) else None
+        return type(c) in (int, float) and time.time() - c > max_age
+
     def server_quote_price(symbol, max_age=10):
         """B270: (price, table time) from the server quote lane when the market is open and the table is fresh, else None."""
         if symbol in known:   # B440: a live tick first
@@ -2527,7 +2532,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             ltp, at = float(row["ltp"]), float(data["at"])
         except (OSError, ValueError, KeyError, TypeError):
             return None
-        if not data.get("market_open") or not ltp > 0 or time.time() - at > max_age:
+        if not data.get("market_open") or not ltp > 0 or time.time() - at > max_age or carried_old(row, max_age):
             return None
         return ltp, at
 
