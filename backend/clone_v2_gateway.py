@@ -3012,15 +3012,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _study_cache["t"] = time.time()
         return (((_study_cache["doc"].get("symbols") or {}).get(name) or {}).get("slots")) or None
 
-    _chain_cache = {"mt": None, "rows": {}}
+    _chain_cache = {"mt": None, "rows": {}, "at": 0.0}
 
     def auto_chain_rows(name):   # B384: the stored ATM window of one name (volume / OI / IV / theta per strike), None when older than 10 minutes
         path = os.environ.get("BOTKING_CHAINS_FILE", "/home/opc/botking-clone-v2-private/chains-latest.json")
         try:
             mt = os.stat(path).st_mtime
-            if _chain_cache["mt"] != mt:
+            # B580: a full decode of this 6 MB file builds ~50 MB of Python objects; reloading it on every file change (during market, often) fragments the heap and the gateway grew to ~459 MB. The data is allowed to be 600 s old, so reload at most once per 45 s, then hand freed memory back to the OS.
+            if _chain_cache["mt"] != mt and (time.time() - _chain_cache.get("at", 0.0) >= 45 or not _chain_cache["rows"]):
                 _chain_cache["rows"] = (json.loads(read_private_text("BOTKING_CHAINS_FILE", path, 6_000_000)) or {}).get("rows") or {}
                 _chain_cache["mt"] = mt
+                _chain_cache["at"] = time.time()
+                try:
+                    import ctypes
+                    ctypes.CDLL("libc.so.6").malloc_trim(0)
+                except Exception:
+                    pass
         except (OSError, ValueError):
             return None
         r = _chain_cache["rows"].get(name)

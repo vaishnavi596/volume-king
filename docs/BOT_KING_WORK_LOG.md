@@ -3343,3 +3343,7 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 - B575 33d4e1d (CI success): BK2 compact report. B576 e4fbf90: CI FAIL (my test depended on leaked EARLY_CUT_ON) → B577b dee8350 success. B577 cfef9b8 (BK2 only in health; CI run cancelled by next push, superseded by dee8350 success). B578 18ba22b (RAM sampler gm/gc; low-RAM report guard) — installed, health report normal after. B579 6cae38c (mem census M2|) CI success on all three workflows.
 - Verified from owner reports: P&L arithmetic (net vs gross, ₹50/trade) and dashboard total consistent; RAM/504 findings above. NOT verified: root cause of gateway RSS growth; the ~₹350 jump on closing ADANIENT; phone-side behaviour of any OTA change (none shipped).
 - Next: read `M2|` over a few reports → bound the growing dict; owner decision on showing running trades net of ₹50; multi-day data for straight vs inverted.
+
+## B580 — 15 Dec (शाम)
+- गेटवे RAM (459 MB तक) का संभावित कारण: `auto_chain_rows` हर फ़ाइल-बदलाव पर 6 MB chains-latest.json पूरा decode करता था (~50 MB वस्तुएँ), heap टूटता था। अब ≥45 s अंतराल (डेटा 600 s तक पुराना चलता है) + `malloc_trim`। M2| लाइन से कल बाज़ार में rs/gm देखकर पुष्टि होगी (अभी अनुमान)।
+- आज का दिन: असली सीधा 12 सौदे -1471; 14:36→15:09 की गिरावट = SBILIFE/HINDALCO/NESTLEIND (~-4145) हाथ से बंद होकर BK1 pnl में आए (खुले में पहले से तैर रहे थे)।
