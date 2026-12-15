@@ -489,3 +489,4 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - 27 (owner "पूरा 27"): a board tap (take_pick) now reads the LIVE premium (plan) first and refuses without it; stop/target = order price +-SIMPLE_PCT (5%), and after an immediate fill they are re-based to the real entry when it differs by >0.5%; at most SAME_DIR_MAX (2) open/waiting per direction; a waiting tap refused when WAIT_MAX_PENDING (2) are already waiting. Switch: BOTKING_TAP_RULES=0. Server-only, no app change.
 - 29 (owner "आधा लॉट"): already live since B536 (HALF_BEFORE 14:00, lots // 2). With the 1-lot rule it cannot halve (an option lot is indivisible); owner to choose.
 - 33b held till the 16 Dec report; 30/31 not built (check against B586 DH/RAM).
+- 29 decision (owner 15 Dec "1 लॉट रखो"): lots stay 1; the half-lot rule stays inert. No build.
