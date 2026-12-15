@@ -50,3 +50,11 @@ class ReportDepthTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_b577_gm_gc_in_ram_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            now = T0 + 3600
+            rows = [{"t": T0 + 300 * i, "av": 200, "sw": 100, "gw": 459, "gm": 190, "gc": 459, "gp": 11, "rn": 90, "rp": 5} for i in range(4)]
+            Path(d, "ram-hist.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            out, ex = sr._sys_hist(d, now, T0 - 10)
+            self.assertIn("gmMax 190MB|forkMax 459MB", out[0])

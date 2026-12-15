@@ -53,8 +53,8 @@ def _sys_hist(base, now, day0):
         hr[h] = min(hr.get(h, 1e9), r.get("av", 1e9))
     rst_g = sum(1 for a, b in zip(rows, rows[1:]) if a.get("gp") and b.get("gp") and a["gp"] != b["gp"])
     rst_r = sum(1 for a, b in zip(rows, rows[1:]) if a.get("rp") and b.get("rp") and a["rp"] != b["rp"])
-    out = ["S|ram|n%d|minAv %dMB@%s|nowAv %dMB|swapMax %dMB|gwMax %dMB|rnMax %dMB|restart gw%d rn%d" % (
-        len(rows), mn.get("av", 0), _hm(mn["t"]), rows[-1].get("av", 0), max(r.get("sw", 0) for r in rows), max(r.get("gw", 0) for r in rows), max(r.get("rn", 0) for r in rows), rst_g, rst_r),
+    out = ["S|ram|n%d|minAv %dMB@%s|nowAv %dMB|swapMax %dMB|gwMax %dMB|gmMax %dMB|forkMax %dMB|rnMax %dMB|restart gw%d rn%d" % (
+        len(rows), mn.get("av", 0), _hm(mn["t"]), rows[-1].get("av", 0), max(r.get("sw", 0) for r in rows), max(r.get("gw", 0) for r in rows), max(r.get("gm", r.get("gw", 0)) for r in rows), max(r.get("gc", 0) for r in rows), max(r.get("rn", 0) for r in rows), rst_g, rst_r),
         "S|ramH|" + " ".join("%d:%d" % (h, v) for h, v in sorted(hr.items()))]
     return out, {"ramMin": mn.get("av", 0), "swapMax": max(r.get("sw", 0) for r in rows)}
 

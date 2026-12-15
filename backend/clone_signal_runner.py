@@ -1584,7 +1584,7 @@ def ram_hist_sample(now, proc="/proc"):
             mi[k] = int(v.split()[0]) // 1024
     except (OSError, ValueError):
         return None
-    gw, gp, gpid = 0, 0, {}
+    gw, gp, gpid, grss = 0, 0, {}, {}
     try:
         for d in os.listdir(proc):
             if not d.isdigit():
@@ -1597,18 +1597,21 @@ def ram_hist_sample(now, proc="/proc"):
                 rss = int([x for x in st.splitlines() if x.startswith("VmRSS:")][0].split()[1]) // 1024
                 ppid = int([x for x in st.splitlines() if x.startswith("PPid:")][0].split()[1])
                 gpid[int(d)] = ppid
+                grss[int(d)] = rss
                 gw = max(gw, rss)
             except (OSError, ValueError, IndexError):
                 continue
     except OSError:
         pass
     gp = next((p for p, pp in sorted(gpid.items()) if pp not in gpid), 0)
+    gm = grss.get(gp, 0)   # B577: the gateway itself (parent-most pid) vs its report children (forks share the parent's pages, so their RSS looks as big)
+    gc = max([v for k, v in grss.items() if k != gp] or [0])
     rn = 0
     try:
         rn = int([x for x in open(proc + "/self/status", encoding="utf-8").read().splitlines() if x.startswith("VmRSS:")][0].split()[1]) // 1024
     except (OSError, ValueError, IndexError):
         pass
-    return {"t": int(now), "av": mi.get("MemAvailable", 0), "sw": mi.get("SwapTotal", 0) - mi.get("SwapFree", 0), "gw": gw, "gp": gp, "rn": rn, "rp": os.getpid()}
+    return {"t": int(now), "av": mi.get("MemAvailable", 0), "sw": mi.get("SwapTotal", 0) - mi.get("SwapFree", 0), "gw": gw, "gm": gm, "gc": gc, "gp": gp, "rn": rn, "rp": os.getpid()}
 
 
 def ram_hist_loop():

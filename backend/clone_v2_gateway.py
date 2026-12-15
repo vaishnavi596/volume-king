@@ -2334,6 +2334,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         # this call waits at most 14 s for it, and a still-running build answers "pending" (the phone asks again). A report < 60 s old is reused.
         job = _rep_jobs.setdefault(kind, {"running": False, "out": None, "at": 0.0})
         fresh = job["out"] is not None and time.time() - job["at"] < 60
+        low_ram = False
+        try:   # B577: below ~50 MB free a forked report child (+190 MB) risks the OOM killer / 504; keep the last report (max 10 min old) instead
+            _av = next(int(l.split()[1]) // 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable:"))
+            low_ram = _av < int(os.environ.get("BOTKING_REPORT_MIN_AV_MB", "50")) and job["out"] is not None and time.time() - job["at"] < 600
+        except Exception:
+            low_ram = False
+        if low_ram and not job["running"]:
+            return paper_json(dict(job["out"], note="पुरानी रिपोर्ट (RAM कम, नई नहीं बनी)"))
         if not fresh and not job["running"]:
             job["running"] = True
 
