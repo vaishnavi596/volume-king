@@ -3559,6 +3559,63 @@ def twin_lines(twins, journal, day_start=None):
     return out + pairs[-8:]
 
 
+def compact_lines(journal, twins, tape, day_start, ast=None):
+    """B575 (owner 15 Dec): BK2 - the day's whole picture in short codes (no words) so it reads fast and saves usage limit.
+    T = every real trade; K = every paper track (n / wins / total / avg%% on premium); R = decision codes (count, share right 15 min later); X = each box alone;
+    N = chain / data notes added by the report. Key printed once at the end."""
+    hm = lambda ts: datetime.fromtimestamp(ts, IST).strftime("%H%M")
+    out = ["BK2|T=सौदा K=ट्रैक R=फ़ैसला-कोड X=बॉक्स-अकेले"]
+    js = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0)]
+    for j in js:
+        ex = j.get("exit") or {}
+        pk = 100.0 * (j.get("peak", 0) / j["entry"] - 1) if j.get("entry") and j.get("peak") else 0
+        tr = 100.0 * (j.get("trough", 0) / j["entry"] - 1) if j.get("entry") and j.get("trough") else 0
+        out.append("T|%s|%s %s|%s-%s|pk%+.1f lo%+.1f|%s|%s|%s" % (j.get("name"), j.get("side"), j.get("strike"), hm(j["t"]), hm(ex["t"]) if ex.get("t") else "..", pk, tr,
+                                                          str(ex.get("reason") or "OPEN")[:14], ("%+d" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "-", "L%s" % (j.get("lots") or 1)))
+    if js:
+        done = [j for j in js if isinstance(((j.get("exit") or {}).get("pnl")), (int, float))]
+        out.append("T=|n%d|w%d|%+d" % (len(js), sum(1 for j in done if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in done)))
+    acc = {}
+    for w in twins or []:
+        if not isinstance(w, dict) or w.get("t", 0) < (day_start or 0):
+            continue
+        ex = w.get("exit") or {}
+        if w.get("entry") and isinstance(ex.get("pnl"), (int, float)):
+            acc.setdefault(w.get("kind") or "?", []).append((ex["pnl"], 100.0 * ex["pnl"] / (w["entry"] * (w.get("qty") or 1))))
+    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP"):
+        v = acc.get(k)
+        if v:
+            out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))
+    dec = [r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)]
+    codes = {}
+    for r in dec:
+        c = str(r.get("c"))
+        c = "prem" if c.startswith("प्रीमियम ₹") else c
+        codes.setdefault(c, []).append(r)
+    for code, rs in sorted(codes.items(), key=lambda kv: -len(kv[1]))[:14]:
+        judged = right = 0
+        for r in rs:
+            d, o = r.get("bd") or r.get("fd"), r.get("o15")
+            if d and o is not None and abs(o) >= 0.03:
+                judged += 1
+                right += 1 if (o > 0) == (d > 0) else 0
+        out.append("R|%s|%d|%s" % (code[:12], len(rs), ("%d%%/%d" % (round(100.0 * right / judged), judged)) if judged else "-"))
+    bxr = {}
+    for r in dec:
+        o = r.get("o15")
+        if o is None or abs(o) < 0.03 or not isinstance(r.get("bx"), dict):
+            continue
+        for k, v in r["bx"].items():
+            if v:
+                a = bxr.setdefault(k, [0, 0])
+                a[0] += 1
+                a[1] += 1 if (o > 0) == (v > 0) else 0
+    if bxr:
+        out.append("X|" + "|".join("%s%d%%/%d" % (k, round(100.0 * a[1] / a[0]), a[0]) for k, a in sorted(bxr.items())))
+    out.append("कुंजी: T|नाम|CE/PE strike|एंट्री-निकास hhmm|pk शिखर% lo तल%|कारण|नतीजा|लॉट • K|ट्रैक S सीधा-जुड़वाँ I उल्टा CS/CI तुरंत TR रुझान WV वोट PB पुलबैक AP सादा|n सौदे|w जीते|कुल|औसत% • R|कोड|बार|15मि बाद सही%/नमूने")
+    return out
+
+
 def grid_lines(twins, day_start=None):
     """B527: for each track, the stop/target pairs ranked by total after Rs50 per trade (1 lot); 5/5 shown for reference. Pair = stop%/target% on the premium."""
     tit = {"S": "सीधा-जुड़वाँ", "I": "उल्टा-जुड़वाँ", "CI": "उल्टा तुरंत", "CS": "सीधा तुरंत", "TR": "रुझान-दिन", "WV": "शैडो वोट", "PB": "पुलबैक-एंट्री", "AP": "असली+3%BE"}

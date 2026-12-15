@@ -34,6 +34,7 @@ def _hm(ts):
 def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health", memory=None, guard=None):
     base = Path(base)
     lines, checks = [], []
+    _bk2 = []
 
     def check(name, ok, detail=""):
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
@@ -323,6 +324,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.extend(_ab.twin_market_lines(ast.get("twins") or [], day0))
                 lines.extend(_ab.grid_lines(ast.get("twins") or [], day0))
                 lines.extend(_ab.activity_lines(ast.get("night"), tape, day0, ast.get("mhist")))
+                _bk2 = _ab.compact_lines(jr, ast.get("twins") or [], tape, day0, ast)   # B575: BK2 compact block (inserted near the top below)
             except Exception as exc:
                 lines.append("निकास/छोड़े-गए रिपोर्ट पढ़ नहीं सके (%s)" % type(exc).__name__)
             if jr:   # B320: per-trade review for the after-market analysis
@@ -567,6 +569,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_ot.report_lines(base))
         except Exception:
             pass
+    try:   # B575: BK2 compact block right under the first lines
+        if kind in ("health", "market") and _bk2:
+            _at = next((i for i, l in enumerate(lines) if l.startswith("डेटा की उम्र")), 3)
+            lines[_at:_at] = _bk2
+    except Exception:
+        pass
     bad =[c for c in checks if not c["ok"]]
     lines.append("जाँच: %d में से %d ठीक%s" % (len(checks), len(checks) - len(bad), (" • ध्यान दें: " + ", ".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else " • सब ठीक"))
     return {"text": "\n".join(lines), "checks": checks, "kind": kind, "at": int(now)}

@@ -219,6 +219,18 @@ class TwinTests(unittest.TestCase):
         self.assertIn("असली का पुराने-नियम वाला जुड़वाँ", out)   # B571: AP twin now records the old +3% rule
         self.assertIn("±5% + 3% पर स्टॉप एंट्री पर", out)
 
+    def test_bk2_compact_block(self):   # B575
+        ab = T.ab
+        j = [{"name": "X", "side": "CE", "strike": 100, "t": T0, "entry": 100.0, "peak": 104.6, "trough": 99.4, "lots": 1, "exit": {"t": T0 + 120, "reason": "TARGET", "pnl": 514}}]
+        tw = [{"kind": "I", "t": T0, "entry": 10.0, "qty": 50, "exit": {"pnl": -200}}]
+        tp = [{"k": "d", "t": T0, "c": "refresh", "bd": 1, "o15": 0.2, "bx": {"T": 1, "F": -1}}]
+        out = "\n".join(ab.compact_lines(j, tw, tp, T0 - 10))
+        self.assertIn("T|X|CE 100|", out)
+        self.assertIn("|TARGET|+514|", out)
+        self.assertIn("K|I|n1|w0|-200|", out)
+        self.assertIn("R|refresh|1|100%/1", out)
+        self.assertIn("X|F0%/1|T100%/1", out)
+
     def test_report_builds_are_serialised(self):   # B523
         import sys
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
