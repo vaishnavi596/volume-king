@@ -415,3 +415,13 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - B (records only): TB line splits the bot's closed trades into "move already ran" (last 15 min in trade direction >= usual 15-min move) vs the rest.
 - T line: |dR/dT (day range/trend) z ऊ/बी/नी (place in day's high-low) r ran/usual.
 - Peak/bottom cannot be known in advance; B is only measured for ~5 days before any rule.
+
+## B586 (15 Dec night, owner "पूरा S1-S8"): one data pipeline
+- S1 updater: Mon-Fri 09:00-15:45 IST only a commit whose message has [live-ok] (urgent) or the phone's update_now is installed; others wait (status WAITING_FOR_MARKET_CLOSE) and install on their own at 15:45.
+- S2 gateway quotes: while the WS feed is live (packet in last 5 s) a name's tick counts up to 60 s (BOTKING_WS_QUOTE_QUIET_S); before, one of 57 names without a 3 s tick sent the whole batch to Dhan every 3 s. When at most a fifth are missing, only those go to Dhan (at most once per 15 s, never into a cooldown), else they are listed unavailable and the runner keeps their last row (10 min).
+- S3 open option premium: already tick-first (B440), unchanged.
+- S4 tick candles: Data-API check per name every 15 min (was 5) while tick candles cover the newest minutes.
+- S5 dhan_feed counts every real REST call per lane + 429s + tick-served requests per IST day -> dhan-count.json -> report line DH.
+- S6 runner lanes start after 09:15:00: quote 0 s, VIX 20 s, chain 30 s, candles 45 s.
+- S7 daily candles never refetched in session when the file has the names; a report child killed/timed out in market hours is not rebuilt inside the gateway.
+- S8 RAM order: report child oom_score_adj 1000, replay 500, runner -200, gateway -300 (drop-ins). Hard MB caps after 16 Dec numbers.

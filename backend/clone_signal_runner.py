@@ -194,6 +194,8 @@ def quiet_skip(t, now):
 
 
 QUOTE_PREV = {}
+QUOTE_LAST_ROWS = {}   # B586 S2: last good row per name - a name the gateway could not price this turn keeps its last row (its old "t" shows the age)
+QUOTE_KEEP_S = 600
 
 
 def quote_table(resp, now, market_open):
@@ -210,6 +212,13 @@ def quote_table(resp, now, market_open):
             row["t"] = before[1] if before and before[0] == row["ltp"] else int(now)
             QUOTE_PREV[sym] = (row["ltp"], row["t"])
             rows[sym] = row
+    for sym, row in rows.items():
+        QUOTE_LAST_ROWS[sym] = (row, now)
+    if rows:   # B586 S2: a name the gateway listed unavailable this turn (partial live-tick answer) keeps its last row, at most 10 min old
+        for sym in list((resp or {}).get("unavailable") or []):
+            last = QUOTE_LAST_ROWS.get(sym)
+            if sym not in rows and last and now - last[1] <= QUOTE_KEEP_S:
+                rows[sym] = last[0]
     return {"v": 1, "at": int(now), "market_open": bool(market_open), "count": len(rows), "rows": rows,
             "unavailable": list((resp or {}).get("unavailable") or [])[:20]}
 
@@ -221,6 +230,24 @@ def quote_once(key, now):
     if table["count"]:
         atomic_write(QUOTES_FILE, json.dumps(table, separators=(",", ":")) + "\n")
     return table["count"]
+
+
+# B586 S6 (owner 15 Dec): the lanes no longer all wake at 09:15:00 - quotes first, then VIX, chains and candles a little later,
+# so the first minute's burst on Dhan (and the 429 cooldowns it started) is spread out. Seconds after 09:15:00 IST, weekdays only.
+STAGE_S = {"quote": 0, "vix": int(os.environ.get("BOTKING_STAGE_VIX_S", "20")), "chain": int(os.environ.get("BOTKING_STAGE_CHAIN_S", "30")),
+           "candles": int(os.environ.get("BOTKING_STAGE_CANDLES_S", "45"))}
+
+
+def stage_wait(now, lane):
+    """B586 S6: seconds this lane still waits after the 09:15 open (0 = go now)."""
+    off = STAGE_S.get(lane, 0)
+    if off <= 0:
+        return 0
+    ist = datetime.fromtimestamp(now, IST)
+    if ist.weekday() >= 5:
+        return 0
+    s = ist.hour * 3600 + ist.minute * 60 + ist.second - (9 * 3600 + 15 * 60)
+    return off - s if 0 <= s < off else 0
 
 
 def quote_loop(key):
@@ -267,6 +294,10 @@ def vix_loop(key):
     A wrong id or no data just leaves the file stale/absent and the bot runs without the VIX rule."""
     while True:
         now = time.time()
+        _w = stage_wait(now, "vix")   # B586 S6
+        if _w:
+            time.sleep(min(_w, 30))
+            continue
         try:
             if in_session(now):
                 resp = post("/clone-v2/market/quotes", {"symbols": ["INDIAVIX"]}, key, timeout=10)
@@ -1444,6 +1475,10 @@ def oi_loop(key):
     n = len(names)
     while True:
         now = time.time()
+        _w = stage_wait(now, "chain")   # B586 S6
+        if _w:
+            time.sleep(min(_w, 30))
+            continue
         fx = oi_focus(now, names)
         _ord = [x for x in (BOX_STATE.get("order_names") or []) if x in names]
         if _ord:   # B317 order mode: the open order's chain every turn (about every 3-4 s), the round robin only in between
@@ -1674,7 +1709,9 @@ def daily_fetch_loop(key):
         except OSError:
             age_ok = False
         have = daily_file_names()
-        fresh = age_ok and len(have & set(names)) >= int(0.9 * len(names))
+        # B586 S7: in market hours a file that already has (nearly) every name is never refetched (one Dhan call per name at the open
+        # competed with the candle lane); the twice-a-day refresh runs outside the session.
+        fresh = (age_ok or (in_session(time.time()) and DAILY_FILE.exists())) and len(have & set(names)) >= int(0.9 * len(names))
         if not fresh:
             today = datetime.fromtimestamp(time.time(), IST).date()
             lo = (today - timedelta(days=75)).isoformat()
@@ -1947,7 +1984,7 @@ def telegram_loop(key):
             time.sleep(10)
 
 
-TICK_API_CHECK_S = 300   # B564: the Data API is still asked every 5 minutes per name (check + gap fill)
+TICK_API_CHECK_S = int(os.environ.get("BOTKING_TICK_API_CHECK_S", "900"))   # B564: the Data API is still asked per name for check + gap fill; B586 S4: every 15 min (was 5) while live-tick candles cover the newest minutes
 _API_RAW = {}   # name -> the last API candles (4 days), the base the tick candles are added to
 
 
@@ -1977,6 +2014,10 @@ def box_fetch_loop(key):
     sweep = 0
     while True:
         started = time.time()
+        _w = stage_wait(started, "candles")   # B586 S6
+        if _w:
+            time.sleep(min(_w, 30))
+            continue
         sweep += 1
         today_iso = datetime.fromtimestamp(started, IST).date().isoformat()
         lo = (datetime.fromtimestamp(started, IST).date() - timedelta(days=4)).isoformat()

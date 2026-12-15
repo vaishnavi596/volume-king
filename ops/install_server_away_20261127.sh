@@ -174,7 +174,13 @@ User=opc
 WorkingDirectory=/home/opc/botking-clone-v2-runtime/signals
 ExecStart=/usr/bin/timeout 900 /usr/bin/python3.9 /home/opc/botking-clone-v2-runtime/signals/clone_replay.py
 Nice=10
+OOMScoreAdjust=500
 RU
+# B586 S8 (owner 15 Dec): RAM order on the 945 MB server - if memory runs out the kernel stops the report child (+1000, set by the report
+# itself) and the replay (+500) first, the runner next and the gateway (paper engine) last. Drop-ins only; the units stay as they are.
+for _u in botking-clone-v2.service:-300 botking-clone-signal-runner.service:-200; do
+  sudo mkdir -p "/etc/systemd/system/${_u%%:*}.d" && printf '[Service]\nOOMScoreAdjust=%s\n' "${_u##*:}" | sudo tee "/etc/systemd/system/${_u%%:*}.d/b586-ram.conf" >/dev/null || echo "NOTE: ${_u%%:*} RAM order skipped"
+done
 sudo systemctl daemon-reload || echo "NOTE: daemon-reload skipped"
 sudo systemctl enable "$RUNNER" >/dev/null 2>&1 || true
 # B440: 1 GB RAM - make sure there is a 2 GB swap file (once; never fails the install)

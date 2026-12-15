@@ -670,6 +670,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
 _SECRET_WORD = re.compile(r"(?i)passw|secret|api[_-]?key|access[_-]?token|x-botking-key|client[_-]?id|\bpin\s*[:=]|ocid1\.")
 _SECRET_RUN = re.compile(r"eyJ[A-Za-z0-9_\-.]{10,}|\b[A-Fa-f0-9]{32,}\b|[A-Za-z0-9+/_\-]{40,}")
 CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपडेट (नतीजा|sha|लगा|जाँच) और सर्वर (gw गेटवे rn रनर tm अपडेट-टाइमर|up चालू-समय|load|av खाली RAM 5-मिनट नमूना@समय|avR रिपोर्ट बनते समय|swap|disk भरा) • "
+            "DH आज की असली Dhan कॉल q भाव/c कैंडल/ch चेन (कॉल/429)|ws टिक से जवाब|पीक सबसे भारी मिनट|429 पहला-आख़िरी|@लिखा • "
             "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ (OR|0 = कोई खुला नहीं) • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
 
 
@@ -724,6 +725,22 @@ def _sv_line(base):
     return "SV|" + "|".join(parts)
 
 
+def _dh_line(base, now):
+    """B586 S5: today's real Dhan REST calls per lane (q quote, c candles, ch chain) /their 429s, requests answered from live ticks (ws),
+    the busiest minute and the first/last 429 - from the gateway's dhan-count.json."""
+    try:
+        d = json.loads((Path(base) / "dhan-count.json").read_text(encoding="utf-8"))
+    except Exception:
+        return "DH|गिनती अभी नहीं"
+    if d.get("day") != datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d"):
+        return "DH|आज की गिनती अभी नहीं"
+    n, e = d.get("n") or {}, d.get("e") or {}
+    pm = d.get("peak_min") or ["-", 0]
+    return "DH|q %s/%s|c %s/%s|ch %s/%s|ws %s|पीक %s@%s|429 %s-%s|@%s" % (
+        n.get("q", 0), e.get("q", 0), n.get("c", 0), e.get("c", 0), n.get("ch", 0), e.get("ch", 0), n.get("wq", 0),
+        pm[1], pm[0], d.get("first429") or "-", d.get("last429") or "-", _hm(d.get("at", now)))
+
+
 def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines):
     """B582 (owner 15 Dec): ONE coded report for the one copy button - BK1 day lines, BK2, server state, day totals, open orders,
     server-doctor log and checks. The long word tables (slowness table, night study, app state ...) stay in the Reports tab folds."""
@@ -732,6 +749,7 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
     out = ["BK0|%s IST|बाज़ार %s" % (datetime.fromtimestamp(now, IST).strftime("%d %b %H:%M"), "खुला" if market_open else "बंद")]
     out.append("SV|upd %s|sha %s|लगा %s|जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
     out.append(_sv_line(base))
+    out.append(_dh_line(base, now))   # B586 S5
     for d in ((report or {}).get("days") or [])[:5]:
         try:
             out.append("HS|%s|n%s w%s l%s|कुल %s|ख़र्च %s|नेट %s" % (d.get("day"), d.get("trades"), d.get("wins"), d.get("losses"), d.get("pnl"), d.get("costs", "-"), d.get("net", "-")))
@@ -804,6 +822,12 @@ def _build_isolated(*args, **kw):
         rd, wr = ctx.Pipe(duplex=False)
 
         def _child(conn):
+            try:   # B586 S7/S8: if RAM runs out, the kernel kills this report child first - never the gateway or the runner
+                with open("/proc/self/oom_score_adj", "w") as fh:
+                    fh.write("1000")
+                os.nice(5)
+            except Exception:
+                pass
             try:
                 conn.send(("ok", build(*args, **kw)))
             except BaseException as exc:   # noqa: BLE001 - the parent decides
@@ -845,4 +869,8 @@ def _build_isolated(*args, **kw):
                 pass
     except Exception:
         pass
+    if len(args) > 2 and args[2] and os.environ.get("BOTKING_REPORT_FORK", "1") != "0":
+        # B586 S7: in market hours a report child that was killed (low RAM) or timed out is NOT rebuilt inside the gateway - that in-process
+        # build is what pushed the 945 MB server into swap. The gateway answers with the short error text; press again in a minute.
+        raise RuntimeError("report child stopped (RAM)")
     return build(*args, **kw)

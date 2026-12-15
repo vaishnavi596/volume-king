@@ -265,6 +265,10 @@ if [ "$GATE_STATE" != "CI_PASS" ] && echo "$GREEN" | grep -Eq '^[0-9a-f]{40}$' &
   [ "$SHA" = "$(cat "$STATE" 2>/dev/null)" ] && { status "$SHA" "UP_TO_DATE"; exit 0; }
 fi
 [ "$GATE_STATE" = "CI_PASS" ] || { status "$SHA" "${GATE_STATE:-WAITING_FOR_CI_STATUS}"; exit 0; }
+# B586 S1 (owner 15 Dec, "पूरा S1-S8"): restarts in market hours left the bot blind for minutes, so Mon-Fri 09:00-15:45 IST only an URGENT
+# commit (message contains [live-ok]) or the phone's update_now (--force) is installed; every other green commit waits for the close
+# and is installed on its own at 15:45. The status shows WAITING_FOR_MARKET_CLOSE meanwhile.
+if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then status "$SHA" "WAITING_FOR_MARKET_CLOSE"; exit 0; fi
 if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
 mark_running update
 W="$(mktemp -d)"; trap 'rm -rf "$W"; rm -f "$RUNF"' EXIT

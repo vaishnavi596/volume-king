@@ -779,25 +779,56 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 or sum(s not in indices for s in symbols) > 70):
             raise HTTPException(422, "Invalid or duplicate clone selection")
         selection = tuple(sorted(symbols))
-        try:   # B440: every asked name has a live tick (<=3 s) -> answered from the feed, no Dhan call (the runner's quote lane too)
+        _ws_part = {}   # B586 S2: names already priced from live ticks when only the rest go to Dhan
+        try:   # B440: every asked name has a live tick -> answered from the feed, no Dhan call (the runner's quote lane too)
             if regular_session_now() and ws_feed["obj"] is not None:
-                _qs = {}
+                # B586 S2 (owner 15 Dec): while the feed itself is live (a packet in the last 5 s) a name's last tick counts up to
+                # WS_QUOTE_QUIET_S old - a share with no trade for a few seconds still has that price. Before, ONE of 57 names without a
+                # tick in 3 s sent the whole batch to Dhan every 3 s (the quote lane's 429s). Feed not live -> the old 3 s rule.
+                _alive = _ws_alive(ws_feed["obj"], time.time())
+                _age = WS_QUOTE_QUIET_S if _alive else 3.0
+                _qs, _miss = {}, []
                 for _s in symbols:
                     _seg, _sid = known[_s]
-                    _px = ws_px(_seg, _sid, 3.0)
+                    _px = ws_px(_seg, _sid, _age)
                     if not _px:
-                        _qs = None
-                        break
+                        _miss.append(_s)
+                        continue
                     _q = {"symbol": _s, "ltp": float(_px), "source": "dhan", "freshness": "unverified"}
-                    _pc = (ws_feed["obj"].row(str(_seg), str(_sid)) or {}).get("pc")
+                    _row = ws_feed["obj"].row(str(_seg), str(_sid)) or {}
+                    _pc = _row.get("pc")
                     if _pc:
                         _q["change_pct"] = round((_px / _pc - 1) * 100, 2)
+                    if type(_row.get("t")) in (int, float):   # B586: when the tick arrived (a tick comes with a trade) - the table's trade-time field
+                        _q.update(exchange_trade_timestamp=int(_row["t"]), timestamp_origin="DHAN_WS_TICK")
                     _qs[_s] = _q
-                if _qs:
+                if _qs and not _miss:
+                    dhan_count("wq")
                     return JSONResponse({"source": "dhan", "quotes": _qs, "unavailable": [], "freshness": "unverified",
                                          "live_orders_enabled": False, "feed": "ws"}, headers={"Cache-Control": "no-store"})
+                if _qs and _alive and len(_miss) <= max(3, len(symbols) // 5):
+                    # B586 S2: only the few names without a tick go to Dhan, at most once per WS_MISS_EVERY_S and never into a cooldown;
+                    # otherwise they are listed unavailable and the runner keeps their last row.
+                    dhan_count("wq")
+                    _nw = time.monotonic()
+                    if _nw - ws_miss_last[0] < WS_MISS_EVERY_S or quota_remaining() > 0:
+                        return JSONResponse({"source": "dhan", "quotes": _qs, "unavailable": _miss, "freshness": "unverified",
+                                             "live_orders_enabled": False, "feed": "ws"}, headers={"Cache-Control": "no-store"})
+                    ws_miss_last[0] = _nw
+                    _ws_part = _qs
+                    symbols = _miss
+                    selection = tuple(sorted(symbols))
         except Exception:
-            pass   # any doubt -> the normal paths below
+            _ws_part = {}
+            symbols = body.symbols
+            selection = tuple(sorted(symbols))   # any doubt -> the normal paths below
+
+        def _with_ws(payload):
+            if not _ws_part:
+                return payload
+            _all = dict(_ws_part)
+            _all.update(payload.get("quotes") or {})
+            return dict(payload, quotes=_all, unavailable=[x for x in body.symbols if x not in _all], feed="ws+rest")
         # B378: the phone's own quote polling (45 of 139 calls were Dhan 429s in 10 min, each one starting a 30 s cooldown for EVERY lane) is answered from the
         # server's own quote table when that table is <=4 s old and has every asked name - no extra Dhan call, same ltp / change / trade-time fields.
         try:
@@ -823,8 +854,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                             _q.update(exchange_trade_timestamp=_r["ts"], timestamp_origin="DHAN_QUOTE_LAST_TRADE_TIME")
                         _qs[_s] = _q
                     if _qs:
-                        return JSONResponse({"source": "dhan", "quotes": _qs, "unavailable": [],
-                                             "freshness": "unverified", "live_orders_enabled": False},
+                        return JSONResponse(_with_ws({"source": "dhan", "quotes": _qs, "unavailable": [],
+                                             "freshness": "unverified", "live_orders_enabled": False}),
                                             headers={"Cache-Control": "no-store"})
         except Exception:
             pass   # any doubt -> the normal Dhan path below
@@ -844,7 +875,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             if len(selection) >= 50 and regular_session_now():
                 cache_ttl = min(cache_ttl, 2)
             if cache and 0 <= now - cache[0] < cache_ttl:
-                return JSONResponse(cache[1], headers={"Cache-Control": "no-store"})
+                return JSONResponse(_with_ws(cache[1]), headers={"Cache-Control": "no-store"})
             if quota_remaining() > 0:
                 for sym in symbols:
                     market_diagnostic("quotes", sym, "cooldown", "rate_limited")
@@ -950,7 +981,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             # Share repeated selections across 1–4 phones, bounded by demand.
             if len(market_cache) > 16:
                 market_cache.pop(min(market_cache, key=lambda k: market_cache[k][0]))
-            return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+            return JSONResponse(_with_ws(payload), headers={"Cache-Control": "no-store"})
 
 
     @app.post("/clone-v2/market/verify")
@@ -2126,6 +2157,21 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     except Exception:
         ws_feed["obj"] = None
         ws_feed["opt"] = None
+
+    WS_QUOTE_QUIET_S = float(os.environ.get("BOTKING_WS_QUOTE_QUIET_S", "60"))   # B586 S2: a share's last tick counts this long while the feed is live
+    WS_MISS_EVERY_S = float(os.environ.get("BOTKING_WS_MISS_EVERY_S", "15"))     # B586 S2: names without a tick go to Dhan at most this often
+    ws_miss_last = [0.0]
+
+    def dhan_count(lane):
+        """B586 S5: count a request answered from live ticks (the report's DH line); never raises."""
+        try:
+            try:
+                from . import dhan_feed as _df
+            except ImportError:
+                import dhan_feed as _df
+            _df.count(lane)
+        except Exception:
+            pass
 
     def ws_px(seg, sid, max_age=5.0):
         f = ws_feed["obj"]

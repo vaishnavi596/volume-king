@@ -12,6 +12,59 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import os
+
+
+# B586 S5 (owner 15 Dec): one count of every REAL Dhan REST call per lane (q quote, c candles/history, ch chain) and its 429s, plus the
+# requests answered from live ticks (wq), per IST day - written to the private dir about every 30 s for the report's DH line.
+# Only the gateway writes it (BOTKING_PAPER_POLL=1 or BOTKING_DHAN_COUNT_FILE). Counts only: no symbol, body or key.
+_COUNT_LOCK = threading.Lock()
+_COUNT = {"day": "", "n": {}, "e": {}, "first429": "", "last429": "", "peak": {}}
+_COUNT_SAVED = [0.0]
+
+
+def _count_path():
+    p = os.environ.get("BOTKING_DHAN_COUNT_FILE")
+    if p:
+        return p
+    if os.environ.get("BOTKING_PAPER_POLL") == "1":
+        return os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "dhan-count.json")
+    return None
+
+
+def count(lane, is429=False, now=None):
+    """Add one call (or one 429) to today's count; never raises."""
+    try:
+        now = now or time.time()
+        ist = time.gmtime(now + 19800)
+        day = time.strftime("%Y-%m-%d", ist)
+        hm = time.strftime("%H:%M", ist)
+        with _COUNT_LOCK:
+            if _COUNT["day"] != day:
+                _COUNT.update(day=day, n={}, e={}, first429="", last429="", peak={})
+            if is429:
+                _COUNT["e"][lane] = _COUNT["e"].get(lane, 0) + 1
+                _COUNT["first429"] = _COUNT["first429"] or hm
+                _COUNT["last429"] = hm
+            else:
+                _COUNT["n"][lane] = _COUNT["n"].get(lane, 0) + 1
+                if lane in ("q", "c", "ch"):
+                    _COUNT["peak"][hm] = _COUNT["peak"].get(hm, 0) + 1
+                    if len(_COUNT["peak"]) > 500:
+                        _COUNT["peak"].pop(min(_COUNT["peak"]))
+            due = now - _COUNT_SAVED[0] >= 30
+            if due:
+                _COUNT_SAVED[0] = now
+                snap = json.dumps(dict(_COUNT, peak_min=max(_COUNT["peak"].items(), key=lambda kv: kv[1]) if _COUNT["peak"] else None,
+                                       peak=None, at=int(now)), separators=(",", ":"))
+        if due:
+            path = _count_path()
+            if path:
+                with open(path + ".tmp", "w", encoding="utf-8") as fh:
+                    fh.write(snap + "\n")
+                os.replace(path + ".tmp", path)
+    except Exception:
+        pass
 
 
 class RejectDhanRedirect(urllib.request.HTTPRedirectHandler):
@@ -177,6 +230,7 @@ class DhanFeed:
                     else:
                         type(self)._history_next_allowed = (
                             time.monotonic() + self.HISTORY_MIN_INTERVAL_SECONDS)
+                count("q" if is_quote else "c" if is_history else "ch" if is_chain else "x")   # B586 S5
                 with self._opener(request, timeout=12) as response:
                     raw = response.read(2_000_001)
             if len(raw) > 2_000_000:
@@ -185,6 +239,8 @@ class DhanFeed:
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
                 raise DhanFeedError("Dhan token expired or data access not entitled") from None
+            if exc.code == 429:
+                count("q" if endpoint in ("/marketfeed/ltp", "/marketfeed/quote") else "ch" if is_chain else "c", is429=True)   # B586 S5
             if exc.code == 429 and _urg:
                 raise DhanRateLimitError("Dhan rate limit reached") from None   # B352: an urgent call never lengthens the shared cooldown
             if exc.code == 429:
