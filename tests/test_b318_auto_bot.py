@@ -1444,7 +1444,7 @@ class B435PickWait(unittest.TestCase):
         bot, row, got = self._bot()
         res = bot.take_pick(row["n"])                       # no mode: follow the board (WAIT)
         self.assertEqual(got[0]["limit"], row["wait"])
-        self.assertAlmostEqual(got[0]["stop"], round(row["stop"] * row["wait"] / row["prem"], 2), places=2)
+        self.assertAlmostEqual(got[0]["stop"], round(row["wait"] * (1 - ab.SIMPLE_PCT / 100.0), 2), places=2)   # B588 27: tap levels = bot's +-5% of the order price
         t = bot.state["taken"][-1]
         self.assertTrue(t["wait"] and t["filled"] is False)
         self.assertEqual(res["wait"], row["wait"])

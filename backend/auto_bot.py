@@ -75,13 +75,27 @@ TREND_GATE_W = 30            # B457: minutes of NIFTY 1m bars looked at
 TREND_GATE_EFF = 0.75        # net move / range of those minutes; >= this = a clean trend (25-day study: such a trend kept going 64-71% of the time)
 
 
-def trend_gate(bars, side):
-    """B457 (owner 08 Dec): never trade against a clean trend. Pure. bars = 1-minute [ts, o, h, l, c, v]. Returns a Hindi reason string when blocked, else None."""
+def _session_rows(bars):
+    rows = [b for b in (bars or []) if isinstance(b, (list, tuple)) and len(b) >= 5]
+    if rows:   # B554 (owner 13 Dec audit): only the last bar's own session - before 09:46 the window used to reach back into the previous day (overnight gap read as a "clean trend")
+        _d = datetime.fromtimestamp(rows[-1][0], IST).date()
+        rows = [b for b in rows if datetime.fromtimestamp(b[0], IST).date() == _d]
+    return rows
+
+
+def trend_ready(bars):
+    """B588: True when there are enough of today's own 1-minute bars for the 30-minute trend check."""
     try:
-        rows = [b for b in (bars or []) if len(b) >= 5]
-        if rows:   # B554 (owner 13 Dec audit): only the last bar's own session - before 09:46 the window used to reach back into the previous day (overnight gap read as a "clean trend")
-            _d = datetime.fromtimestamp(rows[-1][0], IST).date()
-            rows = [b for b in rows if datetime.fromtimestamp(b[0], IST).date() == _d]
+        return len(_session_rows(bars)) >= TREND_GATE_W + 1
+    except Exception:
+        return False
+
+
+def trend_gate(bars, side, label=None):
+    """B457 (owner 08 Dec): never trade against a clean trend. Pure. bars = 1-minute [ts, o, h, l, c, v]. Returns a Hindi reason string when blocked, else None.
+    B588 33d: label = the name whose own bars these are (None = NIFTY, the old wording)."""
+    try:
+        rows = _session_rows(bars)
         rows = rows[-(TREND_GATE_W + 1):]
         if len(rows) < TREND_GATE_W + 1:
             return None
@@ -91,7 +105,7 @@ def trend_gate(bars, side):
             return None
         up = net > 0
         if (side == "PE" and up) or (side == "CE" and not up):
-            return "बाज़ार %d मिनट से साफ़ %s चल रहा है — उलटी दिशा (%s) का सौदा नहीं" % (TREND_GATE_W, "ऊपर" if up else "नीचे", side)
+            return "%s %d मिनट से साफ़ %s चल रहा है — उलटी दिशा (%s) का सौदा नहीं" % (label or "बाज़ार", TREND_GATE_W, "ऊपर" if up else "नीचे", side)
     except Exception:
         return None
     return None
@@ -207,6 +221,7 @@ def benched(name, now):
 TREND_REAL = os.environ.get("BOTKING_TREND_REAL", "1") != "0"   # B538 (owner 12 Dec, test): in the safe zone, when NIFTY is >= TREND_PCT from its open, real paper trades WITH that direction are allowed
 TREND_DIR_MAX = int(os.environ.get("BOTKING_TREND_DIR_MAX", "4") or 4)   # B538: open trades allowed in the trend direction on such a day (normal: SAME_DIR_MAX)
 SHADOW_VOTE = os.environ.get("BOTKING_SHADOW_VOTE", "1") != "0"   # B539: weighted-vote paper track on/off
+TAP_RULES = os.environ.get("BOTKING_TAP_RULES", "1") != "0"   # B588 (owner 15 Dec "पूरा 27"): board taps use the live premium, +-SIMPLE_PCT, SAME_DIR_MAX per direction, WAIT_MAX_PENDING waiting orders
 HALF_BEFORE = os.environ.get("BOTKING_HALF_BEFORE", "14:00")   # B536: before this IST time new trades take half the lots ("" = off)
 EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
@@ -1149,7 +1164,7 @@ class AutoBot:
                           ("ठहराव", "cooldown"), ("सुरक्षित क्षेत्र", "regime"), ("पुष्टि", "confirming"), ("समय-सीमा", "time"), ("पहले से खुला", "open"), ("सौदे पूरे", "day_limit"),
                           ("एक साथ", "max_open"), ("ATR आगे", "ext"), ("कुछ दिन के लिए बाहर", "benched"), ("आज इस नाम की दिशा", "name_bad"),   # B551: every block has its own code
                           ("एक ही दिशा", "dir_limit"), ("इसी दिशा का सौदा", "dir_recent"), ("पैसा उलटी", "flow"), ("रुझान-दिन", "trend_day"),
-                          ("अपेक्षित कमाई", "ev"), ("प्रतीक्षा-ऑर्डर बंद", "no_wait"), ("ताज़ा डेटा मँगाया", "refresh")):
+                          ("मिनट से साफ़", "trend"), ("अपेक्षित कमाई", "ev"), ("प्रतीक्षा-ऑर्डर बंद", "no_wait"), ("ताज़ा डेटा मँगाया", "refresh")):
             if key in why:
                 return code
         return why[:14] or "-"
@@ -1193,7 +1208,8 @@ class AutoBot:
                           "bp": st.get("box") if fresh else None, "fp": st.get("filter") if fresh else None,
                           "bd": st.get("box_dir") if fresh else None, "fd": st.get("filter_dir") if fresh else None,
                           "cat": st.get("cats") if fresh else None, "bx": st.get("bx") if fresh else None,
-                          **({"nx": st.get("pfc")} if code == "refresh" and st.get("pfc") else {})})
+                          **({"nx": st.get("pfc")} if code == "refresh" and st.get("pfc") else {}),
+                          **({"tn": 1} if st.get("tgn") == int(now) else {})})   # B588 33d: the old NIFTY trend rule would have blocked this pass
         del self.tape[:-TAPE_KEEP]
 
     def _tape_resolve(self, prices, now):
@@ -2787,6 +2803,10 @@ class AutoBot:
                 raise ValueError("इस नाम का सौदा पहले से खुला है")
             if len(mine_open) >= self._max_open():
                 raise ValueError("एक साथ %d सौदे खुले हैं" % self._max_open())
+            if TAP_RULES:   # B588 (owner 15 Dec "पूरा 27"): a board tap follows the bot's own limits
+                _same = sum(1 for t in mine_open if t.get("side") == row["side"])
+                if _same >= SAME_DIR_MAX:
+                    raise ValueError("एक ही दिशा (%s) के %d सौदे पहले से खुले/रुके — बोट का नियम, और नहीं" % ("तेज़ी" if row["side"] == "CE" else "मंदी", _same))
             lots = int(row["lots"])
             partial = 50.0 if lots >= 2 else None
             # B435 (owner 07 Dec): a WAIT row (or the owner's 'रुककर लें') is a WAITING order at the board's pull-back price, not an instant buy;
@@ -2800,22 +2820,48 @@ class AutoBot:
             if _want_wait and mode != "now" and 0 < _w < _pr:
                 _k = _w / _pr
                 wait_px, stop_px, target_px = round(_w, 2), round(float(row["stop"]) * _k, 2), round(float(row["target"]) * _k, 2)
+            _live = None
+            if TAP_RULES:   # B588 27: levels from the LIVE premium (15 Dec: LT showed 81 on the board, filled at 92.6 with a stop from 81), +-SIMPLE_PCT like the bot's trades
+                if wait_px is not None and sum(1 for t in mine_open if t.get("wait") and not t.get("filled")) >= WAIT_MAX_PENDING:
+                    raise ValueError("%d रुके ऑर्डर पहले से हैं — बोट का नियम; \"अभी लें\" दबाएँ या कोई रुका ऑर्डर हटाएँ" % WAIT_MAX_PENDING)
+                try:
+                    _pl = self.deps["plan"](name, row["exp"], row["strike"], row["side"]) if self.deps.get("plan") else None
+                    _lv = float((_pl or {}).get("premium") or 0) if (_pl or {}).get("ok") else 0.0
+                except Exception:
+                    _lv = 0.0
+                if _lv <= 0:
+                    raise ValueError("इस नाम का लाइव भाव अभी नहीं मिला — कुछ सेकंड बाद फिर दबाइए")
+                _live = round(_lv, 2)
+                if wait_px is not None:
+                    wait_px = round(_live * (_w / _pr), 2)   # the board's dip, measured from the live premium
+                _base = wait_px if wait_px is not None else _live
+                stop_px, target_px = round(_base * (1.0 - SIMPLE_PCT / 100.0), 2), round(_base * (1.0 + SIMPLE_PCT / 100.0), 2)
             if wait_px is not None:
                 pos = self.deps["open"](name, row["exp"], row["strike"], row["side"], lots, stop_px, target_px, partial, limit=wait_px)
             else:
                 pos = self.deps["open"](name, row["exp"], row["strike"], row["side"], lots, stop_px, target_px, partial)
+                try:   # B588 27: the paper fill can differ from the live quote a moment earlier - levels follow the real entry
+                    _ent = float((pos or {}).get("entry") or 0)
+                    if TAP_RULES and _ent > 0 and self.deps.get("edit_levels") and abs(_ent - (_live or _ent)) > 0.005 * _ent:
+                        stop_px, target_px = round(_ent * (1.0 - SIMPLE_PCT / 100.0), 2), round(_ent * (1.0 + SIMPLE_PCT / 100.0), 2)
+                        self.deps["edit_levels"](pos["id"], {"stop": stop_px, "target": target_px})
+                    if TAP_RULES and _ent > 0:
+                        _live = _ent
+                except Exception:
+                    pass
             self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": row["side"], "strike": row["strike"],
                                         "exit_by": None, "morning": False, "picked": True,
                                         **({"wait": True, "filled": False, "ref": round(_pr, 2)} if wait_px is not None else {})})
             self.state["last_trade"][name] = now
+            _epx = wait_px if wait_px is not None else (_live or row["prem"])
             try:
-                self._jopen(pos, name, row["side"], row["strike"], lots, (wait_px if wait_px is not None else row["prem"]), stop_px, target_px, partial,
+                self._jopen(pos, name, row["side"], row["strike"], lots, _epx, stop_px, target_px, partial,
                             "हाथ से चुना (बोर्ड)", {"box": row.get("strength"), "filter": row.get("strength"), "cats": row.get("cats"),
                                                   "advisor": row.get("pct"), "notes": ["बोर्ड से एक टैप: %s ITM-%s" % (row["side"], row.get("step"))]}, now)
             except Exception:
                 pass
             self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [बोर्ड से चुना, सलाहकार %s%%]" % (
-                name, row["strike"], row["side"], lots, (wait_px if wait_px is not None else row["prem"]), stop_px, target_px, row.get("pct")))
+                name, row["strike"], row["side"], lots, _epx, stop_px, target_px, row.get("pct")))
             self._save()
         return {"ok": True, "name": name, "strike": row["strike"], "side": row["side"], "lots": lots, "stop": stop_px, "target": target_px, "wait": wait_px}
 
@@ -3058,8 +3104,20 @@ class AutoBot:
         _gb = self.deps.get("day_bars")   # B457: no trade against a clean 30-minute NIFTY trend
         _exp_on = bool(INVERT_SIGNALS and ALT_FROM and datetime.fromtimestamp(now, IST).date().isoformat() >= ALT_FROM)
         if _gb and not (_exp_on and not REAL_STRAIGHT):   # B533: straight real trades are judged by the trend gate again   # B507 (owner 10 Dec): in the experiment the signal is inverted, so a signal against a clean trend becomes a trade WITH it - the gate must not block those
-            try:
-                _tg = trend_gate(_gb("NIFTY"), "CE" if bd > 0 else "PE")
+            _side = "CE" if bd > 0 else "PE"
+            try:   # B588 33d (owner 15 Dec "अभी बदलो"): each name is judged by its OWN 30-minute trend, not NIFTY's
+                _own = _gb(name)
+                _tg = trend_gate(_own, _side, label=name) if trend_ready(_own) else None
+                _tgn = trend_gate(_gb("NIFTY"), _side)   # the old NIFTY rule, now shadow-counted only
+                if not trend_ready(_own):   # too few of the name's own minutes today: keep the old NIFTY rule so the protection never drops
+                    _tg = _tgn
+                    if _tgn:
+                        self._fstat("trend_nf", name)
+                elif _tgn and not _tg:
+                    self._fstat("tg_old_only", name)   # the old rule would have blocked this; it passes now
+                    st["tgn"] = int(now)
+                elif _tg and not _tgn:
+                    self._fstat("tg_new_only", name)
             except Exception:
                 _tg = None
             if _tg:
@@ -3716,6 +3774,15 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
             _nx[r["nx"]] = _nx.get(r["nx"], 0) + 1
     if _nx:
         out.append("RF|" + ",".join("%s:%d" % kv for kv in sorted(_nx.items(), key=lambda kv: -kv[1])[:6]))
+    for _lab, _rs in (("new", codes.get("trend") or []), ("old", [r for r in dec if r.get("tn")])):   # B588 33d: own-trend blocks vs passes the old NIFTY rule would have blocked
+        if _rs:
+            _j = _r = 0
+            for r in _rs:
+                d, o = r.get("bd") or r.get("fd"), r.get("o15")
+                if d and o is not None and abs(o) >= 0.03:
+                    _j += 1
+                    _r += 1 if (o > 0) == (d > 0) else 0
+            out.append("TG|%s|%d|%s|T%d" % (_lab, len(_rs), ("%d%%/%d" % (round(100.0 * _r / _j), _j)) if _j else "-", sum(1 for r in _rs if r.get("c") == "taken")))
     bxr = {}
     for r in dec:
         o = r.get("o15")

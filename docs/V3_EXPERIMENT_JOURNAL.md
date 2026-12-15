@@ -483,3 +483,9 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - ~5 दिन की गिनती के बाद फ़ैसला: A (K|VS स्टॉप), B (TB| चाल निकल चुकी), सीधा/उल्टा, वोट बॉक्स, पुराने-डेटा बॉक्स को वोट से हटाना.
 - 16 Dec रिपोर्ट से: 33a (F सिर्फ़ ~11 नाम लाइव, वजह), हर सेवा की पक्की RAM सीमा (22/24/26), lo>0 जाँच.
 - तय तारीख/बाद में: 14 (17 Dec), 19 (2027 NSE छुट्टियाँ, 1 Jan से पहले), 21 (अगला APK, नोटिफ़िकेशन), 10/11/12/15/16/18 रखे.
+
+## B588 (15 Dec night): 33d own-trend block, 27 board taps under bot limits
+- 33d (owner "अभी बदलो"): the 30-minute clean-trend block now uses each name's OWN 1-minute bars (same rule: net/range >= 0.75 over 30 min, today's session only). Fewer than 31 own minutes today -> the old NIFTY rule still applies (G trend_nf). The old NIFTY rule is counted only: G tg_old_only / tg_new_only, tape tn=1, report TG|new (own blocks) and TG|old (passes the old rule would have blocked), each with R-line right%/judged and T taken. Compare after ~5 days.
+- 27 (owner "पूरा 27"): a board tap (take_pick) now reads the LIVE premium (plan) first and refuses without it; stop/target = order price +-SIMPLE_PCT (5%), and after an immediate fill they are re-based to the real entry when it differs by >0.5%; at most SAME_DIR_MAX (2) open/waiting per direction; a waiting tap refused when WAIT_MAX_PENDING (2) are already waiting. Switch: BOTKING_TAP_RULES=0. Server-only, no app change.
+- 29 (owner "आधा लॉट"): already live since B536 (HALF_BEFORE 14:00, lots // 2). With the 1-lot rule it cannot halve (an option lot is indivisible); owner to choose.
+- 33b held till the 16 Dec report; 30/31 not built (check against B586 DH/RAM).
