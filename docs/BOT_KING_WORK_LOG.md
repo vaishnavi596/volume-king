@@ -3338,3 +3338,8 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 ## B531 (11 Dec) — Dhan token keeper (owner: "token renewed on Dhan but app says expired, every day")
 - Cause: server RenewToken never succeeded since B445 (DH-906 each try, then "expired"); the app's token check read only the saved expiry stamp.
 - Fix (owner chose option 1): `backend/dhan_totp_keeper.py` + `ops/install_dhan_totp_keeper.sh` — Dhan profile check every 10 min, fresh token with PIN+TOTP when invalid or < 2 h left, verified before replace; hold on refused PIN; app/Doctor token check reads the keeper's live Dhan answer; slip actions `token_health`, `token_check_now`. No trading-rule change. Details in V3_EXPERIMENT_JOURNAL.md.
+
+## [CI/RELEASE][ANDROID][COMMAND/ORACLE] B558–B579 (13–15 Dec 2026) — सार; विस्तार V3_EXPERIMENT_JOURNAL.md में
+- B575 33d4e1d (CI success): BK2 compact report. B576 e4fbf90: CI FAIL (my test depended on leaked EARLY_CUT_ON) → B577b dee8350 success. B577 cfef9b8 (BK2 only in health; CI run cancelled by next push, superseded by dee8350 success). B578 18ba22b (RAM sampler gm/gc; low-RAM report guard) — installed, health report normal after. B579 6cae38c (mem census M2|) CI success on all three workflows.
+- Verified from owner reports: P&L arithmetic (net vs gross, ₹50/trade) and dashboard total consistent; RAM/504 findings above. NOT verified: root cause of gateway RSS growth; the ~₹350 jump on closing ADANIENT; phone-side behaviour of any OTA change (none shipped).
+- Next: read `M2|` over a few reports → bound the growing dict; owner decision on showing running trades net of ₹50; multi-day data for straight vs inverted.
