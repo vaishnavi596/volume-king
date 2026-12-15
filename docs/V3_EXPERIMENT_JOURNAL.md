@@ -408,3 +408,10 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Long run (202 closed): before 14:00 29% won -129024; after 14:00 54% won +1317.
 - Data: e=429 is only the last error code; F median 138-657 s (11 live futures names, data plan); O 90th pct up to 7659 s; RAM min 25 MB 14:53 (35 MB 13:35); restarts gw7 rn8 mostly installs; POWERGRID tap order never priced (no live tick) -> expired; lo=0 all day before B581.
 - B584: T line ends |टैप for a board tap; T= line adds |टैप n.. |बोट n.. split. Report only.
+
+## B585 (15 Dec night, owner "अगर आपको पता है तो उसी हिसाब से चलें") - market context
+- D (live): FAVOUR for an ENTRY needs a futures reading <= 120 s old (BOTKING_FAV_FRESH_S); older or no time -> NEUTRAL (no same-side re-entry, no wait->now upgrade on it). ADVERSE/exit unchanged. market_flow.flow now returns ft.
+- A (shadow only): VS twin per real bot trade, same contract, stop/target = max(5%, min(15%, name 15-min move x 0.5 x spot / premium)). K|VS line.
+- B (records only): TB line splits the bot's closed trades into "move already ran" (last 15 min in trade direction >= usual 15-min move) vs the rest.
+- T line: |dR/dT (day range/trend) z ऊ/बी/नी (place in day's high-low) r ran/usual.
+- Peak/bottom cannot be known in advance; B is only measured for ~5 days before any rule.

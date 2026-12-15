@@ -173,6 +173,9 @@ WAIT_TREND_NOW_PCT = 101    # B451: advisor agreement at/above this + money FAVO
 WAIT_TREND_MAX_EXT = 3.0   # B451: ... "stretched" = ATRs beyond VWAP (the advisor waits from 1.5)
 FLOW_CHASE_MAX_PCT = 10.0  # B402: strong money with us -> a waiting order is taken at the market if the premium is within this % of where it was placed
 WAIT_PENDING_S = 5 * 60    # B573 (owner 14 Dec 'option 2'): pullback wait for 1.5-3 ATR signals 12 -> 5 min; 1.5/3 ATR limits, max 2 waits and the B519 'take now' twin unchanged. B383: was 20 min; the ladder below (5 min: follow the dip, 10 min: take it or drop it) runs inside this   # B365: a pullback order that has not filled in 20 minutes is dropped (the picture has changed)
+FAV_FRESH_S = float(os.environ.get("BOTKING_FAV_FRESH_S", "120") or 120)   # B585: FAVOUR for an entry needs a futures reading at most this old (0 = off)
+VS_TWIN = os.environ.get("BOTKING_VS_TWIN", "1") != "0"   # B585 idea A (shadow only): VS twin with a stop/target from the name's usual 15-minute move
+VS_MAX_PCT = 15.0
 POOL_MAX_OPEN = 5   # B326 (owner 02 Dec 14:49): several different names in parallel, one trade per name
 TIME_STOP_S = 25 * 60   # B400 (owner 04 Dec 17:48): the time-stop is OFF by default (cfg["time_stop"]=True turns it on) - no trade is cut because of the clock; the owner cuts by hand
 TIME_STOP_SHARE_S = 90 * 60   # B399 (owner 04 Dec): a share can sit flat for a long time and then move - wait 90 min (was 40, B326); the stop still protects the downside
@@ -352,6 +355,45 @@ def sector_moves(get_bars):
             except Exception:
                 continue
     return out
+
+
+def move_ctx(bars, side):
+    """B585 (owner 15 Dec): where the trade stands in the market at entry (records only).
+    ran = underlying move of the last 15 one-minute bars in the trade's direction (%); m15 = this name's usual |15-minute move| (%, last ~900 bars);
+    pos = place of the price in today's high-low (0 = day low, 1 = day high)."""
+    out = {}
+    try:
+        bars = [b for b in list(bars or [])[-900:] if b and b[4]]
+        if len(bars) < 20:
+            return out
+        d = 1 if side == "CE" else -1
+        out["ran"] = round(d * 100.0 * (bars[-1][4] / bars[-16][4] - 1.0), 3)
+        ch = [abs(100.0 * (bars[i][4] / bars[i - 15][4] - 1.0)) for i in range(15, len(bars), 5)]
+        if ch:
+            out["m15"] = round(sum(ch) / len(ch), 3)
+        today = datetime.fromtimestamp(bars[-1][0], IST).date()
+        day = [b for b in bars if datetime.fromtimestamp(b[0], IST).date() == today]
+        if day:
+            hi, lo = max(b[2] for b in day), min(b[3] for b in day)
+            if hi > lo:
+                out["pos"] = round((bars[-1][4] - lo) / (hi - lo), 2)
+    except Exception:
+        pass
+    return out
+
+
+def _mc_code(mc):
+    """B585: short code for the T line: d day (T trend / R range), z place in the day's range (ऊ top fifth / नी bottom fifth / बी middle), r ran/usual 15-min move."""
+    if not isinstance(mc, dict) or not mc:
+        return ""
+    p = mc.get("pos")
+    z = "-" if p is None else ("ऊ" if p >= 0.8 else ("नी" if p <= 0.2 else "बी"))
+    return "|d%s z%s r%s/%s" % (mc.get("d") or "-", z, ("%+.2f" % mc["ran"]) if mc.get("ran") is not None else "-", ("%.2f" % mc["m15"]) if mc.get("m15") is not None else "-")
+
+
+def _mc_ran(mc):
+    """B585 idea B: the move had already run - the last 15 minutes went at least the name's usual 15-minute move in the trade's direction."""
+    return isinstance(mc, dict) and isinstance(mc.get("ran"), (int, float)) and isinstance(mc.get("m15"), (int, float)) and mc["m15"] > 0 and mc["ran"] >= mc["m15"]
 
 
 def shadow_extra(bars, idx_bars=None, chain=None, vix=None):
@@ -1879,7 +1921,8 @@ class AutoBot:
             if w.get("entry") is None:   # the first live tick is the entry; no tick for 3 minutes -> dropped
                 if isinstance(px, (int, float)) and px > 0:
                     w["entry"], w["t0"] = round(float(px), 2), int(now)
-                    w["stop"], w["target"] = round(px * (1.0 - SIMPLE_PCT / 100.0), 2), round(px * (1.0 + SIMPLE_PCT / 100.0), 2)
+                    _sp = w.get("spct") or SIMPLE_PCT   # B585: the VS twin carries its own distance (the name's usual move)
+                    w["stop"], w["target"] = round(px * (1.0 - _sp / 100.0), 2), round(px * (1.0 + _sp / 100.0), 2)
                 elif now - w["t"] > 180:
                     w["exit"] = {"t": int(now), "px": None, "reason": "NO_TICK", "pnl": None}
                 continue
@@ -2230,6 +2273,18 @@ class AutoBot:
             return market_flow.trade_view(ev, 1 if t.get("side") == "CE" else -1)
         except Exception:
             return None
+
+    def _fav_fresh(self, fv, now):
+        """B585 (owner 15 Dec, BAJAJ-AUTO 3 stops): 'money with us' (FAVOUR) counts for an ENTRY only when the futures reading behind it is at most
+        FAV_FRESH_S old (it used to accept up to 5 min, or any age when the time was missing). An older one is treated as NEUTRAL: no re-entry on it,
+        no 'take now instead of waiting' on it. ADVERSE and the exit side are unchanged."""
+        if fv is None or fv.get("state") != "FAVOUR" or FAV_FRESH_S <= 0:
+            return fv
+        ft = (fv.get("ev") or {}).get("ft")
+        if isinstance(ft, (int, float)) and now - ft <= FAV_FRESH_S:
+            return fv
+        self._fstat("fav_stale")
+        return dict(fv, state="NEUTRAL", s=min(fv.get("s", 0), 1), stale=True)
 
     def _flow_step(self, t, p, px, now, fv):
         """True when the bot closed the trade. Money against the trade: the first sight stops averaging, the same picture on a second recorder row
@@ -3094,7 +3149,7 @@ class AutoBot:
             st["why"] = "एक ही दिशा (%s) के %d सौदे पहले से खुले — और नहीं%s" % ("तेज़ी" if side == "CE" else "मंदी", _same, " (रुझान-दिन)" if _tday else "")
             self._fstat("dir_block", name)
             return
-        _fv0 = self._flow({"name": name, "side": gside}, now)   # B403 (owner 4 Dec): before buying, the money must not be against the trade; strongly with it -> no waiting
+        _fv0 = self._fav_fresh(self._flow({"name": name, "side": gside}, now), now)   # B585 (owner 15 Dec): FAVOUR only on fresh futures   # B403 (owner 4 Dec): before buying, the money must not be against the trade; strongly with it -> no waiting
         if _fv0 is not None and _fv0["state"] == "ADVERSE":
             st["why"] = "पैसा उलटी दिशा में (फ्यूचर्स %s) — सौदा नहीं" % (_fv0["ev"].get("fut_state") or "-")
             self._fstat("entry_block", name)
@@ -3102,7 +3157,7 @@ class AutoBot:
             return
         _lx = (self.state.get("last_exit") or {}).get(name)   # B415 (owner 07 Dec): no 15-minute clock. The same name in the OPPOSITE direction is free at once (stopped on a call, the market turns to puts -> take the put);
         if _lx and _lx.get("side") == side and (_fv0 is None or _fv0["state"] != "FAVOUR"):   # the SAME direction again only while the money is with it (fresh data, FAVOUR)
-            st["why"] = "इसी दिशा का सौदा अभी निकला था — पैसा साथ (FAVOUR) दिखे तभी दोबारा"
+            st["why"] = "इसी दिशा का सौदा अभी निकला था — पैसा साथ (FAVOUR, ताज़ा फ़्यूचर्स) दिखे तभी दोबारा%s" % (" • फ़्यूचर्स पुराना" if (_fv0 or {}).get("stale") else "")
             self._fstat("reentry_block", name)
             self.state["seen"].pop(name, None)
             return
@@ -3307,6 +3362,23 @@ class AutoBot:
                                     "qty": pos.get("qty"), "seg": str(_pc["seg"]), "sid": str(_pc["sid"])})
         except Exception:
             pass
+        _mc = {}
+        try:   # B585 (owner 15 Dec): market context of this entry (records only) + VS twin = same contract, stop/target from the name's usual 15-minute move
+            _gb5 = self.deps.get("day_bars")
+            _mc = move_ctx(_gb5(name), side) if _gb5 else {}
+            _mc["d"] = "T" if _tday else "R"
+            self.state["taken"][-1]["mc"] = _mc
+            _sp5 = self.deps["spot"](name) if self.deps.get("spot") else None
+            if (VS_TWIN and _mc.get("m15") and isinstance(_sp5, (int, float)) and _sp5 > 0 and premium and premium > 0
+                    and self.deps.get("contract") and self.deps.get("px_raw")):
+                _pct = max(SIMPLE_PCT, min(VS_MAX_PCT, _mc["m15"] * 0.5 * _sp5 / premium))   # premium % per 1% of the underlying ~ delta(0.5) x spot / premium
+                _vc = self.deps["contract"](name, expiry, strike, side)
+                if isinstance(_vc, dict) and _vc.get("seg") is not None and _vc.get("sid") is not None:
+                    self.deps["watch_raw"]("twin:%s-VS" % pos["id"], _vc["seg"], _vc["sid"], 8 * 3600)
+                    self._twin_add({"id": "%s-VS" % pos["id"], "kind": "VS", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
+                                    "qty": pos.get("qty"), "seg": str(_vc["seg"]), "sid": str(_vc["sid"]), "spct": round(_pct, 1)})
+        except Exception:
+            pass
         self.state["alt_n"] = int(self.state.get("alt_n") or 0) + 1   # B496: next trade takes the other side
         if (inv or simple) and self.deps.get("tag"):
             try:
@@ -3330,6 +3402,8 @@ class AutoBot:
         try:
             self._jopen(pos, name, side, strike, lots, premium, stop, target, partial, label + (" सुबह" if in_morning else ""),
                         {"box": bp, "filter": fp, "cats": ncat, "advisor": plan.get("agree_pct"), "notes": [n for n in notes if n]}, now)
+            if _mc:
+                (self._jfind(pos["id"]) or {})["mc"] = _mc   # B585
             if in_morning:
                 self._jfind(pos["id"])["morning"] = True
         except Exception:
@@ -3577,7 +3651,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
         tr = 100.0 * (j.get("trough", 0) / j["entry"] - 1) if j.get("entry") and j.get("trough") else 0
         out.append("T|%s|%s %s|%s-%s|pk%+.1f lo%+.1f|%s|%s|%s" % (j.get("name"), j.get("side"), j.get("strike"), hm(j["t"]), hm(ex["t"]) if ex.get("t") else "..", pk, tr,
                                                           str(ex.get("reason") or "OPEN")[:14], ("%+d" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "-", "L%s" % (j.get("lots") or 1))
-                   + ("|टैप" if _is_tap(j) else ""))   # B584: a trade opened by a tap on the board (take_pick) is marked - it skips the bot's direction/wait limits and uses the board's stop/target
+                   + ("|टैप" if _is_tap(j) else "") + _mc_code(j.get("mc")))   # B585: market context at entry   # B584: a trade opened by a tap on the board (take_pick) is marked - it skips the bot's direction/wait limits and uses the board's stop/target
     if js:
         done = [j for j in js if isinstance(((j.get("exit") or {}).get("pnl")), (int, float))]
         line = "T=|n%d|w%d|%+d" % (len(js), sum(1 for j in done if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in done))
@@ -3587,6 +3661,12 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
             line += "|टैप n%d %+d|बोट n%d %+d" % (sum(1 for j in js if _is_tap(j)), sum(j["exit"]["pnl"] for j in taps),
                                                     sum(1 for j in js if not _is_tap(j)), sum(j["exit"]["pnl"] for j in bot))
         out.append(line)
+        mcd = [j for j in done if isinstance(j.get("mc"), dict) and j["mc"].get("m15") and not _is_tap(j)]
+        if mcd:   # B585 idea B (records only): the bot's trades split by 'the move had already run' at entry
+            a = [j for j in mcd if _mc_ran(j["mc"])]
+            b = [j for j in mcd if not _mc_ran(j["mc"])]
+            out.append("TB|चल-निकली n%d w%d %+d|बाकी n%d w%d %+d" % (len(a), sum(1 for j in a if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in a),
+                                                               len(b), sum(1 for j in b if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in b)))
     acc = {}
     for w in twins or []:
         if not isinstance(w, dict) or w.get("t", 0) < (day_start or 0):
@@ -3597,7 +3677,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP"):
+    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))
@@ -3627,7 +3707,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
                 a[1] += 1 if (o > 0) == (v > 0) else 0
     if bxr:
         out.append("X|" + "|".join("%s%d%%/%d" % (k, round(100.0 * a[1] / a[0]), a[0]) for k, a in sorted(bxr.items())))
-    out.append("कुंजी: T|नाम|CE/PE strike|एंट्री-निकास hhmm|pk शिखर% lo तल%|कारण|नतीजा|लॉट • K|ट्रैक S सीधा-जुड़वाँ I उल्टा CS/CI तुरंत TR रुझान WV वोट PB पुलबैक AP सादा|n सौदे|w जीते|कुल|औसत% • R|कोड|बार|15मि बाद सही%/नमूने")
+    out.append("कुंजी: T|नाम|CE/PE strike|एंट्री-निकास hhmm|pk शिखर% lo तल%|कारण|नतीजा|लॉट|टैप=बोर्ड से हाथ का|d दिन T रुझान R दायरा z झूले में ऊ ऊपर बी बीच नी नीचे r पिछले 15मि चाल/नाम की आम 15मि चाल • TB बोट के सौदे: चाल-निकली (r≥आम) बनाम बाकी • K|ट्रैक S सीधा-जुड़वाँ I उल्टा CS/CI तुरंत TR रुझान WV वोट PB पुलबैक AP सादा VS नाम-की-चाल वाला स्टॉप|n सौदे|w जीते|कुल|औसत% • R|कोड|बार|15मि बाद सही%/नमूने")
     return out
 
 

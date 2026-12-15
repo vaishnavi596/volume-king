@@ -281,7 +281,7 @@ def flow(rows, now=None, span=SPAN_S):
         opt = 1 if tot >= 1 else (-1 if tot <= -1 else 0)
     if not fut and not have_opt:
         return None
-    return {"net": fut + opt, "fut": fut, "opt": opt, "t": last["t"], "cl": cl, "pl": pl, "fut_state": fut_state}
+    return {"net": fut + opt, "fut": fut, "opt": opt, "t": last["t"], "cl": cl, "pl": pl, "fut_state": fut_state, "ft": ft}   # B585: ft = time of the futures reading (FAVOUR needs it fresh)
 
 
 def trade_view(ev, d):

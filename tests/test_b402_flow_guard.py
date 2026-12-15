@@ -20,6 +20,7 @@ def rows(t_last, bu, call_side=0, put_side=0, n=3):
     for i in range(n):
         k = i - (n - 1)
         r = {"n": "NIFTY", "t": int(t_last + k * 300), "px": 100.0, "bu": bu, "co": 7000.0, "po": 7000.0, "cm": 28000.0, "pm": 28000.0}
+        r["ft"] = r["t"]   # B585: real recorder rows carry the futures time; FAVOUR needs it fresh
         if i == n - 1:
             if call_side:   # call buying (OI up, premium up) = +1 ; call writing (OI up, premium down) = -1
                 r["co"] = 7700.0; r["cm"] = 7700.0 * (4.0 * (1.1 if call_side > 0 else 0.9))
