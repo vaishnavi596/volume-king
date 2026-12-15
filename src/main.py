@@ -13065,7 +13065,8 @@ console.log('BOT KING Lightweight Charts ready');
             if isinstance(code,dict) and code.get("kind")=="code" and code.get("text"):
                 parts=["BOT KING V3 • पूरी रिपोर्ट (कोड) • "+stamp+" • ऐप "+str(APP_VERSION),str(code.get("text")).strip()]
                 r=doctor_cache.get("result") or {}
-                parts.append("\n".join(["DR|"+str(doctor_cache.get("at") or "—")]+["DR|%s|%s|%s"%(f.get("level"),f.get("area"),f.get("what")) for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]))
+                _dr=[f for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]
+                parts.append("\n".join(["DR|%s|%d"%(doctor_cache.get("at") or "—",len(_dr))]+["DR|%s|%s|%s"%(f.get("level"),f.get("area"),f.get("what")) for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]))
                 if not desk_cache.get("shadow") and clone_v2_gateway.connected:desk_cache["shadow"]=await desk_fetch("server_shadow") or desk_cache.get("shadow")
                 parts.append("\n".join("SH|"+str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "SH|आज का नमूना नहीं")
                 text="\n".join(parts)

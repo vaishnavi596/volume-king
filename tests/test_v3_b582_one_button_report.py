@@ -58,7 +58,7 @@ class CodeReport(unittest.TestCase):
         m = src("src", "main.py")
         body = m.split("    async def copy_full_report():", 1)[1].split("    def reports():", 1)[0]
         self.assertIn('desk_fetch("server_report","code")', body)
-        self.assertIn('"DR|"', body)
+        self.assertIn('"DR|%s|%d"', body)
         self.assertIn('"SH|"', body)
         self.assertNotIn("छोटी रिपोर्ट (कोड) कॉपी", m)
         self.assertEqual(m.count("पूरी रिपोर्ट कॉपी करें"), 1)

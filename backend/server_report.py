@@ -669,8 +669,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
 
 _SECRET_WORD = re.compile(r"(?i)passw|secret|api[_-]?key|access[_-]?token|x-botking-key|client[_-]?id|\bpin\s*[:=]|ocid1\.")
 _SECRET_RUN = re.compile(r"eyJ[A-Za-z0-9_\-.]{10,}|\b[A-Fa-f0-9]{32,}\b|[A-Za-z0-9+/_\-]{40,}")
-CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपडेट (नतीजा|sha|लगा|जाँच) और सर्वर (gw गेटवे rn रनर tm अपडेट-टाइमर|up चालू-समय|load|av खाली RAM|swap|disk भरा) • "
-            "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
+CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपडेट (नतीजा|sha|लगा|जाँच) और सर्वर (gw गेटवे rn रनर tm अपडेट-टाइमर|up चालू-समय|load|av खाली RAM 5-मिनट नमूना@समय|avR रिपोर्ट बनते समय|swap|disk भरा) • "
+            "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ (OR|0 = कोई खुला नहीं) • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
 
 
 def safe_line(line):
@@ -705,9 +705,14 @@ def _sv_line(base):
         parts.append("load %s" % open("/proc/loadavg").read().split()[0])
     except Exception:
         pass
+    try:   # B583: the report itself runs in a ~190 MB child, so "now" RAM is low while it builds; the runner's last 5-minute sample is the normal figure
+        last = json.loads((Path(base) / "ram-hist.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        parts.append("av %dMB@%s" % (last.get("av", 0), _hm(last["t"])))
+    except Exception:
+        pass
     try:
         mi = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo") if l.split()[1:2] and l.split()[1].isdigit()}
-        parts.append("av %dMB" % (mi.get("MemAvailable", 0) // 1024))
+        parts.append("avR %dMB" % (mi.get("MemAvailable", 0) // 1024))
         parts.append("swap %dMB" % ((mi.get("SwapTotal", 0) - mi.get("SwapFree", 0)) // 1024))
     except Exception:
         parts.append("av ?")
@@ -734,12 +739,26 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
             pass
     if dg.get("line"):
         out.append(dg["line"])
-    out.extend(x for x in (dg.get("day") or []) if x and x != dg.get("line"))
+    night = 0
+    for x in (dg.get("day") or []):   # B583: only market-hours lines (09:00-16:00); the closed-market night lines all said tr=0
+        if not x or x == dg.get("line"):
+            continue
+        m = re.search(r"d=\d{4}-(\d{4})", x)
+        if m and not ("0900" <= m.group(1) <= "1600"):
+            night += 1
+            continue
+        out.append(x)
+    if night:
+        out.append("BK1|बाज़ार-बंद समय की %d लाइनें छोड़ीं" % night)
     out.extend(bk2 or [])
+    n_or = 0
     for o in ((orders or {}).get("orders") or []):
         if o.get("exit") is None and str(o.get("status", "")).upper() in ("OPEN", "PENDING"):
+            n_or += 1
             out.append("OR|%s|%s|%s|%s|%s" % (o.get("symbol"), o.get("side"), o.get("qty"), o.get("status"),
                                              o.get("floating_pnl") if o.get("floating_pnl") is not None else o.get("pnl")))
+    if not n_or:
+        out.append("OR|0")
     try:
         i = next(k for k, l in enumerate(lines) if l.startswith("सर्वर-डॉक्टर"))
         out.append("SD|" + lines[i].split(":", 1)[-1].strip())

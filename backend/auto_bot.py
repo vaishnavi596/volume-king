@@ -3661,7 +3661,7 @@ def compact_extra(journal, tape, day_start, fstat=None, cost_per_order=25.0):
     if js:
         net = sum(j["exit"]["pnl"] for j in done)
         cost = 2 * cost_per_order * len(done)
-        out.append("P|bot n%d|net%+d|cost~%d|gross~%+d|(मैनुअल इसमें नहीं)" % (len(done), net, cost, net + cost))
+        out.append("P|bot n%d|net%+d|cost~%d|gross~%+d|(बोट के सौदे, हाथ से बंद भी; आपके हाथ से खोले नहीं)" % (len(done), net, cost, net + cost))
     dec = [r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)]
     per = {}
     for r in dec:

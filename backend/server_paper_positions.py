@@ -114,6 +114,11 @@ class PaperEngine:
     def _num(v):
         return type(v) in (int, float) and math.isfinite(v) and v > 0
 
+    @staticmethod
+    def _fin(v):
+        """B583: a P&L figure may be negative (_num is for prices/times and rejected every losing net_pnl, so a losing trade counted GROSS)."""
+        return type(v) in (int, float) and math.isfinite(v)
+
     def open_positions(self):
         return [p for p in self.positions if p.get("status") == "OPEN"]
 
@@ -160,7 +165,7 @@ class PaperEngine:
         tot = 0.0
         for p in self.positions:
             if p.get("status") == "CLOSED" and self._num(p.get("closed_at")) and self._bucket(p["closed_at"], "day") == today:
-                tot += p["net_pnl"] if self._num(p.get("net_pnl")) else float(p.get("pnl") or 0)
+                tot += p["net_pnl"] if self._fin(p.get("net_pnl")) else float(p.get("pnl") or 0)   # B583
         return round(tot, 2)
 
     def _settings_file(self):
@@ -742,7 +747,7 @@ class PaperEngine:
                                      "pnl": 0.0, "costs": 0.0, "net": 0.0, "best": None, "worst": None})
             pnl = float(p.get("pnl") or 0)
             d["costs"] = round(d["costs"] + float(p.get("costs") or 0), 2)
-            d["net"] = round(d["net"] + (p["net_pnl"] if self._num(p.get("net_pnl")) else pnl), 2)
+            d["net"] = round(d["net"] + (p["net_pnl"] if self._fin(p.get("net_pnl")) else pnl), 2)   # B583
             d["trades"] += 1
             d["wins"] += pnl > 0
             d["losses"] += pnl < 0

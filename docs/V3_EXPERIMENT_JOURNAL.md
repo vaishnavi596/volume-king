@@ -395,3 +395,8 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Every line passes a filter: a line with password/secret/api key/access token/PIN/cloud id is replaced, long key-like runs become `***`.
 - App: "पूरी रिपोर्ट कॉपी करें" asks for the coded report once (was 3 word reports, 15 Dec copy 89 KB) and adds DR (doctor) and SH (shadow). The "छोटी रिपोर्ट (कोड) कॉपी" button is gone. The long word tables (slowness table, night study, app state ...) stay in the Reports tab folds. An older server without `kind=code` gets the old word report.
 - Known open: BK1 `pnl` is ₹500 off `gross - costs` on 15 Dec (₹325 on 14 Dec, ₹400 on 11 Dec); HS shows both, cause to be pinned from the nightly backup.
+
+### B583 — day net counted losers GROSS; coded report tidy (15 Dec 2026 night)
+- Cause of the "₹500 gap" (HS net and BK1 pnl vs gross - costs): `PaperEngine._num` (made for prices/times) is `> 0`, so every LOSING trade's `net_pnl` failed it and `_today_net` / `report()` used its GROSS pnl. Gap = costs of trades with net < 0: 15 Dec ₹500, 14 Dec ₹900, 11 Dec ₹400, 10 Dec ₹2923, 9 Dec ₹3103. Stored per-trade data was right (checked: 14 Dec backup, every net_pnl = pnl - costs).
+- Fix: new `_fin` (finite, any sign) for P&L in `_today_net` and `report()`. HS net, BK1 pnl and the daily-loss check now deduct every trade's costs (the daily-loss stop could trigger later than set before this).
+- Coded report: BK1 lines only 09:00-16:00 (+ count of skipped closed-market lines), `OR|0` when nothing is open, SV `av` = runner's 5-minute RAM sample with time and `avR` = RAM while the report child runs (the 168 MB vs 374 MB difference), DR shows the finding count, P line wording: bot trades incl. hand-closed ones, not hand-opened trades.
