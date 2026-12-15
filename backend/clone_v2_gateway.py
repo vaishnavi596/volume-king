@@ -198,6 +198,7 @@ def _start_mem_profile():
 def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None,
                consent_config_factory=None, futures_master_factory=None):
     """Fail closed at startup if owner has not provisioned a protected key."""
+    _real_server = key_bytes is None
     if key_bytes is None:
         key_bytes = private_ssk(os.environ.get(KEY_ENV))
         _start_rss_guard()   # B454: only the real server (key from the environment), never in tests
@@ -3220,4 +3221,32 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     app.state.paper_poll_once = paper_poll_once
     app.state.paper_fast_once = paper_fast_once
 
+    def _mem_census():
+        """B579: cheap size census (counts, never a heap walk) of the gateway's long-lived dicts, every 5 min, for the report - finds what grows toward the 380 MB RSS guard."""
+        import json as _j
+        path = os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "mem-census.json")
+
+        def _n(x):
+            try:
+                return len(x)
+            except Exception:
+                return -1
+
+        def _bars(d):
+            try:
+                return sum(_n(v[1] if isinstance(v, tuple) and len(v) > 1 else v) for v in list(d.values())[:200])
+            except Exception:
+                return -1
+        while True:
+            time.sleep(300)
+            try:
+                rows = {"mkt": _n(market_cache), "cdl": _n(candle_cache), "cdlB": _bars(candle_cache), "optpx": _n(opt_px_seen), "pxsrc": _n(px_src_seen),
+                        "post": _n(app_post_watch), "pre": _n(ws_preopen), "pos": _n(getattr(paper, "positions", None)),
+                        "lp": _n(getattr(paper, "last_price", None)), "rep": _n(_rep_jobs)}
+                with open(path, "w", encoding="utf-8") as f:
+                    _j.dump({"at": int(time.time()), "rss_mb": round(_rss_mb()), "n": rows}, f)
+            except Exception:
+                pass
+    if _real_server and os.environ.get("BOTKING_MEM_CENSUS", "1") == "1":   # never in tests
+        threading.Thread(target=_mem_census, name="mem-census", daemon=True).start()
     return app

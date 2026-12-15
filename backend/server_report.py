@@ -160,6 +160,10 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("गेटवे मेमोरी (%s): कुल %s MB • पायथन-गिनी %s MB • सबसे बढ़ते: %s" % (
                 time.strftime("%H:%M", time.gmtime(_mp["at"] + 19800)), _mp.get("rss_mb"), _mp.get("traced_mb"),
                 " | ".join("%s %+d KB (%d)" % (r.get("at"), r.get("grow_kb", 0), r.get("n", 0)) for r in (_mp.get("top") or []))))
+        _mc = _json(base / "mem-census.json") or {}   # B579: sizes of the gateway's long-lived dicts (what grows toward the RSS guard)
+        if _mc.get("at"):
+            lines.append("M2|गेटवे %s MB@%s|%s" % (_mc.get("rss_mb"), time.strftime("%H:%M", time.gmtime(_mc["at"] + 19800)),
+                                                 " ".join("%s%s" % kv for kv in (_mc.get("n") or {}).items())))
         _nf = _json(base / "sim-noflow.json") or {}
         if _nf.get("at") and not _nf.get("failed") and not _sim_off:   # B449: A/B with the money-flow exit switched off
             lines.append("सिम A/B (बिना पैसे-वाले निकास, %s): %d सौदे • जीते %d हारे %d • लाभ-हानि %.0f (असली सिम: %.0f)%s" % (
