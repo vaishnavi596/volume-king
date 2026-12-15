@@ -342,3 +342,9 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Signals 1.5-3 ATR past VWAP still wait for a pullback, but the wait is now 5 min (was 12): follow the lowest premium at 2 min, take at market if still within 2% at 4 min, else cancel at 5 min.
 - Unchanged: 1.5 ATR wait start, 3 ATR block (B535 EXT_MAX), max 2 waits, take-now path off (WAIT_TREND_NOW_PCT 101), B519 "take now" twin recording.
 - Check after 2-3 days: wait fills/cancels vs the B519 twin, to decide whether "take now" (option 1) is better.
+
+### 15 Dec 2026 10:15 — O की "उम्र" की जाँच (कोई कोड नहीं बदला)
+- 10:07 की रिपोर्ट: 09:30–10:07 में 0 सौदे; O की उम्र बीच में 629 s। पहले लगा कि चेन की बारी धीमी है।
+- **कोड-जाँच:** Duet का सुझाव #1 (पूल के नाम ~45 s, खुले सौदे तेज़) पहले से B564 में है (`OI_POOL_DUE_S=45`, 4 में 3 कॉल प्राथमिकता को)। ताज़ा-डेटा गेट (B570) का निकास भी है: अगर माँगे गए डेटा ने कुछ नया नहीं दिया तो सौदे की जाँच आगे बढ़ती है; इसलिए गेट सौदा नहीं रोकता, सिर्फ़ कुछ सेकंड टालता है।
+- **असली पैटर्न:** चेन कॉल 10 मिनट में ok 44 / fail 5 / none 150 — "OI change too small to measure direction"। चेन आती है पर दिशा नहीं बनती, इसलिए O की उम्र बढ़ती दिखती है। यानी O धीमा नहीं, "बिना दिशा" है। हर-बॉक्स-अकेले 15 मि बाद सही: C 86%, T 78%, O 45%, F 28% (सुबह, ~120 नमूने)।
+- **आगे:** आज के पूरे दिन के नमूने से F/O की भूमिका तय करनी है (मालिक के साथ); तब तक नियम वही।
