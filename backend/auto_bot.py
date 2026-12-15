@@ -3559,6 +3559,11 @@ def twin_lines(twins, journal, day_start=None):
     return out + pairs[-8:]
 
 
+def _is_tap(j):
+    """B584: journal entry opened by a tap on the board (take_pick labels it 'हाथ से चुना (बोर्ड)')."""
+    return "बोर्ड" in str(j.get("label") or "")
+
+
 def compact_lines(journal, twins, tape, day_start, ast=None):
     """B575 (owner 15 Dec): BK2 - the day's whole picture in short codes (no words) so it reads fast and saves usage limit.
     T = every real trade; K = every paper track (n / wins / total / avg%% on premium); R = decision codes (count, share right 15 min later); X = each box alone;
@@ -3571,10 +3576,17 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
         pk = 100.0 * (j.get("peak", 0) / j["entry"] - 1) if j.get("entry") and j.get("peak") else 0
         tr = 100.0 * (j.get("trough", 0) / j["entry"] - 1) if j.get("entry") and j.get("trough") else 0
         out.append("T|%s|%s %s|%s-%s|pk%+.1f lo%+.1f|%s|%s|%s" % (j.get("name"), j.get("side"), j.get("strike"), hm(j["t"]), hm(ex["t"]) if ex.get("t") else "..", pk, tr,
-                                                          str(ex.get("reason") or "OPEN")[:14], ("%+d" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "-", "L%s" % (j.get("lots") or 1)))
+                                                          str(ex.get("reason") or "OPEN")[:14], ("%+d" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "-", "L%s" % (j.get("lots") or 1))
+                   + ("|टैप" if _is_tap(j) else ""))   # B584: a trade opened by a tap on the board (take_pick) is marked - it skips the bot's direction/wait limits and uses the board's stop/target
     if js:
         done = [j for j in js if isinstance(((j.get("exit") or {}).get("pnl")), (int, float))]
-        out.append("T=|n%d|w%d|%+d" % (len(js), sum(1 for j in done if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in done)))
+        line = "T=|n%d|w%d|%+d" % (len(js), sum(1 for j in done if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in done))
+        taps = [j for j in done if _is_tap(j)]
+        if any(_is_tap(j) for j in js):   # B584: split the day into board taps and the bot's own trades
+            bot = [j for j in done if not _is_tap(j)]
+            line += "|टैप n%d %+d|बोट n%d %+d" % (sum(1 for j in js if _is_tap(j)), sum(j["exit"]["pnl"] for j in taps),
+                                                    sum(1 for j in js if not _is_tap(j)), sum(j["exit"]["pnl"] for j in bot))
+        out.append(line)
     acc = {}
     for w in twins or []:
         if not isinstance(w, dict) or w.get("t", 0) < (day_start or 0):

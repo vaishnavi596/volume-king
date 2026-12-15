@@ -400,3 +400,11 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Cause of the "₹500 gap" (HS net and BK1 pnl vs gross - costs): `PaperEngine._num` (made for prices/times) is `> 0`, so every LOSING trade's `net_pnl` failed it and `_today_net` / `report()` used its GROSS pnl. Gap = costs of trades with net < 0: 15 Dec ₹500, 14 Dec ₹900, 11 Dec ₹400, 10 Dec ₹2923, 9 Dec ₹3103. Stored per-trade data was right (checked: 14 Dec backup, every net_pnl = pnl - costs).
 - Fix: new `_fin` (finite, any sign) for P&L in `_today_net` and `report()`. HS net, BK1 pnl and the daily-loss check now deduct every trade's costs (the daily-loss stop could trigger later than set before this).
 - Coded report: BK1 lines only 09:00-16:00 (+ count of skipped closed-market lines), `OR|0` when nothing is open, SV `av` = runner's 5-minute RAM sample with time and `avR` = RAM while the report child runs (the 168 MB vs 374 MB difference), DR shows the finding count, P line wording: bot trades incl. hand-closed ones, not hand-opened trades.
+
+## B584 (15 Dec night) - board taps marked in the coded report; 15 Dec deep check
+- 13:31-13:35 burst (POWERGRID, ADANIENT, SBILIFE, HINDALCO, NESTLEIND, LT, ASIANPAINT, SENSEX; 6 CE together) came from taps on the board (take_pick), not the bot loop: N line shows SBILIFE T0, ADANIENT T1 (its 14:00 trade), SENSEX T3 of 4 trades. take_pick checks only max-open and same-name; it skips SAME_DIR_MAX, WAIT_MAX_PENDING and the straight +-5% levels (board stop -20% / target +15%), and its premium can be stale (LT board 81.27 vs fill 92.6).
+- Day split: taps -2599, bot before 14:00 -2638 (3 of 10 won), bot after 14:00 +1168 (2 of 2) = -4069.
+- Bot gates worked for bot trades (dir_block 1, reentry_block 4). BAJAJ-AUTO CE stopped 3 times: allowed by B415 (same side again when flow FAVOUR).
+- Long run (202 closed): before 14:00 29% won -129024; after 14:00 54% won +1317.
+- Data: e=429 is only the last error code; F median 138-657 s (11 live futures names, data plan); O 90th pct up to 7659 s; RAM min 25 MB 14:53 (35 MB 13:35); restarts gw7 rn8 mostly installs; POWERGRID tap order never priced (no live tick) -> expired; lo=0 all day before B581.
+- B584: T line ends |टैप for a board tap; T= line adds |टैप n.. |बोट n.. split. Report only.
