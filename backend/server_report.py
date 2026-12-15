@@ -31,10 +31,63 @@ def _hm(ts):
     return datetime.fromtimestamp(ts, IST).strftime("%d %b %H:%M:%S")
 
 
+def _sys_hist(base, now, day0):
+    """B576: RAM / swap / process-size history (ram-hist.jsonl, one sample per 5 min written by the runner) -> today's min / max / restarts."""
+    rows = []
+    try:
+        for ln in (Path(base) / "ram-hist.jsonl").read_text(encoding="utf-8").splitlines()[-1200:]:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("t", 0) >= day0:
+                rows.append(r)
+    except OSError:
+        return [], {}
+    if not rows:
+        return ["S|ram|अभी नमूने नहीं (हर 5 मिनट)"], {}
+    mn = min(rows, key=lambda r: r.get("av", 1e9))
+    hr = {}
+    for r in rows:
+        h = datetime.fromtimestamp(r["t"], timezone(timedelta(hours=5, minutes=30))).hour
+        hr[h] = min(hr.get(h, 1e9), r.get("av", 1e9))
+    rst_g = sum(1 for a, b in zip(rows, rows[1:]) if a.get("gp") and b.get("gp") and a["gp"] != b["gp"])
+    rst_r = sum(1 for a, b in zip(rows, rows[1:]) if a.get("rp") and b.get("rp") and a["rp"] != b["rp"])
+    out = ["S|ram|n%d|minAv %dMB@%s|nowAv %dMB|swapMax %dMB|gwMax %dMB|rnMax %dMB|restart gw%d rn%d" % (
+        len(rows), mn.get("av", 0), _hm(mn["t"]), rows[-1].get("av", 0), max(r.get("sw", 0) for r in rows), max(r.get("gw", 0) for r in rows), max(r.get("rn", 0) for r in rows), rst_g, rst_r),
+        "S|ramH|" + " ".join("%d:%d" % (h, v) for h, v in sorted(hr.items()))]
+    return out, {"ramMin": mn.get("av", 0), "swapMax": max(r.get("sw", 0) for r in rows)}
+
+
+def _days_update(base, day_iso, ks, extra):
+    """B576: bk2-days.json keeps one summary per day (tracks + RAM/bank) so the report can print the last 5 days side by side."""
+    path = Path(base) / "bk2-days.json"
+    d = _json(path) or {}
+    if not isinstance(d, dict):
+        d = {}
+    d[day_iso] = {"K": ks, **extra}
+    for k in sorted(d)[:-12]:
+        d.pop(k, None)
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, separators=(",", ":")), encoding="utf-8")
+        os.replace(str(tmp), str(path))
+    except OSError:
+        pass
+    out = ["H|दिन|AS|CI|CS|TR|WV|PB|AP|ramMin|bankKB"]
+    for k in sorted(d)[-5:]:
+        v = d[k] or {}
+        kk = v.get("K") or {}
+        out.append("H|%s|" % k[5:] + "|".join(("%d/%d/%+d" % tuple(kk[x])) if x in kk else "-" for x in ("AS", "CI", "CS", "TR", "WV", "PB", "AP")) + "|%s|%s" % (v.get("ramMin", "-"), v.get("bank", "-")))
+    return out
+
+
 def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health", memory=None, guard=None):
     base = Path(base)
     lines, checks = [], []
     _bk2 = []
+    _ks = {}
+    _day0 = None
 
     def check(name, ok, detail=""):
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
@@ -325,6 +378,9 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.extend(_ab.grid_lines(ast.get("twins") or [], day0))
                 lines.extend(_ab.activity_lines(ast.get("night"), tape, day0, ast.get("mhist")))
                 _bk2 = _ab.compact_lines(jr, ast.get("twins") or [], tape, day0, ast)   # B575: BK2 compact block (inserted near the top below)
+                _bk2 = _bk2[:1] + [_ab.rules_line()] + _bk2[1:] + _ab.compact_extra(jr, tape, day0, ast.get("fstat"))   # B576
+                _ks = _ab.kind_stats(ast.get("twins") or [], jr, day0)
+                _day0 = day0
             except Exception as exc:
                 lines.append("निकास/छोड़े-गए रिपोर्ट पढ़ नहीं सके (%s)" % type(exc).__name__)
             if jr:   # B320: per-trade review for the after-market analysis
@@ -569,8 +625,27 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_ot.report_lines(base))
         except Exception:
             pass
+    try:   # B576: system lines (RAM history, restarts, bank, disk) + the 5-day table
+        if kind in ("health", "market") and _bk2 and _day0:
+            _sl, _sx = _sys_hist(base, now, _day0)
+            _bank = next((f.stat().st_size // 1024 for f in Path(base).glob("brain-memory.sqlite3") if f.is_file()), None)
+            if _bank is None:
+                _bank = next((f.stat().st_size // 1024 for f in (Path(base).parent / "botking-clone-v2-runtime").glob("brain-memory.sqlite3") if f.is_file()), None)
+            _baks = [f.stat().st_size for _d in (Path(base), Path(base).parent / "botking-clone-v2-runtime") for f in _d.glob("brain-memory.sqlite3.bak-*") if f.is_file()]
+            try:
+                _du = os.statvfs(str(base))
+                _free = _du.f_bavail * _du.f_frsize / 1e9
+            except OSError:
+                _free = None
+            _sl.append("D|bank %sKB|bak n%d %dMB|diskFree %s GB" % (_bank if _bank is not None else "-", len(_baks), sum(_baks) // (1 << 20), ("%.1f" % _free) if _free is not None else "-"))
+            _bk2 = _bk2 + _sl
+            _bk2 += _days_update(base, datetime.fromtimestamp(_day0, timezone(timedelta(hours=5, minutes=30))).date().isoformat(), _ks, {**_sx, "bank": _bank})
+    except Exception:
+        pass
     try:   # B575: BK2 compact block right under the first lines
         if kind in ("health", "market") and _bk2:
+            _key = [l for l in _bk2 if l.startswith("कुंजी:")]
+            _bk2 = [l for l in _bk2 if not l.startswith("कुंजी:")] + [(_key[0] if _key else "कुंजी:") + " • Z नियम (cut कटौती be BE pf फ़ॉलबैक ent शुरू half आधे-लॉट bench बाहर) • M NIFTY o/h/l/c, T रुझान R दायरा • P बोट नेट/ख़र्च • N नाम|कुल|टॉप-3 कोड|T लिया • G गेट-गिनती • S RAM(minAv न्यूनतम खाली, swapMax, gw/rn प्रोसेस, restart) • D बैंक/बैकअप/डिस्क • H 5 दिन AS/CI/CS/TR/WV/PB/AP n/जीते/कुल"]
             _at = next((i for i, l in enumerate(lines) if l.startswith("डेटा की उम्र")), 3)
             lines[_at:_at] = _bk2
     except Exception:

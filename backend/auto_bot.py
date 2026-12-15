@@ -3582,6 +3582,9 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
         ex = w.get("exit") or {}
         if w.get("entry") and isinstance(ex.get("pnl"), (int, float)):
             acc.setdefault(w.get("kind") or "?", []).append((ex["pnl"], 100.0 * ex["pnl"] / (w["entry"] * (w.get("qty") or 1))))
+    _ks = kind_stats(twins, journal, day_start)
+    if "AS" in _ks:
+        out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
     for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP"):
         v = acc.get(k)
         if v:
@@ -3613,6 +3616,65 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     if bxr:
         out.append("X|" + "|".join("%s%d%%/%d" % (k, round(100.0 * a[1] / a[0]), a[0]) for k, a in sorted(bxr.items())))
     out.append("कुंजी: T|नाम|CE/PE strike|एंट्री-निकास hhmm|pk शिखर% lo तल%|कारण|नतीजा|लॉट • K|ट्रैक S सीधा-जुड़वाँ I उल्टा CS/CI तुरंत TR रुझान WV वोट PB पुलबैक AP सादा|n सौदे|w जीते|कुल|औसत% • R|कोड|बार|15मि बाद सही%/नमूने")
+    return out
+
+
+def kind_stats(twins, journal, day_start=None):
+    """B576: {kind: [n, wins, total]} for today - AS = the real (straight) trades of the journal, every other key a paper twin track."""
+    out = {}
+    for j in journal or []:
+        if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0):
+            pnl = (j.get("exit") or {}).get("pnl")
+            if isinstance(pnl, (int, float)):
+                a = out.setdefault("AS", [0, 0, 0])
+                a[0] += 1
+                a[1] += 1 if pnl > 0 else 0
+                a[2] += pnl
+    for w in twins or []:
+        if isinstance(w, dict) and w.get("t", 0) >= (day_start or 0):
+            pnl = (w.get("exit") or {}).get("pnl")
+            if w.get("entry") and isinstance(pnl, (int, float)):
+                a = out.setdefault(w.get("kind") or "?", [0, 0, 0])
+                a[0] += 1
+                a[1] += 1 if pnl > 0 else 0
+                a[2] += pnl
+    return out
+
+
+def rules_line():
+    """B576: the rules that were live when this report was made (so days can be compared with the right rule set)."""
+    return "Z|cut%d|be%g|beAP%g|pf%d|ent%s|half%s|bench%d@%s|sp%g|box%s/%d|rs%d" % (
+        1 if EARLY_CUT_ON else 0, EXP_BE_PCT, TWIN_BE_PCT, 1 if PLAN_FALLBACK else 0, ENTRY_FROM or "-", HALF_BEFORE or "-", len(BENCH), BENCH_UNTIL,
+        SIMPLE_PCT, os.environ.get("BOTKING_BOXES", "T,C,M,F,O").replace(",", ""), MIN_BOXES, 1 if REAL_STRAIGHT else 0)
+
+
+def compact_extra(journal, tape, day_start, fstat=None, cost_per_order=25.0):
+    """B576: more BK2 lines - M market (NIFTY from the tape), P money check (bot net / costs / gross), N per-name funnel, G gate counters."""
+    out = []
+    ni = [r for r in tape or [] if isinstance(r, dict) and r.get("n") == "NIFTY" and r.get("t", 0) >= (day_start or 0) and isinstance(r.get("s"), (int, float))]
+    if ni:
+        ss = [r["s"] for r in ni]
+        o, h, l, c = ss[0], max(ss), min(ss), ss[-1]
+        out.append("M|NIFTY|o%.0f h%.0f l%.0f c%.0f|rng%.2f%%|mv%+.2f%%|%s" % (o, h, l, c, 100.0 * (h - l) / o, 100.0 * (c - o) / o, "T" if abs(c - o) >= 0.6 * (h - l) else "R"))
+    js = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0)]
+    done = [j for j in js if isinstance((j.get("exit") or {}).get("pnl"), (int, float))]
+    if js:
+        net = sum(j["exit"]["pnl"] for j in done)
+        cost = 2 * cost_per_order * len(done)
+        out.append("P|bot n%d|net%+d|cost~%d|gross~%+d|(मैनुअल इसमें नहीं)" % (len(done), net, cost, net + cost))
+    dec = [r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)]
+    per = {}
+    for r in dec:
+        c = str(r.get("c"))
+        c = "prem" if c.startswith("प्रीमियम ₹") else c[:9]
+        d = per.setdefault(r.get("n"), {})
+        d[c] = d.get(c, 0) + 1
+    rows = sorted(per.items(), key=lambda kv: (-kv[1].get("taken", 0) - kv[1].get("सौदा लिया", 0), -sum(kv[1].values())))[:12]
+    for n, d in rows:
+        top = sorted(d.items(), key=lambda kv: -kv[1])[:3]
+        out.append("N|%s|%d|%s|T%d" % (n, sum(d.values()), ",".join("%s:%d" % kv for kv in top), d.get("taken", 0) + d.get("सौदा लिया", 0)))
+    if isinstance(fstat, dict) and fstat:
+        out.append("G|" + "|".join("%s:%s" % (k, (len(v) if isinstance(v, list) else v)) for k, v in sorted(fstat.items()) if k != "day"))
     return out
 
 

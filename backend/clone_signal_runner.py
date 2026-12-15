@@ -1575,6 +1575,59 @@ def candles_load():
         pass
 
 
+def ram_hist_sample(now, proc="/proc"):
+    """B576: one RAM sample: available / swap used (MB), the biggest gateway process, its parent-most pid, this runner's size and pid."""
+    mi = {}
+    try:
+        for ln in open(proc + "/meminfo", encoding="utf-8"):
+            k, _, v = ln.partition(":")
+            mi[k] = int(v.split()[0]) // 1024
+    except (OSError, ValueError):
+        return None
+    gw, gp, gpid = 0, 0, {}
+    try:
+        for d in os.listdir(proc):
+            if not d.isdigit():
+                continue
+            try:
+                cmd = open("%s/%s/cmdline" % (proc, d), "rb").read().replace(b"\0", b" ")
+                if b"clone_v2_gateway" not in cmd:
+                    continue
+                st = open("%s/%s/status" % (proc, d), encoding="utf-8").read()
+                rss = int([x for x in st.splitlines() if x.startswith("VmRSS:")][0].split()[1]) // 1024
+                ppid = int([x for x in st.splitlines() if x.startswith("PPid:")][0].split()[1])
+                gpid[int(d)] = ppid
+                gw = max(gw, rss)
+            except (OSError, ValueError, IndexError):
+                continue
+    except OSError:
+        pass
+    gp = next((p for p, pp in sorted(gpid.items()) if pp not in gpid), 0)
+    rn = 0
+    try:
+        rn = int([x for x in open(proc + "/self/status", encoding="utf-8").read().splitlines() if x.startswith("VmRSS:")][0].split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return {"t": int(now), "av": mi.get("MemAvailable", 0), "sw": mi.get("SwapTotal", 0) - mi.get("SwapFree", 0), "gw": gw, "gp": gp, "rn": rn, "rp": os.getpid()}
+
+
+def ram_hist_loop():
+    """B576 (owner 15 Dec): every 5 minutes one line in ram-hist.jsonl (kept to ~3 days) - the report shows today's minimum free RAM, swap, process sizes and restarts."""
+    path = OUT_FILE.parent / "ram-hist.jsonl"
+    while True:
+        try:
+            r = ram_hist_sample(time.time())
+            if r:
+                with open(path, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(r, separators=(",", ":")) + "\n")
+                if path.stat().st_size > 400000:
+                    keep = path.read_text(encoding="utf-8").splitlines()[-900:]
+                    atomic_write(path, "\n".join(keep) + "\n")
+        except Exception:
+            pass
+        time.sleep(300)
+
+
 def daily_file_names():
     """B563: names present in the daily file (0 when missing)."""
     try:
@@ -2278,6 +2331,7 @@ def main():
         threading.Thread(target=vix_loop, args=(key,), daemon=True).start()          # B318
         threading.Thread(target=doctor_loop, daemon=True).start()                    # B318
         threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
+        threading.Thread(target=ram_hist_loop, daemon=True).start()   # B576
         threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
         threading.Thread(target=telegram_loop, args=(key,), daemon=True).start()
         if os.environ.get("BOTKING_SIM_ON") == "1" and os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim_bot.py")):   # B474 (owner 09 Dec): the simulator is OFF (it does not fit in 945 MB); live paper is the test
