@@ -12,7 +12,7 @@ class HealthPlacementTest(unittest.TestCase):
 
     def test_settings_has_one_diagnostic_location(self):
         body=SOURCE.split("    def settings():",1)[1].split("    # Scanner-only upgrade.",1)[0]
-        self.assertIn("content.append(doctor_card_host())",body)   # B279: the ONE smart Doctor
+        self.assertIn('remembered_fold("set_old_reports"',body); self.assertIn('fold("डॉक्टर • सिर्फ़ नई गड़बड़ी",[doctor_card_host()])',SOURCE)   # B601: Doctor in the Settings reports fold   # B279: the ONE smart Doctor
         self.assertNotIn("content.append(data_overview())",body)
         self.assertNotIn('content.append(section("ERROR HISTORY"',body)
         self.assertNotIn('section("09  DIAGNOSTICS"',body)

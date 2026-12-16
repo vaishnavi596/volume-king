@@ -84,7 +84,7 @@ class Wiring(unittest.TestCase):
     def test_app_layout(self):
         self.assertIn("pages=[dashboard,options,settings,scanner,watchlist,charts]", MAIN)
         self.assertIn("content.extend(desk_options_tiles())", MAIN)
-        self.assertIn("content.append(doctor_card_host())", MAIN)
+        self.assertIn('fold("डॉक्टर • सिर्फ़ नई गड़बड़ी",[doctor_card_host()])', MAIN)   # B601
         self.assertNotIn("content.append(v3_live_building_panel())", MAIN)
         self.assertIn("filter_panel_open[0]", MAIN)
         self.assertIn("initially_expanded=filter_panel_open[0]", MAIN)

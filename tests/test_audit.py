@@ -396,7 +396,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(result['items'],[]);self.assertIn('Unavailable',result['status'])
 
     def test_scroll_layout_page_saves_and_no_tools(self):
-        _,v=start({'scanner_live':False,'light_layout':False})   # B548: old Home behind the kill switch
+        _,v=start({'scanner_live':False})
         def texts(controls):
             out=[]
             def walk(c):
@@ -405,9 +405,9 @@ class AuditTests(unittest.TestCase):
             for c in controls:walk(c)
             return out
         options=' | '.join(texts(v['options']()))
-        for name in ['Option Chain']:self.assertIn(name,options)   # B315: OI/PCR moved to Scanner; Options = chain + ticket
+        for name in ['ऑप्शन चेन']:self.assertIn(name,options)   # B315/B601: Options = chain + ticket
         home=texts(v['dashboard']());self.assertNotIn('Tools',home)
-        self.assertIn("आज का पेपर जोखिम",home)
+        self.assertIn("एक टैप = पूरी कोड रिपोर्ट",home)   # B601: the one report button (and its caption) lives on Home
         self.assertEqual(v['body'].horizontal_alignment,ft.CrossAxisAlignment.STRETCH)
         v['sl'].value='invalid';v['save_page'](1)
         self.assertEqual(v['page_save_status'][1].value,'Saved on this device')
@@ -719,7 +719,7 @@ class AuditTests(unittest.TestCase):
         def ratio(a,b):
             lo,hi=sorted((lum(a),lum(b)));return (hi+.05)/(lo+.05)
         for fg,bg in [('WHITE','PANEL'),('MUTED','PANEL2'),('RED','PANEL2'),('BG','RED'),('BG','GREEN'),('BG','GOLD')]:self.assertGreaterEqual(ratio(colors[fg],colors[bg]),4.5)
-        self.assertGreaterEqual(ratio(colors['BORDER'],colors['PANEL2']),3)
+        self.assertGreaterEqual(ratio(colors['BORDER'],colors['PANEL']),1.2)   # B601 (owner 16 Dec): approved subtle card border; text contrast above stays >=4.5
 
 if __name__=='__main__':unittest.main()
 

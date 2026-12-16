@@ -24,7 +24,7 @@ class JointLayoutRefreshTests(unittest.TestCase):
         for _,label in self.v['nav_items']:
             self.assertTrue(label._get_attr("noWrap"))  # Flet 0.25 getter reads the wrong attribute.
             self.assertEqual(label.max_lines,1)
-            self.assertEqual(label.size,12)
+            self.assertEqual(label.size,13)   # B601 four-size scale
 
     def test_shared_vote_component_preserves_exact_zero_and_historical_status(self):
         widget=self.v['vote_display']((100,0,8))
@@ -53,7 +53,7 @@ class JointLayoutRefreshTests(unittest.TestCase):
         controls=self.v['watchlist']()
         all_text=[value for c in controls for value in texts(c)]
         self.assertFalse(any('are on Dashboard' in value for value in all_text))
-        detail=[c for c in controls if isinstance(c,ft.ExpansionTile)]
+        detail=[c if isinstance(c,ft.ExpansionTile) else c.content for c in controls if isinstance(c,ft.ExpansionTile) or isinstance(getattr(c,'content',None),ft.ExpansionTile)]   # B601 remembered fold
         self.assertEqual(len(detail),1)
         self.assertFalse(bool(detail[0].initially_expanded))
         self.assertIs(controls[-1],self.v['watch_list'])

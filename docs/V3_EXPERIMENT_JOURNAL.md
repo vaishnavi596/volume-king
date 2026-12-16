@@ -576,3 +576,11 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 
 ## B600 (16 Dec)
 - Owner "हाँ, बनाओ": phone AP line (app<->server reads in market hours: q prices / b box table / d desk; ok/fail, max data age@time). err_tally + ap_stat saved once a minute as snapshot kind phone_stats, restored same day. Report only, OTA. Tests: tests/test_v3_b600_app_link.py (9).
+
+## B601 (16 Dec)
+- Owner "हाँ, बनाओ" on the 30-point redesign (wireframes v3/v4 approved). Phone UI only, OTA; no vote, trade or server rule changed.
+- Structure: bar = होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स (0,1,4,2). Reports tab gone; Home has the one green "पूरी रिपोर्ट कॉपी करें" button with the last copy time; the old long report folds sit in one closed Settings fold "पुरानी लंबी रिपोर्टें (बंद • 21 दिसं तक)". Saved page 3/5/6 opens Home. Doctor strip tap opens Settings.
+- Removed: धड़कन switch (blinking always on, old pulse=False ignored), English quote line on top of pages, big Watchlist/Settings headings, stale Settings note, Compact switch (dense always), auto-bot fold in Settings (only Options ऑटो), market board in Options ऑटो (only Home), paper section in the report fold, dead Watchlist Refresh button and English notes, phone scan from a share tap while Scanner is off the bar, old long Home (light_layout=False).
+- Look: one palette (BG #0B1118, card #151D26, green #2ED47A, orange #F5A04A, red #FF5C6C, border #2A3542); hex colours in code mapped to it (chart indicator lines in the hidden Scanner chart keep theirs); four text sizes 11/13/15/20; cards 5 apart, corner 10, padding 6; compact theme density; fields dense; gold filled buttons turn green; English labels in Hindi.
+- Memory: every fold remembers open/closed in prefs fold_open; repaints wait while text is selected (max 2 min) and during a scroll + 3 s; Home repaints card hosts in place (no page rebuild); Options chain and ticket repaint in place (ticket skipped while typing; ऑटो mode never rebuilds).
+- Tests: tests/test_v3_b601_redesign.py (8); old layout tests (B548 nav/reports, compact switch, nav positions, palette border contrast) moved to the new layout.

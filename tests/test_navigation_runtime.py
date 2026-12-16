@@ -71,11 +71,11 @@ class NavigationRuntimeTests(unittest.TestCase):
                 def get(self,key):return {'value':'old','_prefs_revision':2}
             self.assertEqual(load_preferences(path,Storage())['value'],'new')
     def test_navigation_buttons_remain_stable_and_open_each_page(self):
-        _,v=start({'scanner_live':False,'light_layout':False})   # B548: old layout behind the kill switch
+        _,v=start({'scanner_live':False})
         buttons=[c.content for c in v['navbar'].controls]
-        expected={0:'पूल बोर्ड • आ रहा है…',1:'Option Chain',2:'Settings',3:'RULE-BASED SCANNER • Chart & Analysis',4:'Watchlist'}
-        # B315: bottom bar order is Home, Options, Scanner, Watchlist, Settings (no Chart tab)
-        self.assertEqual(list(v['NAV_ORDER']),[0,1,3,4,2])
+        expected={0:'एक टैप = पूरी कोड रिपोर्ट',1:'ऑप्शन चेन',2:'उन्नत • बैकअप • लॉगिन • ब्रोकर',4:'नाम जोड़ें'}
+        # B601: bottom bar is Home, Options, Watchlist, Settings
+        self.assertEqual(list(v['NAV_ORDER']),[0,1,4,2])
         for pos,button in enumerate(buttons):
             i=v['NAV_ORDER'][pos]
             button.on_click(event(button))

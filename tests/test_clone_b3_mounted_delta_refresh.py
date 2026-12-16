@@ -27,7 +27,7 @@ class MountedDeltaRefreshSourceTests(unittest.TestCase):
         start = source.index("    def refresh_mounted_data_sections(target):")
         stop = source.index("    refresh_pending=[False]", start)
         section = source[start:stop]
-        self.assertIn("host.content=factory()", section)
+        self.assertIn('host.content=polish_tree(factory(),"x"+name)', section)
         self.assertIn("host.update()", section)
         self.assertNotIn("body.controls", section)
         self.assertNotIn("render_page(", section)

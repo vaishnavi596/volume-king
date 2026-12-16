@@ -38,7 +38,7 @@ def test_pulse_loop_and_switch_exist_and_are_live_only():
     m = (R / "src" / "main.py").read_text(encoding="utf-8")
     assert "async def watch_pulse_poll" in m and "STRETCH))\n        if visible_count" not in m and "page.run_task(watch_pulse_poll)" in m
     assert "regular_hours()" in m[m.index("async def watch_pulse_poll"):m.index("page.run_task(watch_pulse_poll)")]
-    assert 'prefs.get("pulse",True)' in m
+    assert 'if current[0]!=4 or not pulse_bars or time.monotonic()<selection_until[0]:continue' in m   # B601: blinking always on, switch gone
 
 
 def test_watch_rows_never_stretch_in_unbounded_height():

@@ -9,7 +9,7 @@ from test_audit import start,event
 
 class ScannerNavigationRecoveryTests(unittest.TestCase):
     def test_scanner_deep_report_does_not_drop_last_bottom_tab(self):
-        page,ui=start({"scanner_live":False,"source":"Dhan","light_layout":False})   # B548: old bar positions
+        page,ui=start({"scanner_live":False,"source":"Dhan",})   # B601 bar: Home, Options, Watchlist, Settings
         ui["select"](3)
         scanner=ui["scan_result"]
         original=list(scanner.controls)
@@ -23,7 +23,7 @@ class ScannerNavigationRecoveryTests(unittest.TestCase):
         try:
             # Simulate taps made while an expensive Scanner rebuild is still
             # queued, rather than running a blocking select() per button.
-            for index in (0,1,3,4):   # B315: bar positions (Home, Options, Watchlist, Settings)
+            for index in (0,1,2,3):   # B601: bar positions (Home, Options, Watchlist, Settings)
                 buttons[index].on_click(event(buttons[index]))
             self.assertEqual(ui["current"][0],3)
             self.assertEqual(len(schedule.queued),1)
@@ -46,7 +46,7 @@ class ScannerNavigationRecoveryTests(unittest.TestCase):
             scanner.controls=original
 
     def test_navigation_worker_exception_clears_busy_and_recovers_later_tap(self):
-        page,ui=start({"scanner_live":False,"source":"Dhan","light_layout":False})   # B548: old bar positions
+        page,ui=start({"scanner_live":False,"source":"Dhan",})   # B601 bar: Home, Options, Watchlist, Settings
         ui["select"](3)
         jobs=[]
         page.run_thread=lambda fn,*a:jobs.append((fn,a))
@@ -58,14 +58,14 @@ class ScannerNavigationRecoveryTests(unittest.TestCase):
         self.assertEqual(ui["current"][0],3)
         self.assertFalse(ui["nav_draining"][0])
         ui["pages"][1]=old_builder
-        buttons[4].on_click(event(buttons[4]))   # bar position 4 = Settings (page 2)
+        buttons[3].on_click(event(buttons[3]))   # B601: bar position 3 = Settings (page 2)
         fn,args=jobs.pop(0);fn(*args)
         self.assertEqual(ui["current"][0],2)
 
     def test_offline_harness_keeps_synchronous_navigation(self):
         _,ui=start({"scanner_live":False})
         buttons=[box.content for box in ui["navbar"].controls]
-        for pos in (3,4,1,2,0):
+        for pos in (3,2,1,0):   # B601: four tabs
             buttons[pos].on_click(event(buttons[pos]))
             self.assertEqual(ui["current"][0],ui["NAV_ORDER"][pos])
 

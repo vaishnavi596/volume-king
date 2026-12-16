@@ -95,8 +95,7 @@ class CloneAdapterAudit(unittest.TestCase):
         self.assertNotIn('get_market_data(',callback)
         self.assertNotIn('select(',callback)
         flusher=block("    async def flush_view_refresh():","    def request_view_refresh(i):")
-        self.assertIn('refresh_target[0]==0 and current[0]==0',flusher)
-        self.assertIn('time.monotonic()-last_scroll_monotonic[0]<1.0',flusher)
+        self.assertIn('while screen_hold():',flusher)   # B601: every page waits while scrolling/selecting
         self.assertIn('await asyncio.sleep(.25)',flusher)
         self.assertIn('target=refresh_target[0]',flusher)
 

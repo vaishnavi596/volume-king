@@ -269,7 +269,7 @@ class MobileRegressionTests(unittest.TestCase):
         self.assertIn('watch_filter[0]!=signal_direction', source)
         self.assertIn("compact_watch_signal(signal_row,signal_available,signal_fresh)", source)
         self.assertIn('return vote_display(counts,fresh)', source)
-        self.assertIn("Filters use candle votes; neutral includes unavailable signals.", source)
+        self.assertNotIn("Filters use candle votes; neutral includes unavailable signals.", source)   # B601: stale English note removed
 
     def test_watchlist_enforces_seventy_symbol_limit_after_async_validation(self):
         source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text()

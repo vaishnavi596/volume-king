@@ -22,37 +22,40 @@ def texts(controls):
 
 
 class B548Tests(unittest.TestCase):
-    def test_nav_has_reports_in_place_of_options(self):
+    def test_nav_is_home_options_watchlist_settings(self):   # B601 (owner 16 Dec)
         _, v = start({"scanner_live": False})
-        self.assertEqual(list(v["NAV_ORDER"])[:2], [0, 6])
+        self.assertEqual(list(v["NAV_ORDER"]), [0, 1, 4, 2])
         visible = [v["NAV_ORDER"][k] for k, box in enumerate(v["navbar"].controls) if box.visible is not False]
-        self.assertEqual(visible, [0, 6, 4, 2])
+        self.assertEqual(visible, [0, 1, 4, 2])
 
-    def test_reports_page_parts(self):
+    def test_old_report_folds_live_in_settings(self):   # B601: the old Reports tab folds sit in one closed Settings fold
         _, v = start({"scanner_live": False})
         shown = " | ".join(texts(v["reports"]()))
-        for part in ("पूरी रिपोर्ट कॉपी करें", "हिसाब", "सौदे और ऑर्डर", "मार्केट जाँच", "ट्रैक तुलना", "सर्वर", "डॉक्टर", "शैडो जाँच"):
+        for part in ("हिसाब", "सौदे और ऑर्डर", "मार्केट जाँच", "ट्रैक तुलना", "सर्वर", "डॉक्टर"):
             self.assertIn(part, shown)
+        self.assertNotIn("पूरी रिपोर्ट कॉपी करें", shown)
+        settings = v["settings"]()
         tiles = []
         def walk(c):
             if isinstance(c, ft.ExpansionTile):
                 tiles.append(c)
             for child in c._get_children():
                 walk(child)
-        for c in v["reports"]():
+        for c in settings:
             walk(c)
-        self.assertTrue(tiles and not any(t.initially_expanded for t in tiles[:7]))
-        v["select"](6)
-        self.assertEqual(v["current"][0], 6)
+        old = [t for t in tiles if "पुरानी लंबी रिपोर्टें" in str(getattr(t.title, "value", ""))]
+        self.assertEqual(len(old), 1)
+        self.assertFalse(old[0].initially_expanded)
 
-    def test_light_home_and_settings(self):
+    def test_home_has_the_report_button_and_settings_is_lean(self):
         _, v = start({"scanner_live": False})
         home = " | ".join(texts(v["dashboard"]()))
-        self.assertNotIn("9:20", home)
+        self.assertIn("पूरी रिपोर्ट कॉपी करें", home)
         self.assertNotIn("आज का पेपर जोखिम", home)
         settings = " | ".join(texts(v["settings"]()))
-        self.assertNotIn("PLATINUM SMART DOCTOR", settings)
-        self.assertIn("ऑटो-बोट सेटिंग", settings)
+        self.assertNotIn("ऑटो-बोट सेटिंग", settings)   # B601: only in Options ऑटो
+        self.assertNotIn("Compact view", settings)
+        self.assertNotIn("Market connection and app settings", settings)
 
     def test_copy_full_report_collects_all_parts(self):
         page, v = start({"scanner_live": False})
@@ -79,14 +82,15 @@ class B548Tests(unittest.TestCase):
 
     def test_fresh_install_shows_mobile_pin_on_top_of_settings(self):
         src = open(__import__("pathlib").Path(__file__).resolve().parents[1] / "src" / "main.py", encoding="utf-8").read()
-        self.assertIn("_pin_top=bool(prefs.get(\"light_layout\",True) and not clone_v2_gateway.connected)", src)
-        self.assertIn("content.insert(1,section('सर्वर से जुड़ें • मोबाइल + पिन'", src)
+        self.assertIn("_pin_top=bool(not clone_v2_gateway.connected)", src)
+        self.assertIn("content.insert(0,section('सर्वर से जुड़ें • मोबाइल + पिन'", src)
         self.assertIn("([] if _pin_top else [connection_status])", src)   # one control is never mounted twice
 
-    def test_kill_switch_keeps_old_layout(self):
-        _, v = start({"scanner_live": False, "light_layout": False})
-        self.assertEqual(list(v["NAV_ORDER"]), [0, 1, 3, 4, 2])
-        self.assertIn("आज का पेपर जोखिम", " ".join(texts(v["dashboard"]())))
+    def test_old_saved_pages_and_light_layout_open_the_new_layout(self):   # B601: Reports/Scanner/Chart pages never reopen by themselves
+        for last in (3, 5, 6):
+            _, v = start({"scanner_live": False, "last_page": last, "light_layout": False})
+            self.assertEqual(v["current"][0], 0)
+            self.assertEqual(list(v["NAV_ORDER"]), [0, 1, 4, 2])
 
 
 if __name__ == "__main__":

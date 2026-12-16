@@ -2,13 +2,14 @@ import pathlib, unittest
 SRC = (pathlib.Path(__file__).resolve().parents[1] / "src" / "main.py").read_text()
 
 class CompactUiContract(unittest.TestCase):
-    def test_compact_mode_default_on_and_saved(self):
-        self.assertIn('prefs.get("compact_ui",True)', SRC)
-        self.assertIn('"bot_position","compact_ui"}', SRC)
+    def test_dense_layout_always_on(self):   # B601 (owner 16 Dec): dense always, switch removed
+        self.assertNotIn('prefs.get("compact_ui",True)', SRC)
+        self.assertIn('"bot_position","compact_ui"}', SRC)   # an old saved value still loads harmlessly
 
-    def test_text_has_readable_floor_and_switch_exists(self):
-        self.assertIn("max(12,round(size*0.88))", SRC)
-        self.assertIn("Compact view (smaller text, tighter spacing)", SRC)
+    def test_four_text_sizes_and_no_switch(self):
+        self.assertIn("return 11 if size<=11 else 13 if size<=14 else 15 if size<=18 else 20", SRC)
+        self.assertNotIn("max(12,round(size*0.88))", SRC)
+        self.assertNotIn("Compact view (smaller text, tighter spacing)", SRC)
 
 class NewsHistCueContract(unittest.TestCase):
     def test_news_cue_is_hist_and_not_voted(self):
