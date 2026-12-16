@@ -3729,6 +3729,17 @@ def _is_tap(j):
     return "बोर्ड" in str(j.get("label") or "")
 
 
+def _prem_vs_code(j, vs=None):
+    """B599 (owner 16 Dec "हाँ, जोड़ो"): T-line - |pr buy premium at entry; |vs the VS shadow's stop=target %% and its result (Rs, after Rs50) or 'चल' while open. Records only."""
+    out = ""
+    if isinstance(j.get("entry"), (int, float)) and j["entry"] > 0:
+        out += "|pr%.1f" % j["entry"]
+    if isinstance(vs, dict) and isinstance(vs.get("spct"), (int, float)):
+        pn = (vs.get("exit") or {}).get("pnl")
+        out += "|vs%.1f%% %s" % (vs["spct"], ("%+d" % pn) if isinstance(pn, (int, float)) else ("चल" if vs.get("entry") else "-"))
+    return out
+
+
 def _entry_code(j):
     """B592: T-line tail - |da F12 O40 ... (age in s of each box's data at entry) |bx F+ O- ... (lean) |sl fill vs plan premium %."""
     out = ""
@@ -3769,13 +3780,14 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     hm = lambda ts: datetime.fromtimestamp(ts, IST).strftime("%H%M")
     out = ["BK2|T=सौदा K=ट्रैक R=फ़ैसला-कोड X=बॉक्स-अकेले"]
     js = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0)]
+    _vsm = {str(w.get("id"))[:-3]: w for w in twins or [] if isinstance(w, dict) and w.get("kind") == "VS" and str(w.get("id") or "").endswith("-VS")}   # B599
     for j in js:
         ex = j.get("exit") or {}
         pk = 100.0 * (j.get("peak", 0) / j["entry"] - 1) if j.get("entry") and j.get("peak") else 0
         tr = 100.0 * (j.get("trough", 0) / j["entry"] - 1) if j.get("entry") and j.get("trough") else 0
         out.append("T|%s|%s %s|%s-%s|pk%+.1f lo%+.1f|%s|%s|%s" % (j.get("name"), j.get("side"), j.get("strike"), hm(j["t"]), hm(ex["t"]) if ex.get("t") else "..", pk, tr,
                                                           str(ex.get("reason") or "OPEN")[:14], ("%+d" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "-", "L%s" % (j.get("lots") or 1))
-                   + ("|टैप" if _is_tap(j) else "") + _mc_code(j.get("mc")) + _entry_code(j))   # B585: market context at entry   # B584: a trade opened by a tap on the board (take_pick) is marked - it skips the bot's direction/wait limits and uses the board's stop/target
+                   + _prem_vs_code(j, _vsm.get(str(j.get("id")))) + ("|टैप" if _is_tap(j) else "") + _mc_code(j.get("mc")) + _entry_code(j))   # B585: market context at entry   # B584: a trade opened by a tap on the board (take_pick) is marked - it skips the bot's direction/wait limits and uses the board's stop/target
     if js:
         done = [j for j in js if isinstance(((j.get("exit") or {}).get("pnl")), (int, float))]
         line = "T=|n%d|w%d|%+d" % (len(js), sum(1 for j in done if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in done))
@@ -3862,7 +3874,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     bxr = box_hits(dec)
     if bxr:
         out.append("X|" + "|".join("%s%d%%/%d" % (k, round(100.0 * a[1] / a[0]), a[0]) for k, a in sorted(bxr.items())))
-    out.append("कुंजी: T|नाम|CE/PE strike|एंट्री-निकास hhmm|pk शिखर% lo तल%|कारण|नतीजा|लॉट|टैप=बोर्ड से हाथ का|d दिन T रुझान R दायरा z झूले में ऊ ऊपर बी बीच नी नीचे r पिछले 15मि चाल/नाम की आम 15मि चाल • TB बोट के सौदे: चाल-निकली (r≥आम) बनाम बाकी • K|ट्रैक S सीधा-जुड़वाँ I उल्टा CS/CI तुरंत TR रुझान WV वोट PB पुलबैक AP सादा VS नाम-की-चाल वाला स्टॉप|n सौदे|w जीते|कुल|औसत% • R|कोड|बार|15मि बाद सही%/नमूने")
+    out.append("कुंजी: T|नाम|CE/PE strike|एंट्री-निकास hhmm|pk शिखर% lo तल%|कारण|नतीजा|लॉट|टैप=बोर्ड से हाथ का|pr खरीद प्रीमियम ₹|vs VS शैडो का स्टॉप=टारगेट% और उसका नतीजा ₹ (चल = खुला)|d दिन T रुझान R दायरा z झूले में ऊ ऊपर बी बीच नी नीचे r पिछले 15मि चाल/नाम की आम 15मि चाल • TB बोट के सौदे: चाल-निकली (r≥आम) बनाम बाकी • K|ट्रैक S सीधा-जुड़वाँ I उल्टा CS/CI तुरंत TR रुझान WV वोट PB पुलबैक AP सादा VS नाम-की-चाल वाला स्टॉप|n सौदे|w जीते|कुल|औसत% • R|कोड|बार|15मि बाद सही%/नमूने")
     return out
 
 

@@ -569,3 +569,7 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 ## B598 (16 Dec)
 - Owner asked about filter quality and the M box. Found: the real vote is box_confidence over T,C,M,F,O with 4 needed, but the M cell has only h30/h60 parts, so M never counts; the vote is the average lean of T,C,F,O. M was also missing from the X hit-rate line for the same reason.
 - Report-only fixes (owner "रिपोर्ट सुधार बनाओ"): box_leans measures M from h30 (vote unchanged); box_hits() shared by X and a new 5-day HX table stored in bk2-days.json; runner's 5-minute RAM sample adds index chain ages in market hours, shown as "CH|...|बाज़ार max". The old-chain entry stop (rule change) was not built.
+
+## B599 (16 Dec)
+- Owner "हाँ, जोड़ो": T line adds |pr (buy premium) and |vs (VS shadow stop=target % + result Rs, चल while open). Report only, no rule change. Tests: tests/test_v3_b599_t_prem_vs.py (7).
+- Analysis 16 Dec (27 trades, stop 5%): target 5 +3499, 4 +970, 3.5 +785, 3 -602. VS w21 +12416 (1 day). Decide stop width 21 Dec.
