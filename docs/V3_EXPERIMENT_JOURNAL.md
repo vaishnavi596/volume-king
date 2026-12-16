@@ -584,3 +584,6 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Look: one palette (BG #0B1118, card #151D26, green #2ED47A, orange #F5A04A, red #FF5C6C, border #2A3542); hex colours in code mapped to it (chart indicator lines in the hidden Scanner chart keep theirs); four text sizes 11/13/15/20; cards 5 apart, corner 10, padding 6; compact theme density; fields dense; gold filled buttons turn green; English labels in Hindi.
 - Memory: every fold remembers open/closed in prefs fold_open; repaints wait while text is selected (max 2 min) and during a scroll + 3 s; Home repaints card hosts in place (no page rebuild); Options chain and ticket repaint in place (ticket skipped while typing; ऑटो mode never rebuilds).
 - Tests: tests/test_v3_b601_redesign.py (8); old layout tests (B548 nav/reports, compact switch, nav positions, palette border contrast) moved to the new layout.
+
+## B602 (16 Dec)
+- Phone Doctor web research (DuckDuckGo) fails from the phone and logged URLError each time (DR|top x44, 23:50 report). Now one failure turns it off for the run, no log_error, own signature skipped. OTA only.

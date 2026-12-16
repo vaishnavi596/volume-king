@@ -109,3 +109,11 @@ class B601Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_b602_doctor_web_research_failure_is_quiet():
+    import pathlib
+    s = pathlib.Path(__file__).resolve().parents[1].joinpath("src", "main.py").read_text(encoding="utf-8")
+    body = s[s.index("    async def doctor_research_errors():"):s.index("    def srv_table_summary():")]
+    assert 'log_error("doctor_research"' not in body
+    assert "doctor_research_off[0]=True" in body and 'sig.startswith("doctor_research")' in body

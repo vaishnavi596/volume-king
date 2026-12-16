@@ -2956,6 +2956,7 @@ def app_main(page:ft.Page):
     doctor_pending={}
     doctor_research=[]
     doctor_researched=set()
+    doctor_research_off=[False]   # B602 (owner 16 Dec): web search fails from the phone; one failure turns it off for this run, not logged
     def doctor_scrub(text):
         import re as _re
         t=_re.sub(r"https?://\S+","",str(text))
@@ -2976,13 +2977,15 @@ def app_main(page:ft.Page):
         for entry in list(diagnostics)[-10:]:
             area_exc=entry.split(" IST ",1)[-1]
             sig=doctor_scrub(area_exc.split("[",1)[0])
-            if not sig or sig in doctor_researched or done>=2:continue
+            if doctor_research_off[0]:return
+            if not sig or sig in doctor_researched or done>=2 or sig.startswith("doctor_research"):continue
             doctor_researched.add(sig);done+=1
             exc_name=sig.split(":",1)[-1].strip()
             try:
                 titles=await asyncio.to_thread(doctor_search_titles,"python flet android "+exc_name+" fix")
             except Exception as exc:
-                titles=[];log_error("doctor_research",exc)
+                titles=[];doctor_research_off[0]=True   # B602: no log_error - it filled DR|top (x44) and hid real errors
+                return
             doctor_research.append({"error":sig,"suggestions":titles,"applied":False,
                 "note":"सुझाव मात्र — ऐप ख़ुद लागू नहीं करता; अगली बिल्ड में जाँचकर डाला जाएगा"})
             del doctor_research[:-10]
