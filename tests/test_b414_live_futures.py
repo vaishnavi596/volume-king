@@ -65,6 +65,6 @@ class B419RateLimitKeepsLive(unittest.TestCase):
 class B423FuturesWithoutOpenTrade(unittest.TestCase):
     def test_idle_poll_still_fetches_shortlist_futures(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
-        self.assertIn("_futs = live_fut_targets(opt_inst)   # B414", src)
+        self.assertIn("_futs = fut_rest_wants(opt_inst)   # B414", src)   # B596: same targets, quiet-future rule inside
         self.assertIn("if not symbols and _futs and regular_session_now() and quota_remaining() <= 0:", src)
         self.assertIn("provider().batch_quote(list(_futs.values()))", src)

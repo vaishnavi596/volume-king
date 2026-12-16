@@ -170,7 +170,10 @@ class DhanFeed:
     # cannot independently race on the same server process.
     _quote_lock = threading.Lock()
     _quote_next_allowed = 0.0
-    QUOTE_MIN_INTERVAL_SECONDS = 1.05
+    # B596 (owner 16 Dec, 426 of 3227 quote calls were 429): Dhan counts a call when it ARRIVES; 1.05 s between sends left only 50 ms
+    # for network jitter. 1.25 s, and after a slow answer the next call waits 0.25 s past the answer too (one clock: the gateway reads this).
+    QUOTE_MIN_INTERVAL_SECONDS = float(os.environ.get("BOTKING_QUOTE_GAP_S", "1.25"))
+    QUOTE_AFTER_REPLY_SECONDS = 0.25
     # Independent provider-owned historical lane shared across instances in
     # this worker. App refreshers and two phones cannot bypass this per process.
     _history_lock = threading.Lock()
@@ -184,7 +187,7 @@ class DhanFeed:
     _history_retry_after = 0.0   # B353: a 429 on the candle lane must not freeze the price (quote) lane - they are separate Dhan limits
     _chain_retry_after = 0.0   # B309: a 429 on the option-chain lane (1 call / 3 s) must not freeze index/stock quotes and candles
     _option_next_allowed = 0.0
-    OPTION_CHAIN_INTERVAL_SECONDS = 3.0
+    OPTION_CHAIN_INTERVAL_SECONDS = float(os.environ.get("BOTKING_CHAIN_GAP_S", "3.3"))   # B596: was 3.0 (88 of 4584 chain calls were 429 on 16 Dec)
     RATE_LIMIT_COOLDOWN_SECONDS = 12   # B421 (was 30): the 12:36 report showed 20 real Dhan 429 in 10 min = 20 x 30 s = the whole window blocked (229 of 249 refusals were our own wait)
     ROOT = "https://api.dhan.co/v2"
 
@@ -195,6 +198,7 @@ class DhanFeed:
         if not self.client_id or not self._token:
             raise DhanFeedError("Dhan credentials are not configured")
 
+    URGENT_RETRY_SECONDS = 2.0
     _urgent = threading.local()   # B352: open-trade option prices and hand orders may pass a running quote cooldown (one paced call)
 
     def urgent_quote(self, instruments):
@@ -204,7 +208,7 @@ class DhanFeed:
             try:
                 return self.batch_quote(instruments)
             except DhanRateLimitError:   # B378: Dhan's own 1 req/s window was hit by another caller; one order may wait 1.3 s and try once more
-                time.sleep(1.3)
+                time.sleep(self.URGENT_RETRY_SECONDS)   # B596: was 1.3 s - right after a 429 Dhan's window was often still full
                 return self.batch_quote(instruments)
         finally:
             DhanFeed._urgent.on = False
@@ -259,6 +263,8 @@ class DhanFeed:
                 count("q" if is_quote else "c" if is_history else "ch" if is_chain else "x")   # B586 S5
                 with self._opener(request, timeout=12) as response:
                     raw = response.read(2_000_001)
+                if is_quote:   # B596: the next quote call also waits a little past this answer
+                    type(self)._quote_next_allowed = max(type(self)._quote_next_allowed, time.monotonic() + self.QUOTE_AFTER_REPLY_SECONDS)
             if len(raw) > 2_000_000:
                 raise DhanFeedError("Dhan response exceeds size limit")
             result = json.loads(raw.decode("utf-8"))

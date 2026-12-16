@@ -46,7 +46,7 @@ class IndexFiveBoxJointContract(unittest.TestCase):
         self.assertIn('label=short+" WAIT"',body("five_engine_chips"))
 
     def test_shared_gateway_serializes_local_burst_but_preserves_provider_quota(self):
-        self.assertIn("spacing_remaining=1.05-(now-last_request[0])",GATEWAY)
+        self.assertIn("spacing_remaining=QUOTE_GAP-(now-last_request[0])",GATEWAY)   # B596
         self.assertIn("time.sleep(spacing_remaining)",GATEWAY)
         self.assertIn("last_request[0] = now",GATEWAY)
         self.assertIn("provider_cooldown_until[0] = max(",GATEWAY)

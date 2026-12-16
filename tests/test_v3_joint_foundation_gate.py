@@ -40,7 +40,7 @@ class V3JointFoundationGate(unittest.TestCase):
         # The new Clone gateway serializes close cross-phone quotes rather
         # than emitting a preventable local pacing 429. The phone still
         # understands that fixed enum for older gateways/proxies.
-        self.assertIn("spacing_remaining=1.05-(now-last_request[0])",SERVER)
+        self.assertIn("spacing_remaining=QUOTE_GAP-(now-last_request[0])",SERVER)   # B596: one quote gap (1.25 s)
         self.assertIn("time.sleep(spacing_remaining)",SERVER)
         self.assertNotIn('"X-BotKing-429-Stage": "GATEWAY_PACING"',SERVER)
         self.assertIn('stage, seconds = "PROVIDER_QUOTA", 12',SERVER)

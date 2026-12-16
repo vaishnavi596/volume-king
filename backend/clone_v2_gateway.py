@@ -251,6 +251,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     market_lock = threading.Lock()
     market_cache = {}
     last_request = [0.0]
+    merge_hook = {"fn": None, "take": None}   # B596: set by the paper engine - its next call's instruments ride in the quote batch
+    QUOTE_GAP = float(os.environ.get("BOTKING_QUOTE_GAP_S", "1.25"))   # B596: same gap as the feed's own quote clock (was a separate 1.05 s)
     provider_cooldown_until = [0.0]
     chain_cooldown_until = [0.0]   # B310: a 429 on the option-chain/expiry lane only pauses that lane; quotes and candles keep flowing
     candles_cooldown_until = [0.0]   # B325: same for the candle (Data API) lane: a candle 429 no longer blocks quotes and paper entries
@@ -905,8 +907,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             # when two phones/index/equity lanes arrive within 1.05 seconds.
             # Still issue at most one upstream batch per 1.05s and keep the
             # independent provider quota 429/30s cooldown fail-closed.
-            spacing_remaining=1.05-(now-last_request[0])
-            if 0 < spacing_remaining <= 1.05:
+            spacing_remaining=QUOTE_GAP-(now-last_request[0])
+            if 0 < spacing_remaining <= QUOTE_GAP:
                 time.sleep(spacing_remaining)
                 now=time.monotonic()
                 quota_guard()
@@ -915,7 +917,21 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 feed = provider()
                 # One request, same quota gate. Legacy injected feeds remain LTP-only.
                 quote_reader = getattr(feed, "batch_quote", None)
-                result = (quote_reader if callable(quote_reader) else feed.batch_ltp)([known[s] for s in symbols])
+                _mx, _mf = [], {}
+                try:   # B596: open-trade options + live futures the paper poll needs ride in THIS call (one Dhan call, not two)
+                    if callable(quote_reader) and merge_hook["fn"] is not None and regular_session_now():
+                        _mx, _mf = merge_hook["fn"]([known[s] for s in symbols])
+                except Exception:
+                    _mx, _mf = [], {}
+                dhan_count("qmq")
+                try:
+                    result = (quote_reader if callable(quote_reader) else feed.batch_ltp)([known[s] for s in symbols] + list(_mx))
+                except Exception as _mex:
+                    if _mx and type(_mex).__name__ not in ("DhanRateLimitError", "DhanCooldownError", "DhanLocalPacingError"):
+                        merge_off[0] = time.monotonic() + 600   # the extras may have broken the call: no merging for 10 minutes
+                    raise
+                if _mx and merge_hook["take"] is not None:
+                    merge_hook["take"](result, _mx, _mf)
             except HTTPException:
                 raise
             except Exception as exc:
@@ -1231,11 +1247,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         with market_lock:
             now=time.monotonic()
             quota_guard()
-            remain=1.05-(now-last_request[0])
-            if 0 < remain <= 1.05:
+            remain=QUOTE_GAP-(now-last_request[0])
+            if 0 < remain <= QUOTE_GAP:
                 time.sleep(remain)
                 quota_guard()
             last_request[0]=time.monotonic()
+            dhan_count("qfu")   # B596
             try:
                 raw=provider().ltp("NSE_FNO",mapped["security_id"])
             except HTTPException:
@@ -1253,12 +1270,37 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             raise HTTPException(502,"Dhan futures quote shape unverified")
         return JSONResponse(context,headers={"Cache-Control":"no-store"})
 
+    # B596: the same chain / expiry list asked again soon is answered from memory (option lane = 1 call per 3.3 s); small and bounded
+    CHAIN_CACHE_S = float(os.environ.get("BOTKING_CHAIN_CACHE_S", "20"))
+    EXPIRY_CACHE_S = float(os.environ.get("BOTKING_EXPIRY_CACHE_S", "1800"))
+    chain_memo = {}   # key -> (monotonic, payload dict)
+
+    def chain_memo_get(key, ttl):
+        hit = chain_memo.get(key)
+        if hit and 0 <= time.monotonic() - hit[0] < ttl:
+            dhan_count("cm")   # report: chain/expiry answered from memory
+            return hit[1]
+        return None
+
+    def chain_memo_put(key, payload):
+        _now = time.monotonic()
+        chain_memo[key] = (_now, payload)
+        if len(chain_memo) > 60:   # RAM: an old chain is useless after CHAIN_CACHE_S - drop those first
+            for _k in [k for k, v in list(chain_memo.items()) if k[0] == "ch" and _now - v[0] >= CHAIN_CACHE_S]:
+                chain_memo.pop(_k, None)
+        if len(chain_memo) > 300:
+            for _k in sorted(chain_memo, key=lambda k: chain_memo[k][0])[:100]:
+                chain_memo.pop(_k, None)
+
     @app.post("/clone-v2/market/options/expiries")
     def market_option_expiries(body: MarketUnderlying,
                                x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         if body.symbol not in option_known or option_known[body.symbol][0] not in ("IDX_I", "BSE_I", "NSE_EQ"):
             raise HTTPException(422, "Unmapped Clone option underlying")
+        _memo = chain_memo_get(("exp", body.symbol, datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()), EXPIRY_CACHE_S)
+        if _memo is not None:
+            return JSONResponse(_memo, headers={"Cache-Control": "no-store"})
         try:
             quota_guard("chain")
             dates = provider().option_expiries(*option_known[body.symbol])
@@ -1268,9 +1310,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             provider_read_error(exc, "Clone Dhan option expiry unavailable")
         if not isinstance(dates, list) or not dates:
             raise HTTPException(422, "No verified Clone listed expiry")
-        return JSONResponse({"source": "dhan", "symbol": body.symbol,
-                             "expiries": dates, "live_orders_enabled": False},
-                            headers={"Cache-Control": "no-store"})
+        _pay = {"source": "dhan", "symbol": body.symbol, "expiries": dates, "live_orders_enabled": False}
+        chain_memo_put(("exp", body.symbol, datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()), _pay)
+        return JSONResponse(_pay, headers={"Cache-Control": "no-store"})
 
     @app.post("/clone-v2/market/options/chain")
     def market_option_chain(body: MarketOptionChain,
@@ -1280,6 +1322,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 option_known[body.symbol][0] not in ("IDX_I", "BSE_I", "NSE_EQ") or
                 body.expiry < datetime.now(timezone(timedelta(hours=5, minutes=30))).date()):
             raise HTTPException(422, "Invalid Clone option underlying or expiry")
+        _memo = chain_memo_get(("ch", body.symbol, body.expiry.isoformat()), CHAIN_CACHE_S)
+        if _memo is not None:
+            return JSONResponse(_memo, headers={"Cache-Control": "no-store"})
         try:
             try:
                 from .dhan_option_metrics import (calculate_option_metrics, listed_atm_window,
@@ -1304,11 +1349,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             raise
         except Exception as exc:
             provider_read_error(exc, "Clone Dhan option chain unavailable")
-        return JSONResponse({"source": "dhan", "symbol": body.symbol,
-                             "expiry": body.expiry.isoformat(), **metrics,
-                             "atm_window": window, "atm_window_status": window_status,
-                             "live_orders_enabled": False},
-                            headers={"Cache-Control": "no-store"})
+        _pay = {"source": "dhan", "symbol": body.symbol,
+                "expiry": body.expiry.isoformat(), **metrics,
+                "atm_window": window, "atm_window_status": window_status,
+                "live_orders_enabled": False}
+        chain_memo_put(("ch", body.symbol, body.expiry.isoformat()), _pay)
+        return JSONResponse(_pay, headers={"Cache-Control": "no-store"})
 
     # ---- B252: read-only index-FUTURE 1m/5m candles (analysis only; no orders) ----
     class MarketFuturesCandles(BaseModel):
@@ -1755,12 +1801,13 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             # B349: a hand order for a NEW contract has no recent price; one single paced call is tried anyway (the cooldown protects the pollers,
             # one owner tap is not a burst). Only if Dhan itself answers 429 again is the order refused.
         with market_lock:
-            wait = 1.05 - (time.monotonic() - last_request[0])
-            if 0 < wait <= 1.05:
+            wait = QUOTE_GAP - (time.monotonic() - last_request[0])
+            if 0 < wait <= QUOTE_GAP:
                 time.sleep(wait)
             last_request[0] = time.monotonic()
             feed = provider()
             reader = getattr(feed, "batch_ltp", None)
+            dhan_count("qho")   # B596: a hand order's fill price
             if callable(getattr(feed, "urgent_quote", None)):
                 reader = feed.urgent_quote   # B352/B368: a hand order is never refused by the shared cooldown - also when only the FEED's own cooldown runs while the gateway clock is 0 (that gave 'Option quote unavailable')
             try:
@@ -2829,6 +2876,79 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except Exception:
             return False
 
+    # ---- B596 (owner 16 Dec "सब बनाओ": 426 of 3227 Dhan quote calls were 429) ----
+    OPT_QUIET_S = float(os.environ.get("BOTKING_WS_OPT_QUIET_S", "60"))   # an option with no trade for a while: its last tick IS its price while the feed is live
+    fut_rest_last = [0.0]   # the last time futures went to a REST call (any path)
+    merge_off = [0.0]   # extras that broke a merged call pause for 10 minutes
+
+    def ws_px_live(seg, sid, base=5.0):
+        """B596: a tick <= base s old, or - while that connection is live (a packet in the last 5 s) - a tick <= OPT_QUIET_S old.
+        A dead feed falls back to the plain 5 s rule, so REST takes over by itself."""
+        px = ws_px(seg, sid, base)
+        if px:
+            return px
+        now = time.time()
+        for f in (ws_feed.get("obj"), ws_feed.get("opt")):
+            try:
+                if f is not None and _ws_alive(f, now):
+                    hit = f.fresh(str(seg), str(sid), OPT_QUIET_S)
+                    if hit:
+                        return hit
+            except Exception:
+                pass
+        return None
+
+    def fut_rest_wants(opt_inst):
+        """The futures (name -> pair) that still need a REST price: not live from ticks, and not fetched by REST in the last WS_MISS_EVERY_S."""
+        _futs = live_fut_targets(opt_inst)
+        _wsf = ws_feed["obj"]
+        if _wsf is not None:   # B440: futures already live from ticks (price + OI) are not asked again
+            _qa = LIVE_FUT_QUIET_S if _ws_alive(_wsf, time.time()) else 10.0   # B564: same quiet-future rule as the tick path
+            _futs = {n: p for n, p in _futs.items() if not ((_wsf.row(str(p[0]), str(p[1])) or {}).get("oi") and ws_px(p[0], p[1], _qa))}
+            if _futs and _ws_alive(_wsf, time.time()) and time.monotonic() - fut_rest_last[0] < WS_MISS_EVERY_S:
+                _futs = {}   # B596: while the feed is live, the few quiet futures go to REST at most every WS_MISS_EVERY_S (was every 4-5 s)
+        return _futs
+
+    def merge_wants(base_pairs):
+        """B596: the open-trade option prices and live futures the paper poll would fetch in its OWN call next ride in this call instead."""
+        if paper is None or time.monotonic() < merge_off[0]:
+            return [], {}
+        have = set((str(a), str(b)) for a, b in base_pairs)
+        opt_inst = paper.open_instruments()
+        pairs = []
+        for seg, sid in opt_inst.values():
+            k = (str(seg), str(sid))
+            if k not in have and not ws_px_live(seg, sid) and not opt_px_recent(seg, sid, 3.0):
+                have.add(k)
+                pairs.append((seg, sid))
+        futs = fut_rest_wants(opt_inst)
+        for p in futs.values():
+            k = (str(p[0]), str(p[1]))
+            if k not in have:
+                have.add(k)
+                pairs.append(p)
+        return pairs[:200], futs
+
+    def merge_take(result, pairs, futs):
+        """Keep the merged extras' prices where the paper poll looks first (never raises)."""
+        try:
+            now = time.monotonic()
+            data = result.get("data") if isinstance(result, dict) else None
+            for seg, sid in pairs:
+                try:
+                    px = float(data[seg][str(sid)]["last_price"])
+                    if math.isfinite(px) and px > 0:
+                        opt_px_seen[(seg, str(sid))] = (px, now)
+                except (KeyError, TypeError, ValueError):
+                    pass
+            if futs:
+                fut_rest_last[0] = now
+                live_fut_take(futs, result)
+        except Exception:
+            pass
+
+    merge_hook["fn"], merge_hook["take"] = merge_wants, merge_take
+
     def live_fut_targets(opt_inst):
         """B414: name -> (segment, security id) of the futures of every name with an open/waiting option trade plus the bot's shortlist."""
         if time.monotonic() < live_fut_off[0]:
@@ -2869,32 +2989,36 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         """Quote only the symbols of OPEN paper positions, inside the shared
         spacing/quota gates. Returns closed positions. Read-only Dhan LTP."""
         opt_inst = paper.open_instruments()
-        symbols = [x for x in paper.heartbeat()["open_symbols"] if (x in known and not server_quote_price(x)) or (x in opt_inst and not ws_px(opt_inst[x][0], opt_inst[x][1], 5.0))]   # B440: ticks -> no REST call
-        _futs = live_fut_targets(opt_inst)   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
-        _wsf = ws_feed["obj"]
-        if _wsf is not None:   # B440: futures already live from ticks (price + OI) are not asked again
-            _qa = LIVE_FUT_QUIET_S if _ws_alive(_wsf, time.time()) else 10.0   # B564: same quiet-future rule as the tick path
-            _futs = {n: p for n, p in _futs.items() if not ((_wsf.row(str(p[0]), str(p[1])) or {}).get("oi") and ws_px(p[0], p[1], _qa))}   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
+        _pre = {}   # B596: open options priced by a quiet live tick or by a merged call in the last 3 s need no call of their own
+        for x in paper.heartbeat()["open_symbols"]:
+            if x in opt_inst:
+                _px = ws_px_live(opt_inst[x][0], opt_inst[x][1]) or opt_px_recent(opt_inst[x][0], opt_inst[x][1], 3.0)
+                if _px:
+                    _pre[x] = _px
+        symbols = [x for x in paper.heartbeat()["open_symbols"] if (x in known and not server_quote_price(x)) or (x in opt_inst and x not in _pre)]   # B440: ticks -> no REST call
+        _futs = fut_rest_wants(opt_inst)   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
         # B352: open OPTION trades are first priority - their price may be fetched even while the shared cooldown runs (shares only when no cooldown)
         _has_opt = any(x in opt_inst for x in symbols)
         if not symbols and _futs and regular_session_now() and quota_remaining() <= 0:
             # B423: no trade open - the bot still needs the shortlist's money verdict (futures price + OI) fresh BEFORE it enters, so one futures-only quote call (never raises)
             try:
                 with market_lock:
-                    wait = 1.05 - (time.monotonic() - last_request[0])
-                    if 0 < wait <= 1.05:
+                    wait = QUOTE_GAP - (time.monotonic() - last_request[0])
+                    if 0 < wait <= QUOTE_GAP:
                         time.sleep(wait)
                     last_request[0] = time.monotonic()
+                    dhan_count("qpf")   # B596: who made the quote call (report DH line)
+                    fut_rest_last[0] = time.monotonic()
                     _fr = provider().batch_quote(list(_futs.values()))
                 live_fut_take(_futs, _fr)
             except Exception:
                 pass
-            return []
+            return paper.observe(_pre) if _pre else []
         if not symbols or not regular_session_now() or (quota_remaining() > 0 and not _has_opt):
-            return []
+            return paper.observe(_pre) if _pre else []
         with market_lock:
-            wait = 1.05 - (time.monotonic() - last_request[0])
-            if 0 < wait <= 1.05:
+            wait = QUOTE_GAP - (time.monotonic() - last_request[0])
+            if 0 < wait <= QUOTE_GAP:
                 time.sleep(wait)
             last_request[0] = time.monotonic()
             feed = provider()
@@ -2902,6 +3026,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             reader = reader or getattr(feed, "batch_quote", None)
             _pairs = [(known[x] if x in known else opt_inst[x]) for x in symbols]
             _extra = [p for p in _futs.values() if p not in _pairs]
+            dhan_count("qpp")   # B596
+            if _extra:
+                fut_rest_last[0] = time.monotonic()
             try:
                 result = (reader if callable(reader) else feed.batch_ltp)(_pairs + _extra)
             except Exception as _ex:
@@ -2911,7 +3038,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 result = (reader if callable(reader) else feed.batch_ltp)(_pairs)
                 _futs = {}
         live_fut_take(_futs, result)
-        prices = {}
+        prices = dict(_pre)
         if isinstance(result, dict) and isinstance(result.get("data"), dict):
             for sym in symbols:
                 seg, sid = known[sym] if sym in known else opt_inst[sym]

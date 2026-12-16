@@ -546,3 +546,17 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Telegram: the word report's Telegram line removed (owner removed Telegram on 09 Dec).
 - Phone (OTA, src/v3_report_codes.py): DR|top = top-3 app errors by kind with today's count (err_tally in log_error); PU = PAPER_UNAVAILABLE events (clone_v2_gateway.PU_LOG: time, call, error kind); AF = phone-doctor actions today; OT = OTA code running / APK / newer code staged; SH = the shadow word lines as 2-3 code lines (box line dropped, X has it); phone key (कुंजी3) only when it changes.
 - No [live-ok]: installs at tonight's normal timer run; phone part through OTA.
+
+## B596 (16 Dec) - Dhan quote 429s: five server fixes (owner "सब बनाओ")
+- Cause (16 Dec DH): q 3227 calls / 426 429 (13%), ch 4584 / 88. Only the gateway calls Dhan (phone none, V1 server not deployed), one process.
+  Quote calls were spaced 1.05 s from SEND; Dhan counts on arrival, so network jitter put two calls in one second. Separate calls for
+  runner batch / open-trade options / futures; urgent retry 1.3 s after a 429.
+- Fix 1: QUOTE_MIN_INTERVAL_SECONDS 1.25 (env BOTKING_QUOTE_GAP_S), next quote also >= reply + 0.25 s; gateway QUOTE_GAP uses the same value.
+- Fix 2: market_quotes' Dhan call carries the paper engine's open-option + live-future pairs (merge_hook); paper poll uses those prices (<=3 s)
+  instead of its own call. Extras that break a call -> merge off 10 min.
+- Fix 3: ws_px_live - while a WS connection is live, an option tick up to 60 s old counts (BOTKING_WS_OPT_QUIET_S); quiet futures go to REST at
+  most every WS_MISS_EVERY_S (15 s). Dead feed -> old 5 s rule, REST takes over. No new subscriptions (RAM same).
+- Fix 4: URGENT_RETRY_SECONDS 2.0 (was 1.3).
+- Fix 5: OPTION_CHAIN_INTERVAL_SECONDS 3.3 (env BOTKING_CHAIN_GAP_S); gateway chain memo 20 s, expiry list 30 min, max 300 entries.
+- Report: DH adds "qकौन mq pp pf ho fu" (who made quote calls) and "cm" (chains from memory). Installer grep updated for the new constants.
+- Check 17 Dec: DH q 429 % vs 13%, Q4 line, paper stop/target still reacting (options from quiet ticks).

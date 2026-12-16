@@ -68,7 +68,7 @@ class ServerToDhanRulesTests(unittest.TestCase):
         self.assertIn('hmac.compare_digest',server)
         self.assertIn('"access-token": self._token',adapter)
         self.assertIn('"client-id": self.client_id',adapter)
-        self.assertIn('QUOTE_MIN_INTERVAL_SECONDS = 1.05',adapter)
+        self.assertIn('QUOTE_MIN_INTERVAL_SECONDS = float(os.environ.get("BOTKING_QUOTE_GAP_S", "1.25"))',adapter)   # B596: 1.05 -> 1.25
         self.assertIn('allow_redirects=False',server)
         self.assertNotIn("place_order(",adapter)
 
