@@ -436,6 +436,24 @@ def atomic_write(path, text):
             os.unlink(tmp)
 
 
+def index_prev_tail(key, symbol, today_iso):
+    """B590: the index future's previous-session last 30 bars, fetched once a day (a failed fetch is retried after 5 min). Never raises."""
+    c = PREV_TAIL.get(symbol)
+    if c and c.get("day") == today_iso and (c.get("bars") or time.time() - c.get("t", 0) < 300):
+        return c.get("bars")
+    bars = []
+    try:
+        d = datetime.fromisoformat(today_iso).date()
+        resp = post("/clone-v2/market/futures/candles", {"underlying": symbol, "interval": 1,
+                                                        "from_date": (d - timedelta(days=5)).isoformat(),
+                                                        "to_date": (d - timedelta(days=1)).isoformat()}, key)
+        bars = [list(b[:6]) for b in (resp.get("bars") or [])[-F_NEED:]]
+    except Exception:
+        bars = []
+    PREV_TAIL[symbol] = {"day": today_iso, "bars": bars, "t": time.time()}
+    return bars
+
+
 def fut_snapshot(key, symbol, today_iso, futures, idx_bars):
     """Index-future price lean + premium (basis) trend from today's 1m futures candles. Read-only; None on any problem."""
     row = futures.get(symbol)
@@ -444,13 +462,16 @@ def fut_snapshot(key, symbol, today_iso, futures, idx_bars):
     resp = post("/clone-v2/market/futures/candles", {"underlying": symbol, "interval": 1,
                                                     "from_date": today_iso, "to_date": today_iso}, key)
     bars = resp.get("bars")
-    lean = m_lean(bars, 30)
+    lean_bars, pv = with_prev(bars, index_prev_tail(key, symbol, today_iso) if F_PREV and len(bars or ()) < F_NEED else None)   # B590
+    lean = m_lean(lean_bars, 30)
     if not lean:
         return None
     spot_by_t = {int(b[0]): float(b[4]) for b in idx_bars}
     basis = [(int(b[0]), float(b[4]) - spot_by_t[int(b[0])]) for b in bars if int(b[0]) in spot_by_t]
     out = {"expiry": row[3], "bullish": lean["bullish"], "bearish": lean["bearish"], "lean": lean["lean"],
            "strength": lean["strength"]}
+    if pv:
+        out["pv"] = pv   # B590
     bu = futures_buildup(bars, resp.get("oi")) if futures_buildup else None
     if bu:   # B253: price + open-interest build-up; agrees -> small boost, disagrees -> halve the tilt
         out["buildup"] = bu["state"]; out["oi_change_pct"] = bu["oi_change_pct"]
@@ -1130,16 +1151,35 @@ def load_lot_sizes(now):
 
 FUT_TAIL = {}   # B553: name -> {"day", "expiry", "bars": last ~90 futures 1m bars, "oi": same length or None} (memory only)
 FUT_TAIL_KEEP = 90
+# B590 (owner 16 Dec "हाँ, बनाओ"): F needs 30 bars of today (m_lean _MIN[30]), so from 09:15 to ~09:45 no F could be made and nothing said why
+# (sf stopped at 09:14, live 11 -> 1, entries from 09:30 waited for "fresh" data). Until today has 30 bars, the previous session's last bars are
+# put in front ONLY for the lean (same maths); the OI build-up still uses today's bars. Off with BOTKING_F_PREV=0.
+F_PREV = os.environ.get("BOTKING_F_PREV", "1") != "0"
+F_NEED = 30
+PREV_TAIL = {}   # B590: index symbol -> {"day": today_iso, "bars": previous session's last 30 1m bars, "t": fetched at}
+
+
+def with_prev(day_bars, prev_bars, need=F_NEED):
+    """B590: (bars for the lean, how many previous-session bars were put in front). Today's bars alone once there are `need` of them."""
+    day_bars = list(day_bars or [])
+    if not F_PREV or len(day_bars) >= need or not prev_bars:
+        return day_bars, 0
+    add = [list(b) for b in list(prev_bars)[-(need - len(day_bars)):]]
+    return add + day_bars, len(add)
 LIVE_F_MAX_GAP_S = 600   # the candle tail must end within 10 min of the live sample, else live bars would leave a hole
 
 
-def fut_row(day_bars, day_oi, expiry, now, day):
-    """The F row (futures lean + build-up) from one day's futures bars. Same maths as before B553, shared by the candle and live paths."""
-    lean = m_lean(day_bars, 30, now=now)
+def fut_row(day_bars, day_oi, expiry, now, day, prev=None):
+    """The F row (futures lean + build-up) from one day's futures bars. Same maths as before B553, shared by the candle and live paths.
+    B590: `prev` (previous session's last bars) fills the lean window while today has fewer than 30 bars."""
+    lean_bars, pv = with_prev(day_bars, prev)
+    lean = m_lean(lean_bars, 30, now=now)
     if not lean:
         return None
     row = {"expiry": expiry, "bullish": lean["bullish"], "bearish": lean["bearish"],
            "lean": lean["lean"], "strength": lean["strength"], "t": int(now), "day": day}
+    if pv:
+        row["pv"] = pv   # B590: how many of the 30 lean bars came from the previous session
     bu = futures_buildup(day_bars, day_oi) if futures_buildup and day_oi else None
     if bu:
         row["buildup"] = bu["state"]; row["oi_change_pct"] = bu["oi_change_pct"]
@@ -1164,10 +1204,11 @@ def fut_refresh_name(key, name, futures, lo, today_iso, now):
         day_bars = [bars[k] for k in idx]
         oi_all = resp.get("oi")
         day_oi = [oi_all[k] for k in idx] if isinstance(oi_all, list) and len(oi_all) == len(bars) else None
+        prev = [list(b[:6]) for b in bars[:idx[0]][-F_NEED:]] if idx else []   # B590: the previous session's last bars (same request, no extra call)
         if day_bars:
             FUT_TAIL[name] = {"day": last_day, "expiry": futures[name][3], "bars": [list(b[:6]) for b in day_bars[-FUT_TAIL_KEEP:]],
-                              "oi": (list(day_oi[-FUT_TAIL_KEEP:]) if day_oi else None)}
-        row = fut_row(day_bars, day_oi, futures[name][3], now, last_day)
+                              "oi": (list(day_oi[-FUT_TAIL_KEEP:]) if day_oi else None), "prev": prev}
+        row = fut_row(day_bars, day_oi, futures[name][3], now, last_day, prev=prev)
         if not row:
             return False
         row["src"] = "c"
@@ -1211,7 +1252,7 @@ def fut_live_update(name, live, now):
         del bars[:-FUT_TAIL_KEEP]
         if ois is not None:
             del ois[:-FUT_TAIL_KEEP]
-    row = fut_row(bars, ois if ois and len(ois) == len(bars) else None, tail.get("expiry"), lt, tail["day"])
+    row = fut_row(bars, ois if ois and len(ois) == len(bars) else None, tail.get("expiry"), lt, tail["day"], prev=tail.get("prev"))
     if not row:
         return False
     row["src"] = "live"

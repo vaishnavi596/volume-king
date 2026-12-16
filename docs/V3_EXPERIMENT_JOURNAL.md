@@ -495,3 +495,8 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - server-report: an older report is served only up to 10 min old (BOTKING_REPORT_MAX_OLD_S); else pending so the phone retries. Before: first press at 09:24 showed 15 Dec 22:46.
 - server_report ws_feed check: age 0.0 counted as fresh (was `or 99`, a false fail).
 - Report-only; installs after 15:45 (no [live-ok]).
+
+## B590 (16 Dec) - F from 09:15
+- Cause (33a): fut_row -> m_lean(30) needs 30 bars of today, so 09:15-~09:45 no F was made and no error recorded (sf stopped 09:14, live 11 -> 1, entries from 09:30 waited for fresh data).
+- Fix: with_prev() puts the previous session last bars in front for the lean only while today < 30 bars (same maths); OI build-up uses today only. Stock F (same request), live F (FUT_TAIL["prev"]), index F (index_prev_tail, one fetch a day). Row field pv. Off: BOTKING_F_PREV=0.
+- Owner yes 16 Dec; installs after 15:45.
