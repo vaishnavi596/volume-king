@@ -348,6 +348,13 @@ def app_main(page:ft.Page):
     page.update=localized_update
     diagnostics=[]
     err_tally={}   # B595
+    ap_stat={}   # B600 (owner 16 Dec "हाँ, बनाओ"): app <-> server reads in market hours, per lane; saved with err_tally (phone_stats_keeper)
+    stats_dirty=[False]
+    def ap_note(lane,age,ok):
+        try:
+            import v3_report_codes as _rc
+            if _rc.ap_note(ap_stat,lane,age,ok):stats_dirty[0]=True
+        except Exception:pass
     display_failures={}  # Safe operation names/types only; never response bodies.
     dhan_batch_issue=[None]  # Active batch failure; cleared only after a verified batch succeeds.
     from threading import RLock
@@ -526,6 +533,7 @@ def app_main(page:ft.Page):
             if err_tally.get("_day")!=_d:err_tally.clear();err_tally["_day"]=_d
             _k=(area+":"+type(exc).__name__)[:40]
             if _k in err_tally or len(err_tally)<60:err_tally[_k]=err_tally.get(_k,0)+1
+            stats_dirty[0]=True   # B600: kept on the phone (phone_stats_keeper) so an app restart does not lose today's count
         except Exception:pass
     def error_history_text():
         rows=[]
@@ -13078,6 +13086,7 @@ console.log('BOT KING Lightweight Charts ready');
                     import v3_report_codes as _rc, clone_v2_gateway as _cgw
                     _ph=_rc.dr_lines(doctor_cache.get("at"),_dr,diagnostics,{k:v for k,v in err_tally.items() if k!="_day"})
                     _ph.append(_rc.pu_line(list(getattr(_cgw,"PU_LOG",[]))))
+                    _ph.append(_rc.ap_line(ap_stat))   # B600
                     _ph.append(_rc.af_line(list(doctor_guard.log)))
                     _ph.append(_rc.ot_line(getattr(ota_boot,"STATE",None) if ota_boot else None,APP_VERSION,ota_next_staged()))
                     _ph.extend(_rc.sh_codes((desk_cache.get("shadow") or {}).get("lines") or []))
@@ -14776,6 +14785,7 @@ console.log('BOT KING Lightweight Charts ready');
                 raise
             except Exception as exc:
                 log_error("server_boxes",exc);table=None
+            ap_note("b",(time.time()-table["at"]) if isinstance(table,dict) and type(table.get("at")) in (int,float) else None,bool(table))   # B600
             if table:
                 changed=table.get("at")!=(server_boxes_cache.get("table") or {}).get("at")
                 server_boxes_cache.update(table=table,got=time.monotonic())
@@ -14806,6 +14816,7 @@ console.log('BOT KING Lightweight Charts ready');
                 raise
             except Exception as exc:
                 log_error("server_quotes",exc);table=None
+            ap_note("q",(time.time()-table["at"]) if isinstance(table,dict) and type(table.get("at")) in (int,float) else None,bool(table))   # B600
             if table:
                 ts=[v.get("t") for v in (table.get("rows") or {}).values() if isinstance(v,dict) and type(v.get("t")) in (int,float)]
                 if ts:server_quotes_cache["since"]=max(ts)
@@ -14819,6 +14830,26 @@ console.log('BOT KING Lightweight Charts ready');
             if 0<=time.monotonic()-paper_hb_cache.get("at",-1e9)<60:
                 continue
             await paper_server_refresh()
+    async def phone_stats_keeper():
+        """B600: today's error tally (DR|top) and AP counts saved on the phone once a minute when changed, restored at start (same day only)."""
+        try:
+            import v3_report_codes as _rc
+            saved=await asyncio.to_thread(market_store.get,"phone_stats","latest") or {}
+            for _dst,_src in ((err_tally,saved.get("err")),(ap_stat,saved.get("ap"))):
+                _r=_rc.restore_today(_src)
+                if _r and not {k for k in _dst if k!="_day"}:
+                    _dst.clear();_dst.update(_r)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log_error("phone_stats_restore",exc)
+        while True:
+            await asyncio.sleep(60)
+            if not stats_dirty[0]:continue
+            stats_dirty[0]=False
+            try:await asyncio.to_thread(market_store.put,"phone_stats",("latest",),{"err":dict(err_tally),"ap":{k:(list(v) if isinstance(v,list) else v) for k,v in ap_stat.items()}})
+            except asyncio.CancelledError:raise
+            except Exception:pass   # not log_error: that would mark the tally dirty again every minute
     async def server_desk_poll():
         """B278: every 10 s in market hours (60 s otherwise) refresh the desk data; on ANY page watch for closed orders and
         advice changes and show them as an alert (SnackBar) at once."""
@@ -14828,7 +14859,11 @@ console.log('BOT KING Lightweight Charts ready');
             try:
                 if current[0] in (0,1):
                     request_desk_refresh(True)
-                ev=await desk_fetch("paper_events",desk_cache["seen"].get("close",0)) or {}
+                ev=await desk_fetch("paper_events",desk_cache["seen"].get("close",0))
+                _dnow=time.monotonic()   # B600: desk lane - age = gap since the last good desk read
+                ap_note("d",(_dnow-desk_cache["d_ok"]) if ev is not None and desk_cache.get("d_ok") else None,ev is not None)
+                if ev is not None:desk_cache["d_ok"]=_dnow
+                ev=ev or {}
                 adv=await desk_fetch("paper_advice") or desk_cache.get("advice")
                 desk_cache["advice"]=adv
                 first=not desk_cache["seen"]
@@ -15160,6 +15195,7 @@ console.log('BOT KING Lightweight Charts ready');
     page.run_task(server_boxes_poll)
     page.run_task(server_quotes_poll)
     page.run_task(server_desk_poll)
+    page.run_task(phone_stats_keeper)   # B600
     page.run_task(live_orders_fast_poll)
     # ---- B320: freeze watchdog (owner 02 Dec: Watchlist -> Home would not go back). The app loop beats every 0.25 s; a separate thread
     # notices when the beat stops for >1.5 s and records WHERE the loop is stuck (file:line function, last 6 frames) + the page.

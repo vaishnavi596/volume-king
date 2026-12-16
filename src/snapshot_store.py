@@ -230,6 +230,8 @@ class SnapshotStore:
             rows=p.get("rows")
             if (not isinstance(rows,dict) or not rows or len(rows)>80
                     or type(p.get("at")) not in (int,float) or not math.isfinite(p["at"])):return False
+        elif kind=="phone_stats":   # B600: the phone's own error tally + AP (app <-> server) counts for today, report only
+            if not isinstance(p.get("err"),dict) or not isinstance(p.get("ap"),dict) or len(p["err"])>80 or len(p["ap"])>10:return False
         elif kind=="news":
             if not isinstance(p.get("items"),list) or not isinstance(p.get("fetched"),(int,float)):return False
             if any(not isinstance(r,dict) or not all(k in r for k in ("title","url","published","source")) for r in p["items"]):return False

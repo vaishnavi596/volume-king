@@ -5,6 +5,8 @@ PU  today's PAPER_UNAVAILABLE (the phone could not reach the server's paper engi
 AF  today's phone-doctor actions (update_now / restart ...): auto or approved, result
 OT  the OTA code running on the phone, the APK version, and a newer code waiting for the next start
 SH  the shadow-measurement lines in codes (2-3 lines instead of 12 word lines; the box line is left out, X already has it)
+AP  B600: app <-> server link in market hours (09:15-15:30 weekdays, app open): per lane q prices / b box table / d desk (trades, advice) -
+    good reads, failed reads, oldest data the phone held and when. Kept on the phone with the error tally so an app restart loses nothing.
 
 Pure functions, no Flet - main.py passes its own state in. Report only: nothing here changes a trade rule.
 """
@@ -123,4 +125,53 @@ def sh_codes(lines):
 
 KEY = ("DR|top ऐप की सबसे ज़्यादा 3 त्रुटियाँ (जगह:किस्म xबार)|कुल • PU फ़ोन से पेपर-इंजन कॉल फेल: आज बार|पहला-आख़िरी|कॉल:बार|आख़िरी 4 • "
        "AF फ़ोन-डॉक्टर के आदेश: समय आदेश auto/मंज़ूर/छोड़ा नतीजा • OT फ़ोन पर चल रहा OTA कोड|APK|नया तैयार? • "
-       "SH शैडो जाँच बैंड:सही%/नमूने: mv नाम की 15मि चाल vx VIX adx ADX tm समय (am/mid/pm) • sec+/sec- सेक्टर साथ/उल्टा oi OI top3/rest इंडेक्स से आगे-पीछे rs आगे=तेज़ी gap गैप")
+       "SH शैडो जाँच बैंड:सही%/नमूने: mv नाम की 15मि चाल vx VIX adx ADX tm समय (am/mid/pm) • sec+/sec- सेक्टर साथ/उल्टा oi OI top3/rest इंडेक्स से आगे-पीछे rs आगे=तेज़ी gap गैप • "
+       "AP ऐप-सर्वर जुड़ाव, बाज़ार में ऐप खुला रहते: q भाव b बॉक्स टेबल d सौदे/सलाह|ठीक/फेल पढ़ाई|max फ़ोन पर सबसे पुराना डेटा s@समय")
+
+
+AP_LANES = (("q", "भाव"), ("b", "बॉक्स"), ("d", "सौदे"))
+
+
+def _mkt(now):
+    d = datetime.fromtimestamp(now, IST)
+    return d.weekday() < 5 and 555 <= d.hour * 60 + d.minute <= 930
+
+
+def ap_note(stat, lane, age, ok, now=None):
+    """B600: one read of a server lane by the phone. Counted only in market hours. age = seconds old of the data held after this read
+    (None = unknown). stat is changed in place: {'_day': 'YYYY-MM-DD', lane: [ok, fail, max_age, max_at]}. Returns True when counted."""
+    now = now or time.time()
+    if not isinstance(stat, dict) or not _mkt(now):
+        return False
+    day = datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d")
+    if stat.get("_day") != day:
+        stat.clear()
+        stat["_day"] = day
+    c = stat.setdefault(lane, [0, 0, 0.0, 0])
+    c[0 if ok else 1] += 1
+    if isinstance(age, (int, float)) and age == age and age >= 0 and age > c[2]:
+        c[2], c[3] = round(float(age), 1), int(now)
+    return True
+
+
+def ap_line(stat, now=None):
+    """B600: AP|q ok/fail max Ns@hh:mm|b ...|d ... for today, or a plain note when the app was not open in market hours today."""
+    now = now or time.time()
+    day = datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d")
+    if not isinstance(stat, dict) or stat.get("_day") != day or not any(isinstance(stat.get(k), list) for k, _ in AP_LANES):
+        return "AP|आज बाज़ार में ऐप खुला नहीं (कोई नमूना नहीं)"
+    parts = []
+    for k, _ in AP_LANES:
+        c = stat.get(k)
+        if not isinstance(c, list) or len(c) < 4:
+            parts.append("%s -" % k)
+            continue
+        parts.append("%s %d/%d max %ds%s" % (k, c[0], c[1], int(c[2]), ("@" + _hm(c[3])) if c[3] else ""))
+    return "AP|" + "|".join(parts)
+
+
+def restore_today(saved, now=None):
+    """B600: a saved {'_day': ..., ...} dict back only if it is today's, else {}."""
+    now = now or time.time()
+    day = datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d")
+    return dict(saved) if isinstance(saved, dict) and saved.get("_day") == day else {}

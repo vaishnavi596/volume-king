@@ -573,3 +573,6 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 ## B599 (16 Dec)
 - Owner "हाँ, जोड़ो": T line adds |pr (buy premium) and |vs (VS shadow stop=target % + result Rs, चल while open). Report only, no rule change. Tests: tests/test_v3_b599_t_prem_vs.py (7).
 - Analysis 16 Dec (27 trades, stop 5%): target 5 +3499, 4 +970, 3.5 +785, 3 -602. VS w21 +12416 (1 day). Decide stop width 21 Dec.
+
+## B600 (16 Dec)
+- Owner "हाँ, बनाओ": phone AP line (app<->server reads in market hours: q prices / b box table / d desk; ok/fail, max data age@time). err_tally + ap_stat saved once a minute as snapshot kind phone_stats, restored same day. Report only, OTA. Tests: tests/test_v3_b600_app_link.py (9).
