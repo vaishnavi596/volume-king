@@ -504,3 +504,14 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 ## B591 (16 Dec) - ARM false alarm
 - arm_watch.status: in the B565 pause window (Mon-Fri 09:10-15:30) with no attempt seen, returns paused=True and a "deliberately off" line instead of the "no attempt in 20 min" alarm. Display only; installs after 15:45.
 - B484 premium floor (₹80 before 14:00, ₹30 after) seen blocking stock options on 16 Dec 09:59 board: intended rule from the 09 Dec 131-trade back-test, not changed.
+
+## B592 (16 Dec) - report codes the 10:36 report was missing (report only)
+- Owner asked which points the report misses; 10 codes added, no trading rule changed. Installs after 15:45 (no [live-ok]).
+- UP: updater appends each install to autoupdate-history.jsonl with how (force = phone/doctor update_now, live-ok, timer) and who asked; today's 10:17 install was a force.
+- RS: when gw/rn restarted (pid change in ram-hist) and why: upd (install in that gap), doc (doctor restart request), ? (other).
+- DH: a gateway restart no longer resets today's Dhan counts to 0 (seeded once from dhan-count.json of the same day).
+- S|ram docMin: the doctor's 1-minute lowest free RAM of the day (5-min samples missed the 33-65 MB dips).
+- T line: da (age in s of each box's data at entry, R = whole row), bx (each box's lean), sl (paper fill vs plan premium %).
+- RE: names traded 2+ times - count, re-entries within 15 min of a stop-loss, total (BAJAJ-AUTO had 6 in 20 min).
+- CH: server's NIFTY/BANKNIFTY/SENSEX chain ages. TK: Dhan token from the B531 keeper. ER: server error kinds (cy/sr lane, 429 per lane, doctor) and bot refusal/error top-3.
+- live_futures check: a tick newer than the report's start gave a negative age and a false failure; -120..60 s now counts as fresh.

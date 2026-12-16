@@ -32,6 +32,26 @@ def _count_path():
     return None
 
 
+def _count_seed(day):
+    """B592 (owner 16 Dec, DH reset to 0 after the 10:17 update): today's counts from the saved file, so a restart keeps the day total."""
+    try:
+        path = _count_path()
+        if not path or not os.path.exists(path):
+            return {}
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if d.get("day") != day:
+            return {}
+        out = {"n": {k: int(v) for k, v in (d.get("n") or {}).items()}, "e": {k: int(v) for k, v in (d.get("e") or {}).items()},
+               "first429": str(d.get("first429") or ""), "last429": str(d.get("last429") or ""), "peak": {}}
+        pm = d.get("peak_min")
+        if isinstance(pm, (list, tuple)) and len(pm) == 2:
+            out["peak"] = {str(pm[0]): int(pm[1])}
+        return out
+    except Exception:
+        return {}
+
+
 def count(lane, is429=False, now=None):
     """Add one call (or one 429) to today's count; never raises."""
     try:
@@ -42,6 +62,9 @@ def count(lane, is429=False, now=None):
         with _COUNT_LOCK:
             if _COUNT["day"] != day:
                 _COUNT.update(day=day, n={}, e={}, first429="", last429="", peak={})
+                if not _COUNT.get("seeded"):   # B592: a gateway restart (update) went back to 0 - carry today's saved counts on
+                    _COUNT["seeded"] = 1
+                    _COUNT.update(_count_seed(day))
             if is429:
                 _COUNT["e"][lane] = _COUNT["e"].get(lane, 0) + 1
                 _COUNT["first429"] = _COUNT["first429"] or hm

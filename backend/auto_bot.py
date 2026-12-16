@@ -1209,7 +1209,8 @@ class AutoBot:
                           "bd": st.get("box_dir") if fresh else None, "fd": st.get("filter_dir") if fresh else None,
                           "cat": st.get("cats") if fresh else None, "bx": st.get("bx") if fresh else None,
                           **({"nx": st.get("pfc")} if code == "refresh" and st.get("pfc") else {}),
-                          **({"tn": 1} if st.get("tgn") == int(now) else {})})   # B588 33d: the old NIFTY trend rule would have blocked this pass
+                          **({"tn": 1} if st.get("tgn") == int(now) else {}),
+                          **({"ew": str(st.get("why") or "").split(":", 1)[-1].strip()[:24]} if code in ("error", "refused") else {})})   # B588 33d: the old NIFTY trend rule would have blocked this pass
         del self.tape[:-TAPE_KEEP]
 
     def _tape_resolve(self, prices, now):
@@ -1637,6 +1638,19 @@ class AutoBot:
             "stop": stop, "target": target, "partial": partial, "label": label, "why": why,
             "path": [[int(now), premium]], "peak": premium, "peak_t": int(now), "trough": premium, "trough_t": int(now),
             "events": [], "exit": None, "lines": []})
+        try:   # B592 (owner 16 Dec): what the bot saw at entry - age (s) of each box's data, each box's lean, and the paper fill vs the plan premium
+            j = self.state["journal"][-1]
+            if isinstance(pos.get("entry"), (int, float)):
+                j["fill"] = pos["entry"]
+            br = (self.deps["signals"](name) or (None, None))[0] if self.deps.get("signals") else None
+            if isinstance(br, dict):
+                j["bx"] = box_leans(br)
+                j["da"] = {k: int(now - br[k]["t"]) for k in ("T", "C", "M", "F", "O")
+                           if isinstance(br.get(k), dict) and type(br[k].get("t")) in (int, float) and br[k]["t"] > 0}
+                if type(br.get("t")) in (int, float) and br["t"] > 0:   # R = the whole box row (T/C/M come with it)
+                    j["da"]["R"] = int(now - br["t"])
+        except Exception:
+            pass
         del self.state["journal"][:-600]   # B379: was 40 - every bot trade of many days keeps its path/events
 
     def _jtick(self, open_ids, now):
@@ -3711,6 +3725,20 @@ def _is_tap(j):
     return "बोर्ड" in str(j.get("label") or "")
 
 
+def _entry_code(j):
+    """B592: T-line tail - |da F12 O40 ... (age in s of each box's data at entry) |bx F+ O- ... (lean) |sl fill vs plan premium %."""
+    out = ""
+    da = j.get("da") if isinstance(j.get("da"), dict) else {}
+    if da:
+        out += "|da " + " ".join("%s%d" % (k, v) for k, v in sorted(da.items()))
+    bx = j.get("bx") if isinstance(j.get("bx"), dict) else {}
+    if bx:
+        out += "|bx " + "".join("%s%s" % (k, "+" if v > 0 else ("-" if v < 0 else "=")) for k, v in sorted(bx.items()))
+    if isinstance(j.get("fill"), (int, float)) and j.get("entry"):
+        out += "|sl%+.1f%%" % (100.0 * (j["fill"] / j["entry"] - 1))
+    return out
+
+
 def compact_lines(journal, twins, tape, day_start, ast=None):
     """B575 (owner 15 Dec): BK2 - the day's whole picture in short codes (no words) so it reads fast and saves usage limit.
     T = every real trade; K = every paper track (n / wins / total / avg%% on premium); R = decision codes (count, share right 15 min later); X = each box alone;
@@ -3724,7 +3752,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
         tr = 100.0 * (j.get("trough", 0) / j["entry"] - 1) if j.get("entry") and j.get("trough") else 0
         out.append("T|%s|%s %s|%s-%s|pk%+.1f lo%+.1f|%s|%s|%s" % (j.get("name"), j.get("side"), j.get("strike"), hm(j["t"]), hm(ex["t"]) if ex.get("t") else "..", pk, tr,
                                                           str(ex.get("reason") or "OPEN")[:14], ("%+d" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "-", "L%s" % (j.get("lots") or 1))
-                   + ("|टैप" if _is_tap(j) else "") + _mc_code(j.get("mc")))   # B585: market context at entry   # B584: a trade opened by a tap on the board (take_pick) is marked - it skips the bot's direction/wait limits and uses the board's stop/target
+                   + ("|टैप" if _is_tap(j) else "") + _mc_code(j.get("mc")) + _entry_code(j))   # B585: market context at entry   # B584: a trade opened by a tap on the board (take_pick) is marked - it skips the bot's direction/wait limits and uses the board's stop/target
     if js:
         done = [j for j in js if isinstance(((j.get("exit") or {}).get("pnl")), (int, float))]
         line = "T=|n%d|w%d|%+d" % (len(js), sum(1 for j in done if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in done))
@@ -3740,6 +3768,25 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
             b = [j for j in mcd if not _mc_ran(j["mc"])]
             out.append("TB|चल-निकली n%d w%d %+d|बाकी n%d w%d %+d" % (len(a), sum(1 for j in a if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in a),
                                                                len(b), sum(1 for j in b if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in b)))
+    if js:   # B592: names traded 2+ times today - n, re-entries within 15 min after a stop-loss, total
+        _by = {}
+        for j in sorted(js, key=lambda x: x.get("t", 0)):
+            _by.setdefault(j.get("name"), []).append(j)
+        _re = []
+        for nm, lst in _by.items():
+            if len(lst) < 2:
+                continue
+            rs = sum(1 for a, b in zip(lst, lst[1:]) if "STOP" in str((a.get("exit") or {}).get("reason") or "").upper()
+                     and (a.get("exit") or {}).get("t") and 0 <= b.get("t", 0) - a["exit"]["t"] <= 900)
+            _re.append((nm, len(lst), rs, sum(x["exit"]["pnl"] for x in lst if isinstance((x.get("exit") or {}).get("pnl"), (int, float)))))
+        if _re:
+            out.append("RE|" + "|".join("%s n%d sl15→%d %+d" % r for r in sorted(_re, key=lambda r: -r[1])[:6]))
+    _ew = {}
+    for r in tape or []:   # B592: what the engine refusals / bot errors were, top 3
+        if isinstance(r, dict) and r.get("ew") and r.get("t", 0) >= (day_start or 0):
+            _ew[r["ew"]] = _ew.get(r["ew"], 0) + 1
+    if _ew:
+        out.append("ER|बोट|" + "|".join("%s:%d" % kv for kv in sorted(_ew.items(), key=lambda kv: -kv[1])[:3]))
     acc = {}
     for w in twins or []:
         if not isinstance(w, dict) or w.get("t", 0) < (day_start or 0):

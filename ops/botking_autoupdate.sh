@@ -270,6 +270,11 @@ fi
 # and is installed on its own at 15:45. The status shows WAITING_FOR_MARKET_CLOSE meanwhile.
 if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then status "$SHA" "WAITING_FOR_MARKET_CLOSE"; exit 0; fi
 if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
+# B592 (owner 16 Dec): every install is logged with HOW it came (force = phone/doctor update_now, live-ok = urgent commit, timer = normal)
+# and the request id (who asked), so the report's UP line shows why the gateway/runner restarted in market hours. No secrets in it.
+uphist(){ HOW=timer; [ "$ARG" = "--force" ] && HOW=force; [ "$ARG" != "--force" ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" = "$SHA" ] && HOW=live-ok
+  printf '{"at":%s,"sha":"%s","how":"%s","rid":"%s","gh":"%s","act":"%s"}\n' "$(date +%s)" "$SHA" "$HOW" "${RID:-}" "${GHSRC:-}" "${ACT:-}" >> "$PRIV/autoupdate-history.jsonl"
+  tail -n 200 "$PRIV/autoupdate-history.jsonl" > "$PRIV/autoupdate-history.tmp" 2>/dev/null && mv "$PRIV/autoupdate-history.tmp" "$PRIV/autoupdate-history.jsonl"; }
 mark_running update
 W="$(mktemp -d)"; trap 'rm -rf "$W"; rm -f "$RUNF"' EXIT
 RAW="https://raw.githubusercontent.com/$REPO/$SHA"
@@ -279,5 +284,5 @@ grep -q '^LIVE_ORDERS_ENABLED = False' "$W/p.py" || { status "$SHA" "BLOCKED_LIV
 OUT="$(bash "$W/i.sh" "$SHA" 2>&1)"
 printf "%s\\n" "$OUT" > "$PRIV/autoupdate-install-$SHA.log"
 chmod 600 "$PRIV/autoupdate-install-$SHA.log"
-if echo "$OUT" | grep -q SERVER_AWAY_INSTALL_OK; then rm -f "$FAILF"; echo "$SHA" > "$STATE"; TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST' > "$APPLIED_AT"; status "$SHA" "UPDATED_OK"; replay now
+if echo "$OUT" | grep -q SERVER_AWAY_INSTALL_OK; then rm -f "$FAILF"; echo "$SHA" > "$STATE"; TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST' > "$APPLIED_AT"; status "$SHA" "UPDATED_OK"; uphist; replay now
 else echo "$SHA $(date +%s)" > "$FAILF"; status "$SHA" "FAILED_ROLLED_BACK"; echo "$OUT" | tail -5; fi

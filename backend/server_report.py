@@ -57,6 +57,18 @@ def _sys_hist(base, now, day0):
     out = ["S|ram|n%d|minAv %dMB@%s|nowAv %dMB|swapMax %dMB|gwMax %dMB|gmMax %dMB|forkMax %dMB|rnMax %dMB|restart gw%d rn%d" % (
         len(rows), mn.get("av", 0), _hm(mn["t"]), rows[-1].get("av", 0), max(r.get("sw", 0) for r in rows), max(r.get("gw", 0) for r in rows), max(r.get("gm", r.get("gw", 0)) for r in rows), max(r.get("gc", 0) for r in rows), max(r.get("rn", 0) for r in rows), rst_g, rst_r),
         "S|ramH|" + " ".join("%d:%d" % (h, v) for h, v in sorted(hr.items()))]
+    try:   # B592: the doctor's 1-minute lowest free RAM (the 5-minute sample above misses short dips)
+        _rm = (_json(Path(base) / "doctor-log.json") or {}).get("ram_min") or {}
+        if _rm.get("t", 0) >= day0 and isinstance(_rm.get("mb"), (int, float)):
+            out[0] += "|docMin %dMB@%s" % (_rm["mb"], datetime.fromtimestamp(_rm["t"], IST).strftime("%H:%M"))
+    except Exception:
+        pass
+    try:
+        rs = _rs_line(base, rows, day0)
+        if rs:
+            out.append(rs)
+    except Exception:
+        pass
     return out, {"ramMin": mn.get("av", 0), "swapMax": max(r.get("sw", 0) for r in rows)}
 
 
@@ -290,8 +302,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         _pr = _json(base / "flow-priority.json") or {}
         _po, _pp = list(_pr.get("open") or []), list(_pr.get("pool") or [])
         _lv = (_json(base / "fut-live.json") or {}).get("names") or {}
-        _fresh = sorted(n for n, v in _lv.items() if isinstance(v, dict) and isinstance(v.get("t"), (int, float)) and 0 <= now - v["t"] <= 60)
-        _oldest = max([int(now - v["t"]) for n, v in _lv.items() if n in _po and isinstance(v, dict) and isinstance(v.get("t"), (int, float))] or [-1])
+        _fresh = sorted(n for n, v in _lv.items() if isinstance(v, dict) and isinstance(v.get("t"), (int, float)) and -120 <= now - v["t"] <= 60)   # B592: a tick newer than the report's start time gave a negative age and a false failure
+        _oldest = max([max(0, int(now - v["t"])) for n, v in _lv.items() if n in _po and isinstance(v, dict) and isinstance(v.get("t"), (int, float))] or [-1])
         lines.append("नई सुविधाएँ: लाइव फ्यूचर्स %d नाम ताज़ा (≤60 s) • खुले सौदों में सबसे पुराना %s • दर्जा A (ताज़ा-पहले) %d नाम: खुले %d + शॉर्टलिस्ट %d" % (
             len(_fresh), ("%d s" % _oldest) if _oldest >= 0 else "-", len(set(_po) | set(_pp)), len(_po), len(_pp)))
         if market_open and _po:
@@ -672,6 +684,10 @@ _SECRET_RUN = re.compile(r"eyJ[A-Za-z0-9_\-.]{10,}|\b[A-Fa-f0-9]{32,}\b|[A-Za-z0
 CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपडेट (नतीजा|sha|लगा|जाँच) और सर्वर (gw गेटवे rn रनर tm अपडेट-टाइमर|up चालू-समय|load|av खाली RAM 5-मिनट नमूना@समय|avR रिपोर्ट बनते समय|swap|disk भरा) • "
             "DH आज की असली Dhan कॉल q भाव/c कैंडल/ch चेन (कॉल/429)|ws टिक से जवाब|पीक सबसे भारी मिनट|429 पहला-आख़िरी|@लिखा • "
             "DL दैनिक घाटा-सीमा|आज नेट|बचा (रुका = सीमा छू गई, नए सौदे बंद) • G में refused = इंजन ने सौदा मना किया, error = बोट-चक्र त्रुटि • RF ताज़ा-डेटा इंतज़ार के बाद अगला रोक (नाम:बार) • TG रुझान-रोक: new = नाम की अपनी 30 मि चाल से रुके, old = पुराना NIFTY नियम रोकता पर अब गए (बार|सही%/जाँचे|T लिए) • G trend_nf = नाम के मिनट कम, NIFTY से रोका • "
+            "UP आज के इंस्टॉल hh:mm sha कैसे (force = फ़ोन/डॉक्टर का अभी-अपडेट + कौन, live-ok = ज़रूरी, timer = सामान्य) • RS रीस्टार्ट gw/rn@समय कारण (upd इंस्टॉल, doc डॉक्टर, ? पता नहीं) • "
+            "S|ram docMin = डॉक्टर की 1-मिनट जाँच में दिन की सबसे कम खाली RAM • CH सर्वर की इंडेक्स चेन उम्र NF/BN/SX • TK Dhan टोकन ok|बचे घंटे|जाँच • "
+            "ER|सर्वर cy/sr डेटा-चक्र त्रुटि|429 लेन-वार|doc डॉक्टर चेतावनी • ER|बोट इंजन-मना/त्रुटि के टॉप-3 कारण • RE 2+ सौदे वाले नाम n|sl15 स्टॉप के 15 मि में दोबारा|कुल • "
+            "T में da = एंट्री पर हर बॉक्स के डेटा की उम्र (s, R पूरी पंक्ति) • bx = हर बॉक्स का झुकाव • sl = भराव बनाम प्लान प्रीमियम % • "
             "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ (OR|0 = कोई खुला नहीं) • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
 
 
@@ -742,6 +758,116 @@ def _dh_line(base, now):
         pm[1], pm[0], d.get("first429") or "-", d.get("last429") or "-", _hm(d.get("at", now)))
 
 
+def _up_rows(base, day0):
+    """B592: today's installs from the updater's history (how = force: phone/doctor update_now, live-ok: urgent commit, timer: normal)."""
+    rows = []
+    try:
+        for ln in (Path(base) / "autoupdate-history.jsonl").read_text(encoding="utf-8").splitlines()[-200:]:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and isinstance(r.get("at"), (int, float)) and r["at"] >= day0:
+                rows.append(r)
+    except OSError:
+        pass
+    return rows
+
+
+def _who(r):
+    rid = str(r.get("rid") or "")
+    if r.get("gh"):
+        return "github"
+    if rid.startswith("doc"):
+        return "doctor"
+    return "phone" if rid else "-"
+
+
+def _up_line(base, now, day0):
+    rows = _up_rows(base, day0)
+    if not rows:
+        return "UP|आज कोई इंस्टॉल नहीं"
+    return "UP|" + "|".join(("%s %s %s %s" % (datetime.fromtimestamp(r["at"], IST).strftime("%H:%M"), str(r.get("sha", ""))[:7], r.get("how", "?"),
+                                                   _who(r) if r.get("how") == "force" else "")).strip() for r in rows[-6:])
+
+
+def _rs_line(base, rows, day0):
+    """B592: WHEN the gateway / runner restarted today (pid changed between two 5-min samples) and why: upd = an install in that gap,
+    doc = the server doctor asked for a restart in that gap, ? = neither (crash / RAM guard / manual)."""
+    ups = [r["at"] for r in _up_rows(base, day0)]
+    doc = []
+    try:
+        d0 = datetime.fromtimestamp(day0, IST)
+        for l in (_json(Path(base) / "doctor-log.json") or {}).get("log") or []:
+            m = re.match(r"(\d\d):(\d\d):(\d\d) .*(restart|update_now)", str(l))
+            if m:
+                doc.append(d0.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=int(m.group(3))).timestamp())
+    except Exception:
+        doc = []
+    ev = []
+    for key, lab in (("gp", "gw"), ("rp", "rn")):
+        for a, b in zip(rows, rows[1:]):
+            if a.get(key) and b.get(key) and a[key] != b[key]:
+                lo, hi = a["t"] - 60, b["t"] + 60
+                why = "upd" if any(lo <= u <= hi for u in ups) else ("doc" if any(lo <= u <= hi for u in doc) else "?")
+                ev.append((b["t"], "%s@%s %s" % (lab, datetime.fromtimestamp(b["t"], IST).strftime("%H:%M"), why)))
+    if not ev:
+        return ""
+    return "RS|" + "|".join(x[1] for x in sorted(ev)[-8:])
+
+
+def _ch_line(base, now):
+    """B592: age of the index option chains the server holds (NIFTY / BANKNIFTY / SENSEX) - the phone's own chain is a different copy."""
+    rows = (_json(Path(base) / "chains-latest.json") or {}).get("rows") or {}
+    parts = []
+    for nm, short in (("NIFTY", "NF"), ("BANKNIFTY", "BN"), ("SENSEX", "SX")):
+        v = rows.get(nm) if isinstance(rows, dict) else None
+        parts.append("%s %s" % (short, ("%ds" % max(0, int(now - v["t"]))) if isinstance(v, dict) and type(v.get("t")) in (int, float) else "-"))
+    return "CH|" + "|".join(parts)
+
+
+def _tk_line(base, now):
+    """B592: the Dhan token as the B531 keeper last saw it (no token in the file or the line)."""
+    kh = _json(Path(base) / "dhan-token-health.json") or {}
+    if not isinstance(kh.get("checked_at"), (int, float)):
+        return "TK|जाँच नहीं मिली"
+    left = kh.get("hours_left")
+    return "TK|%s|बचे %s घं|जाँच %s|%s" % ("ok" if kh.get("profile_ok") else "NO", ("%.1f" % left) if isinstance(left, (int, float)) else "?",
+                                       datetime.fromtimestamp(kh["checked_at"], IST).strftime("%H:%M"), str(kh.get("action") or "-")[:16])
+
+
+def _er_line(base, now):
+    """B592: server-side error kinds right now / today: data-lane errors (cy minute cycle, sr futures refresh), Dhan 429 per lane, doctor warnings."""
+    parts = []
+    try:
+        dg = (_json(Path(base) / "boxes-latest.json") or {}).get("diag") or {}
+        for k in ("cy_err", "sr_err"):
+            if dg.get(k):
+                parts.append("%s %s" % (k[:2], str(dg[k])[:12]))
+    except Exception:
+        pass
+    try:
+        d = _json(Path(base) / "dhan-count.json") or {}
+        if d.get("day") == datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d"):
+            e = {k: v for k, v in (d.get("e") or {}).items() if v}
+            if e:
+                parts.append("429 " + " ".join("%s%s" % kv for kv in sorted(e.items(), key=lambda kv: -kv[1])[:3]))
+    except Exception:
+        pass
+    try:
+        lg = (_json(Path(base) / "doctor-log.json") or {}).get("log") or []
+        kinds = {}
+        for l in lg[-60:]:
+            m = re.match(r"\d\d:\d\d:\d\d (⚠|🔧) ?([^:]{1,18})", str(l))
+            if m:
+                kinds[m.group(2).strip()] = kinds.get(m.group(2).strip(), 0) + 1
+        if kinds:
+            parts.append("doc " + " ".join("%s:%d" % kv for kv in sorted(kinds.items(), key=lambda kv: -kv[1])[:3]))
+    except Exception:
+        pass
+    return "ER|सर्वर|" + ("|".join(parts) if parts else "कोई नहीं")
+
+
 def _dl_line(base, now, report):
     """B587 33e (owner 15 Dec): the paper engine's daily loss limit (app setting, else BOTKING_PAPER_DAILY_LOSS) and today's
     net against it - a bot that stops trading because of it now shows why. Counts of engine refusals are in G (refused)."""
@@ -778,6 +904,11 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
     out.append("SV|upd %s|sha %s|लगा %s|जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
     out.append(_sv_line(base))
     out.append(_dh_line(base, now))   # B586 S5
+    try:   # B592 (owner 16 Dec): installs today, chain ages, token, server error kinds
+        _d0 = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        out.extend([_up_line(base, now, _d0), _ch_line(base, now), _tk_line(base, now), _er_line(base, now)])
+    except Exception as exc:
+        out.append("UP|पढ़ नहीं सके (%s)" % type(exc).__name__)
     for d in ((report or {}).get("days") or [])[:5]:
         try:
             out.append("HS|%s|n%s w%s l%s|कुल %s|ख़र्च %s|नेट %s" % (d.get("day"), d.get("trades"), d.get("wins"), d.get("losses"), d.get("pnl"), d.get("costs", "-"), d.get("net", "-")))

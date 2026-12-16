@@ -191,7 +191,7 @@ class Doctor:
         self.base, self.now_fn = base, now_fn
         self.path = os.path.join(base, "doctor-log.json")
         self.req = os.path.join(base, "server-action-request.json")
-        self.state = {"last_check": 0, "day": "", "fixes": {}, "last_fix": {}, "bad": {}, "log": [], "last_heartbeat": 0, "raw": [], "samples": [], "backup_day": ""}
+        self.state = {"last_check": 0, "day": "", "fixes": {}, "last_fix": {}, "bad": {}, "log": [], "last_heartbeat": 0, "raw": [], "samples": [], "backup_day": "", "ram_min": {}}
         saved = _read(self.path)
         if isinstance(saved, dict):
             self.state.update({k: saved[k] for k in self.state if k in saved})
@@ -272,6 +272,11 @@ class Doctor:
                 _simrun = bool(_sr.get("started")) and _sr["started"] > (_sl.get("at") or 0) and now - _sr["started"] < 3 * 3600
             except Exception:
                 _simrun = False
+            if ri.get("total_mb") and ri.get("avail_mb") is not None:   # B592: the day's lowest free RAM seen by the 1-minute check (the report's 5-min sample misses short dips)
+                _d = time.strftime("%Y-%m-%d", time.gmtime(now + 19800))
+                _rm = st.get("ram_min") if isinstance(st.get("ram_min"), dict) else {}
+                if _rm.get("day") != _d or ri["avail_mb"] < (_rm.get("mb") or 10 ** 9):
+                    st["ram_min"] = {"day": _d, "mb": int(ri["avail_mb"]), "t": int(now)}
             _low = bool(ri.get("total_mb") and ri["avail_pct"] < (2.5 if _simrun else 6.0))
             st["ram_low_n"] = (st.get("ram_low_n", 0) + 1) if _low else 0   # B521: a report build forks a ~200 MB child for under a minute -> a one-minute dip is not a leak; restart only when low for 3 checks in a row (or almost nothing left)
             if _low and (st["ram_low_n"] >= 3 or ri["avail_pct"] < 2.0):
