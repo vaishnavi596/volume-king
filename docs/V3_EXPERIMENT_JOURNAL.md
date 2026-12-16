@@ -490,3 +490,8 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - 29 (owner "आधा लॉट"): already live since B536 (HALF_BEFORE 14:00, lots // 2). With the 1-lot rule it cannot halve (an option lot is indivisible); owner to choose.
 - 33b held till the 16 Dec report; 30/31 not built (check against B586 DH/RAM).
 - 29 decision (owner 15 Dec "1 लॉट रखो"): lots stay 1; the half-lot rule stays inert. No build.
+
+## B589 (16 Dec) - report freshness
+- server-report: an older report is served only up to 10 min old (BOTKING_REPORT_MAX_OLD_S); else pending so the phone retries. Before: first press at 09:24 showed 15 Dec 22:46.
+- server_report ws_feed check: age 0.0 counted as fresh (was `or 99`, a false fail).
+- Report-only; installs after 15:45 (no [live-ok]).

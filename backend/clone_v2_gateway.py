@@ -2419,7 +2419,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             waited += 0.5
         if job["out"] is not None and not job["running"]:
             return paper_json(job["out"])
-        if job["out"] is not None:
+        # B589 (owner 16 Dec): a first press in market hours answered with a report hours old (15 Dec 22:46 at 09:24), which hid the live state.
+        # An older report is now served only while it is at most REPORT_MAX_OLD_S (10 min) old; otherwise "pending", so the phone asks again.
+        if job["out"] is not None and time.time() - job["at"] <= int(os.environ.get("BOTKING_REPORT_MAX_OLD_S", "600")):
             return paper_json(dict(job["out"], note="पुरानी रिपोर्ट (नई बन रही है)"))
         return paper_json({"pending": True, "text": "", "kind": kind})
 
