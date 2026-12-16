@@ -36,7 +36,7 @@ class ArmWatchTests(unittest.TestCase):
         self.assertNotIn("old", st["line"])
 
     def test_nothing_seen(self):
-        st = arm_watch.status(home=self.d, journal=lambda: "")
+        st = arm_watch.status(now=1797253200, home=self.d, journal=lambda: "")   # B591: a Monday 18:30 IST, outside the market-hours pause
         self.assertFalse(st["got"])
         self.assertIn("कोई कोशिश नहीं", st["line"])
 

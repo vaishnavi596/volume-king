@@ -500,3 +500,7 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Cause (33a): fut_row -> m_lean(30) needs 30 bars of today, so 09:15-~09:45 no F was made and no error recorded (sf stopped 09:14, live 11 -> 1, entries from 09:30 waited for fresh data).
 - Fix: with_prev() puts the previous session last bars in front for the lean only while today < 30 bars (same maths); OI build-up uses today only. Stock F (same request), live F (FUT_TAIL["prev"]), index F (index_prev_tail, one fetch a day). Row field pv. Off: BOTKING_F_PREV=0.
 - Owner yes 16 Dec; installs after 15:45.
+
+## B591 (16 Dec) - ARM false alarm
+- arm_watch.status: in the B565 pause window (Mon-Fri 09:10-15:30) with no attempt seen, returns paused=True and a "deliberately off" line instead of the "no attempt in 20 min" alarm. Display only; installs after 15:45.
+- B484 premium floor (₹80 before 14:00, ₹30 after) seen blocking stock options on 16 Dec 09:59 board: intended rule from the 09 Dec 131-trade back-test, not changed.

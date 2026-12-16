@@ -77,7 +77,17 @@ def status(now=None, home=None, journal=None):
     j = (journal if journal is not None else _journal_last)()
     if j:
         return {"got": False, "line": "ARM अभी नहीं मिली • आख़िरी कोशिश: " + clean(j)}
+    if market_paused(now):   # B591 (16 Dec): B565 stops the retry Mon-Fri 09:10-15:30 on purpose - that is not a fault, so no alarm
+        return {"got": False, "paused": True, "line": "ARM: बाज़ार समय (9:10-15:30) में कोशिश जानबूझकर बंद • 15:30 के बाद फिर शुरू"}
     return {"got": False, "line": "ARM: पिछले 20 मिनट में कोई कोशिश नहीं दिखी (टाइमर बंद, या लॉग पढ़ नहीं पाए)"}
+
+
+def market_paused(now):
+    """B591: same window as ops/oci_arm_retry.market_pause_left (B565): Mon-Fri 09:10-15:30 IST, unless BOTKING_ARM_MARKET_PAUSE=0."""
+    if os.environ.get("BOTKING_ARM_MARKET_PAUSE", "1") == "0":
+        return False
+    d = datetime.fromtimestamp(now, IST)
+    return d.weekday() < 5 and (9, 10) <= (d.hour, d.minute) < (15, 30)
 
 
 def cached(now=None):
