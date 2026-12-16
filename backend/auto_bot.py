@@ -3876,7 +3876,7 @@ def tb_stats(journal, day_start=None):
     return [len(a), sum(1 for j in a if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in a)] if a else None
 
 
-def q429_line(tape, day_start, em):
+def q429_line(tape, day_start, em, n429=0):
     """B595 (owner 16 Dec): what the Dhan 429s cost - minutes with a 429 (em = {"HH:MM": n} from dhan-count.json) matched with the bot's
     decision rows in those minutes: fresh-data waits ("refresh"), trades taken, bot errors."""
     em = em if isinstance(em, dict) else {}
@@ -3884,6 +3884,8 @@ def q429_line(tape, day_start, em):
     dec = [r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)]
     allref = [r for r in dec if r.get("c") == "refresh"]
     if not em:
+        if n429:   # B597: the DH line counted 429s but no minute list was kept (minutes are recorded only since B595) - do not say "all without 429"
+            return "Q4|429 मिनट दर्ज नहीं (कुल 429 %d)|ताज़ा-डेटा रुके %d" % (n429, len(allref))
         return "Q4|429 मिनट 0|ताज़ा-डेटा रुके %d (सब बिना 429)" % len(allref)
     inm = [r for r in dec if hm(r["t"]) in em]
     ref = [r for r in inm if r.get("c") == "refresh"]

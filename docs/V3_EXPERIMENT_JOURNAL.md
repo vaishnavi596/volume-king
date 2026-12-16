@@ -560,3 +560,8 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Fix 5: OPTION_CHAIN_INTERVAL_SECONDS 3.3 (env BOTKING_CHAIN_GAP_S); gateway chain memo 20 s, expiry list 30 min, max 300 entries.
 - Report: DH adds "qकौन mq pp pf ho fu" (who made quote calls) and "cm" (chains from memory). Installer grep updated for the new constants.
 - Check 17 Dec: DH q 429 % vs 13%, Q4 line, paper stop/target still reacting (options from quiet ticks).
+
+## B597 (16 Dec)
+- 19:36 coded report check. SD showed 18:31 "अपडेट फेल (FAILED_ROLLED_BACK)": the timer's install of 54eb3b0 (B595) did not pass the 90 s gateway health wait. The installer rolled back only clone_v2_gateway.py, so the other new files stayed beside the old gateway until the doctor's force update installed 54eb3b0 fully at 18:46. The cause could not be read later because the per-SHA install log was overwritten by the 18:46 success.
+- Fixes (server/report only, no trade rule): failed-install log kept separately (last 5) plus a res=fail history row with FAIL_WHY (gw/rn state, health http code, MemAvailable MB); full rollback of every `*.rollback-$TS` file under /home/opc (depth 3) and restart of gateway + runner; UP line shows "✗ फेल <reason>"; Q4 says "429 मिनट दर्ज नहीं (कुल N)" when the DH line counted 429s but the minute list (em, since B595) is empty.
+- Same report: rn@14:13 and rn@14:44 "?" came before B594's runner exit marks (installed 15:49), with RAM very low then (minAv 29 MB at 13:44, swapMax 465 MB). 19:33 doctor RAM warning (62 MB free) was warning-only, right after the 19:14 install and 19:17 replay; SV av 386 MB at 19:34. OT 54eb3b0 is correct: B596 changed no phone files.

@@ -207,8 +207,14 @@ if [ "$HEALTH_OK" = 1 ]; then
     sudo systemctl start --no-block botking-replay.service || echo "REPLAY_SKIPPED"
   fi
 else
-  echo "FAILED: rolling back gateway"
-  [ -f "$ROOT/clone_v2_gateway.py.rollback-$TS" ] && cp -p "$ROOT/clone_v2_gateway.py.rollback-$TS" "$ROOT/clone_v2_gateway.py"
-  sudo systemctl restart "$SERVICE"; sleep 3
-  echo "ROLLED_BACK gateway=$(systemctl is-active "$SERVICE")"; exit 1
+  # B597 (16 Dec): say WHY first (service state, health HTTP code, free RAM), keep the gateway's last log lines in the private install log,
+  # then roll back EVERY file this run replaced (ROOT, signals, ARM retry copies) - not only the gateway - and restart both services,
+  # so a failed install never leaves new modules beside the old gateway.
+  echo "FAIL_WHY gw=$(systemctl is-active "$SERVICE") rn=$(systemctl is-active "$RUNNER") http=$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:8002/clone-v2/health) avMB=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)"
+  { sudo journalctl -u "$SERVICE" -n 8 --no-pager -o cat 2>/dev/null | cut -c1-160 | sed 's/^/GWLOG /'; } || true
+  echo "FAILED: rolling back all files of this run"
+  _rbn=0
+  while IFS= read -r -d '' _rb; do { cp -p "$_rb" "${_rb%.rollback-$TS}" && _rbn=$((_rbn+1)); } || true; done < <(find /home/opc -maxdepth 3 -name "*.rollback-$TS" -print0 2>/dev/null)
+  sudo systemctl restart "$SERVICE" "$RUNNER" || true; sleep 3
+  echo "ROLLED_BACK files=$_rbn gateway=$(systemctl is-active "$SERVICE") runner=$(systemctl is-active "$RUNNER")"; exit 1
 fi

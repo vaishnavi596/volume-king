@@ -416,7 +416,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 _bk2 = _ab.compact_lines(jr, ast.get("twins") or [], tape, day0, ast)   # B575: BK2 compact block (inserted near the top below)
                 _bk2 = _bk2[:1] + [_ab.rules_line()] + _bk2[1:] + _ab.compact_extra(jr, tape, day0, ast.get("fstat"), vix=_json(base / "vix-latest.json") or {})   # B576; B595 BN/SX/VIX
                 try:   # B595: what the 429s cost (429 minutes x the bot's waits / trades / errors)
-                    _bk2.append(_ab.q429_line(tape, day0, (_json(base / "dhan-count.json") or {}).get("em")))
+                    _dc = _json(base / "dhan-count.json") or {}
+                    _bk2.append(_ab.q429_line(tape, day0, _dc.get("em"), sum(v for v in (_dc.get("e") or {}).values() if type(v) is int)))
                 except Exception as exc:
                     _bk2.append("Q4|पढ़ नहीं सके (%s)" % type(exc).__name__)
                 _ks = _ab.kind_stats(ast.get("twins") or [], jr, day0)
@@ -695,7 +696,7 @@ _SECRET_RUN = re.compile(r"eyJ[A-Za-z0-9_\-.]{10,}|\b[A-Fa-f0-9]{32,}\b|[A-Za-z0
 CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपडेट (नतीजा|sha|लगा|जाँच) और सर्वर (gw गेटवे rn रनर tm अपडेट-टाइमर|up चालू-समय|load|av खाली RAM 5-मिनट नमूना@समय|avR रिपोर्ट बनते समय|swap|disk भरा) • "
             "DH आज की असली Dhan कॉल q भाव/c कैंडल/ch चेन (कॉल/429)|ws टिक से जवाब|पीक सबसे भारी मिनट|429 पहला-आख़िरी|qकौन भाव-कॉल किसने: mq रनर-बैच pp खुले-सौदे pf फ़्यूचर ho हाथ-ऑर्डर fu फ़्यूचर-भाव|cm चेन मेमोरी से|@लिखा • "
             "DL दैनिक घाटा-सीमा|आज नेट|बचा (रुका = सीमा छू गई, नए सौदे बंद) • G में refused = इंजन ने सौदा मना किया, error = बोट-चक्र त्रुटि • RF ताज़ा-डेटा इंतज़ार के बाद अगला रोक (नाम:बार) • TG रुझान-रोक: new = नाम की अपनी 30 मि चाल से रुके, old = पुराना NIFTY नियम रोकता पर अब गए (बार|सही%/जाँचे|T लिए) • G trend_nf = नाम के मिनट कम, NIFTY से रोका • "
-            "UP आज के इंस्टॉल hh:mm sha कैसे (force = फ़ोन/डॉक्टर का अभी-अपडेट + कौन, live-ok = ज़रूरी, timer = सामान्य) • RS रीस्टार्ट gw/rn@समय कारण (upd इंस्टॉल, doc डॉक्टर, rss गेटवे की RAM-सीमा, term/stop systemd रोका, err:X क्रैश, oom कर्नेल ने RAM के लिए मारा, ? पता नहीं) • "
+            "UP आज के इंस्टॉल hh:mm sha कैसे (force = फ़ोन/डॉक्टर का अभी-अपडेट + कौन, live-ok = ज़रूरी, timer = सामान्य; ✗ फेल = इंस्टॉल नहीं लगा, सब फ़ाइलें वापस: gw/rn हालत, http जाँच-कोड, avMB खाली RAM) • RS रीस्टार्ट gw/rn@समय कारण (upd इंस्टॉल, doc डॉक्टर, rss गेटवे की RAM-सीमा, term/stop systemd रोका, err:X क्रैश, oom कर्नेल ने RAM के लिए मारा, ? पता नहीं) • "
             "S|ram docMin = डॉक्टर की 1-मिनट जाँच में दिन की सबसे कम खाली RAM, oom +N आज कर्नेल के RAM-किल, cgMax हर सेवा की असली RAM (बच्चों सहित) MB • CH सर्वर की इंडेक्स चेन उम्र NF/BN/SX • TK Dhan टोकन ok|बचे घंटे|जाँच • "
             "ER|सर्वर cy/sr डेटा-चक्र त्रुटि|429 लेन-वार|doc डॉक्टर चेतावनी • ER|बोट इंजन-मना/त्रुटि के टॉप-3 कारण • RE 2+ सौदे वाले नाम n|sl15 स्टॉप के 15 मि में दोबारा|कुल • "
             "T में da = एंट्री पर हर बॉक्स के डेटा की उम्र (s, R पूरी पंक्ति) • bx = हर बॉक्स का झुकाव • sl = भराव बनाम प्लान प्रीमियम % • "
@@ -801,8 +802,13 @@ def _up_line(base, now, day0):
     rows = _up_rows(base, day0)
     if not rows:
         return "UP|आज कोई इंस्टॉल नहीं"
-    return "UP|" + "|".join(("%s %s %s %s" % (datetime.fromtimestamp(r["at"], IST).strftime("%H:%M"), str(r.get("sha", ""))[:7], r.get("how", "?"),
-                                                   _who(r) if r.get("how") == "force" else "")).strip() for r in rows[-6:])
+    def _one(r):   # B597: a failed install shows ✗ and its short reason (FAIL_WHY: service state, health code, free RAM)
+        t = ("%s %s %s %s" % (datetime.fromtimestamp(r["at"], IST).strftime("%H:%M"), str(r.get("sha", ""))[:7], r.get("how", "?"),
+                               _who(r) if r.get("how") == "force" else "")).strip()
+        if r.get("res") == "fail":
+            t += " ✗ फेल %s" % re.sub(r"[^A-Za-z0-9_=:. -]", "", str(r.get("why") or "?"))[:70]
+        return t
+    return "UP|" + "|".join(_one(r) for r in rows[-6:])
 
 
 def _rs_line(base, rows, day0):

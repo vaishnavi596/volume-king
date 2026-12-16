@@ -282,7 +282,7 @@ if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" =
 # B592 (owner 16 Dec): every install is logged with HOW it came (force = phone/doctor update_now, live-ok = urgent commit, timer = normal)
 # and the request id (who asked), so the report's UP line shows why the gateway/runner restarted in market hours. No secrets in it.
 uphist(){ HOW=timer; [ "$ARG" = "--force" ] && HOW=force; [ "$ARG" != "--force" ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" = "$SHA" ] && HOW=live-ok
-  printf '{"at":%s,"sha":"%s","how":"%s","rid":"%s","gh":"%s","act":"%s"}\n' "$(date +%s)" "$SHA" "$HOW" "${RID:-}" "${GHSRC:-}" "${ACT:-}" >> "$PRIV/autoupdate-history.jsonl"
+  printf '{"at":%s,"sha":"%s","how":"%s","rid":"%s","gh":"%s","act":"%s","res":"%s","why":"%s"}\n' "$(date +%s)" "$SHA" "$HOW" "${RID:-}" "${GHSRC:-}" "${ACT:-}" "${1:-ok}" "${2:-}" >> "$PRIV/autoupdate-history.jsonl"
   tail -n 200 "$PRIV/autoupdate-history.jsonl" > "$PRIV/autoupdate-history.tmp" 2>/dev/null && mv "$PRIV/autoupdate-history.tmp" "$PRIV/autoupdate-history.jsonl"; }
 mark_running update
 W="$(mktemp -d)"; trap 'rm -rf "$W"; rm -f "$RUNF"' EXIT
@@ -294,4 +294,13 @@ OUT="$(bash "$W/i.sh" "$SHA" 2>&1)"
 printf "%s\\n" "$OUT" > "$PRIV/autoupdate-install-$SHA.log"
 chmod 600 "$PRIV/autoupdate-install-$SHA.log"
 if echo "$OUT" | grep -q SERVER_AWAY_INSTALL_OK; then rm -f "$FAILF"; echo "$SHA" > "$STATE"; TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST' > "$APPLIED_AT"; status "$SHA" "UPDATED_OK"; uphist; replay now
-else echo "$SHA $(date +%s)" > "$FAILF"; status "$SHA" "FAILED_ROLLED_BACK"; echo "$OUT" | tail -5; fi
+else echo "$SHA $(date +%s)" > "$FAILF"; status "$SHA" "FAILED_ROLLED_BACK"; echo "$OUT" | tail -5
+  # B597 (16 Dec): a failed install keeps its own log (the per-SHA log is overwritten when the same SHA later installs fine) and leaves a
+  # res=fail row with a short reason in the history, so the report's UP line shows failures too. Reason = the installer's FAIL_WHY /
+  # BLOCKED / FAILED line, letters, digits and a few signs only, 70 chars max - never a token or path.
+  cp -p "$PRIV/autoupdate-install-$SHA.log" "$PRIV/autoupdate-fail-${SHA:0:7}-$(date +%Y%m%d%H%M%S).log" 2>/dev/null
+  ls -1t "$PRIV"/autoupdate-fail-*.log 2>/dev/null | tail -n +6 | xargs -r rm -f
+  FWHY="$(echo "$OUT" | grep -m1 '^FAIL_WHY ' | sed 's/^FAIL_WHY //')"
+  [ -n "$FWHY" ] || FWHY="$(echo "$OUT" | grep -v '^GWLOG' | grep -E 'BLOCKED|FAILED|Error' | tail -1)"
+  FWHY="$(printf '%s' "$FWHY" | tr -cd 'A-Za-z0-9_=:. -' | cut -c1-70)"
+  uphist fail "$FWHY"; fi
