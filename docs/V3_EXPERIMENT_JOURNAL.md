@@ -515,3 +515,8 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - RE: names traded 2+ times - count, re-entries within 15 min of a stop-loss, total (BAJAJ-AUTO had 6 in 20 min).
 - CH: server's NIFTY/BANKNIFTY/SENSEX chain ages. TK: Dhan token from the B531 keeper. ER: server error kinds (cy/sr lane, 429 per lane, doctor) and bot refusal/error top-3.
 - live_futures check: a tick newer than the report's start gave a negative age and a false failure; -120..60 s now counts as fresh.
+
+## B593 (16 Dec) - updater check false failure -> phone Doctor forced installs [live-ok]
+- B586 writes WAITING_FOR_MARKET_CLOSE; the report's updater check only knew NEW_CODE_WAITING_FOR_MARKET_CLOSE, so every green commit waiting for the close failed the check.
+- The phone Doctor's auto-fix (B310, update_now allowed by itself in market hours) then sent update_now = forced install: the 10:17 install of B589-B591. Its 13:17 try did not reach the server -> "अनुरोध नहीं गया: PAPER_UNAVAILABLE" in the server-control box (seen 15 and 16 Dec).
+- Fix: WAITING_FOR_MARKET_CLOSE counts as normal. Owner chose to apply at once ([live-ok]); B592 installs with it.

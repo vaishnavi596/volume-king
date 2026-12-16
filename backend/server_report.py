@@ -227,7 +227,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.append("  सिम मॉडल: " + str(_sim.get("model", ""))[:170])
     except Exception:
         pass
-    check("updater", st.get("result") in ("UP_TO_DATE", "UPDATED_OK", "NEW_CODE_WAITING_FOR_MARKET_CLOSE", "NEW_CODE_WAITING_OPEN_TRADE", "WAITING_FOR_CI_STATUS"), st.get("result", "no status"))   # B515: a fresh commit waiting for its CI gate (a few minutes after every push) is normal, not a failure
+    check("updater", st.get("result") in ("UP_TO_DATE", "UPDATED_OK", "WAITING_FOR_MARKET_CLOSE", "NEW_CODE_WAITING_FOR_MARKET_CLOSE", "NEW_CODE_WAITING_OPEN_TRADE", "WAITING_FOR_CI_STATUS"), st.get("result", "no status"))   # B593: B586 writes WAITING_FOR_MARKET_CLOSE - it was not in this list, so every green commit pushed in market hours failed this check and the PHONE Doctor's auto-fix (B310) sent update_now = a forced install mid-market (16 Dec 10:17)   # B515: a fresh commit waiting for its CI gate (a few minutes after every push) is normal, not a failure
 
     try:   # B322: server memory / disk / biggest processes
         try:
