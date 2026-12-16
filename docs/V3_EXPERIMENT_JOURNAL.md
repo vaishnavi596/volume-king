@@ -528,3 +528,10 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - S|ram adds "oom +N" (kernel RAM kills today) and "cgMax gw rn" (each service's real RAM incl. children, from the cgroup).
 - Installer: the B586 drop-in file (same name, written via .tmp + mv) now also has MemoryAccounting=yes, soft MemoryHigh (gateway 600M incl. report child, runner 260M; never a kill) and MALLOC_ARENA_MAX=2; the replay unit gets MemoryMax=300M.
 - Owner chose "हाँ, 15:45 के बाद": no [live-ok], installs at the close.
+
+### 16 Dec 2026 17:47 रिपोर्ट (पढ़ा, कोई कोड नहीं बदला)
+- **दिन:** असली सीधा 27 सौदे जीते 16 नेट +3499.6 (ख़र्च 1350); TB: चल-निकली n13 -469, बाकी n14 +3969। सीमा नहीं छुई।
+- **नया संकेत (एक दिन, पक्का नहीं):** `K|VS` (नाम-की-चाल वाला स्टॉप, रिकॉर्ड-ट्रैक) n27 w21 **+12416** बनाम AS +3499 — उन्हीं 27 सौदों पर। बाकी ट्रैक: I -8512, CI -3444, CS -31, TR -4134, WV -4251, PB -4236, AP +1540। कई दिन के डेटा के बिना नियम नहीं बदलना।
+- **असली 429 (call_stats `DH|`):** भाव q 426/3225, चेन ch 88/4525, कैंडल 0/11670 → कुल 514/19420 (~2.6%); 10:18–15:32; पीक 125/मिनट @10:18। यानी "बार-बार भारी दबाव" नहीं, सुबह की भीड़ पर।
+- **RAM:** gmMax 264 MB (15 Dec: 459) — B580 का संकेत अच्छा, पर पक्का नहीं (दिन अलग); forkMax 440, minAv 29 MB @13:44, docMin 21 MB @12:22, oom 0; रीस्टार्ट gw5 rn11 (rn के 4 बिना-कारण `?`: 11:30, 13:04, 14:13, 14:44 — कारण खोजना)।
+- **जाँच बाक़ी:** 15 Dec का HS (n19, नेट -4069.6) बनाम उसी दिन BK1 (tr 20, pnl -3570) — ~₹500 और 1 सौदे का फ़र्क; 13:48 `force phone` अपडेट बाज़ार के समय लगा (15 Dec नियम: बाज़ार में सिर्फ़ ज़रूरी)।
