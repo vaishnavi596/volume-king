@@ -109,7 +109,7 @@ class S7S8Ram(unittest.TestCase):
         self.assertIn('raise RuntimeError("report child stopped (RAM)")', src)
 
     def test_installer_ram_order(self):
-        self.assertIn("botking-clone-v2.service:-300 botking-clone-signal-runner.service:-200", INST)
+        self.assertIn("botking-clone-v2.service:-300:600M botking-clone-signal-runner.service:-200:260M", INST)   # B594 adds the soft RAM limit
         self.assertIn("OOMScoreAdjust=500", INST)
 
 

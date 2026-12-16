@@ -155,13 +155,33 @@ def _rss_mb():
     return 0.0
 
 
+def _exit_mark(why):
+    """B594 (owner 16 Dec): one line in exits.jsonl before the gateway stops on its own, so the report's RS line can say WHY it restarted
+    (rss = its own RAM guard, stop = a normal systemd stop/restart). No line + a higher kernel oom_kill count = the kernel killed it."""
+    try:
+        import json as _j
+        path = os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "exits.jsonl")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(_j.dumps({"t": int(time.time()), "s": "gw", "why": str(why)[:16]}, separators=(",", ":")) + "\n")
+    except Exception:
+        pass
+
+
 def _start_rss_guard():
+    try:   # B594: a normal stop (systemd restart / install) runs atexit; the RAM guard below uses os._exit and writes its own line
+        import atexit
+        atexit.register(_exit_mark, "stop")
+    except Exception:
+        pass
+
     def _loop():
         started = time.time()
         while True:
             time.sleep(60)
             try:
-                if time.time() - started > 120 and _rss_mb() > GATEWAY_MAX_RSS_MB:
+                _r = _rss_mb()
+                if time.time() - started > 120 and _r > GATEWAY_MAX_RSS_MB:
+                    _exit_mark("rss%d" % _r)
                     os._exit(3)   # non-zero exit -> systemd restarts only the gateway (a few seconds)
             except Exception:
                 pass

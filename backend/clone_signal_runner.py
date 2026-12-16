@@ -1687,7 +1687,22 @@ def ram_hist_sample(now, proc="/proc"):
         rn = int([x for x in open(proc + "/self/status", encoding="utf-8").read().splitlines() if x.startswith("VmRSS:")][0].split()[1]) // 1024
     except (OSError, ValueError, IndexError):
         pass
-    return {"t": int(now), "av": mi.get("MemAvailable", 0), "sw": mi.get("SwapTotal", 0) - mi.get("SwapFree", 0), "gw": gw, "gm": gm, "gc": gc, "gp": gp, "rn": rn, "rp": os.getpid()}
+    row = {"t": int(now), "av": mi.get("MemAvailable", 0), "sw": mi.get("SwapTotal", 0) - mi.get("SwapFree", 0), "gw": gw, "gm": gm, "gc": gc, "gp": gp, "rn": rn, "rp": os.getpid()}
+    try:   # B594: kernel OOM kills so far (a jump between two samples = the kernel killed a process for RAM)
+        for ln in open(proc + "/vmstat", encoding="utf-8"):
+            if ln.startswith("oom_kill "):
+                row["ok"] = int(ln.split()[1])
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+    for key, unit in (("gq", "botking-clone-v2.service"), ("rq", "botking-clone-signal-runner.service")):   # B594: real RAM of each service incl. children (cgroup)
+        for f in ("/sys/fs/cgroup/system.slice/%s/memory.current" % unit, "/sys/fs/cgroup/memory/system.slice/%s/memory.usage_in_bytes" % unit):
+            try:
+                row[key] = int(open(f).read().strip()) // 1048576
+                break
+            except (OSError, ValueError):
+                continue
+    return row
 
 
 def ram_hist_loop():
@@ -2506,5 +2521,34 @@ def main():
         time.sleep(max(5, 60 - (time.time() % 60) + CYCLE_DELAY_S))
 
 
+def exit_mark(why):
+    """B594 (owner 16 Dec): one line in exits.jsonl when the runner stops (term = systemd stop/restart, err:X = a crash), so the report's
+    RS line can say why it restarted. No line + a higher kernel oom_kill count = the kernel killed it (RAM)."""
+    try:
+        with open(OUT_FILE.parent / "exits.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"t": int(time.time()), "s": "rn", "why": str(why)[:16]}, separators=(",", ":")) + "\n")
+    except Exception:
+        pass
+
+
+def _run_marked():
+    import signal
+
+    def _term(signum, frame):
+        exit_mark("term")
+        raise SystemExit(0)
+    try:
+        signal.signal(signal.SIGTERM, _term)
+    except Exception:
+        pass
+    try:
+        return main()
+    except SystemExit:
+        raise
+    except BaseException as exc:   # noqa: BLE001 - recorded, then the normal crash (systemd restarts on failure)
+        exit_mark("err:" + type(exc).__name__)
+        raise
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_run_marked())

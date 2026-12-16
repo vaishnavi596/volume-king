@@ -63,6 +63,16 @@ def _sys_hist(base, now, day0):
             out[0] += "|docMin %dMB@%s" % (_rm["mb"], datetime.fromtimestamp(_rm["t"], IST).strftime("%H:%M"))
     except Exception:
         pass
+    try:   # B594: kernel OOM kills today and each service's real RAM incl. its children (cgroup, MB)
+        oks = [r["ok"] for r in rows if type(r.get("ok")) is int]
+        gq = [r["gq"] for r in rows if type(r.get("gq")) is int]
+        rq = [r["rq"] for r in rows if type(r.get("rq")) is int]
+        if oks:
+            out[0] += "|oom +%d" % (oks[-1] - oks[0])
+        if gq or rq:
+            out[0] += "|cgMax gw%s rn%s" % (max(gq) if gq else "-", max(rq) if rq else "-")
+    except Exception:
+        pass
     try:
         rs = _rs_line(base, rows, day0)
         if rs:
@@ -684,8 +694,8 @@ _SECRET_RUN = re.compile(r"eyJ[A-Za-z0-9_\-.]{10,}|\b[A-Fa-f0-9]{32,}\b|[A-Za-z0
 CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपडेट (नतीजा|sha|लगा|जाँच) और सर्वर (gw गेटवे rn रनर tm अपडेट-टाइमर|up चालू-समय|load|av खाली RAM 5-मिनट नमूना@समय|avR रिपोर्ट बनते समय|swap|disk भरा) • "
             "DH आज की असली Dhan कॉल q भाव/c कैंडल/ch चेन (कॉल/429)|ws टिक से जवाब|पीक सबसे भारी मिनट|429 पहला-आख़िरी|@लिखा • "
             "DL दैनिक घाटा-सीमा|आज नेट|बचा (रुका = सीमा छू गई, नए सौदे बंद) • G में refused = इंजन ने सौदा मना किया, error = बोट-चक्र त्रुटि • RF ताज़ा-डेटा इंतज़ार के बाद अगला रोक (नाम:बार) • TG रुझान-रोक: new = नाम की अपनी 30 मि चाल से रुके, old = पुराना NIFTY नियम रोकता पर अब गए (बार|सही%/जाँचे|T लिए) • G trend_nf = नाम के मिनट कम, NIFTY से रोका • "
-            "UP आज के इंस्टॉल hh:mm sha कैसे (force = फ़ोन/डॉक्टर का अभी-अपडेट + कौन, live-ok = ज़रूरी, timer = सामान्य) • RS रीस्टार्ट gw/rn@समय कारण (upd इंस्टॉल, doc डॉक्टर, ? पता नहीं) • "
-            "S|ram docMin = डॉक्टर की 1-मिनट जाँच में दिन की सबसे कम खाली RAM • CH सर्वर की इंडेक्स चेन उम्र NF/BN/SX • TK Dhan टोकन ok|बचे घंटे|जाँच • "
+            "UP आज के इंस्टॉल hh:mm sha कैसे (force = फ़ोन/डॉक्टर का अभी-अपडेट + कौन, live-ok = ज़रूरी, timer = सामान्य) • RS रीस्टार्ट gw/rn@समय कारण (upd इंस्टॉल, doc डॉक्टर, rss गेटवे की RAM-सीमा, term/stop systemd रोका, err:X क्रैश, oom कर्नेल ने RAM के लिए मारा, ? पता नहीं) • "
+            "S|ram docMin = डॉक्टर की 1-मिनट जाँच में दिन की सबसे कम खाली RAM, oom +N आज कर्नेल के RAM-किल, cgMax हर सेवा की असली RAM (बच्चों सहित) MB • CH सर्वर की इंडेक्स चेन उम्र NF/BN/SX • TK Dhan टोकन ok|बचे घंटे|जाँच • "
             "ER|सर्वर cy/sr डेटा-चक्र त्रुटि|429 लेन-वार|doc डॉक्टर चेतावनी • ER|बोट इंजन-मना/त्रुटि के टॉप-3 कारण • RE 2+ सौदे वाले नाम n|sl15 स्टॉप के 15 मि में दोबारा|कुल • "
             "T में da = एंट्री पर हर बॉक्स के डेटा की उम्र (s, R पूरी पंक्ति) • bx = हर बॉक्स का झुकाव • sl = भराव बनाम प्लान प्रीमियम % • "
             "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ (OR|0 = कोई खुला नहीं) • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
@@ -804,12 +814,27 @@ def _rs_line(base, rows, day0):
                 doc.append(d0.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=int(m.group(3))).timestamp())
     except Exception:
         doc = []
+    exits = []   # B594: the services' own stop lines (rss = gateway RAM guard, term/stop = systemd stop/restart, err:X = crash)
+    try:
+        with open(Path(base) / "exits.jsonl", encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and type(r.get("t")) in (int, float) and r["t"] >= day0 - 600:
+                    exits.append(r)
+    except OSError:
+        pass
     ev = []
     for key, lab in (("gp", "gw"), ("rp", "rn")):
         for a, b in zip(rows, rows[1:]):
             if a.get(key) and b.get(key) and a[key] != b[key]:
                 lo, hi = a["t"] - 60, b["t"] + 60
-                why = "upd" if any(lo <= u <= hi for u in ups) else ("doc" if any(lo <= u <= hi for u in doc) else "?")
+                mk = [str(x.get("why", "")) for x in exits if x.get("s") == lab and lo <= x["t"] <= hi]
+                oom = type(a.get("ok")) is int and type(b.get("ok")) is int and b["ok"] > a["ok"]
+                why = ("upd" if any(lo <= u <= hi for u in ups) else ("doc" if any(lo <= u <= hi for u in doc) else
+                       (re.sub(r"^(rss)\d+$", r"\1", mk[-1])[:10] if mk else ("oom" if oom else "?"))))
                 ev.append((b["t"], "%s@%s %s" % (lab, datetime.fromtimestamp(b["t"], IST).strftime("%H:%M"), why)))
     if not ev:
         return ""
@@ -971,11 +996,87 @@ def build_isolated(*args, **kw):
             _BUILD_LOCK.release()
 
 
+def _child_prep():
+    """B594: first thing in the new report process - if RAM runs out the kernel stops it first, and it runs at lower priority."""
+    try:
+        with open("/proc/self/oom_score_adj", "w") as fh:
+            fh.write("1000")
+        os.nice(5)
+    except Exception:
+        pass
+
+
+def _build_spawned(args, kw):
+    """B594 (owner 16 Dec, 14:19 PAPER_UNAVAILABLE): a forked child started as a copy of the ~400 MB gateway and, as Python touched the
+    copied objects, grew to 440 MB of its own (13:31-14:13 free RAM 21-47 MB, phone calls timed out). Now the report runs in a FRESH small
+    Python process (this file, --child): it gets only the few values below and reads the files itself. Returns None when it cannot start."""
+    import pickle
+    import subprocess
+    import sys
+    import tempfile
+    try:
+        data = pickle.dumps((args, kw), protocol=2)
+        fd, outp = tempfile.mkstemp(prefix="botking-rep-", suffix=".pkl")
+        os.close(fd)
+    except Exception:
+        return None
+    try:
+        try:   # no preexec_fn (unsafe with the gateway's threads) - the child lowers its own priority first thing
+            pr = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--child", outp], stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=os.path.dirname(os.path.abspath(__file__)),
+                                  close_fds=True)
+        except Exception:
+            return None
+        try:
+            pr.communicate(data, timeout=float(os.environ.get("BOTKING_REPORT_FORK_TIMEOUT", "75")))
+        except Exception:
+            try:
+                pr.kill()
+                pr.wait(5)
+            except Exception:
+                pass
+            return ("err", "timeout")
+        try:
+            with open(outp, "rb") as fh:
+                return pickle.load(fh)
+        except Exception:
+            return ("err", "rc%s" % pr.returncode)
+    finally:
+        try:
+            os.unlink(outp)
+        except OSError:
+            pass
+
+
+def _child_main(outp):
+    """B594: the fresh report process - read the values from stdin, build, write the result for the gateway."""
+    import pickle
+    import sys
+    _child_prep()
+    args, kw = pickle.loads(sys.stdin.buffer.read())
+    try:
+        res = ("ok", build(*args, **kw))
+    except BaseException as exc:   # noqa: BLE001 - the parent decides
+        res = ("err", repr(exc)[:200])
+    with open(outp, "wb") as fh:
+        pickle.dump(res, fh, protocol=2)
+    return 0
+
+
 def _build_isolated(*args, **kw):
     """B484: the report reads many big files and the 945 MB server's gateway grew ~50 MB per report until the RSS guard restarted it (B452 malloc_trim did not stop it).
-    Build it in a short-lived forked child so all of that memory goes back to the OS when the child exits; any failure falls back to the in-process build."""
+    Build it in a short-lived child so all of that memory goes back to the OS when the child exits; any failure falls back to the in-process build.
+    B594: the child is a fresh small process (spawn); the old fork child stays only as a fallback when that cannot start (BOTKING_REPORT_SPAWN=0 forces it)."""
     if os.environ.get("BOTKING_REPORT_FORK", "1") == "0":
         return build(*args, **kw)
+    if os.environ.get("BOTKING_REPORT_SPAWN", "1") == "1":
+        got = _build_spawned(args, kw)
+        if got is not None:
+            if got[0] == "ok":
+                return got[1]
+            if len(args) > 2 and args[2]:
+                raise RuntimeError("report child stopped (%s)" % str(got[1])[:40])
+            return build(*args, **kw)
     try:
         import multiprocessing as mp
         ctx = mp.get_context("fork")
@@ -1034,3 +1135,7 @@ def _build_isolated(*args, **kw):
         # build is what pushed the 945 MB server into swap. The gateway answers with the short error text; press again in a minute.
         raise RuntimeError("report child stopped (RAM)")
     return build(*args, **kw)
+
+
+if __name__ == "__main__" and len(__import__("sys").argv) > 2 and __import__("sys").argv[1] == "--child":
+    raise SystemExit(_child_main(__import__("sys").argv[2]))

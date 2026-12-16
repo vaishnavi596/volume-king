@@ -520,3 +520,11 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - B586 writes WAITING_FOR_MARKET_CLOSE; the report's updater check only knew NEW_CODE_WAITING_FOR_MARKET_CLOSE, so every green commit waiting for the close failed the check.
 - The phone Doctor's auto-fix (B310, update_now allowed by itself in market hours) then sent update_now = forced install: the 10:17 install of B589-B591. Its 13:17 try did not reach the server -> "अनुरोध नहीं गया: PAPER_UNAVAILABLE" in the server-control box (seen 15 and 16 Dec).
 - Fix: WAITING_FOR_MARKET_CLOSE counts as normal. Owner chose to apply at once ([live-ok]); B592 installs with it.
+
+## B594 (16 Dec) - server RAM: fresh report child, real restart causes, soft per-service limits
+- 16 Dec 13:31-14:13 free RAM was 21-47 MB (swap 418 MB, gateway 440 MB, report fork child 440 MB); phone calls timed out at 10 s -> PAPER_UNAVAILABLE at 14:19. RS showed 8 restarts, most with cause "?".
+- Report child: now a fresh small Python process (server_report.py --child, values passed by pickle, result in a temp file) instead of a fork of the ~400 MB gateway. Fork stays only as the fallback when the new process cannot start (BOTKING_REPORT_SPAWN=0 forces the fork). In market a stopped child still answers the short error, never an in-gateway build.
+- Restart causes: gateway writes exits.jsonl "rssNNN" before its RAM-guard exit and "stop" at a normal exit; runner writes "term" on SIGTERM and "err:Type" on a crash; ram-hist rows carry the kernel oom_kill count ("ok"). RS reasons: upd > doc > rss/term/stop/err > oom > ?.
+- S|ram adds "oom +N" (kernel RAM kills today) and "cgMax gw rn" (each service's real RAM incl. children, from the cgroup).
+- Installer: the B586 drop-in file (same name, written via .tmp + mv) now also has MemoryAccounting=yes, soft MemoryHigh (gateway 600M incl. report child, runner 260M; never a kill) and MALLOC_ARENA_MAX=2; the replay unit gets MemoryMax=300M.
+- Owner chose "हाँ, 15:45 के बाद": no [live-ok], installs at the close.

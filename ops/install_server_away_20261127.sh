@@ -175,11 +175,18 @@ WorkingDirectory=/home/opc/botking-clone-v2-runtime/signals
 ExecStart=/usr/bin/timeout 900 /usr/bin/python3.9 /home/opc/botking-clone-v2-runtime/signals/clone_replay.py
 Nice=10
 OOMScoreAdjust=500
+MemoryAccounting=yes
+MemoryMax=300M
 RU
 # B586 S8 (owner 15 Dec): RAM order on the 945 MB server - if memory runs out the kernel stops the report child (+1000, set by the report
 # itself) and the replay (+500) first, the runner next and the gateway (paper engine) last. Drop-ins only; the units stay as they are.
-for _u in botking-clone-v2.service:-300 botking-clone-signal-runner.service:-200; do
-  sudo mkdir -p "/etc/systemd/system/${_u%%:*}.d" && printf '[Service]\nOOMScoreAdjust=%s\n' "${_u##*:}" | sudo tee "/etc/systemd/system/${_u%%:*}.d/b586-ram.conf" >/dev/null || echo "NOTE: ${_u%%:*} RAM order skipped"
+# B594 (owner 16 Dec): per-service RAM limits, soft (MemoryHigh only slows/reclaims that one service, never kills it) - gateway 600 MB incl.
+# its report child, runner 260 MB; MALLOC_ARENA_MAX=2 stops glibc keeping one memory arena per thread (the many-thread gateway grew to
+# 380-440 MB and its RAM guard restarted it); MemoryAccounting so the report can show each service's real RAM. Same file as B586, so a
+# half-done install leaves either the old or the new file, never two.
+for _u in botking-clone-v2.service:-300:600M botking-clone-signal-runner.service:-200:260M; do
+  _n="${_u%%:*}"; _r="${_u#*:}"
+  sudo mkdir -p "/etc/systemd/system/$_n.d" && printf '[Service]\nOOMScoreAdjust=%s\nMemoryAccounting=yes\nMemoryHigh=%s\nEnvironment=MALLOC_ARENA_MAX=2\n' "${_r%%:*}" "${_r#*:}" | sudo tee "/etc/systemd/system/$_n.d/b586-ram.conf.tmp" >/dev/null && sudo mv -f "/etc/systemd/system/$_n.d/b586-ram.conf.tmp" "/etc/systemd/system/$_n.d/b586-ram.conf" || echo "NOTE: $_n RAM order skipped"
 done
 sudo systemctl daemon-reload || echo "NOTE: daemon-reload skipped"
 sudo systemctl enable "$RUNNER" >/dev/null 2>&1 || true
