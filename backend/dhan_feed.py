@@ -19,7 +19,7 @@ import os
 # requests answered from live ticks (wq), per IST day - written to the private dir about every 30 s for the report's DH line.
 # Only the gateway writes it (BOTKING_PAPER_POLL=1 or BOTKING_DHAN_COUNT_FILE). Counts only: no symbol, body or key.
 _COUNT_LOCK = threading.Lock()
-_COUNT = {"day": "", "n": {}, "e": {}, "first429": "", "last429": "", "peak": {}}
+_COUNT = {"day": "", "n": {}, "e": {}, "first429": "", "last429": "", "peak": {}, "em": {}}
 _COUNT_SAVED = [0.0]
 
 
@@ -43,7 +43,8 @@ def _count_seed(day):
         if d.get("day") != day:
             return {}
         out = {"n": {k: int(v) for k, v in (d.get("n") or {}).items()}, "e": {k: int(v) for k, v in (d.get("e") or {}).items()},
-               "first429": str(d.get("first429") or ""), "last429": str(d.get("last429") or ""), "peak": {}}
+               "first429": str(d.get("first429") or ""), "last429": str(d.get("last429") or ""), "peak": {},
+               "em": {str(k): int(v) for k, v in (d.get("em") or {}).items()}}   # B595: 429s per minute
         pm = d.get("peak_min")
         if isinstance(pm, (list, tuple)) and len(pm) == 2:
             out["peak"] = {str(pm[0]): int(pm[1])}
@@ -61,7 +62,7 @@ def count(lane, is429=False, now=None):
         hm = time.strftime("%H:%M", ist)
         with _COUNT_LOCK:
             if _COUNT["day"] != day:
-                _COUNT.update(day=day, n={}, e={}, first429="", last429="", peak={})
+                _COUNT.update(day=day, n={}, e={}, first429="", last429="", peak={}, em={})
                 if not _COUNT.get("seeded"):   # B592: a gateway restart (update) went back to 0 - carry today's saved counts on
                     _COUNT["seeded"] = 1
                     _COUNT.update(_count_seed(day))
@@ -69,6 +70,8 @@ def count(lane, is429=False, now=None):
                 _COUNT["e"][lane] = _COUNT["e"].get(lane, 0) + 1
                 _COUNT["first429"] = _COUNT["first429"] or hm
                 _COUNT["last429"] = hm
+                _em = _COUNT.setdefault("em", {})   # B595: which minutes had 429s (the report matches them with the bot's waits)
+                _em[hm] = _em.get(hm, 0) + 1
             else:
                 _COUNT["n"][lane] = _COUNT["n"].get(lane, 0) + 1
                 if lane in ("q", "c", "ch"):

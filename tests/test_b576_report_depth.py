@@ -45,7 +45,7 @@ class ReportDepthTests(unittest.TestCase):
             for day, v in (("2026-12-11", [1, 0, -5]), ("2026-12-14", [2, 1, 7]), ("2026-12-15", [3, 2, 9])):
                 tab = sr._days_update(d, day, {"AS": v}, {"ramMin": 200, "bank": 9000})
             self.assertEqual(len(tab), 4)
-            self.assertIn("H|12-15|3/2/+9|-|-|-|-|-|-|200|9000", tab[-1])
+            self.assertIn("H|12-15|3/2/+9|-|-|-|-|-|-|-|-|200|9000", tab[-1])
 
 
 if __name__ == "__main__":

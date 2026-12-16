@@ -15,6 +15,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from server_feed import FeedError, server_origin, checked_pairing_key, direct_https_opener
+from collections import deque
+PU_LOG = deque(maxlen=80)   # B595: (time, paper path, error kind) of each PAPER_UNAVAILABLE
 
 STATUS_PATH = "/clone-v2/status"
 EXPECTED_PROTOCOL = "botking-clone-v2"
@@ -140,7 +142,10 @@ class CloneV2Gateway:
             try:detail=json.loads(exc.read(512).decode("utf-8")).get("detail","")
             except Exception:pass
             return {"ok":False,"reason":"HTTP_"+str(exc.code),"detail":str(detail)[:120]}
-        except (OSError,URLError,ValueError,UnicodeError,RecursionError):
+        except (OSError,URLError,ValueError,UnicodeError,RecursionError) as exc:
+            try:   # B595 (owner 16 Dec): the coded report's PU line - when and on which call the phone could not reach the paper engine
+                PU_LOG.append((time.time(),str(path)[:20],type(exc).__name__))
+            except Exception:pass
             return {"ok":False,"reason":"PAPER_UNAVAILABLE"}
 
     # ---- B256: device control (master) and enrolment (clone) ----

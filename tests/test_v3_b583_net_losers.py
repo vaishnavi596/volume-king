@@ -33,7 +33,7 @@ class CodeReportTrim(unittest.TestCase):
         self.assertIn("BK1 d=1215-1539", t)
         self.assertNotIn("d=1215-0001", t)
         self.assertNotIn("d=1215-1714", t)
-        self.assertIn("BK1|बाज़ार-बंद समय की 2 लाइनें छोड़ीं", t)
+        self.assertIn("बाज़ार-बंद की 2 छोड़ीं", t)   # B595 wording
         self.assertIn("OR|0", t)
 
 

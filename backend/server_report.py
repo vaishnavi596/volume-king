@@ -97,11 +97,13 @@ def _days_update(base, day_iso, ks, extra):
         os.replace(str(tmp), str(path))
     except OSError:
         pass
-    out = ["H|दिन|AS|CI|CS|TR|WV|PB|AP|ramMin|bankKB"]
+    out = ["H|दिन|AS|CI|CS|TR|WV|PB|AP|VS|TB|ramMin|bankKB"]   # B595 (owner 16 Dec): VS (name-move stop) and TB (move already run) history too
     for k in sorted(d)[-5:]:
         v = d[k] or {}
         kk = v.get("K") or {}
-        out.append("H|%s|" % k[5:] + "|".join(("%d/%d/%+d" % tuple(kk[x])) if x in kk else "-" for x in ("AS", "CI", "CS", "TR", "WV", "PB", "AP")) + "|%s|%s" % (v.get("ramMin", "-"), v.get("bank", "-")))
+        tb = v.get("TB")
+        out.append("H|%s|" % k[5:] + "|".join(("%d/%d/%+d" % tuple(kk[x])) if x in kk else "-" for x in ("AS", "CI", "CS", "TR", "WV", "PB", "AP", "VS"))
+                   + "|%s|%s|%s" % (("%d/%d/%+d" % tuple(tb)) if isinstance(tb, (list, tuple)) and len(tb) == 3 else "-", v.get("ramMin", "-"), v.get("bank", "-")))
     return out
 
 
@@ -114,12 +116,14 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     _bk2 = []
     _ks = {}
     _day0 = None
+    _tb = None
     _dg = {}
     _upd = {}
 
     def check(name, ok, detail=""):
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
+    _rp_record(base, now, "code" if code else kind)   # B595: count report builds + free RAM while building
     lines.append("BOT KING सर्वर रिपोर्ट (%s) • %s IST • बाज़ार %s" % (kind, _hm(now), "खुला" if market_open else "बंद"))
     st = _upd = _json(base / "autoupdate-status.json") or {}
     lines.append("अपडेट: %s • sha %s • लगा %s • जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
@@ -410,8 +414,13 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.extend(_ab.grid_lines(ast.get("twins") or [], day0))
                 lines.extend(_ab.activity_lines(ast.get("night"), tape, day0, ast.get("mhist")))
                 _bk2 = _ab.compact_lines(jr, ast.get("twins") or [], tape, day0, ast)   # B575: BK2 compact block (inserted near the top below)
-                _bk2 = _bk2[:1] + [_ab.rules_line()] + _bk2[1:] + _ab.compact_extra(jr, tape, day0, ast.get("fstat"))   # B576
+                _bk2 = _bk2[:1] + [_ab.rules_line()] + _bk2[1:] + _ab.compact_extra(jr, tape, day0, ast.get("fstat"), vix=_json(base / "vix-latest.json") or {})   # B576; B595 BN/SX/VIX
+                try:   # B595: what the 429s cost (429 minutes x the bot's waits / trades / errors)
+                    _bk2.append(_ab.q429_line(tape, day0, (_json(base / "dhan-count.json") or {}).get("em")))
+                except Exception as exc:
+                    _bk2.append("Q4|पढ़ नहीं सके (%s)" % type(exc).__name__)
                 _ks = _ab.kind_stats(ast.get("twins") or [], jr, day0)
+                _tb = _ab.tb_stats(jr, day0)
                 _day0 = day0
             except Exception as exc:
                 lines.append("निकास/छोड़े-गए रिपोर्ट पढ़ नहीं सके (%s)" % type(exc).__name__)
@@ -599,15 +608,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_hb.summary_lines(_hb.HistoryBank(str(base))))
         except Exception:
             pass
-    if kind in ("health", "market"):   # B305: telegram status (never prints the token)
-        try:
-            if os.environ.get("BOTKING_TELEGRAM", "0") != "1":
-                lines.append("टेलीग्राम: हटा दिया (मालिक का फ़ैसला, 09 Dec)")
-            else:
-                import telegram_alerts as _ta
-                lines.append(_ta.summary_line(str(base / "telegram.json")))
-        except Exception:
-            pass
+    # B595 (owner 16 Dec): Telegram was removed on 09 Dec - no Telegram line in any report any more
     if kind in ("health", "market"):   # B305: move study (pullback / swing by time of day)
         try:
             import move_study as _ms
@@ -671,13 +672,13 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 _free = None
             _sl.append("D|bank %sKB|bak n%d %dMB|diskFree %s GB" % (_bank if _bank is not None else "-", len(_baks), sum(_baks) // (1 << 20), ("%.1f" % _free) if _free is not None else "-"))
             _bk2 = _bk2 + _sl
-            _bk2 += _days_update(base, datetime.fromtimestamp(_day0, timezone(timedelta(hours=5, minutes=30))).date().isoformat(), _ks, {**_sx, "bank": _bank})
+            _bk2 += _days_update(base, datetime.fromtimestamp(_day0, timezone(timedelta(hours=5, minutes=30))).date().isoformat(), _ks, {**_sx, "bank": _bank, "TB": _tb})
     except Exception:
         pass
     try:   # B575: BK2 compact block right under the first lines
         if kind == "health" and _bk2:
             _key = [l for l in _bk2 if l.startswith("कुंजी:")]
-            _bk2 = [l for l in _bk2 if not l.startswith("कुंजी:")] + [(_key[0] if _key else "कुंजी:") + " • Z नियम (cut कटौती be BE pf फ़ॉलबैक ent शुरू half आधे-लॉट bench बाहर) • M NIFTY o/h/l/c, T रुझान R दायरा • P बोट नेट/ख़र्च • N नाम|कुल|टॉप-3 कोड|T लिया • G गेट-गिनती • S RAM(minAv न्यूनतम खाली, swapMax, gw/rn प्रोसेस, restart) • D बैंक/बैकअप/डिस्क • H 5 दिन AS/CI/CS/TR/WV/PB/AP n/जीते/कुल"]
+            _bk2 = [l for l in _bk2 if not l.startswith("कुंजी:")] + [(_key[0] if _key else "कुंजी:") + " • Z नियम (cut कटौती be BE pf फ़ॉलबैक ent शुरू half आधे-लॉट bench बाहर) • M NIFTY o/h/l/c, T रुझान R दायरा • P बोट नेट/ख़र्च • N नाम|कुल|टॉप-3 कोड|T लिया • G गेट-गिनती • S RAM(minAv न्यूनतम खाली, swapMax, gw/rn प्रोसेस, restart) • D बैंक/बैकअप/डिस्क • H 5 दिन AS/CI/CS/TR/WV/PB/AP/VS n/जीते/कुल, TB = चल-निकली वाले बोट-सौदे • M BN/SX इंडेक्स, VIX भाव|बदलाव • R/N ऊपर के 8, बाकी एक लाइन • DA एंट्री पर 5 मिनट से पुराना डेटा: n पुराने/कुल|नाम@समय बॉक्स-उम्र(s) • Q4 429 वाले मिनट (बार)|उन मिनटों के फ़ैसले|ताज़ा-डेटा रुके उनमें/दिन भर|उनमें सही दिशा वाले/जाँचे|सौदे|बोट-त्रुटि"]
             _at = next((i for i, l in enumerate(lines) if l.startswith("डेटा की उम्र")), 3)
             lines[_at:_at] = _bk2
     except Exception:
@@ -698,6 +699,7 @@ CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपड
             "S|ram docMin = डॉक्टर की 1-मिनट जाँच में दिन की सबसे कम खाली RAM, oom +N आज कर्नेल के RAM-किल, cgMax हर सेवा की असली RAM (बच्चों सहित) MB • CH सर्वर की इंडेक्स चेन उम्र NF/BN/SX • TK Dhan टोकन ok|बचे घंटे|जाँच • "
             "ER|सर्वर cy/sr डेटा-चक्र त्रुटि|429 लेन-वार|doc डॉक्टर चेतावनी • ER|बोट इंजन-मना/त्रुटि के टॉप-3 कारण • RE 2+ सौदे वाले नाम n|sl15 स्टॉप के 15 मि में दोबारा|कुल • "
             "T में da = एंट्री पर हर बॉक्स के डेटा की उम्र (s, R पूरी पंक्ति) • bx = हर बॉक्स का झुकाव • sl = भराव बनाम प्लान प्रीमियम % • "
+            "NT रात की जाँच: sim सिम्युलेटर (बंद/समय|d दिन n सौदे w l नेट) • rp रीप्ले समय|d दिन|M30 सही%/नमूने|बॉक्स सही%|err • BG GitHub बैकअप आख़िरी समय|ok/fail|फ़ाइलें • AC आज की सर्वर-आदेश पर्चियाँ समय आदेश ok/fail • RP आज रिपोर्ट कितनी बार बनी (बाज़ार में)|किस तरह की|minAvR बनते समय सबसे कम खाली RAM • BK1 5 लाइनें (09:40/11/13/15/आख़िरी) • कुंजी|vXXXXXX वही = कोड नहीं बदले, पूरी कुंजी पिछली बार वाली • "
             "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ (OR|0 = कोई खुला नहीं) • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
 
 
@@ -920,6 +922,181 @@ def _dl_line(base, now, report):
     return "DL|सीमा %d|आज नेट -" % lim
 
 
+def _hm_min(hhmm):
+    return int(hhmm[:2]) * 60 + int(hhmm[2:])
+
+
+def _bk1_pick(day_lines, skip=None):
+    """B595 (owner 16 Dec): BK1 = 5 lines, not 16 - the half-hour lines nearest 09:40, 11:00, 13:00, 15:00, plus the last market line (close)."""
+    rows, night = [], 0
+    for x in day_lines or []:
+        if not x or x == skip:
+            continue
+        m = re.search(r"d=\d{4}-(\d{4})", x)
+        if m and not ("0900" <= m.group(1) <= "1600"):
+            night += 1
+            continue
+        rows.append((m.group(1) if m else None, x))
+    timed = [r for r in rows if r[0]]
+    if len(timed) <= 5:
+        return [x for _, x in rows], night, len(rows)
+    pick = set()
+    for t in ("0940", "1100", "1300", "1500"):
+        best = min(timed, key=lambda r: abs(_hm_min(r[0]) - _hm_min(t)))
+        if abs(_hm_min(best[0]) - _hm_min(t)) <= 45:
+            pick.add(best[0])
+    pick.add(timed[-1][0])
+    return [x for hm, x in timed if hm in pick], night, len(rows)
+
+
+def _nt_line(base, now):
+    """B595 (owner 16 Dec): the night checks - simulator (25 days through the real bot) and replay (past candles) - when they last ran and what they found."""
+    parts = []
+    sim = _json(Path(base) / "sim-latest.json") or {}
+    on = os.environ.get("BOTKING_SIM_ON") == "1"
+    if sim.get("at"):
+        parts.append("sim %s%s|d%s n%s w%s l%s %+.0f" % ("" if on else "बंद • आख़िरी ", datetime.fromtimestamp(sim["at"], IST).strftime("%d%b %H:%M"),
+                                                    sim.get("days") if not isinstance(sim.get("days"), list) else len(sim["days"]), sim.get("trades"), sim.get("wins"), sim.get("losses"), float(sim.get("pnl") or 0)))
+    else:
+        parts.append("sim %s" % ("कभी नहीं चला" if on else "बंद"))
+    rp = _json(Path(base) / "replay-latest.json") or {}
+    if rp.get("at"):
+        m30 = ((rp.get("m_hit") or {}).get("30m") or {})
+        bx = " ".join("%s%s" % (k, int(v["30m"]["hit_rate"])) for k, v in sorted((rp.get("box_hit") or {}).items())
+                      if isinstance(v, dict) and isinstance((v.get("30m") or {}).get("hit_rate"), (int, float)))
+        eng = rp.get("engine") or {}
+        parts.append("rp %s|d%d|M30 %s/%s|%s|err%s" % (str(rp["at"]).replace(" IST", "")[5:], len(rp.get("days") or []), m30.get("hit_rate", "-"), m30.get("n", "-"),
+                                                     bx or "-", eng.get("errors", "-")))
+    else:
+        parts.append("rp नहीं")
+    return "NT|" + "|".join(parts)
+
+
+def _bg_line(base):
+    """B595 (owner 16 Dec): the nightly GitHub backup (botking-journal-backup) - last run, its result, files sent (from its own log, when readable)."""
+    try:
+        import subprocess
+        out = subprocess.run(["systemctl", "show", "botking-journal-backup.service", "-p", "ExecMainExitTimestamp,ExecMainStatus,Result,LoadState"],
+                             capture_output=True, text=True, timeout=4).stdout
+        kv = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+        if kv.get("LoadState") == "not-found":
+            return "BG|सेवा नहीं लगी"
+        when = kv.get("ExecMainExitTimestamp") or ""
+        res = "ok" if kv.get("ExecMainStatus") == "0" and kv.get("Result") == "success" else ("fail %s/%s" % (kv.get("ExecMainStatus"), kv.get("Result")))
+        files = "-"
+        try:
+            lg = subprocess.run(["journalctl", "-u", "botking-journal-backup.service", "-o", "cat", "-n", "200", "--no-pager"],
+                                capture_output=True, text=True, timeout=5).stdout.splitlines()
+            tail = []   # the last run's "OK name size" lines (the script prints one per file sent)
+            for l in reversed(lg):
+                if l.startswith("OK "):
+                    tail.append(l)
+                elif tail:
+                    break
+            if tail:
+                files = "%d फ़ाइल" % len(tail)
+        except Exception:
+            files = "?"
+        if not when or when.startswith("n/a"):
+            return "BG|अभी तक नहीं चला"
+        w = when.split()
+        try:   # "Wed 2026-12-16 18:10:15 UTC" -> IST
+            dt = datetime.strptime(" ".join(w[1:3]), "%Y-%m-%d %H:%M:%S")
+            if len(w) > 3 and w[3] in ("UTC", "GMT"):
+                dt = dt.replace(tzinfo=timezone.utc).astimezone(IST)
+            wtxt = dt.strftime("%d%b %H:%M")
+        except (ValueError, IndexError):
+            wtxt = when[:24]
+        return "BG|%s|%s|%s" % (wtxt, res, files)
+    except Exception as exc:
+        return "BG|पढ़ नहीं सके (%s)" % type(exc).__name__
+
+
+def _ac_line(base, day0):
+    """B595 (owner 16 Dec): today's server-action slips (restart / update_now / logs ...) from action-history.jsonl (the updater writes one line per action)."""
+    rows = []
+    try:
+        for l in (Path(base) / "action-history.jsonl").read_text(encoding="utf-8").splitlines()[-200:]:
+            try:
+                r = json.loads(l)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("at", 0) >= day0:
+                rows.append(r)
+    except OSError:
+        pass
+    if not rows:
+        return "AC|आज 0"
+    return "AC|आज %d|" % len(rows) + "|".join("%s %s %s" % (_hm(r["at"]), str(r.get("action"))[:16], "ok" if r.get("ok") else "fail") for r in rows[-8:])
+
+
+REPORT_BUILDS = "report-builds.jsonl"
+
+
+def _rp_record(base, now, kind):
+    """B595: one line per report build (time, kind, free RAM while it builds) - the RP line counts them."""
+    try:
+        mi = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo") if l.split()[1:2] and l.split()[1].isdigit()}
+        av = mi.get("MemAvailable", 0) // 1024
+    except Exception:
+        av = None
+    try:
+        path = Path(base) / REPORT_BUILDS
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"t": int(now), "k": kind, "av": av}, separators=(",", ":")) + "\n")
+        if path.stat().st_size > 60000:
+            keep = path.read_text(encoding="utf-8").splitlines()[-300:]
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text("\n".join(keep) + "\n", encoding="utf-8")
+            os.replace(str(tmp), str(path))
+    except OSError:
+        pass
+
+
+def _rp_line(base, day0, market_open_hours=("0915", "1530")):
+    rows = []
+    try:
+        for l in (Path(base) / REPORT_BUILDS).read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(l)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("t", 0) >= day0:
+                rows.append(r)
+    except OSError:
+        pass
+    if not rows:
+        return "RP|आज 0"
+    mk = [r for r in rows if market_open_hours[0] <= datetime.fromtimestamp(r["t"], IST).strftime("%H%M") <= market_open_hours[1]]
+    av = [r for r in rows if isinstance(r.get("av"), int)]
+    lo = min(av, key=lambda r: r["av"]) if av else None
+    kinds = {}
+    for r in rows:
+        kinds[r.get("k")] = kinds.get(r.get("k"), 0) + 1
+    return "RP|आज %d (बाज़ार में %d)|%s|minAvR %s" % (len(rows), len(mk), ",".join("%s:%d" % kv for kv in sorted(kinds.items())),
+                                                    ("%dMB@%s" % (lo["av"], _hm(lo["t"]))) if lo else "-")
+
+
+KEY_SEEN = "code-key-seen.json"
+
+
+def _keys_once(base, now, key_lines):
+    """B595 (owner 16 Dec): the key lines (कुंजी / कुंजी2 / कोड:) only when a code changed - otherwise one short line with the key's version."""
+    import hashlib
+    h = hashlib.sha1("\n".join(key_lines).encode("utf-8")).hexdigest()[:6]
+    path = Path(base) / KEY_SEEN
+    seen = _json(path) or {}
+    if seen.get("h") == h:
+        return ["कुंजी|v%s|वही जो %s की रिपोर्ट में थी (कोड नहीं बदले)" % (h, datetime.fromtimestamp(seen.get("at", now), IST).strftime("%d %b %H:%M"))]
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"h": h, "at": int(now)}), encoding="utf-8")
+        os.replace(str(tmp), str(path))
+    except OSError:
+        pass
+    return ["कुंजी|v%s|नई (कोड बदले)" % h] + list(key_lines)
+
+
 def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines):
     """B582 (owner 15 Dec): ONE coded report for the one copy button - BK1 day lines, BK2, server state, day totals, open orders,
     server-doctor log and checks. The long word tables (slowness table, night study, app state ...) stay in the Reports tab folds."""
@@ -929,8 +1106,8 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
     out.append("SV|upd %s|sha %s|लगा %s|जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
     out.append(_sv_line(base))
     out.append(_dh_line(base, now))   # B586 S5
+    _d0 = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     try:   # B592 (owner 16 Dec): installs today, chain ages, token, server error kinds
-        _d0 = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         out.extend([_up_line(base, now, _d0), _ch_line(base, now), _tk_line(base, now), _er_line(base, now)])
     except Exception as exc:
         out.append("UP|पढ़ नहीं सके (%s)" % type(exc).__name__)
@@ -940,19 +1117,16 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
         except Exception:
             pass
     out.append(_dl_line(base, now, report))   # B587 33e
+    try:   # B595 (owner 16 Dec): night checks, GitHub backup, server-action slips, report builds
+        out.extend([_nt_line(base, now), _bg_line(base), _ac_line(base, _d0), _rp_line(base, _d0)])
+    except Exception as exc:
+        out.append("NT|पढ़ नहीं सके (%s)" % type(exc).__name__)
     if dg.get("line"):
         out.append(dg["line"])
-    night = 0
-    for x in (dg.get("day") or []):   # B583: only market-hours lines (09:00-16:00); the closed-market night lines all said tr=0
-        if not x or x == dg.get("line"):
-            continue
-        m = re.search(r"d=\d{4}-(\d{4})", x)
-        if m and not ("0900" <= m.group(1) <= "1600"):
-            night += 1
-            continue
-        out.append(x)
-    if night:
-        out.append("BK1|बाज़ार-बंद समय की %d लाइनें छोड़ीं" % night)
+    _b1, night, _n1 = _bk1_pick(dg.get("day") or [], dg.get("line"))   # B583: only market-hours lines; B595: 5 of them
+    out.extend(_b1)
+    if _n1 > len(_b1) or night:
+        out.append("BK1|%d में से %d दिखाईं (09:40/11/13/15/आख़िरी)|बाज़ार-बंद की %d छोड़ीं" % (_n1, len(_b1), night))
     out.extend(bk2 or [])
     n_or = 0
     for o in ((orders or {}).get("orders") or []):
@@ -973,9 +1147,12 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
         pass
     bad = [c for c in checks if not c["ok"]]
     out.append("CK|%d/%d%s" % (len(checks) - len(bad), len(checks), ("|" + ",".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else ""))
-    if dg.get("key"):
-        out.append(dg["key"])
-    out.append(CODE_KEY)
+    _keys = [l for l in out if l.startswith("कुंजी:")] + ([dg["key"]] if dg.get("key") else []) + [CODE_KEY]
+    out = [l for l in out if not l.startswith("कुंजी:")]
+    try:
+        out.extend(_keys_once(base, now, _keys))
+    except Exception:
+        out.extend(_keys)
     return "\n".join(safe_line(l) for l in out)
 
 

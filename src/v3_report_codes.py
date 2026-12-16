@@ -1,0 +1,126 @@
+"""B595 (owner 16 Dec): the phone's own lines of the one-button coded report.
+
+DR  doctor findings + the top-3 app errors by name and count (was only "हाल की त्रुटियाँ 30")
+PU  today's PAPER_UNAVAILABLE (the phone could not reach the server's paper engine): count, times, which call
+AF  today's phone-doctor actions (update_now / restart ...): auto or approved, result
+OT  the OTA code running on the phone, the APK version, and a newer code waiting for the next start
+SH  the shadow-measurement lines in codes (2-3 lines instead of 12 word lines; the box line is left out, X already has it)
+
+Pure functions, no Flet - main.py passes its own state in. Report only: nothing here changes a trade rule.
+"""
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _hm(ts):
+    return datetime.fromtimestamp(ts, IST).strftime("%H:%M")
+
+
+def _day0(now=None):
+    return datetime.fromtimestamp(now or time.time(), IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def err_key(entry):
+    """'16 Dec 14:19:02 IST dhan_options: FeedError [429]' -> 'dhan_options:FeedError'; '14:19:02 SLOW page.update 2.1s ...' -> 'SLOW page.update'."""
+    e = str(entry or "")
+    if " SLOW " in e or e.startswith("SLOW "):
+        tail = e.split("SLOW ", 1)[1].split()
+        return "SLOW " + " ".join(w for w in tail[:2] if not re.match(r"^[\d.]+(s|ms)?$", w))[:30]
+    body = e.split(" IST ", 1)[-1]
+    if ":" in body:
+        area, rest = body.split(":", 1)
+        return (area.strip() + ":" + (rest.strip().split()[0] if rest.strip() else "?"))[:40]
+    return body[:40]
+
+
+def dr_lines(doctor_at, findings, diagnostics, tally=None):
+    """DR|at|n, DR|top|key xN (3), then one DR line per finding."""
+    findings = [f for f in findings or [] if isinstance(f, dict)]
+    out = ["DR|%s|%d" % (doctor_at or "—", len(findings))]
+    cnt = {}
+    for k, v in (tally or {}).items():
+        cnt[k] = cnt.get(k, 0) + int(v)
+    if not cnt:
+        for e in diagnostics or []:
+            k = err_key(e)
+            cnt[k] = cnt.get(k, 0) + 1
+    if cnt:
+        top = sorted(cnt.items(), key=lambda kv: -kv[1])[:3]
+        out.append("DR|top|" + "|".join("%s x%d" % kv for kv in top) + "|कुल %d" % sum(cnt.values()))
+    for f in findings:
+        out.append("DR|%s|%s|%s" % (f.get("level"), f.get("area"), f.get("what")))
+    return out
+
+
+def pu_line(events, now=None):
+    """events: [(ts, path, why)] from clone_v2_gateway.PU_LOG."""
+    d0 = _day0(now)
+    ev = [e for e in events or [] if isinstance(e, (list, tuple)) and len(e) >= 2 and e[0] >= d0]
+    if not ev:
+        return "PU|आज 0"
+    paths = {}
+    for e in ev:
+        paths[e[1]] = paths.get(e[1], 0) + 1
+    return "PU|आज %d|%s-%s|%s|आख़िरी: %s" % (len(ev), _hm(ev[0][0]), _hm(ev[-1][0]), ",".join("%s:%d" % kv for kv in sorted(paths.items(), key=lambda kv: -kv[1])[:4]),
+                                         " ".join("%s %s%s" % (_hm(e[0]), e[1], ("(" + str(e[2])[:12] + ")") if len(e) > 2 and e[2] else "") for e in ev[-4:]))
+
+
+def af_line(log, now=None):
+    """log: DoctorGuard.log entries {at, action, approved, auto, skip, result, why}."""
+    d0 = _day0(now)
+    rows = [e for e in log or [] if isinstance(e, dict) and e.get("at", 0) >= d0]
+    if not rows:
+        return "AF|आज 0"
+    how = lambda e: "छोड़ा" if e.get("skip") else ("auto" if e.get("auto") else ("मंज़ूर" if e.get("approved") else "?"))
+    return "AF|आज %d|" % len(rows) + "|".join("%s %s %s %s" % (_hm(e["at"]), str(e.get("action"))[:14], how(e), str(e.get("result") or "")[:16]) for e in rows[-6:])
+
+
+def ot_line(state, app_version, next_staged):
+    st = state or {}
+    cur = ("कोड%s %s" % (st.get("ota"), str(st.get("sha") or "")[:7])) if st.get("active") else ("APK का अपना कोड" + ((" (" + str(st.get("why"))[:30] + ")") if st.get("why") else ""))
+    return "OT|%s|ऐप %s|%s" % (cur, app_version, ("नया कोड%s तैयार - ऐप दोबारा खोलें" % next_staged) if next_staged else "नया नहीं")
+
+
+_SH = (("हर बॉक्स अकेले", None), ("15-मिनट औसत चाल", "mv"), ("VIX के हिसाब", "vx"), ("ADX के हिसाब", "adx"), ("समय के हिसाब", "tm"),
+       ("सेक्टर के साथ", "sec+"), ("सेक्टर के उल्टा", "sec-"), ("OI बदलाव", "oi"), ("सबसे ज़्यादा आगे", "top3"), ("क्रम: बाकी", "rest"),
+       ("इंडेक्स से आगे", "rs"), ("गैप की दिशा", "gap"))
+_BAND = {"सुबह(<11)": "am", "दोपहर(11-14)": "mid", "बाद(14+)": "pm"}
+_PART = re.compile(r"(\S+)\s+(\d+)%\s*\((\d+) में\)")
+_ONE = re.compile(r"(\d+)%\s*\((\d+) में\)")
+
+
+def sh_codes(lines):
+    """12 shadow word lines -> 2-3 code lines: SH|band groups (mv/vx/adx/tm) and SH|single checks (sec/oi/top3/rest/rs/gap). %/n = right%/samples."""
+    grp, one, other = [], [], []
+    for l in lines or []:
+        l = str(l).strip()
+        code = next((c for m, c in _SH if m in l), "?")
+        if code is None:
+            continue   # the box line repeats X
+        body = l.split(":", 1)[-1] if ":" in l else l
+        if code in ("mv", "vx", "adx", "tm"):
+            parts = ["%s:%s/%s" % (_BAND.get(b, b.replace("%", "")), p, n) for b, p, n in _PART.findall(body)]
+            if parts:
+                grp.append("%s %s" % (code, " ".join(parts)))
+        elif code != "?":
+            m = _ONE.search(body)
+            if m:
+                one.append("%s %s/%s" % (code, m.group(1), m.group(2)))
+        elif l:
+            other.append(l[:60])
+    out = []
+    if grp:
+        out.append("SH|" + "|".join(grp))
+    if one:
+        out.append("SH|" + "|".join(one))
+    if other:
+        out.append("SH|" + " • ".join(other[:3]))
+    return out or ["SH|आज का नमूना नहीं"]
+
+
+KEY = ("DR|top ऐप की सबसे ज़्यादा 3 त्रुटियाँ (जगह:किस्म xबार)|कुल • PU फ़ोन से पेपर-इंजन कॉल फेल: आज बार|पहला-आख़िरी|कॉल:बार|आख़िरी 4 • "
+       "AF फ़ोन-डॉक्टर के आदेश: समय आदेश auto/मंज़ूर/छोड़ा नतीजा • OT फ़ोन पर चल रहा OTA कोड|APK|नया तैयार? • "
+       "SH शैडो जाँच बैंड:सही%/नमूने: mv नाम की 15मि चाल vx VIX adx ADX tm समय (am/mid/pm) • sec+/sec- सेक्टर साथ/उल्टा oi OI top3/rest इंडेक्स से आगे-पीछे rs आगे=तेज़ी gap गैप")

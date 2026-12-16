@@ -3781,6 +3781,9 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
             _re.append((nm, len(lst), rs, sum(x["exit"]["pnl"] for x in lst if isinstance((x.get("exit") or {}).get("pnl"), (int, float)))))
         if _re:
             out.append("RE|" + "|".join("%s n%d sl15→%d %+d" % r for r in sorted(_re, key=lambda r: -r[1])[:6]))
+    _da = da_line(js)
+    if _da:
+        out.append(_da)
     _ew = {}
     for r in tape or []:   # B592: what the engine refusals / bot errors were, top 3
         if isinstance(r, dict) and r.get("ew") and r.get("t", 0) >= (day_start or 0):
@@ -3807,7 +3810,8 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
         c = str(r.get("c"))
         c = "prem" if c.startswith("प्रीमियम ₹") else c
         codes.setdefault(c, []).append(r)
-    for code, rs in sorted(codes.items(), key=lambda kv: -len(kv[1]))[:14]:
+    _rk = sorted(codes.items(), key=lambda kv: -len(kv[1]))
+    for code, rs in _rk[:8]:   # B595 (owner 16 Dec): top 8, the rest in one line
         judged = right = 0
         for r in rs:
             d, o = r.get("bd") or r.get("fd"), r.get("o15")
@@ -3815,6 +3819,8 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
                 judged += 1
                 right += 1 if (o > 0) == (d > 0) else 0
         out.append("R|%s|%d|%s" % (code[:12], len(rs), ("%d%%/%d" % (round(100.0 * right / judged), judged)) if judged else "-"))
+    if len(_rk) > 8:
+        out.append("R|बाकी|%d कोड|%d|%s" % (len(_rk) - 8, sum(len(v) for _, v in _rk[8:]), ",".join("%s:%d" % (c[:9], len(v)) for c, v in _rk[8:14])))
     _nx = {}
     for r in codes.get("refresh") or []:   # B587 33f: what the "refresh" waits would meet next (the gate after fresh data)
         if r.get("nx"):
@@ -3846,6 +3852,49 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     return out
 
 
+DA_OLD_S = 300
+
+
+def da_line(js):
+    """B595 (owner 16 Dec): trades whose box data was older than 5 minutes at entry (from the T-line da ages), e.g. TITAN O1052."""
+    bad = []
+    for j in js or []:
+        da = j.get("da") if isinstance(j.get("da"), dict) else {}
+        old = sorted(((k, v) for k, v in da.items() if k != "R" and isinstance(v, (int, float)) and v > DA_OLD_S), key=lambda kv: -kv[1])
+        if old:
+            bad.append("%s@%s %s" % (j.get("name"), datetime.fromtimestamp(j.get("t", 0), IST).strftime("%H%M"), " ".join("%s%d" % kv for kv in old[:3])))
+    withda = sum(1 for j in js or [] if isinstance(j.get("da"), dict) and j["da"])
+    if not withda:
+        return None
+    return "DA|>%ds|n%d/%d" % (DA_OLD_S, len(bad), withda) + ("|" + "|".join(bad[:8]) if bad else "")
+
+
+def tb_stats(journal, day_start=None):
+    """B595: [n, wins, total] of the bot's own trades where the move had already run at entry (the TB 'चल-निकली' group) - kept per day for the H table."""
+    a = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0) and not _is_tap(j)
+         and isinstance((j.get("exit") or {}).get("pnl"), (int, float)) and isinstance(j.get("mc"), dict) and j["mc"].get("m15") and _mc_ran(j["mc"])]
+    return [len(a), sum(1 for j in a if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in a)] if a else None
+
+
+def q429_line(tape, day_start, em):
+    """B595 (owner 16 Dec): what the Dhan 429s cost - minutes with a 429 (em = {"HH:MM": n} from dhan-count.json) matched with the bot's
+    decision rows in those minutes: fresh-data waits ("refresh"), trades taken, bot errors."""
+    em = em if isinstance(em, dict) else {}
+    hm = lambda ts: datetime.fromtimestamp(ts, IST).strftime("%H:%M")
+    dec = [r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)]
+    allref = [r for r in dec if r.get("c") == "refresh"]
+    if not em:
+        return "Q4|429 मिनट 0|ताज़ा-डेटा रुके %d (सब बिना 429)" % len(allref)
+    inm = [r for r in dec if hm(r["t"]) in em]
+    ref = [r for r in inm if r.get("c") == "refresh"]
+    tk = [r for r in inm if r.get("c") in ("taken", "सौदा लिया")]
+    ew = [r for r in tape or [] if isinstance(r, dict) and r.get("ew") and r.get("t", 0) >= (day_start or 0) and hm(r["t"]) in em]
+    ok15 = [r for r in ref if (r.get("bd") or r.get("fd")) and r.get("o15") is not None and abs(r["o15"]) >= 0.03]
+    right = sum(1 for r in ok15 if (r["o15"] > 0) == ((r.get("bd") or r.get("fd")) > 0))
+    return "Q4|429 मिनट %d (%d बार)|उन मिनटों में फ़ैसले %d|ताज़ा-डेटा रुके %d/%d|सही-दिशा वाले रुके %d/%d|सौदे लिए %d|बोट-त्रुटि %d" % (
+        len(em), sum(em.values()), len(inm), len(ref), len(allref), right, len(ok15), len(tk), len(ew))
+
+
 def kind_stats(twins, journal, day_start=None):
     """B576: {kind: [n, wins, total]} for today - AS = the real (straight) trades of the journal, every other key a paper twin track."""
     out = {}
@@ -3875,14 +3924,21 @@ def rules_line():
         SIMPLE_PCT, os.environ.get("BOTKING_BOXES", "T,C,M,F,O").replace(",", ""), MIN_BOXES, 1 if REAL_STRAIGHT else 0)
 
 
-def compact_extra(journal, tape, day_start, fstat=None, cost_per_order=25.0):
-    """B576: more BK2 lines - M market (NIFTY from the tape), P money check (bot net / costs / gross), N per-name funnel, G gate counters."""
+def compact_extra(journal, tape, day_start, fstat=None, cost_per_order=25.0, vix=None):
+    """B576: more BK2 lines - M market (NIFTY from the tape), P money check (bot net / costs / gross), N per-name funnel, G gate counters.
+    B595: M also for BANKNIFTY / SENSEX (when the tape has them) and India VIX (last value / change)."""
     out = []
-    ni = [r for r in tape or [] if isinstance(r, dict) and r.get("n") == "NIFTY" and r.get("t", 0) >= (day_start or 0) and isinstance(r.get("s"), (int, float))]
-    if ni:
-        ss = [r["s"] for r in ni]
-        o, h, l, c = ss[0], max(ss), min(ss), ss[-1]
-        out.append("M|NIFTY|o%.0f h%.0f l%.0f c%.0f|rng%.2f%%|mv%+.2f%%|%s" % (o, h, l, c, 100.0 * (h - l) / o, 100.0 * (c - o) / o, "T" if abs(c - o) >= 0.6 * (h - l) else "R"))
+    for _ix in ("NIFTY", "BANKNIFTY", "SENSEX"):
+        ni = [r for r in tape or [] if isinstance(r, dict) and r.get("n") == _ix and r.get("t", 0) >= (day_start or 0) and isinstance(r.get("s"), (int, float))]
+        if ni:
+            ss = [r["s"] for r in ni]
+            o, h, l, c = ss[0], max(ss), min(ss), ss[-1]
+            if o:
+                out.append("M|%s|o%.0f h%.0f l%.0f c%.0f|rng%.2f%%|mv%+.2f%%|%s" % ({"BANKNIFTY": "BN", "SENSEX": "SX"}.get(_ix, _ix), o, h, l, c, 100.0 * (h - l) / o, 100.0 * (c - o) / o, "T" if abs(c - o) >= 0.6 * (h - l) else "R"))
+        elif _ix != "NIFTY":
+            out.append("M|%s|टेप में नहीं" % {"BANKNIFTY": "BN", "SENSEX": "SX"}[_ix])
+    if isinstance(vix, dict) and vix.get("ltp") is not None:
+        out.append("M|VIX|%s|chg%s%%|@%s" % (vix.get("ltp"), vix.get("chg"), datetime.fromtimestamp(vix["at"], IST).strftime("%H%M") if isinstance(vix.get("at"), (int, float)) else "-"))
     js = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0)]
     done = [j for j in js if isinstance((j.get("exit") or {}).get("pnl"), (int, float))]
     if js:
@@ -3896,10 +3952,14 @@ def compact_extra(journal, tape, day_start, fstat=None, cost_per_order=25.0):
         c = "prem" if c.startswith("प्रीमियम ₹") else c[:9]
         d = per.setdefault(r.get("n"), {})
         d[c] = d.get(c, 0) + 1
-    rows = sorted(per.items(), key=lambda kv: (-kv[1].get("taken", 0) - kv[1].get("सौदा लिया", 0), -sum(kv[1].values())))[:12]
+    _all = sorted(per.items(), key=lambda kv: (-kv[1].get("taken", 0) - kv[1].get("सौदा लिया", 0), -sum(kv[1].values())))
+    rows = _all[:8]   # B595 (owner 16 Dec): top 8, the rest in one line
     for n, d in rows:
         top = sorted(d.items(), key=lambda kv: -kv[1])[:3]
         out.append("N|%s|%d|%s|T%d" % (n, sum(d.values()), ",".join("%s:%d" % kv for kv in top), d.get("taken", 0) + d.get("सौदा लिया", 0)))
+    if len(_all) > 8:
+        _rest = _all[8:]
+        out.append("N|बाकी|%d नाम|%d|T%d" % (len(_rest), sum(sum(d.values()) for _, d in _rest), sum(d.get("taken", 0) + d.get("सौदा लिया", 0) for _, d in _rest)))
     if isinstance(fstat, dict) and fstat:
         out.append("G|" + "|".join("%s:%s" % (k, (len(v) if isinstance(v, list) else v)) for k, v in sorted(fstat.items()) if k != "day"))
     return out

@@ -129,6 +129,15 @@ import json, sys, time
 path, rid, act, ok, text = sys.argv[1:6]
 json.dump({"id": rid, "action": act, "ok": ok == "1", "at": time.time(), "text": text[-3000:]}, open(path + ".tmp", "w"), ensure_ascii=False)
 import os; os.replace(path + ".tmp", path)
+try:   # B595: keep a day history too (server-action-result.json holds only the last action) - the coded report's AC line
+    hp = os.path.join(os.path.dirname(path), "action-history.jsonl")
+    with open(hp, "a") as fh:
+        fh.write(json.dumps({"at": int(time.time()), "action": act, "ok": ok == "1", "rid": rid[-8:]}) + "\n")
+    rows = open(hp).read().splitlines()
+    if len(rows) > 300:
+        open(hp + ".tmp", "w").write("\n".join(rows[-200:]) + "\n"); os.replace(hp + ".tmp", hp)
+except Exception:
+    pass
 PYR
 }
 RUNNER=botking-clone-signal-runner.service; GATE=botking-clone-v2.service

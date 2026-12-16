@@ -347,6 +347,7 @@ def app_main(page:ft.Page):
             except Exception:pass
     page.update=localized_update
     diagnostics=[]
+    err_tally={}   # B595
     display_failures={}  # Safe operation names/types only; never response bodies.
     dhan_batch_issue=[None]  # Active batch failure; cleared only after a verified batch succeeds.
     from threading import RLock
@@ -520,6 +521,12 @@ def app_main(page:ft.Page):
         building_doctor.error(area,type(exc).__name__)
         diagnostics.append(datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M:%S IST")+" "+area+": "+type(exc).__name__+suffix)
         del diagnostics[:-30]
+        try:   # B595: today's count per error kind for the coded report's DR|top line (the list above keeps only the last 30)
+            _d=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%Y-%m-%d")
+            if err_tally.get("_day")!=_d:err_tally.clear();err_tally["_day"]=_d
+            _k=(area+":"+type(exc).__name__)[:40]
+            if _k in err_tally or len(err_tally)<60:err_tally[_k]=err_tally.get(_k,0)+1
+        except Exception:pass
     def error_history_text():
         rows=[]
         for entry in diagnostics[-10:]:
@@ -13066,9 +13073,24 @@ console.log('BOT KING Lightweight Charts ready');
                 parts=["BOT KING V3 • पूरी रिपोर्ट (कोड) • "+stamp+" • ऐप "+str(APP_VERSION),str(code.get("text")).strip()]
                 r=doctor_cache.get("result") or {}
                 _dr=[f for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]
-                parts.append("\n".join(["DR|%s|%d"%(doctor_cache.get("at") or "—",len(_dr))]+["DR|%s|%s|%s"%(f.get("level"),f.get("area"),f.get("what")) for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]))
                 if not desk_cache.get("shadow") and clone_v2_gateway.connected:desk_cache["shadow"]=await desk_fetch("server_shadow") or desk_cache.get("shadow")
-                parts.append("\n".join("SH|"+str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "SH|आज का नमूना नहीं")
+                try:   # B595 (owner 16 Dec): DR top-3 errors, PU, AF, OT, SH in codes
+                    import v3_report_codes as _rc, clone_v2_gateway as _cgw
+                    _ph=_rc.dr_lines(doctor_cache.get("at"),_dr,diagnostics,{k:v for k,v in err_tally.items() if k!="_day"})
+                    _ph.append(_rc.pu_line(list(getattr(_cgw,"PU_LOG",[]))))
+                    _ph.append(_rc.af_line(list(doctor_guard.log)))
+                    _ph.append(_rc.ot_line(getattr(ota_boot,"STATE",None) if ota_boot else None,APP_VERSION,ota_next_staged()))
+                    _ph.extend(_rc.sh_codes((desk_cache.get("shadow") or {}).get("lines") or []))
+                    import hashlib as _hl
+                    _kh=_hl.sha1(_rc.KEY.encode("utf-8")).hexdigest()[:6]
+                    if prefs.get("report_key_seen")!=_kh:   # B595: the phone's key only when its codes change
+                        _ph.append("कुंजी3|v%s|नई: "%_kh+_rc.KEY);prefs["report_key_seen"]=_kh;save()
+                    else:_ph.append("कुंजी3|v%s|वही"%_kh)
+                    parts.append("\n".join(_ph))
+                except Exception as exc:
+                    log_error("report_codes",exc)
+                    parts.append("\n".join(["DR|%s|%d"%(doctor_cache.get("at") or "—",len(_dr))]+["DR|%s|%s|%s"%(f.get("level"),f.get("area"),f.get("what")) for f in _dr]))
+                    parts.append("\n".join("SH|"+str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "SH|आज का नमूना नहीं")
                 text="\n".join(parts)
                 page.set_clipboard(text)
                 page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))));return

@@ -29,7 +29,7 @@ class Telegram(unittest.TestCase):
     def test_wiring(self):
         root = Path(__file__).resolve().parents[1]
         self.assertIn("telegram_loop", (root / "backend/clone_signal_runner.py").read_text())
-        self.assertIn("telegram_alerts", (root / "backend/server_report.py").read_text())
+        self.assertNotIn("telegram_alerts", (root / "backend/server_report.py").read_text())   # B595: owner removed Telegram (09 Dec) - no report line any more
         inst = (root / "ops/install_server_away_20261127.sh").read_text()
         self.assertGreaterEqual(inst.count("telegram_alerts.py"), 4)
         sh = (root / "ops/install_telegram_20261130.sh").read_text()
