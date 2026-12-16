@@ -1695,6 +1695,13 @@ def ram_hist_sample(now, proc="/proc"):
                 break
     except (OSError, ValueError, IndexError):
         pass
+    try:   # B598 (owner 16 Dec): index chain ages during market hours (report CH|बाज़ार max)
+        _d = datetime.fromtimestamp(now, IST)
+        if _d.weekday() < 5 and 555 <= _d.hour * 60 + _d.minute <= 930:
+            row["ch"] = [int(now - c["t"]) if isinstance(c, dict) and type(c.get("t")) in (int, float) else None
+                         for c in (BOX_STATE["chains"].get(n) for n in ("NIFTY", "BANKNIFTY", "SENSEX"))]
+    except Exception:
+        pass
     for key, unit in (("gq", "botking-clone-v2.service"), ("rq", "botking-clone-signal-runner.service")):   # B594: real RAM of each service incl. children (cgroup)
         for f in ("/sys/fs/cgroup/system.slice/%s/memory.current" % unit, "/sys/fs/cgroup/memory/system.slice/%s/memory.usage_in_bytes" % unit):
             try:

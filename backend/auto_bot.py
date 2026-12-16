@@ -460,10 +460,14 @@ def shadow_extra(bars, idx_bars=None, chain=None, vix=None):
 
 
 def box_leans(row):
-    """B508: the lean of every box (+1 bullish / -1 bearish / 0 equal) - stored on the tape so each box's own 15-minute hit rate can be measured (N is measured too although it no longer votes)."""
+    """B508: the lean of every box (+1 bullish / -1 bearish / 0 equal) - stored on the tape so each box's own 15-minute hit rate can be measured (N is measured too although it no longer votes).
+    B598 (owner 16 Dec "रिपोर्ट सुधार बनाओ"): the M cell keeps its lean in h30 / h60 (no top-level b/s), so its 30-minute part is measured here as M
+    (measurement only - box_confidence still does not count M)."""
     out = {}
     for k in ("T", "C", "M", "F", "N", "O"):
         c = (row or {}).get(k)
+        if k == "M" and isinstance(c, dict) and "b" not in c:
+            c = c.get("h30")
         if isinstance(c, dict) and type(c.get("b")) in (int, float) and type(c.get("s")) in (int, float):
             out[k] = 1 if c["b"] > c["s"] else (-1 if c["b"] < c["s"] else 0)
     return out
@@ -3739,6 +3743,25 @@ def _entry_code(j):
     return out
 
 
+def box_hits(dec):
+    """B598: {box: [checked, right]} - each box's lean vs the underlying's 15-minute move (>= 0.03%) over decision rows (X line, 5-day HX table)."""
+    bxr = {}
+    for r in dec or []:
+        o = r.get("o15") if isinstance(r, dict) else None
+        if o is None or abs(o) < 0.03 or not isinstance(r.get("bx"), dict):
+            continue
+        for k, v in r["bx"].items():
+            if v:
+                a = bxr.setdefault(k, [0, 0])
+                a[0] += 1
+                a[1] += 1 if (o > 0) == (v > 0) else 0
+    return bxr
+
+
+def box_hits_day(tape, day_start):
+    return box_hits([r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)])
+
+
 def compact_lines(journal, twins, tape, day_start, ast=None):
     """B575 (owner 15 Dec): BK2 - the day's whole picture in short codes (no words) so it reads fast and saves usage limit.
     T = every real trade; K = every paper track (n / wins / total / avg%% on premium); R = decision codes (count, share right 15 min later); X = each box alone;
@@ -3836,16 +3859,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
                     _j += 1
                     _r += 1 if (o > 0) == (d > 0) else 0
             out.append("TG|%s|%d|%s|T%d" % (_lab, len(_rs), ("%d%%/%d" % (round(100.0 * _r / _j), _j)) if _j else "-", sum(1 for r in _rs if r.get("c") == "taken")))
-    bxr = {}
-    for r in dec:
-        o = r.get("o15")
-        if o is None or abs(o) < 0.03 or not isinstance(r.get("bx"), dict):
-            continue
-        for k, v in r["bx"].items():
-            if v:
-                a = bxr.setdefault(k, [0, 0])
-                a[0] += 1
-                a[1] += 1 if (o > 0) == (v > 0) else 0
+    bxr = box_hits(dec)
     if bxr:
         out.append("X|" + "|".join("%s%d%%/%d" % (k, round(100.0 * a[1] / a[0]), a[0]) for k, a in sorted(bxr.items())))
     out.append("कुंजी: T|नाम|CE/PE strike|एंट्री-निकास hhmm|pk शिखर% lo तल%|कारण|नतीजा|लॉट|टैप=बोर्ड से हाथ का|d दिन T रुझान R दायरा z झूले में ऊ ऊपर बी बीच नी नीचे r पिछले 15मि चाल/नाम की आम 15मि चाल • TB बोट के सौदे: चाल-निकली (r≥आम) बनाम बाकी • K|ट्रैक S सीधा-जुड़वाँ I उल्टा CS/CI तुरंत TR रुझान WV वोट PB पुलबैक AP सादा VS नाम-की-चाल वाला स्टॉप|n सौदे|w जीते|कुल|औसत% • R|कोड|बार|15मि बाद सही%/नमूने")
