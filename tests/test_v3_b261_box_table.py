@@ -57,11 +57,11 @@ class RunnerRefresh(unittest.TestCase):
                  mock.patch.object(r, "oi_snapshot", lambda k, s, t, c: {"bullish": 45, "bearish": 55, "expiry": "2026-12-29", "pcr": 0.9}):
                 res = r.box_refresh("k", now, "2026-11-26", False, {"oi_lean": {"NIFTY": {"bullish": 30, "bearish": 70}}})
             table = json.loads(out_file.read_text())
-        self.assertEqual(table["count"], 54)
+        self.assertEqual(table["count"], 39)
         self.assertEqual(table["box_base"], "1m")
         self.assertEqual(table["rows"]["NIFTY"]["O"]["b"], 30)          # index O comes from the index OI lean
         self.assertEqual(table["rows"]["INFY"]["F"]["b"], 55)
-        self.assertEqual(res["rows"], 54)    # B268: candles come from box_fetch_loop; box_refresh only publishes
+        self.assertEqual(res["rows"], 39)    # B268: candles come from box_fetch_loop; box_refresh only publishes
         self.assertLess(len(json.dumps(table)), 120000)
 
 

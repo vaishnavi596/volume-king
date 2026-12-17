@@ -339,17 +339,17 @@ def weighted_vote(row, weights=None):
 VOTE_DROP = set(x.strip() for x in os.environ.get("BOTKING_VOTE_DROP", "RSI 14,SMC Structure,Liquidity Sweep").split(",") if x.strip()) if B484 else set()   # B486: filter-lab accuracy 38% each -> the bot ignores these votes; B505 (owner 10 Dec): Liquidity Sweep 49% joins them (the lab/report still shows them)
 
 
-# B511 (owner 10 Dec): sectors of the 51 shares, used ONLY to record how a name's sector peers moved (shadow, no vote). A name with fewer than 3 peers gets no sector reading.
+# B511 (owner 10 Dec): sectors of the roster shares, used ONLY to record how a name's sector peers moved (shadow, no vote). A name with fewer than 3 peers gets no sector reading.
+# B604 (owner 17 Dec): roster 51 -> 36; the 6 new NIFTY 50 names placed in their sectors (BSE/JIOFIN finance, MAXHEALTH health, ETERNAL/TATACONSUM consumer, INDIGO infra).
 SECTORS = {
     "बैंक": ("HDFCBANK", "ICICIBANK", "KOTAKBANK", "AXISBANK", "INDUSINDBK", "SBIN"),
-    "वित्त-बीमा": ("BAJFINANCE", "BAJAJFINSV", "SHRIRAMFIN", "HDFCLIFE", "SBILIFE"),
-    "IT": ("TCS", "INFY", "HCLTECH", "WIPRO", "TECHM"),
-    "ऑटो": ("MARUTI", "M&M", "EICHERMOT", "HEROMOTOCO", "TMPV", "TMCV", "BAJAJ-AUTO"),
-    "फ़ार्मा": ("SUNPHARMA", "CIPLA", "DRREDDY", "DIVISLAB", "APOLLOHOSP"),
-    "धातु-सीमेंट": ("TATASTEEL", "JSWSTEEL", "HINDALCO", "ULTRACEMCO", "GRASIM"),
-    "ऊर्जा": ("RELIANCE", "ONGC", "BPCL", "COALINDIA", "NTPC", "POWERGRID"),
-    "उपभोक्ता": ("HINDUNILVR", "ITC", "NESTLEIND", "BRITANNIA", "TITAN", "ASIANPAINT", "TRENT"),
-    "इंफ्रा": ("LT", "BEL", "ADANIPORTS", "ADANIENT"),
+    "वित्त-बीमा": ("BAJFINANCE", "BAJAJFINSV", "SHRIRAMFIN", "HDFCLIFE", "JIOFIN", "BSE"),
+    "IT": ("TCS", "INFY", "HCLTECH", "TECHM"),
+    "ऑटो": ("MARUTI", "M&M", "EICHERMOT", "TMPV", "BAJAJ-AUTO"),
+    "फ़ार्मा": ("DRREDDY", "DIVISLAB", "APOLLOHOSP", "MAXHEALTH"),
+    "धातु-ऊर्जा": ("HINDALCO", "RELIANCE"),
+    "उपभोक्ता": ("TITAN", "ETERNAL", "TATACONSUM"),
+    "इंफ्रा": ("LT", "BEL", "ADANIPORTS", "ADANIENT", "INDIGO"),
 }
 SECTOR_OF = {n: k for k, v in SECTORS.items() for n in v}
 
@@ -932,7 +932,7 @@ def night_lines(doc):
     def fmt(k):
         v = r[k]
         return "%s(दायरा %.1f%%, 15मि चाल %s, अपने सौदे %d/%d %+d)" % (k, v["atr"], ("%.2f%%" % v["m15"]) if v["m15"] is not None else "—", v["w"], v["n"], v["net"])
-    out = ["रात का शोध — पूल-इंजन का रात-रूप (डेटा %s तक, 54 नाम; सुबह का पूल-स्कोर इसी से हल्का झुकता है, सौदे सीधे इससे नहीं):" % doc.get("day")]
+    out = ["रात का शोध — पूल-इंजन का रात-रूप (डेटा %s तक, 39 नाम; सुबह का पूल-स्कोर इसी से हल्का झुकता है, सौदे सीधे इससे नहीं):" % doc.get("day")]
     out.append("  जाँच-कवरेज: %d/%d नाम जाँचे • दैनिक डेटा कम/ख़राब से छूटे: %s • 15मि-चाल का मिनट-डेटा नहीं (दायरे से काम चला): %s • जाँच के पैमाने: चाल+दायरा+अपने सौदों का नतीजा (दिन के बॉक्स/फ़िल्टर-वोट रात में नहीं गिने)" % (len(r), doc.get("total", len(r)), ", ".join(doc.get("skipped") or []) or "कोई नहीं", ", ".join(doc.get("no_m15") or []) or "कोई नहीं"))
     _bt = doc.get("at") or time.time()
     out.append("  A-सूची (पूरा ध्यान): " + " • ".join(fmt(k) + (" [बाहर %s तक, सौदा नहीं]" % BENCH_UNTIL if benched(k, _bt) else "") for k in doc["A"]))

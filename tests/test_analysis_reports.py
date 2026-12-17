@@ -11,7 +11,7 @@ from server_feed import DHAN_VERIFIED_SYMBOLS
 class AnalysisReportsTests(unittest.TestCase):
 
     def test_all_54_symbols_have_a_row_for_every_selected_filter_on_missing_data(self):
-        assert len(DHAN_VERIFIED_SYMBOLS) == 54
+        assert len(DHAN_VERIFIED_SYMBOLS) == 39
         for symbol in DHAN_VERIFIED_SYMBOLS:
             rows = complete_filter_rows({"reason": "Need 30 completed candles"}, DEFAULT_FILTERS)
             assert [r["name"] for r in rows] == DEFAULT_FILTERS
@@ -40,4 +40,4 @@ class AnalysisReportsTests(unittest.TestCase):
         rows[0]["status"] = "ERROR"
         assert audit.coverage(["TCS"])[1]["ANALYZED"] == 1
         audit.reset(("Dhan", "settings-v2"))
-        assert audit.coverage(DHAN_VERIFIED_SYMBOLS)[1]["PENDING"] == 54
+        assert audit.coverage(DHAN_VERIFIED_SYMBOLS)[1]["PENDING"] == 39

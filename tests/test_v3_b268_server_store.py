@@ -23,10 +23,10 @@ class NewsTone(unittest.TestCase):
 class QuoteDelta(unittest.TestCase):
     def test_row_time_moves_only_when_price_changes(self):
         runner.QUOTE_PREV.clear()
-        a = runner.quote_table({"quotes": {"SBIN": {"ltp": 1326.0}, "ITC": {"ltp": 300.0}}}, 1000, True)
-        b = runner.quote_table({"quotes": {"SBIN": {"ltp": 1327.0}, "ITC": {"ltp": 300.0}}}, 1003, True)
-        self.assertEqual((a["rows"]["SBIN"]["t"], a["rows"]["ITC"]["t"]), (1000, 1000))
-        self.assertEqual((b["rows"]["SBIN"]["t"], b["rows"]["ITC"]["t"]), (1003, 1000))   # ITC unchanged keeps its old time
+        a = runner.quote_table({"quotes": {"SBIN": {"ltp": 1326.0}, "TITAN": {"ltp": 300.0}}}, 1000, True)
+        b = runner.quote_table({"quotes": {"SBIN": {"ltp": 1327.0}, "TITAN": {"ltp": 300.0}}}, 1003, True)
+        self.assertEqual((a["rows"]["SBIN"]["t"], a["rows"]["TITAN"]["t"]), (1000, 1000))
+        self.assertEqual((b["rows"]["SBIN"]["t"], b["rows"]["TITAN"]["t"]), (1003, 1000))   # ITC unchanged keeps its old time
         runner.QUOTE_PREV.clear()
 
     def test_gateway_since_filter(self):
@@ -39,7 +39,7 @@ class OiNames(unittest.TestCase):
     def test_indices_return_between_share_blocks_and_every_share_appears_once(self):
         names = runner.oi_names()
         for idx in runner.SYMBOLS:
-            self.assertGreaterEqual(names.count(idx), 5)
+            self.assertGreaterEqual(names.count(idx), 4)
         shares = [n for n in names if n not in runner.SYMBOLS]
         self.assertEqual(sorted(shares), sorted(runner.STOCK_ROSTER))
 
@@ -82,7 +82,7 @@ class Stores(unittest.TestCase):
                     runner.box_publish(1000)
                 table = json.loads(runner.BOX_FILE.read_text())
                 self.assertEqual(table["rows"]["SBIN"]["news_tone"], "GOOD")
-                self.assertEqual(table["rows"]["ITC"]["news_tone"], "NEUTRAL")
+                self.assertEqual(table["rows"]["TITAN"]["news_tone"], "NEUTRAL")
                 self.assertIn("SBIN", table["missing"]["C"])
                 self.assertNotIn("SBIN", table["missing"]["T"])
             finally:

@@ -49,8 +49,8 @@ PRIV = Path(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-pr
 OUT = PRIV / "sim-latest.json"
 DATA_DIR = PRIV / "sim-data"
 INDICES = ("NIFTY", "BANKNIFTY", "SENSEX")
-DEFAULT_SHARES = ("RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "SBIN", "BAJFINANCE", "TATASTEEL", "MARUTI",
-                  "ONGC", "TECHM", "GRASIM", "ITC")
+DEFAULT_SHARES = ("RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "SBIN", "BAJFINANCE", "AXISBANK", "MARUTI",
+                  "LT", "TECHM", "TITAN", "ADANIENT")   # B604: roster 36 - removed names swapped for kept ones
 IV = {"NIFTY": 0.13, "BANKNIFTY": 0.15, "SENSEX": 0.14}
 IV_SHARE = 0.28
 LOT_DEFAULT = {"NIFTY": 65, "BANKNIFTY": 30, "SENSEX": 20}

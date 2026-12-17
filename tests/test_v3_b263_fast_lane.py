@@ -47,7 +47,7 @@ class FastLane(unittest.TestCase):
     def test_gateway_route_and_ttl(self):
         src = (ROOT / "backend" / "clone_v2_gateway.py").read_text()
         self.assertIn('"/clone-v2/snapshot/quotes"', src)
-        self.assertIn("len(selection) >= 50 and regular_session_now()", src)
+        self.assertIn("len(selection) >= 30 and regular_session_now()", src)
         self.assertIn("cache_ttl = min(cache_ttl, 2)", src)
 
     def test_quote_lane_is_read_only(self):

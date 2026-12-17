@@ -64,8 +64,10 @@ OI_EXPIRY_CACHE = {}
 NEWS_STATE = {"at": 0.0, "cue": {}}
 NEWS_EVERY_S = 600
 NEWS_ON = os.environ.get("BOTKING_NEWS", "0") == "1"   # B542 (owner 12 Dec): news box N retired, no headline fetch at all; BOTKING_NEWS=1 brings it back
-# B260: the 51 roster shares (same list as the phone); their F and N leans are rotated through a few per cycle.
-STOCK_ROSTER = ('ADANIENT', 'ADANIPORTS', 'APOLLOHOSP', 'ASIANPAINT', 'AXISBANK', 'BAJAJ-AUTO', 'BAJAJFINSV', 'BAJFINANCE', 'BEL', 'BHARTIARTL', 'BPCL', 'BRITANNIA', 'CIPLA', 'COALINDIA', 'DIVISLAB', 'DRREDDY', 'EICHERMOT', 'GRASIM', 'HCLTECH', 'HDFCBANK', 'HDFCLIFE', 'HEROMOTOCO', 'HINDALCO', 'HINDUNILVR', 'ICICIBANK', 'INDUSINDBK', 'INFY', 'ITC', 'JSWSTEEL', 'KOTAKBANK', 'LT', 'M&M', 'MARUTI', 'NESTLEIND', 'NTPC', 'ONGC', 'POWERGRID', 'RELIANCE', 'SBILIFE', 'SBIN', 'SHRIRAMFIN', 'SUNPHARMA', 'TATASTEEL', 'TCS', 'TECHM', 'TITAN', 'TMCV', 'TMPV', 'TRENT', 'ULTRACEMCO', 'WIPRO')
+# B260: the roster shares (same list as the phone); their F and N leans are rotated through a few per cycle.
+# B604 (owner 17 Dec): 51 -> 36: the top 30 by option turnover/range/trade result + the 6 current NIFTY 50 members that were missing
+# (BSE, ETERNAL, JIOFIN, INDIGO, MAXHEALTH, TATACONSUM). 21 names dropped (no chain, thin options, or poor results). 3 indices + 36 = 39.
+STOCK_ROSTER = ('ADANIENT', 'ADANIPORTS', 'APOLLOHOSP', 'AXISBANK', 'BAJAJ-AUTO', 'BAJAJFINSV', 'BAJFINANCE', 'BEL', 'BHARTIARTL', 'BSE', 'DIVISLAB', 'DRREDDY', 'EICHERMOT', 'ETERNAL', 'HCLTECH', 'HDFCBANK', 'HDFCLIFE', 'HINDALCO', 'ICICIBANK', 'INDIGO', 'INDUSINDBK', 'INFY', 'JIOFIN', 'KOTAKBANK', 'LT', 'M&M', 'MARUTI', 'MAXHEALTH', 'RELIANCE', 'SBIN', 'SHRIRAMFIN', 'TATACONSUM', 'TCS', 'TECHM', 'TITAN', 'TMPV')
 STOCK_STATE = {"fut": {}, "news": {}, "cursor": 0}
 NEWS_NAMES = {   # B295: Google News needs the company name, not the exchange ticker
     "ADANIENT": "Adani Enterprises", "ADANIPORTS": "Adani Ports", "APOLLOHOSP": "Apollo Hospitals", "ASIANPAINT": "Asian Paints",
@@ -80,7 +82,9 @@ NEWS_NAMES = {   # B295: Google News needs the company name, not the exchange ti
     "SBILIFE": "SBI Life Insurance", "SBIN": "State Bank of India", "SHRIRAMFIN": "Shriram Finance", "SUNPHARMA": "Sun Pharma",
     "TATASTEEL": "Tata Steel", "TCS": "Tata Consultancy Services", "TECHM": "Tech Mahindra", "TITAN": "Titan Company",
     "TMCV": "Tata Motors commercial vehicles", "TMPV": "Tata Motors passenger vehicles", "TRENT": "Trent Tata", "ULTRACEMCO": "UltraTech Cement",
-    "WIPRO": "Wipro"}
+    "WIPRO": "Wipro",
+    "BSE": "BSE Limited", "ETERNAL": "Eternal Zomato", "JIOFIN": "Jio Financial Services", "INDIGO": "IndiGo InterGlobe Aviation",
+    "MAXHEALTH": "Max Healthcare", "TATACONSUM": "Tata Consumer Products"}
 STOCK_FILE = Path(os.environ.get("BOTKING_STOCK_STATE", str(OUT_FILE.parent / "stock-state.json")))
 
 

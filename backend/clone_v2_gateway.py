@@ -910,7 +910,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             if full_index_batch and regular_session_now():
                 cache_ttl = min(cache_ttl, 10)
             # B263: the full roster batch (server quote lane, phones) is reused for 2 s in regular hours, not 20 s.
-            if len(selection) >= 50 and regular_session_now():
+            if len(selection) >= 30 and regular_session_now():   # B604: roster batch is 39 now
                 cache_ttl = min(cache_ttl, 2)
             if cache and 0 <= now - cache[0] < cache_ttl:
                 return JSONResponse(_with_ws(cache[1]), headers={"Cache-Control": "no-store"})

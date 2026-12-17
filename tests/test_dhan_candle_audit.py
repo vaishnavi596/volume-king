@@ -16,8 +16,8 @@ SPEC.loader.exec_module(AUDIT)
 
 class CandleAuditSessionTests(unittest.TestCase):
     def test_equity_and_full_universes_have_no_missing_indices(self):
-        self.assertEqual(len(AUDIT.audit_symbols()), 51)
-        self.assertEqual(len(AUDIT.audit_symbols(True)), 54)
+        self.assertEqual(len(AUDIT.audit_symbols()), 36)
+        self.assertEqual(len(AUDIT.audit_symbols(True)), 39)
         self.assertEqual(set(AUDIT.audit_symbols(True))-set(AUDIT.audit_symbols()),
                          {"NIFTY", "BANKNIFTY", "SENSEX"})
 
@@ -27,9 +27,12 @@ class CandleAuditSessionTests(unittest.TestCase):
         mapping = next(ast.literal_eval(node.value) for node in tree.body
             if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and
                 t.id == "DHAN_VERIFIED_INSTRUMENTS" for t in node.targets))
-        self.assertEqual(set(mapping), set(AUDIT.audit_symbols(True)))
-        self.assertEqual(len({(segment, sid) for segment, sid, _ in mapping.values()}), 54)
-        for symbol in AUDIT.audit_symbols():
+        # B604: the legacy server.py id table keeps its old 51+3 rows; the live gateway takes equity ids from the
+        # server registry, so the 6 new roster names are checked there, not here.
+        new6 = {"BSE", "ETERNAL", "JIOFIN", "INDIGO", "MAXHEALTH", "TATACONSUM"}
+        self.assertLessEqual(set(AUDIT.audit_symbols(True)) - new6, set(mapping))
+        self.assertEqual(len({(segment, sid) for segment, sid, _ in mapping.values()}), len(mapping))
+        for symbol in set(AUDIT.audit_symbols()) - new6:
             segment, sid, kind = mapping[symbol]
             self.assertEqual((segment, kind), ("NSE_EQ", "EQUITY"))
             self.assertIs(type(sid), int)
@@ -53,10 +56,10 @@ class CandleAuditSessionTests(unittest.TestCase):
             result = AUDIT.main(["--all-symbols", "--date", self.day.isoformat()])
         self.assertEqual(result, 0)
         self.assertEqual(set(seen), set(AUDIT.audit_symbols(True)))
-        self.assertEqual(len(seen), 54)
-        self.assertEqual(output.getvalue().count("filters 10/10"), 54)
+        self.assertEqual(len(seen), 39)
+        self.assertEqual(output.getvalue().count("filters 10/10"), 39)
         self.assertNotIn("x"*40, output.getvalue())
-        self.assertEqual(sleep.call_count, 53)
+        self.assertEqual(sleep.call_count, 38)
         self.assertTrue(all(call.args == (1.5,) for call in sleep.call_args_list))
 
     def test_full_audit_stops_at_first_rate_limit(self):

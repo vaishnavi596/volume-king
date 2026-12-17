@@ -51,10 +51,10 @@ class Unified54CoverageTests(unittest.TestCase):
     def test_exact_51_equities_plus_three_indices(self):
         equities = list_literal_assignment("src/main.py", "watch_symbols")
         symbols = feed_roster()
-        self.assertEqual(len(equities), 51)
-        self.assertEqual(len(set(equities)), 51)
+        self.assertEqual(len(equities), 36)
+        self.assertEqual(len(set(equities)), 36)
         self.assertFalse(INDEX.intersection(equities))
-        self.assertEqual(len(symbols), 54)
+        self.assertEqual(len(symbols), 39)
         self.assertEqual(symbols, set(equities) | INDEX)
 
     def test_shared_assessment_contract_not_index_only(self):

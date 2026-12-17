@@ -2622,7 +2622,7 @@ def app_main(page:ft.Page):
                     # B295: no clear direction, but the server kept the actual headlines: show the first one (display only, never a vote)
                     label="N • खबर: "+(str(_sv["heads"][0])[:24].rstrip()+"…")+srv_tag()
                     color=MUTED
-                elif (short=="F" and srv_table() and srv_box_row(sym) and srv_table().get("count",0)>=50
+                elif (short=="F" and srv_table() and srv_box_row(sym) and srv_table().get("count",0)>=30
                         and sym not in ("NIFTY","BANKNIFTY","SENSEX") and label.startswith("F WAIT")):
                     label="F WAIT • इस शेयर का F&O/फ़्यूचर्स नहीं मिला"
             # A missing engine remains WAIT regardless of calendar date.
@@ -3237,7 +3237,7 @@ def app_main(page:ft.Page):
         ]
 
     search=ft.TextField(label="Search in selected list",hint_text="e.g. RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2)
-    watch_symbols=["RELIANCE","HDFCBANK","ICICIBANK","TCS","INFY","BHARTIARTL","SBIN","ITC","LT","AXISBANK","KOTAKBANK","HINDUNILVR","BAJFINANCE","BAJAJFINSV","MARUTI","M&M","TITAN","SUNPHARMA","ULTRACEMCO","ASIANPAINT","NTPC","POWERGRID","TMPV","TMCV","TATASTEEL","JSWSTEEL","HCLTECH","WIPRO","TECHM","NESTLEIND","HINDALCO","ONGC","COALINDIA","ADANIENT","ADANIPORTS","BEL","TRENT","EICHERMOT","GRASIM","CIPLA","DRREDDY","APOLLOHOSP","DIVISLAB","SBILIFE","HDFCLIFE","BAJAJ-AUTO","HEROMOTOCO","BRITANNIA","INDUSINDBK","SHRIRAMFIN","BPCL"]
+    watch_symbols=["ADANIENT","ADANIPORTS","APOLLOHOSP","AXISBANK","BAJAJ-AUTO","BAJAJFINSV","BAJFINANCE","BEL","BHARTIARTL","BSE","DIVISLAB","DRREDDY","EICHERMOT","ETERNAL","HCLTECH","HDFCBANK","HDFCLIFE","HINDALCO","ICICIBANK","INDIGO","INDUSINDBK","INFY","JIOFIN","KOTAKBANK","LT","M&M","MARUTI","MAXHEALTH","RELIANCE","SBIN","SHRIRAMFIN","TATACONSUM","TCS","TECHM","TITAN","TMPV"]   # B604 (owner 17 Dec): 36 shares (was 51)
     # Exactly 70 distinct equity holdings across ALL five Watchlists.
     # The three Dashboard-only indices are separate and consume no equity slot.
     MAX_WATCHLIST_EQUITIES=70
@@ -3253,6 +3253,16 @@ def app_main(page:ft.Page):
                 expanded.extend(["TMPV","TMCV"] if item=="TATAMOTORS" else [item])
             group[:]=list(dict.fromkeys(expanded))
             watch_migrated=True
+    # B604 (owner 17 Dec): roster 51 -> 36. Once: drop the 21 removed shares from every list and add the 6 new ones to list 1.
+    if not prefs.get("roster_b604"):
+        _gone={"ASIANPAINT","BPCL","BRITANNIA","CIPLA","COALINDIA","GRASIM","HEROMOTOCO","HINDUNILVR","ITC","JSWSTEEL","NESTLEIND",
+               "NTPC","ONGC","POWERGRID","SBILIFE","SUNPHARMA","TATASTEEL","TMCV","TRENT","ULTRACEMCO","WIPRO"}
+        for group in watch_groups:
+            group[:]=[s_ for s_ in group if s_ not in _gone]
+        if watch_groups:
+            watch_groups[0][:]=list(dict.fromkeys(list(watch_groups[0])+[s_ for s_ in watch_symbols if not any(s_ in g for g in watch_groups)]))
+        prefs["roster_b604"]=1
+        watch_migrated=True
     # Re-apply the global cap and unique-list ownership after migrations.
     watch_groups=normalize_watchlists(watch_groups, maximum=70)  # 70 equities globally, never 70 per list
     if watch_migrated or watch_normalized:

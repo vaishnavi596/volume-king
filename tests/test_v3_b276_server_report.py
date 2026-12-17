@@ -9,14 +9,14 @@ import server_report as sr  # noqa: E402
 def lay(d, now, good=True):
     d = Path(d)
     (d / "autoupdate-status.json").write_text(json.dumps({"result": "UP_TO_DATE", "sha": "a" * 40, "applied_at": "x", "at": "y"}))
-    (d / "quotes-latest.json").write_text(json.dumps({"at": int(now) - 2, "count": 54}))
-    rows = {"S%d" % i: {"news_tone": "NEUTRAL"} for i in range(54)}
-    (d / "boxes-latest.json").write_text(json.dumps({"at": int(now) - 5, "count": 54, "rows": rows, "missing": {"T": [], "C": ["X"], "M": []}, "oi_stats": {"ok": 1}}))
-    (d / "scanner-latest.json").write_text(json.dumps({"at": int(now) - 5, "count": 54 if good else 3, "filters": list(range(17)),
+    (d / "quotes-latest.json").write_text(json.dumps({"at": int(now) - 2, "count": 39}))
+    rows = {"S%d" % i: {"news_tone": "NEUTRAL"} for i in range(39)}
+    (d / "boxes-latest.json").write_text(json.dumps({"at": int(now) - 5, "count": 39, "rows": rows, "missing": {"T": [], "C": ["X"], "M": []}, "oi_stats": {"ok": 1}}))
+    (d / "scanner-latest.json").write_text(json.dumps({"at": int(now) - 5, "count": 39 if good else 3, "filters": list(range(17)),
                                                        "super5": [{"symbol": "SBIN", "horizon": "2h"}]}))
     (d / "chains-latest.json").write_text(json.dumps({"rows": {"S%d" % i: {} for i in range(50)}}))
-    (d / "candles-latest.json.gz").write_bytes(gzip.compress(json.dumps({"bars": {"S%d" % i: [[1, 1, 1, 1, 1, 1]] for i in range(54)}}).encode()))
-    (d / "daily-latest.json").write_text(json.dumps({"bars": {"S%d" % i: [] for i in range(54)}}))
+    (d / "candles-latest.json.gz").write_bytes(gzip.compress(json.dumps({"bars": {"S%d" % i: [[1, 1, 1, 1, 1, 1]] for i in range(39)}}).encode()))
+    (d / "daily-latest.json").write_text(json.dumps({"bars": {"S%d" % i: [] for i in range(39)}}))
     (d / "dhan-expiry-view.json").write_text(json.dumps({"expires_at": datetime_iso(now + 20 * 3600)}))
 
 

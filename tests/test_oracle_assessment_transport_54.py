@@ -30,13 +30,13 @@ def payload(symbol, bad_id=None):
 
 class AssessmentTransport54Tests(TestCase):
     def test_shared_roster_covers_exactly_51_equities_and_three_indexes(self):
-        self.assertEqual(len(DHAN_VERIFIED_EQUITY_SYMBOLS), 51)
+        self.assertEqual(len(DHAN_VERIFIED_EQUITY_SYMBOLS), 36)
         self.assertEqual(DHAN_VERIFIED_INDEX_SYMBOLS,
                          frozenset(("NIFTY", "BANKNIFTY", "SENSEX")))
         self.assertFalse(DHAN_VERIFIED_EQUITY_SYMBOLS & DHAN_VERIFIED_INDEX_SYMBOLS)
         self.assertEqual(DHAN_VERIFIED_SYMBOLS,
                          DHAN_VERIFIED_EQUITY_SYMBOLS | DHAN_VERIFIED_INDEX_SYMBOLS)
-        self.assertEqual(len(DHAN_VERIFIED_SYMBOLS), 54)
+        self.assertEqual(len(DHAN_VERIFIED_SYMBOLS), 39)
 
     def test_client_and_backend_index_ids_are_statically_declared(self):
         import ast
@@ -54,7 +54,7 @@ class AssessmentTransport54Tests(TestCase):
             {name: mapping[name][:2] for name in DHAN_VERIFIED_INDEX_SYMBOLS},
             {"NIFTY": ("IDX_I", 13), "BANKNIFTY": ("IDX_I", 25),
              "SENSEX": ("BSE_I", 51)})
-        self.assertEqual(set(mapping), DHAN_VERIFIED_SYMBOLS)
+        self.assertLessEqual(DHAN_VERIFIED_SYMBOLS - {"BSE", "ETERNAL", "JIOFIN", "INDIGO", "MAXHEALTH", "TATACONSUM"}, set(mapping))   # B604: legacy id table
 
     def test_selected_equity_cooldown_observes_route_and_global_backoff(self):
         import time
@@ -144,7 +144,7 @@ class AssessmentTransport54Tests(TestCase):
                             feed.batch_quotes()
 
     def test_54_roster_allows_same_complete_placeholder_contract(self):
-        self.assertEqual(len(DHAN_VERIFIED_SYMBOLS), 54)
+        self.assertEqual(len(DHAN_VERIFIED_SYMBOLS), 39)
         feed = ServerDhanReadOnly()
         for symbol in sorted(DHAN_VERIFIED_SYMBOLS):
             with self.subTest(symbol=symbol):

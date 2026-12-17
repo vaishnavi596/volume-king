@@ -153,11 +153,11 @@ class ServerAngelFeed(AngelFeed):
 
 DHAN_VERIFIED_INDEX_SYMBOLS = frozenset(("NIFTY", "BANKNIFTY", "SENSEX"))
 
-# One explicit shared 51-equity roster plus three indices: 54 unique symbols.
+# One explicit shared equity roster plus three indices. B604 (owner 17 Dec): 51 -> 36 shares, 39 symbols.
 # Equity snapshot and index batch have separate provider lanes; do not treat
 # these as a single market request or confuse exchange freshness with cache age.
 DHAN_VERIFIED_EQUITY_SYMBOLS = frozenset((
-    "RELIANCE", "HDFCBANK", "ICICIBANK", "TCS", "INFY", "BHARTIARTL", "SBIN", "ITC", "LT", "AXISBANK", "KOTAKBANK", "HINDUNILVR", "BAJFINANCE", "BAJAJFINSV", "MARUTI", "M&M", "TITAN", "SUNPHARMA", "ULTRACEMCO", "ASIANPAINT", "NTPC", "POWERGRID", "TMPV", "TMCV", "TATASTEEL", "JSWSTEEL", "HCLTECH", "WIPRO", "TECHM", "NESTLEIND", "HINDALCO", "ONGC", "COALINDIA", "ADANIENT", "ADANIPORTS", "BEL", "TRENT", "EICHERMOT", "GRASIM", "CIPLA", "DRREDDY", "APOLLOHOSP", "DIVISLAB", "SBILIFE", "HDFCLIFE", "BAJAJ-AUTO", "HEROMOTOCO", "BRITANNIA", "INDUSINDBK", "SHRIRAMFIN", "BPCL"
+    "ADANIENT", "ADANIPORTS", "APOLLOHOSP", "AXISBANK", "BAJAJ-AUTO", "BAJAJFINSV", "BAJFINANCE", "BEL", "BHARTIARTL", "BSE", "DIVISLAB", "DRREDDY", "EICHERMOT", "ETERNAL", "HCLTECH", "HDFCBANK", "HDFCLIFE", "HINDALCO", "ICICIBANK", "INDIGO", "INDUSINDBK", "INFY", "JIOFIN", "KOTAKBANK", "LT", "M&M", "MARUTI", "MAXHEALTH", "RELIANCE", "SBIN", "SHRIRAMFIN", "TATACONSUM", "TCS", "TECHM", "TITAN", "TMPV"
 ))
 DHAN_VERIFIED_SYMBOLS = DHAN_VERIFIED_EQUITY_SYMBOLS | DHAN_VERIFIED_INDEX_SYMBOLS
 

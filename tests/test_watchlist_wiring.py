@@ -261,7 +261,7 @@ class WatchlistWiringTests(unittest.TestCase):
                       and any(isinstance(t, ast.Name) and t.id == "watch_symbols"
                               for t in node.targets))
         symbols = ast.literal_eval(assign.value)
-        self.assertEqual(len(symbols), 51)
+        self.assertEqual(len(symbols), 36)
         self.assertEqual(len(set(symbols)), len(symbols))
 
 

@@ -14,11 +14,11 @@ class ShadowExtraTests(unittest.TestCase):
     def test_sector_moves(self):
         ab = T.ab
         self.assertEqual(sum(len(v) for v in ab.SECTORS.values()), len(ab.SECTOR_OF))
-        for n in ("BAJAJ-AUTO", "TMCV", "LT", "SBIN"):
+        for n in ("BAJAJ-AUTO", "TMPV", "LT", "SBIN"):
             self.assertIn(n, ab.SECTOR_OF)
         mv = ab.sector_moves(lambda n: _bars(10, 100.0, 0.1) if ab.SECTOR_OF.get(n) == "IT" else None)
         self.assertEqual(set(mv), {"IT"})
-        self.assertEqual(len(mv["IT"]), 5)
+        self.assertEqual(len(mv["IT"]), 4)
 
     def test_gap_and_strength(self):
         ab = T.ab

@@ -28,10 +28,10 @@ class SharedAnalysisRuntimeTests(unittest.TestCase):
         _, v, _ = self.setup_app()
         with patch.object(v["dhan_feed"], "_call", side_effect=AssertionError("unexpected HTTP")):
             asyncio.run(v["refresh_shared_analysis"]())
-            self.assertEqual(len(v["watch_signal_cache"]), 54)
+            self.assertEqual(len(v["watch_signal_cache"]), 39)
             self.assertTrue(all(row["symbol"] in v["watch_symbols"] for row in v["top5_candidates"]))
             rows, counts = v["analysis_audit"].coverage(DHAN_VERIFIED_SYMBOLS)
-            self.assertEqual(counts["ANALYZED"], 54)
+            self.assertEqual(counts["ANALYZED"], 39)
             self.assertTrue(all(r["available_filters"] + r["unavailable_filters"] == 17 for r in rows))
             self.assertTrue(all(r["unavailable_filters"] >= 4 for r in rows))  # derivative evidence remains WAIT
             self.assertTrue(all(r["historical"] for r in v["watch_signal_cache"].values()))
@@ -51,7 +51,7 @@ class SharedAnalysisRuntimeTests(unittest.TestCase):
         v["filter_selected"][:] = ["MACD"]
         asyncio.run(v["refresh_shared_analysis"]())
         rows, counts = v["analysis_audit"].coverage(DHAN_VERIFIED_SYMBOLS)
-        self.assertEqual(counts["ANALYZED"], 54)
+        self.assertEqual(counts["ANALYZED"], 39)
         self.assertTrue(all(r["available_filters"] == 1 for r in rows))
 
     def test_newer_shared_history_replaces_older_scanner_snapshot(self):

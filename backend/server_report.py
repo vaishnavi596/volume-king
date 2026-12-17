@@ -316,7 +316,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     _sw = [x for x in (b.get("sweep_s") or []) if isinstance(x, (int, float))]
     if _sw:
         lines.append("कैंडल-सर्वे: आख़िरी %.0f s • पिछले %d में सबसे लंबा %.0f s • 60 s से ऊपर %d" % (_sw[-1], len(_sw), max(_sw), sum(1 for x in _sw if x > 60)))
-    check("boxes_complete", b.get("count") == 54 and all(len(miss.get(k, [])) <= 12 for k in ("TCM" if (market_open and _m437 < 14 * 60 + 30) else "TC")),  # B437: M (30/60 min) is empty by design after 14:30
+    check("boxes_complete", b.get("count") == 39 and all(len(miss.get(k, [])) <= 12 for k in ("TCM" if (market_open and _m437 < 14 * 60 + 30) else "TC")),  # B437: M (30/60 min) is empty by design after 14:30
           "T/C/M missing=%s" % {k: len(miss.get(k, [])) for k in "TCM"})
     if b.get("oi_stats"):
         lines.append("ऑप्शन चेन कॉल: %s" % b["oi_stats"])
@@ -341,7 +341,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     sa = int(now - s["at"]) if isinstance(s.get("at"), (int, float)) else None
     lines.append("Scanner: %s नाम • फ़िल्टर %s • Super Five %s • %s सेकंड पुराना" % (
         s.get("count", "?"), len(s.get("filters") or []), [x["symbol"] + ":" + str(x["horizon"]) for x in (s.get("super5") or [])], sa if sa is not None else "?"))
-    check("scanner_ok", s.get("count", 0) >= 40 and len(s.get("filters") or []) >= 15, "count=%s" % s.get("count"))
+    check("scanner_ok", s.get("count", 0) >= 30 and len(s.get("filters") or []) >= 15, "count=%s" % s.get("count"))
     check("scanner_fresh", sa is not None and (sa <= 300 if market_open else sa <= 21600), "age=%s" % sa)
 
     _ab_shared = None   # B481: the big auto-bot state is read ONCE per report and shared (a second copy pushed the gateway over its RSS guard)
@@ -479,7 +479,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     cd = _json(base / "candles-latest.json.gz", gz=True) or {}
     bars = cd.get("bars") or {}
     lines.append("1-मिनट कैंडल: %s नाम • कुल %s बार • फ़ाइल %s सेकंड पुरानी" % (len(bars), sum(len(v) for v in bars.values()), _age(base / "candles-latest.json.gz", now)))
-    check("candles", len(bars) >= 50, "names=%s" % len(bars))
+    check("candles", len(bars) >= 36, "names=%s" % len(bars))
     try:   # B478: stopped out earlier - did the market turn back our way? answered from the stored candles of the past days
         try:
             from . import auto_bot as _ab2
@@ -536,7 +536,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             lines.extend(_ab3.move_lines(_stt["mhist"], list(((_stt.get("night") or {}).get("A")) or [])))
     except Exception as exc:
         lines.append("रात का शोध नहीं बन सका (%s)" % type(exc).__name__)
-    check("daily", len(dl.get("bars") or {}) >= 40, "names=%s" % len(dl.get("bars") or {}))
+    check("daily", len(dl.get("bars") or {}) >= 30, "names=%s" % len(dl.get("bars") or {}))
 
     ex = _json(base / "dhan-expiry-view.json") or {}
     exp = ex.get("expires_at") or ex.get("expiry")

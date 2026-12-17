@@ -627,10 +627,10 @@ class AuditTests(unittest.TestCase):
                   for symbol in v['all_watch_symbols']()}
         with patch.object(feed,'equity_quotes_for_watchlist',return_value=complete):
             asyncio.run(v['refresh_watch_batch']())
-        self.assertEqual(len(complete),51)
+        self.assertEqual(len(complete),36)
         self.assertIsNone(v['dhan_batch_issue'][0])
-        self.assertIn('Dhan connected • 51/51',v['connection_status'].value)
-        self.assertIn('51/51 LTP • ',v['connection_status'].value)
+        self.assertIn('Dhan connected • 36/36',v['connection_status'].value)
+        self.assertIn('36/36 LTP • ',v['connection_status'].value)
         self.assertNotIn('verified LIVE',v['connection_status'].value)
         self.assertNotIn('batch failed',v['connection_status'].value)
 

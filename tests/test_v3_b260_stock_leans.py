@@ -18,7 +18,7 @@ class StockFutures(unittest.TestCase):
         self.assertIn("NIFTY", out)
 
     def test_roster_has_51_names(self):
-        self.assertEqual(len(r.STOCK_ROSTER), 51)
+        self.assertEqual(len(r.STOCK_ROSTER), 36)
 
     def test_stock_refresh_rotates_and_never_touches_index_ledger_keys(self):
         r.STOCK_STATE.update(fut={}, news={}, cursor=0)

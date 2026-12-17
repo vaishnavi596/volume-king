@@ -601,3 +601,11 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - 26 PreferenceWriter: later writes wait 0.25 s, a failed native write retries the same values with 2,4,8.. s pauses (max 5), error log once per 10 min.
 - Tests: tests/test_v3_b603_one_pipe.py (16); old wiring tests for urgent_quote / chain gap 3.3 / DH key updated.
 - Check tomorrow: WS hटा>0 and subs flat; DH qकौन ho/be small and काम phone 0; WS फ़ोन-रोका; TR T2 max <~60 s; CS n0; EP ages mostly <=10 s; S|ram cgNow; L/SH lines.
+
+## B604 (17 Dec)
+- Owner: keep 39 names (3 indices + top 30 shares + 6 current NIFTY 50 members), remove the other 21, the 6 trade live from 18 Dec, votes unchanged.
+- Kept 30 (ranked on 2-17 Dec data: option turnover, day range, trade % result, lot value; win% top20 44%, 21-30 33%, dropped 27%): ADANIENT DIVISLAB INFY INDUSINDBK SBIN HDFCBANK ICICIBANK RELIANCE TCS SHRIRAMFIN BAJFINANCE TMPV APOLLOHOSP TITAN BHARTIARTL M&M ADANIPORTS KOTAKBANK EICHERMOT HCLTECH BAJAJ-AUTO MARUTI HDFCLIFE LT BEL HINDALCO DRREDDY BAJAJFINSV TECHM AXISBANK.
+- Added (NIFTY 50 now, were missing): BSE ETERNAL JIOFIN INDIGO MAXHEALTH TATACONSUM. Removed 21: ASIANPAINT BPCL BRITANNIA CIPLA COALINDIA GRASIM HEROMOTOCO HINDUNILVR ITC JSWSTEEL NESTLEIND NTPC ONGC POWERGRID SBILIFE SUNPHARMA TATASTEEL TMCV TRENT ULTRACEMCO WIPRO.
+- Changed: runner STOCK_ROSTER (+news names), auto_bot SECTORS (shadow only), report boxes_complete count 39, sim_bot default shares, phone server_feed roster + watch_symbols + one-time watchlist migration (roster_b604), old audit script 36+3.
+- Ids/lots/expiry/futures/option contracts come from Dhan's scrip master by roster name; equity ids from the server registry. History: the daily-candle loop refetches 75 days for all names (file has <90% of the new roster), boxes load 1-minute bars of the last days at start; night pool engine adds the 6 to mhist. Expired-option history is not fetched by our code.
+- Check 18 Dec: खाली बॉक्स lines show no new name missing T/C/F/O; report रात का शोध has the 6; trades on new names in T lines.

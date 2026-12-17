@@ -46,8 +46,8 @@ def literal_roster(name):
 
 EQUITY_SYMBOLS = literal_roster("DHAN_VERIFIED_EQUITY_SYMBOLS")
 INDEX_SYMBOLS = literal_roster("DHAN_VERIFIED_INDEX_SYMBOLS")
-if len(EQUITY_SYMBOLS) != 51 or len(INDEX_SYMBOLS) != 3 or EQUITY_SYMBOLS & INDEX_SYMBOLS:
-    raise RuntimeError("Invalid Dhan disjoint 51+3 roster")
+if len(EQUITY_SYMBOLS) != 36 or len(INDEX_SYMBOLS) != 3 or EQUITY_SYMBOLS & INDEX_SYMBOLS:
+    raise RuntimeError("Invalid Dhan disjoint 36+3 roster")   # B604: was 51+3
 DHAN_VERIFIED_SYMBOLS = EQUITY_SYMBOLS | INDEX_SYMBOLS
 
 spec = spec_from_file_location("dhan_live_check", pathlib.Path(__file__).with_name("check-dhan-live.py"))
