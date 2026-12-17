@@ -1647,6 +1647,42 @@ class AutoBot:
             j["events"].append([int(now or self.clock()), text])
             del j["events"][:-25]
 
+    def _dview(self, name):
+        """B608 (owner 17 Dec, shadow only): the D (delta) box of the name's future, or None. Never votes."""
+        fn = self.deps.get("delta")
+        if not fn:
+            return None
+        try:
+            v = fn(name)
+        except Exception:
+            return None
+        return v if isinstance(v, dict) and v.get("lean") in (1, -1, 0) else None
+
+    def _bx_with_d(self, bx, name):
+        """B608: the box leans plus D (measured only - box_confidence never reads this dict)."""
+        v = self._dview(name)
+        if v is not None:
+            bx = dict(bx or {})
+            bx["D"] = v["lean"]
+        return bx
+
+    def _du_tick(self, j, prem, now):
+        """B608 U-turn watch (shadow only): while a trade is open, the first time its future makes a new high (CE) / new low (PE)
+        since entry while the last 5 minutes' delta leans the other way, note the time and the premium then (what an exit there gave)."""
+        v = self._dview(j.get("name"))
+        px = (v or {}).get("px")
+        if not isinstance(px, (int, float)) or px <= 0:
+            return
+        du = j.get("du")
+        if not isinstance(du, dict):
+            j["du"] = {"hi": px, "lo": px}
+            return
+        up = j.get("side") == "CE"
+        newx = px > du["hi"] if up else px < du["lo"]
+        du["hi"], du["lo"] = max(du["hi"], px), min(du["lo"], px)
+        if newx and "w" not in du and v.get("lean") == (-1 if up else 1) and isinstance(prem, (int, float)):
+            du["w"] = [int(now), prem]
+
     def _jopen(self, pos, name, side, strike, lots, premium, stop, target, partial, label, why, now):
         self.state.setdefault("journal", []).append({
             "id": pos["id"], "name": name, "side": side, "strike": strike, "lots": lots, "t": int(now), "entry": premium,
@@ -1657,9 +1693,11 @@ class AutoBot:
             j = self.state["journal"][-1]
             if isinstance(pos.get("entry"), (int, float)):
                 j["fill"] = pos["entry"]
+            if isinstance(pos.get("qty"), (int, float)) and pos["qty"] > 0:
+                j["qty"] = pos["qty"]   # B608: to put the U-turn shadow exit in rupees
             br = (self.deps["signals"](name) or (None, None))[0] if self.deps.get("signals") else None
             if isinstance(br, dict):
-                j["bx"] = box_leans(br)
+                j["bx"] = self._bx_with_d(box_leans(br), name)
                 j["da"] = {k: int(now - br[k]["t"]) for k in ("T", "C", "M", "F", "O")
                            if isinstance(br.get(k), dict) and type(br[k].get("t")) in (int, float) and br[k]["t"] > 0}
                 if type(br.get("t")) in (int, float) and br["t"] > 0:   # R = the whole box row (T/C/M come with it)
@@ -1709,6 +1747,10 @@ class AutoBot:
                     j["peak"], j["peak_t"] = px, int(now)
                 if px < j["trough"]:
                     j["trough"], j["trough_t"] = px, int(now)
+                try:
+                    self._du_tick(j, px, now)
+                except Exception:
+                    pass
                 if p.get("booked") and not j.get("booked_seen"):
                     j["booked_seen"] = True
                     self._jev(j["id"], "आधा मुनाफ़ा बुक हुआ @ %.2f (%+.1f%%)" % (px, 100.0 * (px - j["entry"]) / j["entry"]), now)
@@ -3082,7 +3124,7 @@ class AutoBot:
             return
         bd, bp, bn = box_confidence(box_row)
         fd, fp, fn = filter_confidence(scan_row)
-        st.update({"box": bp, "box_dir": bd, "boxes": bn, "filter": fp, "filter_dir": fd, "votes": fn, "at": int(now), "bx": box_leans(box_row)})
+        st.update({"box": bp, "box_dir": bd, "boxes": bn, "filter": fp, "filter_dir": fd, "votes": fn, "at": int(now), "bx": self._bx_with_d(box_leans(box_row), name)})
         if not bd or not fd:
             st["why"] = "आँकड़े अधूरे / बराबर (बॉक्स %d, फ़िल्टर वोट %d)" % (bn, fn)
             self.state["seen"].pop(name, None)
@@ -3834,6 +3876,10 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
         out.extend(loss_c_lines(js))
     except Exception:
         pass
+    try:   # B608 (owner 17 Dec, shadow only): D box coverage and the U-turn warning (new high/low while delta leans the other way)
+        out.extend(delta_lines(js, [r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)]))
+    except Exception:
+        pass
     _ew = {}
     for r in tape or []:   # B592: what the engine refusals / bot errors were, top 3
         if isinstance(r, dict) and r.get("ew") and r.get("t", 0) >= (day_start or 0):
@@ -3899,7 +3945,8 @@ DA_OLD_S = 300
 SHADOW_DATA_S = 60      # C1: box data older than this at entry
 SHADOW_DAY_AGAINST = -0.3   # C3: the name already moved this much (%) against the trade since the open
 SHADOW_RR_MIN = 1.0     # C6: target distance / stop distance below this
-SHADOW_CODES = (("C1", "पुराना-डेटा"), ("C2", "स्टॉप-बाद"), ("C3", "दिन-उल्टा"), ("C4", "बीच-ज़ोन"), ("C5", "बॉक्स-असहमत"), ("C6", "अनुपात"))
+SHADOW_CODES = (("C1", "पुराना-डेटा"), ("C2", "स्टॉप-बाद"), ("C3", "दिन-उल्टा"), ("C4", "बीच-ज़ोन"), ("C5", "बॉक्स-असहमत"), ("C6", "अनुपात"),
+                ("C7", "डेल्टा-उल्टा"))   # B608: the D (delta) box leaned against the trade at entry
 
 
 def shadow_flags(j, prev=None):
@@ -3918,6 +3965,7 @@ def shadow_flags(j, prev=None):
     five = [bx[k] for k in ("T", "C", "M", "F", "O") if k in bx]
     d = 1 if j.get("side") == "CE" else -1
     f["C5"] = (not all(v == d for v in five)) if len(five) == 5 else None
+    f["C7"] = (bx["D"] == -d) if bx.get("D") in (1, -1, 0) else None
     try:
         e, sp, tg = float(j["entry"]), float(j["stop"]), float(j["target"])
         f["C6"] = ((tg - e) / (e - sp) < SHADOW_RR_MIN) if e > sp and tg > e else None
@@ -3957,6 +4005,37 @@ def loss_c_lines(js):
         bp = sum(j["exit"]["pnl"] for j in blk)
         sp.append("%s रोकता n%d %+d→नेट %+d%s" % (c, len(blk), bp, net - bp, (" ?%d" % unk) if unk else ""))
     out.append("SH|नेट %+d|" % net + "|".join(sp))
+    return out
+
+
+def delta_lines(js, dec):
+    """B608: DF = decision rows that had a D (delta) lean / all decision rows, and how they leaned (+ / - / flat).
+    DU = open trades where the future made a new high (CE) / low (PE) while the last 5 minutes' delta leaned the other way:
+    count, premium % at that moment vs the real exit %, ₹ an exit there would have given vs the real ₹, and how often it was better. Shadow only."""
+    out = []
+    if dec:
+        dd = [r["bx"]["D"] for r in dec if isinstance(r.get("bx"), dict) and r["bx"].get("D") in (1, -1, 0)]
+        out.append("DF|%d/%d|+%d -%d =%d" % (len(dd), len(dec), dd.count(1), dd.count(-1), dd.count(0)))
+    w = [j for j in js or [] if isinstance(j, dict) and isinstance((j.get("du") or {}).get("w"), list) and j.get("entry")]
+    seen = sum(1 for j in js or [] if isinstance(j, dict) and isinstance(j.get("du"), dict))
+    if not w:
+        if seen:
+            out.append("DU|चेतावनी 0|देखे %d" % seen)
+        return out
+    wp, rp, wr, rr, better, done = [], [], 0.0, 0.0, 0, 0
+    for j in w:
+        e, wpx = float(j["entry"]), float(j["du"]["w"][1])
+        wp.append(100.0 * (wpx / e - 1))
+        ex = j.get("exit") or {}
+        if isinstance(ex.get("px"), (int, float)) and isinstance(ex.get("pnl"), (int, float)):
+            done += 1
+            rp.append(100.0 * (ex["px"] / e - 1))
+            q = j.get("qty") or 1
+            wr += (wpx - e) * q - 50.0   # qty = units at entry (lot size x lots); 50 = rough fees
+            rr += ex["pnl"]
+            better += 1 if wpx > ex["px"] else 0
+    out.append("DU|चेतावनी %d/%d|वहाँ %+.1f%%%s|%s" % (len(w), seen, sum(wp) / len(wp), (" असल %+.1f%%" % (sum(rp) / len(rp))) if rp else "",
+                                                ("बंद %d ≈₹%+d बनाम %+d|बेहतर %d" % (done, wr, rr, better)) if done else "सब खुले"))
     return out
 
 

@@ -39,8 +39,9 @@ DROPS_KEEP = 20
 
 
 # ---------------- packet parsing (little-endian, Dhan v2) ----------------
-def parse_packets(buf, now, store):
-    """Parse one binary WebSocket message (one or more Dhan packets) into `store`; returns the number of packets read."""
+def parse_packets(buf, now, store, dkeys=None):
+    """Parse one binary WebSocket message (one or more Dhan packets) into `store`; returns the number of packets read.
+    B608: for a key in `dkeys` (the futures of the 39 names) each full packet's new volume is counted as buy or sell (delta)."""
     n = 0
     i = 0
     while i + 8 <= len(buf):
@@ -72,6 +73,11 @@ def parse_packets(buf, now, store):
                 row["poi"] = poi
             elif code == 8 and len(pkt) >= 62:                   # full: quote + OI (+ 5-level depth)
                 ltp, _q, _ltt, _atp, vol, _ts, _tb, oi, _hoi, _loi, o, c, h, l = struct.unpack_from("<fHIfIIIIIIffff", pkt, 8)
+                if dkeys and key in dkeys:
+                    try:
+                        delta_tick(row, ltp, vol, now)
+                    except Exception:
+                        pass
                 _set_px(row, ltp, now)
                 row["vol"] = vol
                 row["oi"] = oi
@@ -89,6 +95,70 @@ def parse_packets(buf, now, store):
         n += 1
         i += size
     return n
+
+
+DELTA_GAP_S = 30.0   # B608: volume that arrives after this long without a packet is not counted
+DELTA_MINS = 30   # B608: 1-minute deltas kept per future (counters only, no raw ticks)
+
+
+def delta_tick(row, ltp, vol, now):
+    """B608 (owner 17 Dec, shadow only): classify the volume traded since the last full packet as buy (price at/above the previous ask)
+    or sell (at/below the previous bid); otherwise the tick rule against the previous price (same price keeps the last side).
+    Keeps in row["dl"]: pv last day volume, sd last side, m current minute, cur [delta, volume] of that minute,
+    mins [[minute, delta, volume], ...] (last 30 whole minutes), cum day delta, day (IST day number). Called before the row's price / bid / ask change."""
+    if not (ltp and ltp > 0 and ltp == ltp) or not isinstance(vol, int):
+        return
+    day = int((now + 19800) // 86400)
+    d = row.get("dl")
+    if not isinstance(d, dict) or d.get("day") != day:
+        d = row["dl"] = {"day": day, "pv": vol, "lt": now, "sd": 0, "m": int(now // 60), "cur": [0, 0], "mins": [], "cum": 0}
+        return
+    m = int(now // 60)
+    if m != d["m"]:
+        if d["cur"][1] > 0:
+            d["mins"].append([d["m"], d["cur"][0], d["cur"][1]])
+            del d["mins"][:-DELTA_MINS]
+        d["m"], d["cur"] = m, [0, 0]
+    dv = vol - d["pv"] if d["pv"] is not None and vol >= d["pv"] else 0
+    gap = now - d.get("lt", now)
+    d["pv"], d["lt"] = vol, now
+    if dv <= 0 or gap > DELTA_GAP_S:   # after a feed gap the missed volume cannot be sided - skip it
+        return
+    bid, ask, lp = row.get("bid"), row.get("ask"), row.get("ltp")
+    side = 0
+    if ask and ltp >= ask - 1e-6:
+        side = 1
+    elif bid and ltp <= bid + 1e-6:
+        side = -1
+    elif lp:
+        side = 1 if ltp > lp + 1e-6 else (-1 if ltp < lp - 1e-6 else d.get("sd", 0))
+    if not side:
+        return
+    d["sd"] = side
+    d["cur"][0] += side * dv
+    d["cur"][1] += dv
+    d["cum"] += side * dv
+
+
+DELTA_LEAN_MIN = 0.10   # B608: the last 5 minutes' delta must be at least 10% of their volume to lean
+
+
+def delta_view(row, now, mins=5, max_age=120.0):
+    """B608: {"lean": +1/-1/0, "d5": delta of the last `mins` minutes (whole ones + the current), "v5": their volume, "cum": day delta}
+    or None when the future has no recent counted volume."""
+    d = (row or {}).get("dl")
+    if not isinstance(d, dict) or not isinstance(row.get("t"), (int, float)) or now - row["t"] > max_age:
+        return None
+    m = int(now // 60)
+    parts = [x for x in d.get("mins") or [] if m - mins < x[0] < m]
+    if isinstance(d.get("m"), int) and m - mins < d["m"] <= m:   # the minute still being counted (not yet in mins)
+        parts = parts + [[d["m"], d["cur"][0], d["cur"][1]]]
+    v5 = sum(x[2] for x in parts)
+    if v5 <= 0:
+        return None
+    d5 = sum(x[1] for x in parts)
+    lean = (1 if d5 > 0 else -1) if abs(d5) >= DELTA_LEAN_MIN * v5 else 0
+    return {"lean": lean, "d5": d5, "v5": v5, "cum": d.get("cum", 0), "px": row.get("ltp")}
 
 
 def _set_px(row, ltp, now):
@@ -226,6 +296,7 @@ class LiveFeed:
     def __init__(self, creds, wants, off_file=None, clock=time.time, label="main"):
         self.creds, self.wants, self.off_file, self.clock, self.label = creds, wants, off_file, clock, label
         self.store = {}
+        self.dkeys = set()   # B608: keys whose full packets are counted as buy / sell volume (delta)
         self.subs = set()
         self.sub_at = {}
         self.ws = None
@@ -411,7 +482,7 @@ class LiveFeed:
                     self.st["msgs"] += 1
                     self.st["last"] = t
                     if isinstance(msg, bytes):
-                        self.st["packets"] += parse_packets(msg, t, self.store)
+                        self.st["packets"] += parse_packets(msg, t, self.store, self.dkeys)
             except Exception as exc:
                 self.st.update(connected=False, error=("%s: %s" % (type(exc).__name__, exc))[:120])
                 self.st["errors"] += 1

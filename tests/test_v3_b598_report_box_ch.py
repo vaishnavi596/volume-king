@@ -29,8 +29,8 @@ class B598(unittest.TestCase):
     def test_hx_table(self):
         with tempfile.TemporaryDirectory() as d:
             out = sr._days_update(d, "2026-12-17", {}, {"X": {"T": [100, 54], "M": [50, 21], "O": [200, 114]}})
-            self.assertIn("HX|दिन|T|C|M|F|O (सही%/नमूने)", out)
-            self.assertIn("HX|12-17|54/100|-|42/50|-|57/200", out)
+            self.assertIn("HX|दिन|T|C|M|F|O|D (सही%/नमूने)", out)   # B608: D (delta) added
+            self.assertIn("HX|12-17|54/100|-|42/50|-|57/200|-", out)
 
     def test_hx_absent_without_data(self):
         with tempfile.TemporaryDirectory() as d:

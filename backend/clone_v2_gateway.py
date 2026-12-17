@@ -2231,6 +2231,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         import market_flow as mflow
     # ---- B440: Dhan live tick feed (WebSocket). Prices / OI pushed by Dhan; every reader falls back to the old REST path when it has nothing fresh ----
     ws_feed = {"obj": None, "opt": None}
+    delta_fut = {}   # B608: name -> (seg, sid) of the future whose ticks are counted as buy / sell volume
     opt_win = {"at": 0.0, "names": {}}   # B572: name -> (expiry, atm, [(strike, CE pair, PE pair) x 7]) for the options connection
     app_post_watch = {}   # B518: pos_id -> (seg, sid, until) for the 60-minute premium watch after an exit
     try:
@@ -2249,6 +2250,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         post_watch = app_post_watch   # B518
         def _ws_wants():
             pairs = [v for k, v in known.items() if isinstance(v, tuple) and len(v) == 2]
+            _dk = {}
             for n in list(known):
                 try:
                     c = future_contract(n)
@@ -2256,6 +2258,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     c = None
                 if c:
                     pairs.append((c["seg"], c["sid"]))
+                    _dk[n] = (str(c["seg"]), str(c["sid"]))
+            try:   # B608 (owner 17 Dec, shadow only): count buy / sell volume (delta) on these futures only - no options
+                delta_fut.clear()
+                delta_fut.update(_dk)
+                if ws_feed.get("obj") is not None:
+                    ws_feed["obj"].dkeys = set(_dk.values())
+            except Exception:
+                pass
             try:
                 pairs.extend(paper.open_instruments().values())
             except Exception:
@@ -3469,12 +3479,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except (IndexError, KeyError, ValueError, TypeError):
             return None
 
+    def auto_delta(name):
+        """B608 (shadow only): the D box - {"lean", "d5", "v5", "cum", "px"} of the name's future from the live feed, or None."""
+        f, k = ws_feed.get("obj"), delta_fut.get(name)
+        if f is None or not k:
+            return None
+        try:
+            return dhan_ws.delta_view(f.store.get(k), time.time())
+        except Exception:
+            return None
+
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "tag": auto_tag, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "edit_levels": lambda pid, ch: paper.edit_levels(pid, ch), "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
-                    "fresh": auto_fresh, "want_fresh": auto_want, "px_src": auto_px_src,
+                    "fresh": auto_fresh, "want_fresh": auto_want, "px_src": auto_px_src, "delta": auto_delta,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
 
     class AutoRuleIn(BaseModel):
