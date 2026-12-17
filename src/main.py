@@ -13195,10 +13195,11 @@ console.log('BOT KING Lightweight Charts ready');
                     try:   # B606 (owner 17 Dec): what only the removed old reports showed - week/month totals, app stalls, order tap speed
                         _hp=[]
                         for _per,_lb in (("week","हफ़्ता"),("month","महीना")):
-                            _r=await desk_fetch("paper_report",_per,4,desk_cache.get("mode")) or {}
-                            _ds=[d for d in (_r.get("days") or []) if isinstance(d,dict)] if _r.get("ok") else []
-                            _hp.append("%s n%d w%d l%d %+.0f"%(_lb,sum(int(d.get("trades") or 0) for d in _ds),sum(int(d.get("wins") or 0) for d in _ds),
-                                                             sum(int(d.get("losses") or 0) for d in _ds),float(_r.get("total_pnl") or 0)) if _ds else _lb+" -")
+                            # B609 (owner 18 Dec): only THIS week / month (1 bucket; 4 buckets added 4 weeks / 4 months) and the net after fees, like HS
+                            _r=await desk_fetch("paper_report",_per,1,desk_cache.get("mode")) or {}
+                            _ds=[d for d in (_r.get("days") or []) if isinstance(d,dict)][:1] if _r.get("ok") else []
+                            _hp.append("%s %s n%d w%d l%d नेट %+.0f"%(_lb,str(_ds[0].get("period") or ""),int(_ds[0].get("trades") or 0),int(_ds[0].get("wins") or 0),
+                                                             int(_ds[0].get("losses") or 0),float(_ds[0].get("net") if _ds[0].get("net") is not None else (_ds[0].get("pnl") or 0))) if _ds else _lb+" -")
                         _ph.append("HP|"+"|".join(_hp))
                     except Exception as exc:log_error("report_hp",exc)
                     _fz=(["पिछली "+x for x in freeze_prev[-2:]]+list(freeze_log))[-3:]

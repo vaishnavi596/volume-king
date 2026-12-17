@@ -10,4 +10,4 @@ class OldReportsGone(unittest.TestCase):
         for code in ('_ph.append("HP|"', '"FZ|n%d"', '"OL|n%d"'):
             self.assertIn(code, SRC)
         key = (R / "src" / "v3_report_codes.py").read_text(encoding="utf-8")
-        self.assertIn("HP हफ़्ता/महीना", key)
+        self.assertIn("HP इस हफ़्ते", key)
