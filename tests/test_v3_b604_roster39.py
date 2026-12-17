@@ -66,3 +66,25 @@ class AfterFirstNightReport(unittest.TestCase):
         run = (ROOT / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")
         self.assertIn('and cached.get("roster") == list(STOCK_ROSTER)):', run)
         self.assertIn('"hyphen": 1, "roster": list(STOCK_ROSTER)}', run)
+
+
+class PoolBoardDropsRemovedName(unittest.TestCase):
+    def test_after_hours_step_drops_a_name_outside_the_universe(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "backend"))
+        import auto_bot as ab
+        uni = ["S%d" % i for i in range(36)]
+
+        class Fake:
+            state = {"pool": {"extras": ["S1", "POWERGRID", "S2"]}}
+            deps = {"universe": lambda: uni}
+            saved = 0
+            def _pool_cfg(self):
+                return {"enabled": True}
+            def _save(self):
+                Fake.saved += 1
+            _pool_last = 0.0
+        f = Fake()
+        ab.AutoBot._pool_step(f, 1e9, 22 * 60 + 5, [])   # 22:05: the re-rank itself does not run
+        self.assertEqual(f.state["pool"]["extras"], ["S1", "S2"])
+        self.assertEqual(Fake.saved, 1)

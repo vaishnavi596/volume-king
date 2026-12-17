@@ -1335,6 +1335,15 @@ class AutoBot:
     def _pool_step(self, now, minute, mine_open):
         pc = self._pool_cfg()
         uni = self.deps.get("universe")
+        _p0 = self.state.get("pool") or {}
+        if uni and _p0.get("extras"):   # B604: a share that left the roster leaves the board at once, also after hours (POWERGRID stayed on it at 22:05)
+            try:
+                _u = set(uni())
+            except Exception:
+                _u = set()
+            if len(_u) >= 30 and any(n not in _u for n in _p0["extras"]):
+                _p0["extras"] = [n for n in _p0["extras"] if n in _u]
+                self._save()
         if not pc.get("enabled") or not uni or minute < POOL_FIRST_MIN or minute > 15 * 60 + 30 or now - self._pool_last < POOL_CYCLE_S:
             return
         _prev = self._pool_last
