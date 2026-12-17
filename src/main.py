@@ -373,7 +373,7 @@ def app_main(page:ft.Page):
     paper_hb_cache={}  # B246: defined early; Home renders before the late workers are defined
     server_boxes_cache={}   # B265: server box table (T/C/M/F/N/O); fills EMPTY boxes only, never overrides the phone's own numbers
     server_quotes_cache={}  # B265: server prices, display fallback only
-    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{},"oilock":None,"f18":None,"shadow":None,"oi_slot":"0920","oi_names":"","oi_preset":"idx"}   # B278: server desk
+    desk_cache={"scanner":None,"advice":None,"book":None,"report":None,"book_day":None,"period":"day","mode":None,"text":"","kind":"health","msg":{},"seen":{},"oilock":None,"f18":None,"shadow":None,"oi_slot":"0920","oi_names":"","oi_preset":"idx","from_disk":None}   # B278: server desk; B607: from_disk = save time of a copy shown at app open
     def srv_table():
         """The server box table when it is fresh enough: 5 min in market hours, 6 h otherwise."""
         t=server_boxes_cache.get("table")
@@ -3219,7 +3219,7 @@ def app_main(page:ft.Page):
         # Diagnostics and news data remain available in their dedicated views.
         repair_board_signature[0]=None
         # B601 (owner 16 Dec): one Home for everyone - top strip, the one report button, trades, doctor, alerts, market board, pick board
-        return [update_bar(),report_button_row(),desk_positions_card(),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
+        return [update_bar(),desk_host("disk_age",disk_age_note),report_button_row(),desk_positions_card(),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
                 remembered_fold("home_shadow","शैडो जाँच",[shadow_card()])]
     def _old_full_home_retired():   # B601: the old long Home (light_layout=False) is retired; kept unreachable for one release, then deleted
         return [
@@ -11662,6 +11662,17 @@ console.log('BOT KING Lightweight Charts ready');
     def desk_text(line):
         text,color=line
         return txt(text,12,DESK_COLORS.get(color,MUTED))
+    def desk_old(at,limit):
+        """B607 (owner 17 Dec): too old to show - except the copy saved on the phone, shown at app open with its time until fresh data comes."""
+        if desk_cache.get("from_disk"):return False
+        try:return time.time()-float(at or 0)>limit
+        except (TypeError,ValueError):return True
+    def disk_age_note():
+        t=desk_cache.get("from_disk")
+        if not t:return ft.Container()
+        try:hm=datetime.fromtimestamp(float(t),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")
+        except Exception:hm="?"
+        return txt("पिछला डेटा • %s का • ताज़ा हो रहा है"%hm,11,GOLD,True)
     def desk_now_ok():
         return app_active[0] and not lifecycle_background[0] and clone_v2_gateway.connected
     def picks_data():
@@ -11669,7 +11680,7 @@ console.log('BOT KING Lightweight Charts ready');
         c=desk_cache.get("cards")
         b=(c or {}).get("picks") if isinstance(c,dict) else None
         if not isinstance(b,dict) or not isinstance(b.get("rows"),list) or not b["rows"]:return None
-        if time.time()-float(b.get("at") or 0)>240:return None
+        if desk_old(b.get("at"),240):return None
         return b
     def pick_open_ticket(r,mode="now"):
         """Board row -> Options ticket, filled with the board's strike, premium, lots, stop and target (all still editable).
@@ -11810,7 +11821,7 @@ console.log('BOT KING Lightweight Charts ready');
         c=desk_cache.get("cards")
         b=(c or {}).get("board") if isinstance(c,dict) else None
         if not isinstance(b,dict) or not isinstance(b.get("rows"),list) or not b["rows"]:return None
-        if time.time()-float(b.get("at") or 0)>180:return None
+        if desk_old(b.get("at"),180):return None
         return b
     def pool_board_view(b):
         rows=[]
@@ -12193,7 +12204,7 @@ console.log('BOT KING Lightweight Charts ready');
         """B304: paint the blocks the SERVER built (title/lines/whitelisted buttons). None when absent or old -> the local layout below is used."""
         c=desk_cache.get("cards")
         if not isinstance(c,dict) or c.get("version")!=1 or not isinstance(c.get("cards"),list):return None
-        if time.time()-float(c.get("at") or 0)>180:return None
+        if desk_old(c.get("at"),180):return None
         out=[]
         for card in c["cards"][:8]:
             _fold=card.get("id")=="closed" and len(card.get("lines") or [])>2
@@ -12221,6 +12232,7 @@ console.log('BOT KING Lightweight Charts ready');
         return out
     def desk_orders_body():
         book=desk_cache.get("book") or {}
+        _age=[disk_age_note()] if desk_cache.get("from_disk") else []   # B607
         rep=desk_cache.get("report") or {}
         period=desk_cache["period"]
         def pick_period(value):
@@ -12252,7 +12264,7 @@ console.log('BOT KING Lightweight Charts ready');
             cap3.append(ft.Row([ft.Container(desk_trade_row(o),expand=True),end_btn(o,"रद्द करें")],spacing=4))
         if len(cap3)==1:cap3.append(note("अभी कोई सौदा चल नहीं रहा, कोई प्रतीक्षा में नहीं"))
         _srv=server_cards_view()
-        body=(_srv if _srv else head+cap2+cap3)+[note("पिछले दिन/हफ़्ता/महीना की रिपोर्ट"),bar]
+        body=_age+(_srv if _srv else head+cap2+cap3)+[note("पिछले दिन/हफ़्ता/महीना की रिपोर्ट"),bar]
         if rep.get("days"):
             for d in rep["days"][:6 if period=="day" else 4]:
                 body.append(txt(desk.report_line(d),12,GREEN if (d.get("pnl") or 0)>0 else RED if (d.get("pnl") or 0)<0 else GOLD))
@@ -13081,7 +13093,12 @@ console.log('BOT KING Lightweight Charts ready');
         desk_refresh_busy[0]=True
         async def run():
             try:
-                desk_cache["cards"]=await desk_fetch("paper_cards") or desk_cache.get("cards")   # B304: server-built dashboard blocks + B327 pool board: fetched FIRST so Home fills before the slower tables
+                _fc=await desk_fetch("paper_cards")
+                desk_cache["cards"]=_fc or desk_cache.get("cards")   # B304: server-built dashboard blocks + B327 pool board: fetched FIRST so Home fills before the slower tables
+                if _fc and desk_cache.get("from_disk"):
+                    desk_cache["from_disk"]=None   # B607: fresh data is in, the saved copy's label goes
+                    desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
+                    if not desk_cache.get("typing"):desk_hosts_refresh("disk_age","orders","positions","open_live_*")
                 if not desk_cache.get("typing"):desk_hosts_refresh("board")   # B327: the board paints as soon as its own data is in
                 if time.time()-desk_cache.get("mhist_at",0)>300:   # B492: nightly per-share move history for the watchlist card (changes once a day); fetched early and the page repainted when it first arrives
                     _had=isinstance(desk_cache.get("mhist"),dict)
@@ -14897,7 +14914,8 @@ console.log('BOT KING Lightweight Charts ready');
         """B265: server price table every 4 s in market hours (60 s otherwise); display fallback only."""
         while True:
             q=server_quotes_cache.get("table") or {}
-            await asyncio.sleep(4 if q.get("market_open") else 60)
+            _quick=not server_quotes_cache.get("full_got") and server_quotes_cache.get("tries",0)<6   # B607 (owner 17 Dec): first prices at once after app open (was a 60 s wait)
+            await asyncio.sleep(1.5 if _quick else (4 if q.get("market_open") else 60))
             if not app_active[0] or lifecycle_background[0] or not clone_v2_gateway.connected:
                 continue
             try:
@@ -14910,6 +14928,7 @@ console.log('BOT KING Lightweight Charts ready');
                         merged=dict(held.get("rows") or {});merged.update(table["rows"])
                         table=dict(table,rows=merged,count=len(merged))
                 else:
+                    server_quotes_cache["tries"]=server_quotes_cache.get("tries",0)+1
                     table=await asyncio.to_thread(clone_v2_gateway.server_quotes)
                     if table:server_quotes_cache["full_got"]=time.monotonic()
             except asyncio.CancelledError:
@@ -14930,6 +14949,32 @@ console.log('BOT KING Lightweight Charts ready');
             if 0<=time.monotonic()-paper_hb_cache.get("at",-1e9)<60:
                 continue
             await paper_server_refresh()
+    async def desk_disk_keeper():
+        """B607 (owner 17 Dec): Home trades, pool board, order book, move history and server prices are kept on the phone, so a reopened app
+        shows the last data at once (labelled with its time) and then only fresh data replaces it. Saved at most every 30 s, only when changed."""
+        try:
+            saved=await asyncio.to_thread(market_store.get,"desk_last","latest") or {}
+            d=saved.get("data") if isinstance(saved.get("data"),dict) else {}
+            if d and type(saved.get("saved")) in (int,float) and 0<=time.time()-saved["saved"]<4*86400 and not desk_cache.get("cards"):
+                for k in ("cards","book","mhist"):
+                    if isinstance(d.get(k),dict) and not desk_cache.get(k):desk_cache[k]=d[k]
+                if isinstance(d.get("quotes"),dict) and not server_quotes_cache.get("table"):server_quotes_cache["table"]=d["quotes"]
+                desk_cache["from_disk"]=float(saved["saved"])
+                request_view_refresh(current[0])
+        except asyncio.CancelledError:raise
+        except Exception as exc:log_error("desk_disk_restore",exc)
+        last_sig=[None]
+        while True:
+            await asyncio.sleep(30)
+            try:
+                if desk_cache.get("from_disk") or not isinstance(desk_cache.get("cards"),dict):continue
+                data={k:desk_cache.get(k) for k in ("cards","book","mhist") if isinstance(desk_cache.get(k),dict)}
+                if isinstance(server_quotes_cache.get("table"),dict):data["quotes"]=server_quotes_cache["table"]
+                sig=hash(json.dumps(data,sort_keys=True,default=str))
+                if sig==last_sig[0]:continue
+                if await asyncio.to_thread(market_store.put,"desk_last",("latest",),{"saved":time.time(),"data":data}):last_sig[0]=sig
+            except asyncio.CancelledError:raise
+            except Exception as exc:log_error("desk_disk_save",exc)
     async def phone_stats_keeper():
         """B600: today's error tally (DR|top) and AP counts saved on the phone once a minute when changed, restored at start (same day only)."""
         try:
@@ -15296,6 +15341,7 @@ console.log('BOT KING Lightweight Charts ready');
     page.run_task(server_quotes_poll)
     page.run_task(server_desk_poll)
     page.run_task(phone_stats_keeper)   # B600
+    page.run_task(desk_disk_keeper)   # B607
     page.run_task(live_orders_fast_poll)
     # ---- B320: freeze watchdog (owner 02 Dec: Watchlist -> Home would not go back). The app loop beats every 0.25 s; a separate thread
     # notices when the beat stops for >1.5 s and records WHERE the loop is stuck (file:line function, last 6 frames) + the page.

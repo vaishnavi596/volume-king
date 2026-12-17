@@ -2521,7 +2521,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         low_ram = False
         try:   # B577: below ~50 MB free a forked report child (+190 MB) risks the OOM killer / 504; keep the last report (max 10 min old) instead
             _av = next(int(l.split()[1]) // 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable:"))
-            low_ram = _av < int(os.environ.get("BOTKING_REPORT_MIN_AV_MB", "50")) and job["out"] is not None and time.time() - job["at"] < 600
+            # B607 (owner 17 Dec): in market hours keep 250 MB free - the 11:58 report build took free RAM down to 38 MB
+            _min_av = int(os.environ.get("BOTKING_REPORT_MIN_AV_MARKET_MB", "250")) if regular_session_now() else int(os.environ.get("BOTKING_REPORT_MIN_AV_MB", "50"))
+            low_ram = _av < _min_av and job["out"] is not None and time.time() - job["at"] < 600
         except Exception:
             low_ram = False
         if low_ram and not job["running"]:
