@@ -24,11 +24,12 @@ def load_preferences(path,storage):
     return result
 
 class PreferenceWriter:
+    DEBOUNCE_S=0.25;BACKOFF_S=2.0;BACKOFF_MAX_S=60.0;RETRY_MAX=5;LOG_EVERY_S=600.0
     def __init__(self,page,path,revision=0,on_error=None):
         self.page=page;self.path=Path(path);self.revision=revision
         self.on_error=on_error or (lambda exc:None)
         self.lock=RLock();self.pending=None;self.running=False
-        self.status="Ready";self.disk_saved=False
+        self.status="Ready";self.disk_saved=False;self._last_log=-1e9
     def save(self,values):
         schedule=False
         with self.lock:
@@ -67,14 +68,34 @@ class PreferenceWriter:
                 self.on_error(exc);self.status="Local preferences saved" if self.disk_saved else "Preference save failed"
         return self.disk_saved
     async def flush(self):
+        # B603 (owner 17 Dec, 'preferences TimeoutError'): a slow native bridge timed out again and again because every tap wrote at once.
+        # Now: writes after the first one wait DEBOUNCE_S (taps in between are merged), a failed write is retried with a growing pause
+        # (BACKOFF_S, doubled, at most BACKOFF_MAX_S, at most RETRY_MAX times - the disk copy is already saved), and the error log
+        # gets one line per LOG_EVERY_S instead of one per tap.
+        first=True;fails=0
         while True:
+            if not first and self.DEBOUNCE_S>0:
+                await asyncio.sleep(self.DEBOUNCE_S)
+            first=False
             with self.lock:
                 snapshot=self.pending;self.pending=None
                 if snapshot is None:self.running=False;return
             try:
                 result=await self.page.client_storage.set_async("bot_king_preferences",snapshot)
                 if result is False:raise OSError("Native preference write rejected")
-                self.status="Preferences saved"
+                self.status="Preferences saved";fails=0
             except Exception as exc:
-                self.on_error(exc)
+                fails+=1
                 self.status="Local preferences saved" if self.disk_saved else "Preference save failed"
+                self._log_error(exc)
+                if fails>self.RETRY_MAX:
+                    continue
+                with self.lock:
+                    if self.pending is None:self.pending=snapshot   # retry the same values unless newer ones came
+                await asyncio.sleep(min(self.BACKOFF_MAX_S,self.BACKOFF_S*(2**(fails-1))))
+    def _log_error(self,exc):
+        import time as _t
+        now=_t.monotonic()
+        if now-self._last_log>=self.LOG_EVERY_S:
+            self._last_log=now
+            self.on_error(exc)

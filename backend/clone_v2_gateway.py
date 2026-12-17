@@ -228,6 +228,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         raise ValueError("Approved Clone V2 SSK required")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
+    try:   # B603 (owner 17 Dec, one pipe): mark who asked, so a phone request never reaches Dhan in market hours and DH splits by job
+        try:
+            from . import dhan_feed as _djob
+        except ImportError:
+            import dhan_feed as _djob
+
+        @app.middleware("http")
+        async def _mark_dhan_job(request, call_next):
+            _tok = _djob.set_job("runner" if (request.headers.get("x-botking-lane", "") == "server") else "phone")
+            try:
+                return await call_next(request)
+            finally:
+                _djob.reset_job(_tok)
+    except Exception:
+        _djob = None
+
 
     indices = {"NIFTY": ("IDX_I", 13), "BANKNIFTY": ("IDX_I", 25),
                "SENSEX": ("IDX_I", 51)}
@@ -1785,37 +1801,67 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         hit = opt_px_seen.get((seg, str(sid)))
         return hit[0] if hit and time.monotonic() - hit[1] <= max_age else None
 
-    def quote_one(seg, sid):
-        """One read-only LTP for the entry fill (shared spacing/quota gates)."""
-        _tick = ws_px(seg, sid, 3.0)   # B440: a live tick (<=3 s) is the fill price - no Dhan call
-        if _tick:
-            opt_px_seen[(seg, str(sid))] = (_tick, time.monotonic())
-            return _tick
-        left = quota_remaining()
-        if 0 < left <= 8.0:     # B326: the tail of a 30 s cooldown is waited out (the phone waits 10 s) instead of refusing the order
-            time.sleep(left + 0.2)
-        if quota_remaining() > 0:
-            _seen = opt_px_recent(seg, sid, 45.0)   # B347: during a Dhan cooldown a hand order uses the last real price seen <45 s ago, not a refusal
-            if _seen:
-                return _seen
-            # B349: a hand order for a NEW contract has no recent price; one single paced call is tried anyway (the cooldown protects the pollers,
-            # one owner tap is not a burst). Only if Dhan itself answers 429 again is the order refused.
-        with market_lock:
-            wait = QUOTE_GAP - (time.monotonic() - last_request[0])
-            if 0 < wait <= QUOTE_GAP:
-                time.sleep(wait)
-            last_request[0] = time.monotonic()
-            feed = provider()
-            reader = getattr(feed, "batch_ltp", None)
-            dhan_count("qho")   # B596: a hand order's fill price
-            if callable(getattr(feed, "urgent_quote", None)):
-                reader = feed.urgent_quote   # B352/B368: a hand order is never refused by the shared cooldown - also when only the FEED's own cooldown runs while the gateway clock is 0 (that gave 'Option quote unavailable')
+    BANK_MAX_AGE_S = float(os.environ.get("BOTKING_BANK_MAX_AGE_S", "60"))   # B603 (owner 17 Dec): a bank price up to 1 minute old is valid
+    bank_want = {}   # B603: (seg, sid) -> until; a strike the bank had no price for goes on the options connection for 10 minutes
+    quote_mode = threading.local()   # B603: "plan" (bot board / plan) | "bot" (bot entry) | "" (hand order from the phone)
+    bank_st = {"hit": 0, "miss_plan": 0, "rest": 0, "gate": 0, "gate_why": ""}
+    entry_px_meta = {}   # B603: (seg, sid) -> (price age s, tier) of the last entry price - the report shows it per trade
+
+    def bank_px(seg, sid, max_age=None):
+        """B603: (price, age s) from the live bank (WS tick, else the last REST price) no older than max_age; None if the bank has none."""
+        max_age = BANK_MAX_AGE_S if max_age is None else max_age
+        now = time.time()
+        for f in (ws_feed.get("obj"), ws_feed.get("opt")):
             try:
-                result = reader([(seg, sid)])
-            except Exception as exc:
-                if "429" in str(exc):
-                    quota_start()
-                raise HTTPException(503, "Option quote unavailable") from None
+                r = f.row(str(seg), str(sid)) if f is not None else None
+                if r and r.get("ltp") and now - r.get("t", 0) <= max_age:
+                    return float(r["ltp"]), now - r.get("t", 0)
+            except Exception:
+                pass
+        hit = opt_px_seen.get((seg, str(sid)))
+        if hit and time.monotonic() - hit[1] <= max_age:
+            return hit[0], time.monotonic() - hit[1]
+        return None
+
+    def quote_one(seg, sid):
+        """B603 (owner 17 Dec, one pipe): the entry/plan price comes from the server's live bank (<= 60 s old). A plan never asks Dhan:
+        with no bank price it is refused and the strike is put on the live feed. A hand order or a bot entry may make ONE normal
+        paced call (the shared cooldown is respected - no urgent bypass)."""
+        mode = getattr(quote_mode, "v", "") or ""
+        _b = bank_px(seg, sid)
+        if _b:
+            bank_st["hit"] += 1
+            entry_px_meta[(seg, str(sid))] = (int(_b[1]), "bank")
+            return _b[0]
+        bank_want[(str(seg), str(sid))] = time.time() + 600
+        if mode == "plan":
+            bank_st["miss_plan"] += 1
+            raise HTTPException(503, "भाव बैंक में नहीं (स्ट्राइक लाइव फ़ीड पर जोड़ी)")
+        if quota_remaining() > 0:
+            raise HTTPException(503, "Dhan cooldown: भाव बैंक में नहीं, थोड़ी देर बाद")
+        _tok = None
+        try:
+            _tok = _djob.set_job("bot" if mode == "bot" else "hand") if _djob is not None else None
+        except Exception:
+            _tok = None
+        try:
+            with market_lock:
+                wait = QUOTE_GAP - (time.monotonic() - last_request[0])
+                if 0 < wait <= QUOTE_GAP:
+                    time.sleep(wait)
+                last_request[0] = time.monotonic()
+                feed = provider()
+                dhan_count("qho" if mode != "bot" else "qbe")   # B596/B603: a hand order's / a bot entry's own price call
+                bank_st["rest"] += 1
+                try:
+                    result = feed.batch_ltp([(seg, sid)])
+                except Exception as exc:
+                    if "429" in str(exc) or type(exc).__name__ in ("DhanRateLimitError", "DhanCooldownError"):
+                        quota_start()
+                    raise HTTPException(503, "Option quote unavailable") from None
+        finally:
+            if _tok is not None:
+                _djob.reset_job(_tok)
         try:
             px = float(result["data"][seg][str(sid)]["last_price"])
         except (KeyError, TypeError, ValueError):
@@ -1823,6 +1869,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         if not (math.isfinite(px) and px > 0):
             raise HTTPException(503, "Option quote invalid")
         opt_px_seen[(seg, str(sid))] = (px, time.monotonic())
+        entry_px_meta[(seg, str(sid))] = (0, "rest")
         return px
 
     class PaperPreviewOption(BaseModel):
@@ -1920,6 +1967,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                                     option_levels_expiry(), body.stop_avg, pending, body.partial_pct)
         except ValueError as exc:
             raise HTTPException(422, "%s (server entry premium %.2f)" % (exc, entry)) from None
+        try:   # B603 item 14: how old the entry price was and the name's data tier (report EP line); record only
+            _m = entry_px_meta.get((contract["seg"], str(contract["sid"]))) or (None, "?")
+            _base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+            _po, _pp = mflow.read_priority(os.path.join(_base, "flow-priority.json"), time.time())
+            _tier = "t2" if (body.underlying in ATM_INDEXES or body.underlying in list(_po) + list(_pp)) else "t3"
+            with open(os.path.join(_base, "entry-px.jsonl"), "a", encoding="utf-8") as _fh:
+                _fh.write(json.dumps({"t": int(time.time()), "n": body.underlying, "k": body.strike, "s": body.side, "age": _m[0], "src": _m[1],
+                                      "tier": _tier, "bot": bool(getattr(quote_mode, "v", "") == "bot"), "wait": bool(pending)}, separators=(",", ":")) + "\n")
+        except Exception:
+            pass
         return paper_json({"position": pos, "entry_source": ("waiting limit entry" if pending else "server LTP at open")})
 
     def read_private_text(env_name, default, limit):
@@ -2213,7 +2270,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return list(dict.fromkeys((str(a), str(b)) for a, b in pairs))
 
         def _ws_opt_wants():   # B572: the 7 ATM strikes (CE + PE) of every name in the live-O window list
-            return [p for w in list(opt_win["names"].values()) for _k, ce, pe in w[2] for p in (ce, pe)]
+            out = [p for w in list(opt_win["names"].values()) for _k, ce, pe in w[2] for p in (ce, pe)]
+            out += [p for w in list((opt_win.get("wide") or {}).values()) for _k, ce, pe in w[2] for p in (ce, pe)]   # B603 item 10: index +-10
+            try:   # B603 item 4: strikes the bank was asked for and did not have (10 minutes)
+                _nw = time.time()
+                for _k in [k for k, v in list(bank_want.items()) if v < _nw]:
+                    bank_want.pop(_k, None)
+                out += list(bank_want)
+            except Exception:
+                pass
+            return list(dict.fromkeys((str(a), str(b)) for a, b in out))
 
         if os.environ.get("BOTKING_PAPER_POLL") == "1" and market_feed_factory is None:
             ws_feed["obj"] = dhan_ws.LiveFeed(_ws_creds, _ws_wants, off_file=os.path.join(
@@ -2436,18 +2502,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     _rep_jobs = {}
 
     @app.get("/clone-v2/server-report")
-    def server_report(kind: str = "health", x_botking_key: Optional[str] = Header(default=None)):
+    def server_report(kind: str = "health", fresh: int = 0, x_botking_key: Optional[str] = Header(default=None)):
         """B276: a plain-text server report (versions, ages, counts, token hours, paper engine, auto checks) for the phone's copy button."""
         authorized(x_botking_key)
         try:
             from . import server_report as srep
         except ImportError:
             import server_report as srep
+        _light = kind == "checks"   # B603 (owner 17 Dec): the phone Doctor's 5-minute check asks "checks" = the last health build up to 10 min old
         kind = kind if kind in ("health", "market", "orders", "code") else "health"   # B582: "code" = the one-button coded report
         # B495 (owner 10 Dec): in market hours the report took >20 s and the proxy answered 504. Now the report is built in a background thread;
         # this call waits at most 14 s for it, and a still-running build answers "pending" (the phone asks again). A report < 60 s old is reused.
         job = _rep_jobs.setdefault(kind, {"running": False, "out": None, "at": 0.0})
-        fresh = job["out"] is not None and time.time() - job["at"] < 60
+        # B603: a health build is reused for REPORT_REUSE_S (10 min) when the Doctor asks ("checks"), and in market hours also when an old
+        # app asks "health" without fresh=1 (22 builds on 17 Dec came from the Doctor, 2 from the owner's button); the button asks fresh=1.
+        _reuse = int(os.environ.get("BOTKING_REPORT_REUSE_S", "600")) if (kind == "health" and (_light or (not fresh and regular_session_now()))) else 60
+        fresh = job["out"] is not None and time.time() - job["at"] < _reuse
         low_ram = False
         try:   # B577: below ~50 MB free a forked report child (+190 MB) risks the OOM killer / 504; keep the last report (max 10 min old) instead
             _av = next(int(l.split()[1]) // 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable:"))
@@ -2481,7 +2551,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                         pass
             threading.Thread(target=_work, daemon=True).start()
         waited = 0.0
-        while job["running"] and waited < 14.0 and not (job["out"] is not None and time.time() - job["at"] < 60):
+        while job["running"] and waited < 14.0 and not (job["out"] is not None and time.time() - job["at"] < _reuse):
             time.sleep(0.5)
             waited += 0.5
         if job["out"] is not None and not job["running"]:
@@ -2677,10 +2747,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             p = os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "ws-status.json")
             tmp = p + ".tmp"
             extra = {"at": time.time(), "preopen": dict(ws_preopen), "lo": dict(live_oi_st)}   # B572
+            try:   # B603 items 15/18: bank use, tier-1 tick age of each open trade, window sizes
+                extra["bank"] = dict(bank_st, want=len(bank_want), win=len(opt_win.get("names") or {}), wide=len(opt_win.get("wide") or {}))
+                _t1 = {}
+                _nw = time.time()
+                for _sym, (_sg, _sd) in list(paper.open_instruments().items()):
+                    _r = None
+                    for _f in (f, ws_feed.get("opt")):
+                        _r = (_f.row(str(_sg), str(_sd)) if _f is not None else None) or _r
+                    _t1[_sym[:24]] = int(_nw - _r["t"]) if _r and _r.get("t") else None
+                extra["t1"] = _t1
+            except Exception:
+                pass
             o = ws_feed.get("opt")
             if o is not None:
                 os_ = o.status()
-                extra["opt"] = {k: os_.get(k) for k in ("connected", "age", "subs", "fresh5", "connects", "errors", "drops_n", "down_s", "resubs", "silence", "error")}
+                extra["opt"] = {k: os_.get(k) for k in ("connected", "age", "subs", "fresh5", "connects", "errors", "drops_n", "down_s", "resubs", "silence", "error", "unsubs")}
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(dict(f.status(), **extra), fh)
             os.replace(tmp, p)
@@ -2691,6 +2773,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     live_oi_st = {"names": 0, "ok": 0, "surges": 0, "at": None}
     surge_rec = {"obj": None}
     ATM_INDEXES = ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY")
+    OPT_WIN_MAX = int(os.environ.get("BOTKING_OPT_WIN_MAX", "60"))   # B603: was 24
+    IDX_WIDE = int(os.environ.get("BOTKING_IDX_WIDE", "10"))   # B603: index strikes each side on the live feed (PCR)
 
     def opt_window_refresh(now):
         """B572: every 30 s - which names get a live O window (indices + open trades + shortlist, at most 24) and their 7 ATM strikes
@@ -2700,9 +2784,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         opt_win["at"] = now
         base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
         _o, _p = mflow.read_priority(os.path.join(base, "flow-priority.json"), now)
-        names = [n for n in dict.fromkeys(list(ATM_INDEXES) + list(_o) + list(_p)) if n in option_known][:24]
+        # B603 item 9 (owner 17 Dec, tier 3): every option name gets its ATM+-3 window on the live feed (was the first 24), so every O is live
+        names = [n for n in dict.fromkeys(list(ATM_INDEXES) + list(_o) + list(_p) + sorted(option_known)) if n in option_known][:OPT_WIN_MAX]
         f = ws_feed["obj"]
         new = {}
+        wide = {}
         for n in names:
             try:
                 seg, sid = option_known[n]
@@ -2724,9 +2810,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 w = mflow.atm_window_pairs(es[1], spot, lambda k, side, _n=n, _e=es[0]: option_contract(_n, _e, k, side))
                 if w:
                     new[n] = (es[0], w[0], w[1])
+                if n in ATM_INDEXES and IDX_WIDE > 3:   # B603 item 10: indices +-10 strikes for a live PCR (the O lean keeps its 7 strikes)
+                    ww = mflow.atm_window_pairs(es[1], spot, lambda k, side, _n=n, _e=es[0]: option_contract(_n, _e, k, side), half=IDX_WIDE)
+                    if ww:
+                        wide[n] = (es[0], ww[0], ww[1])
             except Exception:
                 continue
         opt_win["names"] = new
+        opt_win["wide"] = wide
 
     prev_oi_day = {"day": None, "v": {}}
 
@@ -2779,6 +2870,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     surge_rec["obj"].add(n, now, e.get("vol"), e.get("spr"), day=day)
             mflow.write_live_oi(os.path.join(base, mflow.LIVE_OI_FILE), out, now)
             live_oi_st.update(names=len(opt_win["names"]), ok=len(out), surges=surge_rec["obj"].n, at=int(now), why=why)
+            try:   # B603 item 10: live PCR (put OI / call OI) over each index's +-10 strikes - report only, no vote
+                pcr = {}
+                for n, (exp, atm, pairs) in list((opt_win.get("wide") or {}).items()):
+                    c = p_ = 0
+                    for _k, ce, pe in pairs:
+                        rc, rp = o.row(*ce), o.row(*pe)
+                        c += (rc or {}).get("oi") or 0
+                        p_ += (rp or {}).get("oi") or 0
+                    if c > 0:
+                        pcr[n] = round(p_ / float(c), 2)
+                live_oi_st["pcr"] = pcr
+                live_oi_st["pcr_at"] = int(now)
+            except Exception:
+                pass
         except Exception as exc:
             live_oi_st["err"] = type(exc).__name__
 
@@ -2875,6 +2980,25 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return bool(st.get("connected")) and st.get("last") is not None and now - st["last"] <= 5
         except Exception:
             return False
+
+    BANK_GATE = os.environ.get("BOTKING_BANK_GATE", "1") != "0"
+
+    def bank_gate(now):
+        """B603 items 4/13 (owner 17 Dec): '' when a new bot entry may go, else why not: the live feed is down (open trades still
+        get their price from the normal paced REST lane) or it is the 09:15 start and the options bank has not filled yet."""
+        if not BANK_GATE or not regular_session_now():
+            return ""
+        m, o = ws_feed.get("obj"), ws_feed.get("opt")
+        if m is None:
+            return ""   # no live feed configured (tests / WS switched off): the old REST path decides
+        if not _ws_alive(m, now):
+            return "ws-down"
+        if o is not None and not _ws_alive(o, now):
+            return "ws-opt-down"
+        _i = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
+        if _i.hour * 60 + _i.minute < 9 * 60 + 20 and o is not None and not live_oi_st.get("ok"):
+            return "0915-fill"
+        return ""
 
     # ---- B596 (owner 16 Dec "सब बनाओ": 426 of 3227 Dhan quote calls were 429) ----
     OPT_QUIET_S = float(os.environ.get("BOTKING_WS_OPT_QUIET_S", "60"))   # an option with no trade for a while: its last tick IS its price while the feed is live
@@ -2985,6 +3109,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except Exception:
             pass
 
+    POLL_REST_GAP_S = float(os.environ.get("BOTKING_POLL_REST_GAP_S", "4"))
+    poll_rest_last = [0.0]
+
     def paper_poll_once():
         """Quote only the symbols of OPEN paper positions, inside the shared
         spacing/quota gates. Returns closed positions. Read-only Dhan LTP."""
@@ -2996,6 +3123,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 if _px:
                     _pre[x] = _px
         symbols = [x for x in paper.heartbeat()["open_symbols"] if (x in known and not server_quote_price(x)) or (x in opt_inst and x not in _pre)]   # B440: ticks -> no REST call
+        if time.monotonic() - poll_rest_last[0] < POLL_REST_GAP_S:   # B603 item 7: the 1 s tick check never makes more REST calls than the old 4 s poll
+            return paper.observe(_pre) if _pre else []
         _futs = fut_rest_wants(opt_inst)   # B414: the futures of the traded + shortlisted names ride in the SAME call (B423: also when no trade is open)
         # B352: open OPTION trades are first priority - their price may be fetched even while the shared cooldown runs (shares only when no cooldown)
         _has_opt = any(x in opt_inst for x in symbols)
@@ -3014,16 +3143,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             except Exception:
                 pass
             return paper.observe(_pre) if _pre else []
-        if not symbols or not regular_session_now() or (quota_remaining() > 0 and not _has_opt):
+        if not symbols or not regular_session_now() or quota_remaining() > 0:   # B603 (owner 17 Dec): no cooldown bypass any more - open trades get their price from the bank; only a missing tick goes to the normal paced lane
             return paper.observe(_pre) if _pre else []
+        poll_rest_last[0] = time.monotonic()
         with market_lock:
             wait = QUOTE_GAP - (time.monotonic() - last_request[0])
             if 0 < wait <= QUOTE_GAP:
                 time.sleep(wait)
             last_request[0] = time.monotonic()
             feed = provider()
-            reader = getattr(feed, "urgent_quote", None) if _has_opt else None   # B367: always for open OPTION trades (the feed's own cooldown can run while the gateway's quota clock is 0 -> DhanCooldownError, the doctor's red 'paper_error')
-            reader = reader or getattr(feed, "batch_quote", None)
+            reader = getattr(feed, "batch_quote", None)   # B603: was the urgent (cooldown-skipping) reader for open options (B367)
             _pairs = [(known[x] if x in known else opt_inst[x]) for x in symbols]
             _extra = [p for p in _futs.values() if p not in _pairs]
             dhan_count("qpp")   # B596
@@ -3056,7 +3185,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 _hot = bool(paper.open_instruments())
             except Exception:
                 _hot = False
-            time.sleep(4 if _hot else 5)   # B414: 4 s while an option trade is open (was 2 s = 30 Dhan calls a minute, B390); B310: option contracts of OPEN trades are not in the server quote file; one paced batch call (idle: every 5 s)
+            time.sleep(4 if _hot else 5)   # B414; B603 item 7: the every-tick stop/target check is paper_fast_loop (1 s, live ticks); this loop is only the REST fallback   # B414: 4 s while an option trade is open (was 2 s = 30 Dhan calls a minute, B390); B310: option contracts of OPEN trades are not in the server quote file; one paced batch call (idle: every 5 s)
             try:
                 paper_poll_once()
                 paper.last_error = None if paper.last_error in ("DhanRateLimitError", "DhanCooldownError") else paper.last_error   # B369: a good poll clears an old transient 429 (only these transient names; real file errors stay) so the doctor reflects NOW
@@ -3137,20 +3266,31 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return expiry, sorted(by_expiry[expiry])
 
     def auto_plan(name, expiry_iso, strike, side):
+        quote_mode.v = "plan"   # B603: the bot's plans / board rows price only from the live bank, never a Dhan call
         try:
             res = paper_option_entry(name, date.fromisoformat(expiry_iso), strike, side, None, x_botking_key=own_key)
             return json.loads(res.body.decode("utf-8"))
         except HTTPException as exc:
             return {"ok": False, "reason": str(exc.detail)}
+        finally:
+            quote_mode.v = ""
 
     def auto_open(name, expiry_iso, strike, side, lots, stop, target, partial, limit=None, levels=None, target_avg=None):
         body = PaperOpenOption(underlying=name, expiry=date.fromisoformat(expiry_iso), strike=strike, side=side, lots=lots,
                                stop=stop, target=target, partial_pct=partial, limit=limit,
                                levels=[PaperLevel(price=x["price"], lots=x["lots"]) for x in (levels or [])], target_avg=(target_avg if levels else None))   # B377: bot averaging level
+        _g = bank_gate(time.time())
+        if _g:   # B603 items 4/13: no new bot entry while the live bank is not ready (WS down / 09:15 start)
+            bank_st["gate"] += 1
+            bank_st["gate_why"] = _g
+            raise RuntimeError("भाव-बैंक तैयार नहीं: " + _g)
+        quote_mode.v = "bot"
         try:
             res = paper_open_option(body, x_botking_key=own_key)
         except HTTPException as exc:
             raise RuntimeError(str(exc.detail)) from None
+        finally:
+            quote_mode.v = ""
         return json.loads(res.body.decode("utf-8"))["position"]
 
     def auto_position(pos_id):

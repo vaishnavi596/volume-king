@@ -71,6 +71,9 @@ def _sys_hist(base, now, day0):
             out[0] += "|oom +%d" % (oks[-1] - oks[0])
         if gq or rq:
             out[0] += "|cgMax gw%s rn%s" % (max(gq) if gq else "-", max(rq) if rq else "-")
+            out[0] += "|cgNow gw%s rn%s" % (gq[-1] if gq else "-", rq[-1] if rq else "-")   # B603 item 3: each service's RAM now
+            if gq and gq[-1] > RAM_WARN_MB:
+                out[0] += "|⚠gw>%d" % RAM_WARN_MB   # B603: the gateway is near its MemoryHigh (600 MB) - Linux slows it down there
     except Exception:
         pass
     try:
@@ -713,6 +716,8 @@ CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपड
             "S|ram docMin = डॉक्टर की 1-मिनट जाँच में दिन की सबसे कम खाली RAM, oom +N आज कर्नेल के RAM-किल, cgMax हर सेवा की असली RAM (बच्चों सहित) MB • CH सर्वर की इंडेक्स चेन उम्र NF/BN/SX|बाज़ार max = आज बाज़ार में सबसे पुरानी (s@समय, 5-मिनट नमूना) • HX हर बॉक्स 15 मि बाद सही%/नमूने 5 दिन (M सिर्फ़ नाप, वोट नहीं) • TK Dhan टोकन ok|बचे घंटे|जाँच • "
             "ER|सर्वर cy/sr डेटा-चक्र त्रुटि|429 लेन-वार|doc डॉक्टर चेतावनी • ER|बोट इंजन-मना/त्रुटि के टॉप-3 कारण • RE 2+ सौदे वाले नाम n|sl15 स्टॉप के 15 मि में दोबारा|कुल • "
             "T में da = एंट्री पर हर बॉक्स के डेटा की उम्र (s, R पूरी पंक्ति) • bx = हर बॉक्स का झुकाव • sl = भराव बनाम प्लान प्रीमियम % • "
+            "B603: WS|मुख्य/ऑप्शन ON/OFF subs re=दोबारा-जुड़े down=बंद-समय drop hटा=हटाए स्ट्राइक|बैंक hit miss(प्लान को भाव नहीं) rest(एक सामान्य कॉल) रोक(नई एंट्री रुकी, क्यों)|विंडो नाम+इंडेक्स±10|fbREST pp खुले-सौदे be बोट-एंट्री ho हाथ|फ़ोन-रोका = बाज़ार में फ़ोन की Dhan कॉल रोकी • "
+            "TR T1 खुले सौदे टिक-उम्र|T2 11 नाम चेन-उम्र|T3 लाइव-O ठीक/कुल, बाकी चेन की बीच-उम्र/सबसे पुरानी • CS चेन रुकी (कब, कितनी देर) • EP हर एंट्री hhmm नाम भाव-उम्र (R = Dhan कॉल) टियर • KC टिक-कैंडल बनाम Dhan कैंडल (मिलीं/कुल, औसत अंतर) • PC लाइव PCR (सिर्फ़ पढ़ने को) • DH काम = कॉल किसने (runner phone srv hand bot) • L हार के कारण C1-C6 • SH हर C नियम क्या रोकता और तब नेट (सिर्फ़ गिनती) • cgNow अभी की RAM, ⚠gw>500 • "
             "NT रात की जाँच: sim सिम्युलेटर (बंद/समय|d दिन n सौदे w l नेट) • rp रीप्ले समय|d दिन|M30 सही%/नमूने|बॉक्स सही%|err • BG GitHub बैकअप आख़िरी समय|ok/fail|फ़ाइलें • AC आज की सर्वर-आदेश पर्चियाँ समय आदेश ok/fail • RP आज रिपोर्ट कितनी बार बनी (बाज़ार में)|किस तरह की|minAvR बनते समय सबसे कम खाली RAM • BK1 5 लाइनें (09:40/11/13/15/आख़िरी) • कुंजी|vXXXXXX वही = कोड नहीं बदले, पूरी कुंजी पिछली बार वाली • "
             "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ (OR|0 = कोई खुला नहीं) • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
 
@@ -768,6 +773,138 @@ def _sv_line(base):
     return "SV|" + "|".join(parts)
 
 
+RAM_WARN_MB = 500
+
+
+def _today0(now):
+    return datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def _jsonl_today(path, day0, keep=2000):
+    rows = []
+    try:
+        for ln in Path(path).read_text(encoding="utf-8").splitlines()[-keep:]:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and type(r.get("t")) in (int, float) and r["t"] >= day0:
+                rows.append(r)
+    except OSError:
+        pass
+    return rows
+
+
+def _ws2_line(base, now):
+    """B603 item 18: both live-feed connections - connected, subscriptions, reconnects, down time, dropped (unsubscribed) strikes,
+    the bank (plan price hits / misses), and the REST calls made because the bank had nothing (fallback)."""
+    w = _json(Path(base) / "ws-status.json") or {}
+    if not w.get("at"):
+        return "WS|स्थिति अभी नहीं"
+    o = w.get("opt") or {}
+    b = w.get("bank") or {}
+    d = _json(Path(base) / "dhan-count.json") or {}
+    n = (d.get("n") or {}) if d.get("day") == datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d") else {}
+
+    def one(x, tag):
+        return "%s %s subs%s re%s down%s drop%s hटा%s" % (tag, "ON" if x.get("connected") else "OFF", x.get("subs", "-"), max(0, (x.get("connects") or 1) - 1),
+                                                    ("%ds" % x["down_s"]) if x.get("down_s") else "0", x.get("drops_n", 0), x.get("unsubs", 0))
+    return "WS|%s|%s|बैंक hit%s miss%s rest%s रोक%s%s|विंडो %s+%s|fbREST pp%s be%s ho%s|फ़ोन-रोका %s" % (
+        one(w, "मुख्य"), one(o, "ऑप्शन") if o else "ऑप्शन -", b.get("hit", 0), b.get("miss_plan", 0), b.get("rest", 0), b.get("gate", 0),
+        ("(%s)" % b["gate_why"]) if b.get("gate_why") else "", b.get("win", "-"), b.get("wide", "-"),
+        n.get("qpp", 0), n.get("qbe", 0), n.get("qho", 0), n.get("blk", 0))
+
+
+def _tr_line(base, now):
+    """B603 item 15: freshness of each data tier - T1 open trades (tick age), T2 indices + open + shortlist (chain age, every ~40 s),
+    T3 the rest (live O windows ok / all, chain age median and oldest)."""
+    w = _json(Path(base) / "ws-status.json") or {}
+    t1 = w.get("t1") or {}
+    a1 = [v for v in t1.values() if type(v) in (int, float)]
+    rows = (_json(Path(base) / "chains-latest.json") or {}).get("rows") or {}
+    ages = {k: int(now - v["t"]) for k, v in rows.items() if isinstance(v, dict) and type(v.get("t")) in (int, float)}
+    pr = _json(Path(base) / "flow-priority.json") or {}
+    t2 = []
+    for x in ["NIFTY", "BANKNIFTY", "SENSEX"] + list(pr.get("open") or []) + list(pr.get("pool") or pr.get("shortlist") or []):
+        if isinstance(x, str) and x not in t2:
+            t2.append(x)
+    t2 = t2[:11]
+    a2 = [ages[x] for x in t2 if x in ages]
+    a3 = sorted(v for k, v in ages.items() if k not in t2)
+    lo = w.get("lo") or {}
+    return "TR|T1 n%d max %s|T2 n%d chain max %s avg %s|T3 liveO %s/%s chain med %s max %s" % (
+        len(t1), ("%ds" % max(a1)) if a1 else "-", len(t2), ("%ds" % max(a2)) if a2 else "-", ("%ds" % (sum(a2) // len(a2))) if a2 else "-",
+        lo.get("ok", "-"), lo.get("names", "-"), ("%dm" % (a3[len(a3) // 2] // 60)) if a3 else "-", ("%dm" % (a3[-1] // 60)) if a3 else "-")
+
+
+def _cs_line(base, now):
+    """B603 item 16: chain-loop stalls today (no chain saved for 90 s+ in market hours): when and how long."""
+    rows = _jsonl_today(Path(base) / "chain-stalls.jsonl", _today0(now))
+    ends = [r for r in rows if r.get("end")]
+    opn = [r for r in rows if r.get("start") and not any(e.get("from") == r.get("from") for e in ends)]
+    parts = ["%s %dm" % (datetime.fromtimestamp(r["from"], IST).strftime("%H:%M"), max(1, r.get("s", 0) // 60)) for r in ends[-6:]]
+    parts += ["%s चालू" % datetime.fromtimestamp(r["from"], IST).strftime("%H:%M") for r in opn[-1:]]
+    return "CS|n%d%s" % (len(ends) + len(opn[-1:]), ("|" + "|".join(parts)) if parts else "")
+
+
+def _ep_line(base, now):
+    """B603 item 14: every entry today - time, name, price age at entry (s) and tier (t2 = index / open / shortlist, t3 = the rest)."""
+    rows = [r for r in _jsonl_today(Path(base) / "entry-px.jsonl", _today0(now)) if not r.get("wait")]
+    if not rows:
+        return "EP|0"
+    old = sum(1 for r in rows if type(r.get("age")) in (int, float) and r["age"] > 10)
+    return "EP|n%d >10s %d|" % (len(rows), old) + "|".join("%s %s %s%s %s" % (
+        datetime.fromtimestamp(r["t"], IST).strftime("%H%M"), str(r.get("n"))[:10], ("%ss" % r["age"]) if r.get("age") is not None else "?",
+        "" if r.get("src") == "bank" else "R", r.get("tier", "?")) for r in rows[-20:])
+
+
+def _kc_line(base, now):
+    """B603 item 12 (shadow): the B564 1-minute candles made from live ticks vs Dhan's REST candles of the same minutes -
+    minutes compared, close within 0.05 %, mean gap. Only a check; the runner's use of the tick candles is unchanged."""
+    tb = (_json(Path(base) / "tick-bars.json") or {}).get("names") or {}
+    if not tb:
+        return "KC|टिक-कैंडल फ़ाइल नहीं"
+    try:
+        import market_flow as _mf
+    except ImportError:
+        try:
+            from . import market_flow as _mf
+        except ImportError:
+            return "KC|?"
+    rest = (_json(Path(base) / "candles-latest.json.gz", gz=True) or {}).get("bars") or {}
+    n = ok = 0
+    g = 0.0
+    for nm, rows in tb.items():
+        a, b, c = _mf.tick_bar_compare(rows, rest.get(nm))
+        n += a
+        ok += b
+        g += (c or 0.0) * a
+    return "KC|शैडो|नाम %d|मिनट %d/%d%s" % (len(tb), ok, n, (" औसत %.3f%%" % (g / n)) if n else "")
+
+
+def _pc_line(base):
+    """B603 item 10: live PCR (put OI / call OI) over each index's +-10 strikes from the live feed - for reading, not a vote."""
+    lo = (_json(Path(base) / "ws-status.json") or {}).get("lo") or {}
+    p = lo.get("pcr") or {}
+    if not p:
+        return "PC|अभी नहीं"
+    return "PC|" + "|".join("%s %.2f" % (k[:4], v) for k, v in sorted(p.items())) + ("|@%s" % _hm(lo["pcr_at"]) if lo.get("pcr_at") else "")
+
+
+def _b603_lines(base, now):
+    out = []
+    for fn in (_ws2_line, _tr_line, _cs_line, _ep_line, _kc_line):
+        try:
+            out.append(fn(base, now))
+        except Exception as exc:
+            out.append("%s|पढ़ नहीं सके (%s)" % (fn.__name__[1:3].upper(), type(exc).__name__))
+    try:
+        out.append(_pc_line(base))
+    except Exception:
+        pass
+    return out
+
+
 def _dh_line(base, now):
     """B586 S5: today's real Dhan REST calls per lane (q quote, c candles, ch chain) /their 429s, requests answered from live ticks (ws),
     the busiest minute and the first/last 429 - from the gateway's dhan-count.json."""
@@ -779,8 +916,15 @@ def _dh_line(base, now):
         return "DH|आज की गिनती अभी नहीं"
     n, e = d.get("n") or {}, d.get("e") or {}
     pm = d.get("peak_min") or ["-", 0]
-    _by = "|qकौन mq%s pp%s pf%s ho%s fu%s|cm %s" % (n.get("qmq", 0), n.get("qpp", 0), n.get("qpf", 0), n.get("qho", 0), n.get("qfu", 0), n.get("cm", 0)) \
+    _by = "|qकौन mq%s pp%s pf%s ho%s be%s fu%s|cm %s" % (n.get("qmq", 0), n.get("qpp", 0), n.get("qpf", 0), n.get("qho", 0), n.get("qbe", 0), n.get("qfu", 0), n.get("cm", 0)) \
         if any(k in n for k in ("qmq", "qpp", "qpf", "qho", "qfu", "cm")) else ""   # B596: who made the quote calls; chains answered from memory
+    _jb = {}
+    for k, v in n.items():   # B603 item 6: each real call by who asked (runner / phone / srv = server's own loops / hand / bot)
+        if "@" in k:
+            ln, jb = k.split("@", 1)
+            _jb.setdefault(jb, {})[ln] = v
+    if _jb:
+        _by += "|काम " + " ".join("%s:%s" % (jb, "/".join("%s%s" % (ln, _jb[jb][ln]) for ln in ("q", "c", "ch") if ln in _jb[jb])) for jb in sorted(_jb))
     return "DH|q %s/%s|c %s/%s|ch %s/%s|ws %s|पीक %s@%s|429 %s-%s%s|@%s" % (
         n.get("q", 0), e.get("q", 0), n.get("c", 0), e.get("c", 0), n.get("ch", 0), e.get("ch", 0), n.get("wq", 0),
         pm[1], pm[0], d.get("first429") or "-", d.get("last429") or "-", _by, _hm(d.get("at", now)))
@@ -1145,6 +1289,7 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
     out.append("SV|upd %s|sha %s|लगा %s|जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
     out.append(_sv_line(base))
     out.append(_dh_line(base, now))   # B586 S5
+    out.extend(_b603_lines(base, now))   # B603 (owner 17 Dec): WS, tiers, chain stalls, entry price age, tick candles, live PCR
     _d0 = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     try:   # B592 (owner 16 Dec): installs today, chain ages, token, server error kinds
         out.extend([_up_line(base, now, _d0), _ch_line(base, now), _tk_line(base, now), _er_line(base, now)])

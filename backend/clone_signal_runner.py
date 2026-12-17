@@ -326,7 +326,10 @@ DAILY_KEEP = 45
 BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes-latest.json")))
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
-OI_CALL_GAP_S = 3.3
+OI_CALL_GAP_S = float(os.environ.get("BOTKING_OI_GAP_S", "3.5"))   # B603 (owner 17 Dec): was 3.3 - 54 chain 429s x 12 s cooldown cost ~11 min of chain time
+OI_TIER2_MAX = 11   # B603 tier 2: 3 indices + up to 8 shares (open trades counted inside)
+OI_TIER2_DUE_S = float(os.environ.get("BOTKING_TIER2_DUE_S", "40"))
+OI_STALL_S = 90   # B603 item 11/16: no chain saved for this long in market hours = a stall (chain-stalls.jsonl)
 OI_FOCUS_RUN = 3   # B564: 3 of every 4 chain calls go to due priority names (was every other call)
 OI_POOL_DUE_S = 45   # B564: a shortlisted name's chain is due after 45 s (was 60 s)
 OI_BACKOFF_S = 14           # B437: was 31 (gateway cooled 30 s). The gateway cooldown is 12 s since B421 - a 31 s sleep after every 429 stalled the whole candle sweep and the tables went stale (1483 'stale' decisions on 07 Dec)
@@ -1508,6 +1511,43 @@ def session_start(now):
     return d.replace(hour=9, minute=0, second=0, microsecond=0).timestamp()
 
 
+def tier2_names(open_names, shortlist, names, cap=None):
+    """B603 item 8 (owner 17 Dec): tier 2 = NIFTY, BANKNIFTY, SENSEX + open-trade names + shortlist, at most 11 names."""
+    cap = OI_TIER2_MAX if cap is None else cap
+    return [x for x in dict.fromkeys(["NIFTY", "BANKNIFTY", "SENSEX"] + list(open_names or ()) + list(shortlist or ())) if x in names][:cap]
+
+
+def chain_stall_note(now, saved=False, path=None):
+    """B603 items 11/16: a chain-loop stall = no chain saved for OI_STALL_S in market hours. Writes one row when it starts
+    and one when it ends (with its length) to chain-stalls.jsonl; the report's CS line reads it. Never raises."""
+    try:
+        st = BOX_STATE.setdefault("chain_stall", {"last_ok": now, "open": None})
+        path = path or str(OUT_FILE.parent / "chain-stalls.jsonl")
+        if saved:
+            if st.get("open"):
+                with open(path, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"t": int(now), "end": 1, "from": int(st["open"]), "s": int(now - st["open"])}) + "\n")
+                st["open"] = None
+            st["last_ok"] = now
+            return
+        if not in_session(now):
+            st["last_ok"] = now
+            return
+        if not st.get("open") and now - st.get("last_ok", now) >= OI_STALL_S:
+            st["open"] = st.get("last_ok", now)
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"t": int(now), "start": 1, "from": int(st["open"]), "last": BOX_STATE.get("oi_stats", {}).get("last", "")[:60]}) + "\n")
+    except Exception:
+        pass
+
+
+def chain_watchdog():
+    """B603 item 11: looks every 15 s whether the chain loop still saves chains (a stuck loop cannot report itself)."""
+    while True:
+        time.sleep(15)
+        chain_stall_note(time.time())
+
+
 def oi_loop(key):
     """B264/B268: option-chain OI leans and the full chain summaries in their own thread, one name every ~OI_CALL_GAP_S s
     (Dhan allows one chain call per ~3 s), so the minute cycle is never delayed. Phones read the result, not Dhan."""
@@ -1538,8 +1578,12 @@ def oi_loop(key):
                 _lv = set()
                 if hasattr(market_flow, "read_live_oi") and market_flow.live_o_on(OUT_FILE.parent):   # B572: a name with a fresh live O needs its chain only as a check, about every 2 min
                     _lv = set(market_flow.read_live_oi(str(OUT_FILE.parent / market_flow.LIVE_OI_FILE), now))
+                _t2 = tier2_names(_po, _pp, names)   # B603 item 8: tier 2 chains every ~40 s even when the name has a live O
+                BOX_STATE["tier2"] = _t2
                 _d = (market_flow.due([x for x in _want if x in names and x not in _lv], _last, now, 20, 1)
-                      or market_flow.due([x for x in _po if x in names and x not in _lv], _last, now, 15, 1) or market_flow.due([x for x in _pp if x in names and x not in _lv], _last, now, OI_POOL_DUE_S, 1)   # B553: open trades 30 -> 15 s, shortlist 90 -> 60 s (B564: 45 s)
+                      or market_flow.due([x for x in _po if x in names and x not in _lv], _last, now, 15, 1)
+                      or market_flow.due(_t2, _last, now, OI_TIER2_DUE_S, 1)
+                      or market_flow.due([x for x in _pp if x in names and x not in _lv], _last, now, OI_POOL_DUE_S, 1)   # B553: open trades 30 -> 15 s, shortlist 90 -> 60 s (B564: 45 s)
                       or market_flow.due([x for x in _pb if x in names], _last, now, 90, 1)
                       or market_flow.due([x for x in names if x in _lv], _last, now, 120, 1))
                 if _d:
@@ -1569,6 +1613,7 @@ def oi_loop(key):
             snap = oi_snapshot(key, name, today_iso, OI_EXPIRY_CACHE, gap_s=OI_CALL_GAP_S, chain_sink=sink)
             if sink.get("metrics") is not None and snap:
                 BOX_STATE["chains"][name] = {"t": int(now), "expiry": snap.get("expiry"), "metrics": sink["metrics"]}
+                chain_stall_note(time.time(), True)
                 if F18 is not None and name in ("NIFTY", "BANKNIFTY", "SENSEX"):
                     try:
                         F18.update(name, snap, sink["metrics"], BOX_STATE["bars"].get(name), (QUOTE_PREV.get(name) or (None,))[0], now, _read_vix())
@@ -1956,7 +2001,7 @@ TELEGRAM_STATE = {"last_at": 0.0, "last_ev": 0.0, "fails": 0, "last_err": ""}
 
 
 def gateway_get(path, key, timeout=10):
-    req = urllib.request.Request(GATEWAY + path, headers={"X-BotKing-Key": key})
+    req = urllib.request.Request(GATEWAY + path, headers={"X-BotKing-Key": key, "X-BotKing-Lane": "server"})   # B603: the runner, not a phone
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(req, timeout=timeout) as resp:
         return json.loads(resp.read(2_000_000))
@@ -2434,6 +2479,7 @@ def main():
         import threading
         threading.Thread(target=quote_loop, args=(key,), daemon=True).start()
         threading.Thread(target=oi_loop, args=(key,), daemon=True).start()
+        threading.Thread(target=chain_watchdog, daemon=True).start()   # B603 item 11
         threading.Thread(target=box_fetch_loop, args=(key,), daemon=True).start()
         threading.Thread(target=order_lane_loop, args=(key,), daemon=True).start()   # B317
         threading.Thread(target=vix_loop, args=(key,), daemon=True).start()          # B318

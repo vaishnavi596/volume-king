@@ -22,7 +22,7 @@ class FeedPacing(unittest.TestCase):
 
     def test_constants(self):
         self.assertEqual(df.DhanFeed.QUOTE_MIN_INTERVAL_SECONDS, 1.25)
-        self.assertEqual(df.DhanFeed.OPTION_CHAIN_INTERVAL_SECONDS, 3.3)
+        self.assertEqual(df.DhanFeed.OPTION_CHAIN_INTERVAL_SECONDS, 3.5)   # B603
         self.assertEqual(df.DhanFeed.URGENT_RETRY_SECONDS, 2.0)
 
     def test_next_call_waits_past_the_answer(self):
@@ -53,7 +53,7 @@ class GatewayWiring(unittest.TestCase):
 
     def test_merge_and_ws_rules(self):
         for s in ('merge_hook["fn"], merge_hook["take"] = merge_wants, merge_take', "def ws_px_live(", "def fut_rest_wants(",
-                  'dhan_count("qmq")', 'dhan_count("qpp")', 'dhan_count("qpf")', 'dhan_count("qho")', "merge_off[0] = time.monotonic() + 600",
+                  'dhan_count("qmq")', 'dhan_count("qpp")', 'dhan_count("qpf")', 'dhan_count("qho" if mode != "bot" else "qbe")', "merge_off[0] = time.monotonic() + 600",
                   "prices = dict(_pre)", 'BOTKING_WS_OPT_QUIET_S'):
             self.assertIn(s, GW)
 
@@ -77,7 +77,7 @@ class ReportLine(unittest.TestCase):
             day = time.strftime("%Y-%m-%d", time.gmtime(now + 19800))
             Path(d, "dhan-count.json").write_text(json.dumps({"day": day, "n": {"q": 9, "qmq": 4, "qpp": 3, "qpf": 1, "qho": 1, "cm": 7}, "e": {}, "at": now}))
             line = sr._dh_line(d, now)
-        self.assertIn("|qकौन mq4 pp3 pf1 ho1 fu0|cm 7", line)
+        self.assertIn("|qकौन mq4 pp3 pf1 ho1 be0 fu0|cm 7", line)
 
 
 if __name__ == "__main__":

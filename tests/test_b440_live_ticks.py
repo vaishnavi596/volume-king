@@ -52,7 +52,7 @@ class B440LiveTicks(unittest.TestCase):
         a.close(); b.close()
 
     def test_gateway_reads_ticks_first_and_falls_back(self):
-        self.assertIn("_tick = ws_px(seg, sid, 3.0)", GW)               # entry fill
+        self.assertIn("_b = bank_px(seg, sid)", GW)                         # entry fill (B603: the live bank, <= 60 s)
         self.assertIn("B440: a live tick first", GW)                     # spot for the bot
         self.assertIn('"feed": "ws"', GW)                                # quote lane answered from ticks
         self.assertIn("live_fut[\"obj\"].add(n, now, r[\"ltp\"], r[\"oi\"])", GW)   # money flow from ticks

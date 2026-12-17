@@ -392,6 +392,8 @@ def move_ctx(bars, side):
             hi, lo = max(b[2] for b in day), min(b[3] for b in day)
             if hi > lo:
                 out["pos"] = round((bars[-1][4] - lo) / (hi - lo), 2)
+            if day[0][1]:   # B603 C3: the name's move since today's open in the trade's direction (%) - records only
+                out["day"] = round(d * 100.0 * (bars[-1][4] / day[0][1] - 1.0), 3)
     except Exception:
         pass
     return out
@@ -3819,6 +3821,10 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _da = da_line(js)
     if _da:
         out.append(_da)
+    try:   # B603 items 17/19-25 (owner 17 Dec): loss reasons counted + what each C rule WOULD have blocked (shadow only, no trade change)
+        out.extend(loss_c_lines(js))
+    except Exception:
+        pass
     _ew = {}
     for r in tape or []:   # B592: what the engine refusals / bot errors were, top 3
         if isinstance(r, dict) and r.get("ew") and r.get("t", 0) >= (day_start or 0):
@@ -3879,6 +3885,70 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
 
 
 DA_OLD_S = 300
+
+
+SHADOW_DATA_S = 60      # C1: box data older than this at entry
+SHADOW_DAY_AGAINST = -0.3   # C3: the name already moved this much (%) against the trade since the open
+SHADOW_RR_MIN = 1.0     # C6: target distance / stop distance below this
+SHADOW_CODES = (("C1", "पुराना-डेटा"), ("C2", "स्टॉप-बाद"), ("C3", "दिन-उल्टा"), ("C4", "बीच-ज़ोन"), ("C5", "बॉक्स-असहमत"), ("C6", "अनुपात"))
+
+
+def shadow_flags(j, prev=None):
+    """B603: which shadow rule (C1-C6) would have blocked this trade. Value True / False, or None when the trade has no data for it.
+    prev = the same name's previous trade today. Records only - the bot never reads this."""
+    f = {}
+    da = j.get("da") if isinstance(j.get("da"), dict) else {}
+    _ages = [v for k, v in da.items() if k in ("T", "C", "M", "F", "O") and isinstance(v, (int, float))]
+    f["C1"] = (max(_ages) > SHADOW_DATA_S) if _ages else None
+    pe = (prev or {}).get("exit") or {}
+    f["C2"] = bool(prev) and "STOP" in str(pe.get("reason") or "").upper() and bool(pe.get("t")) and 0 <= j.get("t", 0) - pe["t"] <= 900
+    mc = j.get("mc") if isinstance(j.get("mc"), dict) else {}
+    f["C3"] = (mc["day"] <= SHADOW_DAY_AGAINST) if isinstance(mc.get("day"), (int, float)) else None
+    f["C4"] = (0.2 < mc["pos"] < 0.8) if isinstance(mc.get("pos"), (int, float)) else None
+    bx = j.get("bx") if isinstance(j.get("bx"), dict) else {}
+    five = [bx[k] for k in ("T", "C", "M", "F", "O") if k in bx]
+    d = 1 if j.get("side") == "CE" else -1
+    f["C5"] = (not all(v == d for v in five)) if len(five) == 5 else None
+    try:
+        e, sp, tg = float(j["entry"]), float(j["stop"]), float(j["target"])
+        f["C6"] = ((tg - e) / (e - sp) < SHADOW_RR_MIN) if e > sp and tg > e else None
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        f["C6"] = None
+    return f
+
+
+def loss_c_lines(js):
+    """B603 items 17 + 19 (owner 17 Dec): L = today's losing trades by reason (a trade can have several);
+    SH = per rule C1-C6: trades it would have blocked, their P&L, and the day's net without them. Shadow only."""
+    done = sorted([j for j in js or [] if isinstance(j, dict) and isinstance((j.get("exit") or {}).get("pnl"), (int, float))], key=lambda x: x.get("t", 0))
+    if not done:
+        return []
+    last = {}
+    flags = []
+    for j in sorted([j for j in js or [] if isinstance(j, dict)], key=lambda x: x.get("t", 0)):
+        fl = shadow_flags(j, last.get(j.get("name")))
+        last[j.get("name")] = j
+        if j in done:
+            flags.append((j, fl))
+    net = sum(j["exit"]["pnl"] for j in done)
+    losers = [(j, fl) for j, fl in flags if j["exit"]["pnl"] < 0]
+    lpart = []
+    for c, w in SHADOW_CODES:
+        hit = [j for j, fl in losers if fl.get(c)]
+        if hit:
+            lpart.append("%s %s n%d %+d" % (c, w, len(hit), sum(j["exit"]["pnl"] for j in hit)))
+    none = [j for j, fl in losers if not any(fl.get(c) for c, _ in SHADOW_CODES)]
+    if none:
+        lpart.append("अन्य n%d %+d" % (len(none), sum(j["exit"]["pnl"] for j in none)))
+    out = ["L|हार n%d %+d|" % (len(losers), sum(j["exit"]["pnl"] for j, _ in losers)) + "|".join(lpart)] if losers else ["L|हार 0"]
+    sp = []
+    for c, _w in SHADOW_CODES:
+        blk = [j for j, fl in flags if fl.get(c)]
+        unk = sum(1 for _j, fl in flags if fl.get(c) is None)
+        bp = sum(j["exit"]["pnl"] for j in blk)
+        sp.append("%s रोकता n%d %+d→नेट %+d%s" % (c, len(blk), bp, net - bp, (" ?%d" % unk) if unk else ""))
+    out.append("SH|नेट %+d|" % net + "|".join(sp))
+    return out
 
 
 def da_line(js):

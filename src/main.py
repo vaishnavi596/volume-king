@@ -12388,7 +12388,7 @@ console.log('BOT KING Lightweight Charts ready');
             master,active=await asyncio.wait_for(asyncio.to_thread(doctor_collect_reports),60)
             checks=None
             if clone_v2_gateway.connected:
-                res=await desk_fetch("server_report","health") or {}
+                res=await desk_fetch("server_report","checks") or {}   # B603 (owner 17 Dec): reuse the server's last health build (<=10 min), no new build every 5 min
                 checks=res.get("checks") if res.get("ok") else [{"name":"server_report","ok":False,"detail":str(res.get("reason","UNAVAILABLE"))}]
                 try:   # B319: the server doctor's own log + auto-bot status lines, shown in the phone Doctor card
                     keep,grab=[],False

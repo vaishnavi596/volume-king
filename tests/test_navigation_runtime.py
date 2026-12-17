@@ -59,7 +59,7 @@ class NavigationRuntimeTests(unittest.TestCase):
             writer=PreferenceWriter(Page(),path)
             writer.save({'value':1});await asyncio.sleep(0)
             writer.save({'value':2});writer.save({'value':3})
-            await asyncio.sleep(.05)
+            await asyncio.sleep(.4)   # B603: later writes wait DEBOUNCE_S (0.25 s)
             self.assertEqual([v['value'] for v in written],[1,3])
             self.assertEqual(json.loads(path.read_text())['value'],3)
         with tempfile.TemporaryDirectory() as d:asyncio.run(run(Path(d)/'prefs.json'))

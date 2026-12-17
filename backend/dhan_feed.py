@@ -5,6 +5,7 @@ Only use it on a trusted server with credentials supplied through a secure chann
 Market-data entitlement is checked by the provider; errors do not fall back to
 fabricated quotes. A provider token's expiry cannot be extended by this client.
 """
+import contextvars
 import json
 import re
 from contextlib import nullcontext
@@ -21,6 +22,33 @@ import os
 _COUNT_LOCK = threading.Lock()
 _COUNT = {"day": "", "n": {}, "e": {}, "first429": "", "last429": "", "peak": {}, "em": {}}
 _COUNT_SAVED = [0.0]
+
+# B603 (owner 17 Dec, one pipe): who asked for a Dhan call. The gateway marks each request (runner / phone) and each own job
+# (hand / bot / plan); the count also keeps lane@job, and a phone request never reaches Dhan in market hours.
+_JOB = contextvars.ContextVar("botking_dhan_job", default="")
+PHONE_DHAN_BLOCK = os.environ.get("BOTKING_PHONE_DHAN_BLOCK", "1") != "0"
+
+
+def set_job(job):
+    """Mark the current request/thread; returns a token for reset_job."""
+    return _JOB.set(str(job or ""))
+
+
+def reset_job(token):
+    try:
+        _JOB.reset(token)
+    except Exception:
+        _JOB.set("")
+
+
+def job():
+    return _JOB.get()
+
+
+def market_hours_ist(now=None):
+    """09:15-15:30 IST on a weekday (holidays are not checked: then nothing asks Dhan anyway)."""
+    t = time.gmtime((now or time.time()) + 19800)
+    return t.tm_wday < 5 and 9 * 60 + 15 <= t.tm_hour * 60 + t.tm_min < 15 * 60 + 30
 
 
 def _count_path():
@@ -74,6 +102,9 @@ def count(lane, is429=False, now=None):
                 _em[hm] = _em.get(hm, 0) + 1
             else:
                 _COUNT["n"][lane] = _COUNT["n"].get(lane, 0) + 1
+                if lane in ("q", "c", "ch"):   # B603: the same call by who asked (runner / phone / srv / hand / bot / plan)
+                    _jk = "%s@%s" % (lane, _JOB.get() or "srv")
+                    _COUNT["n"][_jk] = _COUNT["n"].get(_jk, 0) + 1
                 if lane in ("q", "c", "ch"):
                     _COUNT["peak"][hm] = _COUNT["peak"].get(hm, 0) + 1
                     if len(_COUNT["peak"]) > 500:
@@ -125,6 +156,11 @@ class DhanCooldownError(DhanRateLimitError):
     def __init__(self, remaining):
         super().__init__("Dhan rate limit cooldown active")
         self.retry_seconds = max(1, int(remaining + 0.999999))
+
+
+class DhanPhoneBlocked(DhanFeedError):
+    """B603: in market hours a phone request is answered from the server's bank, never by a new Dhan call."""
+    category = "upstream_error"
 
 
 class DhanUpstreamError(DhanFeedError):
@@ -187,7 +223,7 @@ class DhanFeed:
     _history_retry_after = 0.0   # B353: a 429 on the candle lane must not freeze the price (quote) lane - they are separate Dhan limits
     _chain_retry_after = 0.0   # B309: a 429 on the option-chain lane (1 call / 3 s) must not freeze index/stock quotes and candles
     _option_next_allowed = 0.0
-    OPTION_CHAIN_INTERVAL_SECONDS = float(os.environ.get("BOTKING_CHAIN_GAP_S", "3.3"))   # B596: was 3.0 (88 of 4584 chain calls were 429 on 16 Dec)
+    OPTION_CHAIN_INTERVAL_SECONDS = float(os.environ.get("BOTKING_CHAIN_GAP_S", "3.5"))   # B603: 3.5 s (54 of 3844 chain calls were 429 on 17 Dec; each costs a 12 s lane cooldown). B596: was 3.0 (88 of 4584 chain calls were 429 on 16 Dec)
     RATE_LIMIT_COOLDOWN_SECONDS = 12   # B421 (was 30): the 12:36 report showed 20 real Dhan 429 in 10 min = 20 x 30 s = the whole window blocked (229 of 249 refusals were our own wait)
     ROOT = "https://api.dhan.co/v2"
 
@@ -217,6 +253,9 @@ class DhanFeed:
         _urg = bool(getattr(DhanFeed._urgent, "on", False)) and endpoint in ("/marketfeed/ltp", "/marketfeed/quote")
         if endpoint not in ("/marketfeed/ltp", "/marketfeed/quote", "/charts/intraday", "/charts/historical", "/optionchain", "/optionchain/expirylist", "/charts/rollingoption"):
             raise DhanFeedError("Unsupported read-only endpoint")
+        if PHONE_DHAN_BLOCK and _JOB.get() == "phone" and market_hours_ist():
+            count("blk")   # B603: a phone request that would have asked Dhan in market hours
+            raise DhanPhoneBlocked("बाज़ार में फ़ोन Dhan से नहीं पूछता: सर्वर बैंक का भाव ही मिलेगा")
         is_chain = endpoint in ("/optionchain", "/optionchain/expirylist")
         with self._rate_lock:
             _is_hist = endpoint in ("/charts/intraday", "/charts/historical", "/charts/rollingoption")

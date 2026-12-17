@@ -38,4 +38,4 @@ class B444ReportKeepsScroll(unittest.TestCase):
     def test_report_is_plain_text_and_waits_longer(self):
         self.assertIn('desk_report_box=ft.Text(value="",size=11,color=WHITE,selectable=True)', MAIN)
         gw = (ROOT / "src" / "clone_v2_gateway.py").read_text(encoding="utf-8")
-        self.assertIn('params={"kind":kind},limit=262144,timeout=30)', gw)
+        self.assertIn('params=_pr,limit=262144,timeout=30)', gw)   # B603: a button press asks a fresh build

@@ -15,7 +15,7 @@ class OptionChainAdapterTests(unittest.TestCase):
                     self.feed.option_chain("IDX_I", 13, "2099-12-31")
                     # B553: the next slot (3 s away) is reserved and waited for instead of a local refusal
                     DhanFeed("client", "token").option_chain("IDX_I", 13, "2099-12-31")
-                    self.assertEqual(slp.call_count, 1); self.assertAlmostEqual(slp.call_args[0][0], 3.3, places=6)   # B596: 3.0 -> 3.3
+                    self.assertEqual(slp.call_count, 1); self.assertAlmostEqual(slp.call_args[0][0], 3.5, places=6)   # B596: 3.0 -> 3.3; B603: 3.5
                     # a slot more than 3.5 s away is still refused at once (shared across instances)
                     with self.assertRaises(DhanRateLimitError):
                         DhanFeed("client", "token").option_chain("IDX_I", 13, "2099-12-31")

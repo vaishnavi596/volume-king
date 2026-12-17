@@ -367,7 +367,8 @@ class CloneV2Gateway:
         """Plain-text server report for the copy button (never contains a key or token)."""
         res=None
         for _ in range(8):   # B495: the server builds the report in the background and answers "pending" until it is ready (a 504 in market hours before)
-            res=self._paper_call("GET","server-report",params={"kind":kind},limit=262144,timeout=30)
+            _pr={"kind":kind} if kind=="checks" else {"kind":kind,"fresh":1}   # B603: the Doctor's "checks" may get a 10-min-old build; a button press is fresh
+            res=self._paper_call("GET","server-report",params=_pr,limit=262144,timeout=30)
             if not (isinstance(res,dict) and res.get("pending")):
                 return res
             time.sleep(2)

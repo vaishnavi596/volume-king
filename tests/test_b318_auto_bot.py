@@ -899,7 +899,7 @@ class B347ManualAutoSplit(unittest.TestCase):
         root = pathlib.Path(__file__).resolve().parents[1]
         gw = (root / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
         ui = (root / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn("opt_px_recent(seg, sid, 45.0)", gw)       # hand order survives a Dhan cooldown
+        self.assertIn("_b = bank_px(seg, sid)", gw)       # B603: hand order priced from the live bank (<=60 s) even in a Dhan cooldown
         self.assertNotIn('raise HTTPException(503, "Dhan cooldown active; try again shortly")\n        with market_lock', gw)
         self.assertIn('_o["bot"] = _o.get("id") in _ids', gw)    # book says who placed each order
         self.assertIn("कुल लगी पूँजी", ui)
@@ -922,8 +922,9 @@ class B352Wiring(unittest.TestCase):
         root = pathlib.Path(__file__).resolve().parents[1]
         gw = (root / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
         ui = (root / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn('getattr(feed, "urgent_quote", None) if _has_opt', gw)   # B367: always for open option trades
-        self.assertIn("reader = feed.urgent_quote", gw)
+        # B603 (owner 17 Dec, one pipe): the cooldown-skipping reader is gone from the gateway - prices come from the live bank
+        self.assertNotIn("feed.urgent_quote", gw)
+        self.assertIn("def bank_px(seg, sid, max_age=None):", gw)
         self.assertIn("सर्वर अपडेट बाक़ी", ui)
 
 
@@ -1085,7 +1086,7 @@ class B366FoldClosedAndSkipIdleRepaint(unittest.TestCase):
 class B367UrgentAlwaysForOptions(unittest.TestCase):
     def test_wiring(self):
         g=open(os.path.join(os.path.dirname(__file__),"..","backend","clone_v2_gateway.py"),encoding="utf-8").read()
-        self.assertIn('getattr(feed, "urgent_quote", None) if _has_opt else None',g)
+        self.assertNotIn('getattr(feed, "urgent_quote", None) if _has_opt else None',g)   # B603: removed (one pipe, no cooldown bypass)
 
 
 class B368HandOrderAndChain(unittest.TestCase):
@@ -1094,7 +1095,7 @@ class B368HandOrderAndChain(unittest.TestCase):
         g=open(os.path.join(b,"backend","clone_v2_gateway.py"),encoding="utf-8").read()
         r=open(os.path.join(b,"backend","clone_signal_runner.py"),encoding="utf-8").read()
         m=open(os.path.join(b,"src","main.py"),encoding="utf-8").read()
-        self.assertIn('if callable(getattr(feed, "urgent_quote", None)):',g)
+        self.assertNotIn('if callable(getattr(feed, "urgent_quote", None)):',g)   # B603: a hand order uses the bank, else one normal paced call
         self.assertIn("OI_BACKOFF_S if not picked_focus else 8",r)
         self.assertIn("def tk_rebase_from_server(why):",m)
         self.assertIn("tk_rebase_from_server(_why)",m)

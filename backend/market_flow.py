@@ -700,16 +700,16 @@ SURGE_FILE = "opt-surge.jsonl"
 SURGE_MULT, SURGE_MIN_HIST = 3.0, 5
 
 
-def atm_window_pairs(strikes, spot, contract):
-    """7 listed strikes centred on the one nearest `spot`: (atm, [(strike, (seg, sid) CE, (seg, sid) PE), ...]) or None.
-    contract(strike, side) -> {"seg","sid"} or None."""
+def atm_window_pairs(strikes, spot, contract, half=3):
+    """2*half+1 (default 7) listed strikes centred on the one nearest `spot`: (atm, [(strike, (seg, sid) CE, (seg, sid) PE), ...]) or None.
+    contract(strike, side) -> {"seg","sid"} or None. B603: half=10 gives an index's +-10 strikes (live PCR)."""
     ks = sorted(set(float(k) for k in (strikes or []) if type(k) in (int, float) and k > 0))
-    if len(ks) < 7 or not (type(spot) in (int, float) and spot > 0):
+    if len(ks) < 2 * half + 1 or not (type(spot) in (int, float) and spot > 0):
         return None
     i = min(range(len(ks)), key=lambda j: (abs(ks[j] - spot), ks[j]))
-    i = max(3, min(len(ks) - 4, i))
+    i = max(half, min(len(ks) - half - 1, i))
     out = []
-    for k in ks[i - 3:i + 4]:
+    for k in ks[i - half:i + half + 1]:
         ce, pe = contract(k, "CE"), contract(k, "PE")
         if not ce or not pe:
             return None
@@ -839,3 +839,25 @@ class LiveOCompare:
         self.n += 1
         if (chain_bull > 50) == (live_bull > 50):
             self.same += 1
+
+
+def tick_bar_compare(tick_bars, rest_bars, tol_pct=0.05):
+    """B603 item 12 (shadow check of the B564 tick candles): closed tick bars vs REST candles of the same minute (rows [epoch, o, h, l, c, ...]).
+    Returns (minutes compared, minutes whose close is within tol_pct %, mean abs close gap in %)."""
+    rest = {}
+    for r in rest_bars or ():
+        try:
+            rest[int(r[0]) // 60 * 60] = float(r[4])
+        except (TypeError, ValueError, IndexError):
+            continue
+    n = ok = 0
+    gap = 0.0
+    for r in (tick_bars or ()):   # B564 writes closed minutes only
+        c = rest.get(int(r[0]))
+        if not c:
+            continue
+        g = abs(r[4] - c) / c * 100.0
+        n += 1
+        gap += g
+        ok += g <= tol_pct
+    return n, ok, (gap / n if n else None)

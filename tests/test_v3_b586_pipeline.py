@@ -89,7 +89,7 @@ class S5Count(unittest.TestCase):
                 dhan_feed._COUNT_SAVED[0] = 0
                 dhan_feed.count("c", now=now)
                 data = json.loads(Path(p).read_text())
-                self.assertEqual(data["n"], {"q": 1, "wq": 1, "c": 1})
+                self.assertEqual(data["n"], {"q": 1, "q@srv": 1, "wq": 1, "c": 1, "c@srv": 1})   # B603: lane@job split
                 self.assertEqual(data["e"], {"q": 1})
                 line = server_report._dh_line(d, now)
                 self.assertTrue(line.startswith("DH|q 1/1|c 1/0|ch 0/0|ws 1|"), line)

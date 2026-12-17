@@ -25,6 +25,7 @@ SEG_NAME = {v: k for k, v in SEG_CODE.items()}
 REQ_TICKER, REQ_QUOTE, REQ_FULL = 15, 17, 21
 MAX_PER_MSG = 100
 MAX_INSTRUMENTS = 4900
+UNSUB_HOLD_S = float(os.environ.get("BOTKING_WS_UNSUB_HOLD_S", "300"))   # B603
 # B572 (owner 14 Dec, item 4): a dropped feed comes back in 1-15 s (was 5 s doubling to 120 s); 10 s with no message in
 # 09:15-15:30 counts as a drop (was 30 s); a subscribed contract with no tick for 60 s is asked for again (every 30 s, at most 200).
 BACK_MIN_S = float(os.environ.get("BOTKING_WS_BACK_MIN_S", "1"))
@@ -281,6 +282,40 @@ class LiveFeed:
                 for p in part:
                     self.sub_at[p] = _t
 
+    def _prune(self, wanted, now):
+        """B603 (owner 17 Dec): an instrument no longer wanted for UNSUB_HOLD_S (5 min) is unsubscribed and its row dropped, so the
+        list no longer grows all day as the ATM moves. The hold stops a strike that flips in and out from being dropped and re-added."""
+        want = set(wanted)
+        gone = getattr(self, "_unwanted", None)
+        if gone is None:
+            gone = self._unwanted = {}
+        for p in list(gone):
+            if p in want or p not in self.subs:
+                gone.pop(p, None)
+        drop = []
+        for p in self.subs:
+            if p in want:
+                continue
+            t0 = gone.setdefault(p, now)
+            if now - t0 >= UNSUB_HOLD_S:
+                drop.append(p)
+        if not drop:
+            return []
+        if self.ws is not None:
+            for code in (REQ_TICKER, REQ_FULL):
+                group = [p for p in drop if (p[0] == "IDX_I") == (code == REQ_TICKER)]
+                for k in range(0, len(group), MAX_PER_MSG):
+                    part = group[k:k + MAX_PER_MSG]
+                    body = [{"ExchangeSegment": s, "SecurityId": str(i)} for s, i in part]
+                    self.ws.send(json.dumps({"RequestCode": code + 1, "InstrumentCount": len(part), "InstrumentList": body}))
+        for p in drop:
+            self.subs.discard(p)
+            self.sub_at.pop(p, None)
+            self.store.pop(p, None)
+            gone.pop(p, None)
+        self.st["unsubs"] = self.st.get("unsubs", 0) + len(drop)
+        return drop
+
     def _resubscribe(self, pairs):
         """B572: unsubscribe + subscribe again the given (already subscribed) contracts so Dhan sends them afresh."""
         for code in (REQ_TICKER, REQ_FULL):
@@ -348,7 +383,10 @@ class LiveFeed:
                     t = self.clock()
                     if t >= next_sub:
                         try:
-                            self._subscribe([(s, str(i)) for s, i in (self.wants() or ())])
+                            _w = [(s, str(i)) for s, i in (self.wants() or ())]
+                            self._subscribe(_w)
+                            if _w:   # an empty list (a wants() hiccup) never empties the subscriptions
+                                self._prune(_w, t)   # B603 (owner 17 Dec): strikes that left the window are dropped after UNSUB_HOLD_S
                         except FeedDisconnect:
                             raise
                         except Exception as exc:   # a bad 'wants' list never kills the feed
