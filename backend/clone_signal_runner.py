@@ -1110,7 +1110,8 @@ def load_lot_sizes(now):
     except OSError:
         has_stock_opt = False
     if (now - float(cached.get("fetched", 0) or 0) < LOT_REFRESH_S and cached.get("lots") and (cached.get("hyphen") or not FNO_HYPHEN_FIX)   # B549: one forced re-read so BAJAJ-AUTO futures/options appear
-            and CONTRACT_FILE.exists() and has_stock_fut and has_stock_opt and VIX_ID_FILE.exists()):
+            and CONTRACT_FILE.exists() and has_stock_fut and has_stock_opt and VIX_ID_FILE.exists()
+            and cached.get("roster") == list(STOCK_ROSTER)):   # B604: a changed roster re-reads the scrip master once, so new names get their options/futures/lots now, not up to 12 h later
         return cached["lots"]
     try:
         with urllib.request.urlopen(MASTER_URL, timeout=180) as resp:
@@ -1118,7 +1119,7 @@ def load_lot_sizes(now):
         text = raw.decode("utf-8", "replace")
         lots = parse_lot_sizes(io.StringIO(text, newline=""))
         if lots.get("NIFTY"):
-            atomic_write(LOT_FILE, json.dumps({"fetched": int(now), "lots": lots, "hyphen": 1}) + "\n")
+            atomic_write(LOT_FILE, json.dumps({"fetched": int(now), "lots": lots, "hyphen": 1, "roster": list(STOCK_ROSTER)}) + "\n")
             try:
                 today = datetime.fromtimestamp(now, IST).date().isoformat()
                 contracts = parse_option_contracts(io.StringIO(text, newline=""), today)

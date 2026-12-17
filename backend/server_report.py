@@ -475,7 +475,8 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
 
     ch = _json(base / "chains-latest.json") or {}
     lines.append("ऑप्शन चेन भंडार: %s नाम" % len(ch.get("rows") or {}))
-    check("chains", len(ch.get("rows") or {}) >= 45, "n=%s" % len(ch.get("rows") or {}))
+    check("chains", len(ch.get("rows") or {}) >= 33,   # B604: 39 names now (was 45 of 54); below this the phone Doctor would restart the runner
+          "n=%s" % len(ch.get("rows") or {}))
     cd = _json(base / "candles-latest.json.gz", gz=True) or {}
     bars = cd.get("bars") or {}
     lines.append("1-मिनट कैंडल: %s नाम • कुल %s बार • फ़ाइल %s सेकंड पुरानी" % (len(bars), sum(len(v) for v in bars.values()), _age(base / "candles-latest.json.gz", now)))

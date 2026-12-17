@@ -57,3 +57,12 @@ class RemovedNamesGone(unittest.TestCase):
         self.assertIn('not in BOX_STATE["bars"] and (name in STOCK_ROSTER or name in SYMBOLS)', src)
         bot = (ROOT / "backend" / "auto_bot.py").read_text(encoding="utf-8")
         self.assertIn('if not universe or n in universe]   # B604', bot)
+
+
+class AfterFirstNightReport(unittest.TestCase):
+    def test_chain_check_fits_39_and_roster_change_rereads_master(self):
+        rep = (ROOT / "backend" / "server_report.py").read_text(encoding="utf-8")
+        self.assertIn('check("chains", len(ch.get("rows") or {}) >= 33,', rep)
+        run = (ROOT / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")
+        self.assertIn('and cached.get("roster") == list(STOCK_ROSTER)):', run)
+        self.assertIn('"hyphen": 1, "roster": list(STOCK_ROSTER)}', run)
