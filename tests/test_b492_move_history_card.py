@@ -15,7 +15,7 @@ def test_server_endpoint_is_read_only_and_listed():
 def test_card_shows_history_first_in_details():
     m = (R / "src" / "main.py").read_text(encoding="utf-8")
     assert "def move_hist_block(sym)" in m
-    assert "controls=[move_hist_block(sym),five_cell" in m
+    assert "[move_hist_block(sym),five_cell" in m
     assert 'desk_fetch("server_movehist")' in m
 
 

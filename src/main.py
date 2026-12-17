@@ -3634,8 +3634,26 @@ def app_main(page:ft.Page):
         if absent:text+=" • पंक्ति नहीं: "+", ".join(absent[:8])
         if novote:text+=" • वोट नहीं: "+", ".join(novote[:8])
         return ft.Container(content=txt(text+srv_tag(),10,GREEN if not absent and not novote else GOLD,True),padding=4,border=ft.border.all(1,BORDER),border_radius=6)
+    watch_open=[None]   # B605 (owner 17 Dec): one watch card open at a time; kept in memory only, so every card is closed when the app opens
+    watch_fold={}       # sym -> (body Column, chevron Icon) of the cards on screen now
+    def watch_fold_tile(sym,title,body_controls):
+        body=ft.Column(body_controls,spacing=2,visible=(watch_open[0]==sym))
+        chev=ft.Icon(ft.Icons.KEYBOARD_ARROW_UP if body.visible else ft.Icons.KEYBOARD_ARROW_DOWN,size=18,color=GREEN if body.visible else MUTED)
+        def toggle(e,s=sym):
+            watch_open[0]=None if watch_open[0]==s else s
+            for k,(b,c) in list(watch_fold.items()):
+                o=(k==watch_open[0])
+                if b.visible!=o:
+                    b.visible=o
+                    c.name=ft.Icons.KEYBOARD_ARROW_UP if o else ft.Icons.KEYBOARD_ARROW_DOWN
+                    c.color=GREEN if o else MUTED
+            page.update()
+        head=ft.Container(content=ft.Row([ft.Container(content=title,expand=True),chev],spacing=2,vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                          on_click=toggle,padding=ft.padding.only(top=3,bottom=3,right=6))
+        watch_fold[sym]=(body,chev)
+        return ft.Column([head,body],spacing=0)
     def fill_watch(_=None):
-        watch_row_cells.clear();pulse_bars.clear()
+        watch_row_cells.clear();pulse_bars.clear();watch_fold.clear()
         watch_list.controls.clear()
         if prefs.get("bot_boxes",True):
             try:watch_list.controls.append(watch_vote_coverage())
@@ -3720,9 +3738,8 @@ def app_main(page:ft.Page):
                                       tooltip="Remove from this list",on_click=lambda e,v=sym:remove_stock(v))],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     server_bar(sym),
-                    ft.ExpansionTile(title=ft.Text("T C F O M S • चाल",size=11,color=MUTED),dense=True,min_tile_height=24,visual_density=ft.VisualDensity.COMPACT,
-                        tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),
-                        controls=[move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=1),
+                    watch_fold_tile(sym,ft.Text("T C F O M S • चाल",size=11,color=MUTED),
+                        [move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=1),   # B605: own fold (not a remembered ExpansionTile)
                     bgcolor=PANEL,border_radius=8,padding=ft.padding.only(left=6,right=2,top=2,bottom=0),expand=True,
                     border=ft.border.only(left=ft.border.BorderSide(4,_pcol[0])),animate=ft.Animation(900,ft.AnimationCurve.EASE_IN_OUT),
                     on_click=lambda e,v=sym:open_stock(v))
@@ -3737,8 +3754,8 @@ def app_main(page:ft.Page):
                                       on_click=lambda e,v=sym:remove_stock(v))],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     server_bar(sym),
-                    ft.ExpansionTile(title=txt("बॉक्स T C F O M S • चाल • विवरण",11,MUTED),tile_padding=ft.padding.symmetric(horizontal=0,vertical=0),
-                        controls=[move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316 / B492: move history first: thin row, details collapsed
+                    watch_fold_tile(sym,txt("बॉक्स T C F O M S • चाल • विवरण",11,MUTED),
+                        [move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316 / B492: move history first: thin row, details collapsed
                     bgcolor=PANEL,border_radius=8,padding=5,expand=True,
                     border=ft.border.only(left=ft.border.BorderSide(5,_pcol[0])),animate=ft.Animation(900,ft.AnimationCurve.EASE_IN_OUT),
                     on_click=lambda e,v=sym:open_stock(v))
@@ -9499,7 +9516,7 @@ def app_main(page:ft.Page):
             note("Live broker orders OFF • असली ब्रोकर ऑर्डर बंद • सिर्फ़ पेपर")
         ])
         content.append(remembered_fold("set_adv","उन्नत • बैकअप • लॉगिन • ब्रोकर",adv,default_open=not clone_v2_gateway.connected))   # open while not logged in to the server
-        content.append(remembered_fold("set_old_reports","पुरानी लंबी रिपोर्टें (बंद • 21 दिसं तक)",reports()))   # B601: the old Reports tab folds; decide 21 Dec whether to delete
+        # B606 (owner 17 Dec "अभी हटाएँ"): the old long reports are gone from Settings; the one Home full-report button carries them as code lines
         return content
 
 
@@ -12244,8 +12261,7 @@ console.log('BOT KING Lightweight Charts ready');
             body.append(note("इस अवधि में कोई बंद ट्रेड नहीं"+(" • असली ऑर्डर बंद हैं" if desk_cache["mode"]=="LIVE" else "")))
         else:
             body.append(note("रिपोर्ट आ रही है…"))
-        body.append(note("सर्वर रिपोर्ट • कॉपी करें"))
-        body.append(desk_report_body())
+        # B606 (owner 17 Dec): the रोज़ की जाँच / मार्केट जाँच / ऑर्डर report buttons and their copy box are gone; Home full report has them
         return ft.Column(body,spacing=2)
     def desk_advice_body():
         adv=desk_cache.get("advice") or {}
@@ -12562,7 +12578,7 @@ console.log('BOT KING Lightweight Charts ready');
         def build():
             text,color=doctor_status_text()
             at=doctor_cache.get("at")
-            row=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • Settings → पूरी जाँच",10,MUTED)],spacing=0,wrap=True)
+            row=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • अपने-आप जाँच",10,MUTED)],spacing=0,wrap=True)
             arm=paper_hb_cache.get("arm") or {}
             body=ft.Column([row,txt(str(arm.get("line"))[:150],10,GREEN if arm.get("got") else MUTED)],spacing=1) if arm.get("line") else row   # B552 (owner 13 Dec): temporary ARM caption, remove later
             da=paper_hb_cache.get("data_age") or {}
@@ -12571,7 +12587,7 @@ console.log('BOT KING Lightweight Charts ready');
             if da.get("feed"):   # B572 (owner 14 Dec): red line while the live feed is down > 10 s in market hours
                 body=ft.Column([body,txt(str(da.get("feed"))[:150],11,RED,True)],spacing=1)
             return ft.Container(content=body,
-                bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:select(2))
+                bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:page.run_task(doctor_scan))   # B606: tap = check now (the Settings doctor card is gone)
         return desk_host("doctor_strip",build)
     def doctor_fix_run(fix):
         def run(e):
@@ -13159,6 +13175,19 @@ console.log('BOT KING Lightweight Charts ready');
                     _ph.append(_rc.af_line(list(doctor_guard.log)))
                     _ph.append(_rc.ot_line(getattr(ota_boot,"STATE",None) if ota_boot else None,APP_VERSION,ota_next_staged()))
                     _ph.extend(_rc.sh_codes((desk_cache.get("shadow") or {}).get("lines") or []))
+                    try:   # B606 (owner 17 Dec): what only the removed old reports showed - week/month totals, app stalls, order tap speed
+                        _hp=[]
+                        for _per,_lb in (("week","हफ़्ता"),("month","महीना")):
+                            _r=await desk_fetch("paper_report",_per,4,desk_cache.get("mode")) or {}
+                            _ds=[d for d in (_r.get("days") or []) if isinstance(d,dict)] if _r.get("ok") else []
+                            _hp.append("%s n%d w%d l%d %+.0f"%(_lb,sum(int(d.get("trades") or 0) for d in _ds),sum(int(d.get("wins") or 0) for d in _ds),
+                                                             sum(int(d.get("losses") or 0) for d in _ds),float(_r.get("total_pnl") or 0)) if _ds else _lb+" -")
+                        _ph.append("HP|"+"|".join(_hp))
+                    except Exception as exc:log_error("report_hp",exc)
+                    _fz=(["पिछली "+x for x in freeze_prev[-2:]]+list(freeze_log))[-3:]
+                    _ph.append("FZ|n%d"%len(freeze_log)+("|"+"|".join(str(x)[:70] for x in _fz) if _fz else ""))
+                    _ol=list(order_latency)[-20:]
+                    _ph.append("OL|n%d"%len(_ol)+("|avg %.1fs|max %.1fs|fail %d"%(sum(x[1] for x in _ol)/len(_ol),max(x[1] for x in _ol),sum(1 for x in _ol if not x[3])) if _ol else ""))
                     import hashlib as _hl
                     _kh=_hl.sha1(_rc.KEY.encode("utf-8")).hexdigest()[:6]
                     if prefs.get("report_key_seen")!=_kh:   # B595: the phone's key only when its codes change

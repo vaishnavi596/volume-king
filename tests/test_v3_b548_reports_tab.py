@@ -44,8 +44,7 @@ class B548Tests(unittest.TestCase):
         for c in settings:
             walk(c)
         old = [t for t in tiles if "पुरानी लंबी रिपोर्टें" in str(getattr(t.title, "value", ""))]
-        self.assertEqual(len(old), 1)
-        self.assertFalse(old[0].initially_expanded)
+        self.assertEqual(len(old), 0)   # B606 (owner 17 Dec "अभी हटाएँ"): the old reports fold is gone from Settings
 
     def test_home_has_the_report_button_and_settings_is_lean(self):
         _, v = start({"scanner_live": False})
