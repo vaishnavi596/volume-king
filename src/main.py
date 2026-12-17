@@ -3250,7 +3250,7 @@ def app_main(page:ft.Page):
         if "TATAMOTORS" in group:
             expanded=[]
             for item in group:
-                expanded.extend(["TMPV","TMCV"] if item=="TATAMOTORS" else [item])
+                expanded.extend(["TMPV"] if item=="TATAMOTORS" else [item])   # B604: TMCV left the roster
             group[:]=list(dict.fromkeys(expanded))
             watch_migrated=True
     # B604 (owner 17 Dec): roster 51 -> 36. Once: drop the 21 removed shares from every list and add the 6 new ones to list 1.

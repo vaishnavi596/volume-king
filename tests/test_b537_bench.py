@@ -25,7 +25,7 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(self._opened({"TECHM"}, "2999-01-01"), 1)
 
     def test_default_list(self):
-        self.assertTrue({"TECHM", "HEROMOTOCO", "SHRIRAMFIN", "TRENT", "GRASIM"} <= T.ab.BENCH or os.environ.get("BOTKING_BENCH") is not None)
+        self.assertTrue({"TECHM", "SHRIRAMFIN"} <= T.ab.BENCH or os.environ.get("BOTKING_BENCH") is not None)
 
 
 if __name__ == "__main__":

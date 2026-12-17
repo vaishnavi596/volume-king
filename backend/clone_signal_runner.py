@@ -70,20 +70,13 @@ NEWS_ON = os.environ.get("BOTKING_NEWS", "0") == "1"   # B542 (owner 12 Dec): ne
 STOCK_ROSTER = ('ADANIENT', 'ADANIPORTS', 'APOLLOHOSP', 'AXISBANK', 'BAJAJ-AUTO', 'BAJAJFINSV', 'BAJFINANCE', 'BEL', 'BHARTIARTL', 'BSE', 'DIVISLAB', 'DRREDDY', 'EICHERMOT', 'ETERNAL', 'HCLTECH', 'HDFCBANK', 'HDFCLIFE', 'HINDALCO', 'ICICIBANK', 'INDIGO', 'INDUSINDBK', 'INFY', 'JIOFIN', 'KOTAKBANK', 'LT', 'M&M', 'MARUTI', 'MAXHEALTH', 'RELIANCE', 'SBIN', 'SHRIRAMFIN', 'TATACONSUM', 'TCS', 'TECHM', 'TITAN', 'TMPV')
 STOCK_STATE = {"fut": {}, "news": {}, "cursor": 0}
 NEWS_NAMES = {   # B295: Google News needs the company name, not the exchange ticker
-    "ADANIENT": "Adani Enterprises", "ADANIPORTS": "Adani Ports", "APOLLOHOSP": "Apollo Hospitals", "ASIANPAINT": "Asian Paints",
-    "AXISBANK": "Axis Bank", "BAJAJ-AUTO": "Bajaj Auto", "BAJAJFINSV": "Bajaj Finserv", "BAJFINANCE": "Bajaj Finance",
-    "BEL": "Bharat Electronics", "BHARTIARTL": "Bharti Airtel", "BPCL": "BPCL Bharat Petroleum", "BRITANNIA": "Britannia Industries",
-    "CIPLA": "Cipla", "COALINDIA": "Coal India", "DIVISLAB": "Divi's Laboratories", "DRREDDY": "Dr Reddy's Laboratories",
-    "EICHERMOT": "Eicher Motors", "GRASIM": "Grasim Industries", "HCLTECH": "HCL Technologies", "HDFCBANK": "HDFC Bank",
-    "HDFCLIFE": "HDFC Life", "HEROMOTOCO": "Hero MotoCorp", "HINDALCO": "Hindalco", "HINDUNILVR": "Hindustan Unilever",
-    "ICICIBANK": "ICICI Bank", "INDUSINDBK": "IndusInd Bank", "INFY": "Infosys", "ITC": "ITC Limited", "JSWSTEEL": "JSW Steel",
-    "KOTAKBANK": "Kotak Mahindra Bank", "LT": "Larsen & Toubro", "M&M": "Mahindra & Mahindra", "MARUTI": "Maruti Suzuki",
-    "NESTLEIND": "Nestle India", "NTPC": "NTPC", "ONGC": "ONGC", "POWERGRID": "Power Grid Corporation", "RELIANCE": "Reliance Industries",
-    "SBILIFE": "SBI Life Insurance", "SBIN": "State Bank of India", "SHRIRAMFIN": "Shriram Finance", "SUNPHARMA": "Sun Pharma",
-    "TATASTEEL": "Tata Steel", "TCS": "Tata Consultancy Services", "TECHM": "Tech Mahindra", "TITAN": "Titan Company",
-    "TMCV": "Tata Motors commercial vehicles", "TMPV": "Tata Motors passenger vehicles", "TRENT": "Trent Tata", "ULTRACEMCO": "UltraTech Cement",
-    "WIPRO": "Wipro",
-    "BSE": "BSE Limited", "ETERNAL": "Eternal Zomato", "JIOFIN": "Jio Financial Services", "INDIGO": "IndiGo InterGlobe Aviation",
+    "ADANIENT": "Adani Enterprises", "ADANIPORTS": "Adani Ports", "APOLLOHOSP": "Apollo Hospitals", "AXISBANK": "Axis Bank", "BAJAJ-AUTO": "Bajaj Auto", "BAJAJFINSV": "Bajaj Finserv", "BAJFINANCE": "Bajaj Finance",
+    "BEL": "Bharat Electronics", "BHARTIARTL": "Bharti Airtel", "DIVISLAB": "Divi's Laboratories", "DRREDDY": "Dr Reddy's Laboratories",
+    "EICHERMOT": "Eicher Motors", "HCLTECH": "HCL Technologies", "HDFCBANK": "HDFC Bank",
+    "HDFCLIFE": "HDFC Life", "HINDALCO": "Hindalco", "ICICIBANK": "ICICI Bank", "INDUSINDBK": "IndusInd Bank", "INFY": "Infosys", "KOTAKBANK": "Kotak Mahindra Bank", "LT": "Larsen & Toubro", "M&M": "Mahindra & Mahindra", "MARUTI": "Maruti Suzuki",
+    "RELIANCE": "Reliance Industries",
+    "SBIN": "State Bank of India", "SHRIRAMFIN": "Shriram Finance", "TCS": "Tata Consultancy Services", "TECHM": "Tech Mahindra", "TITAN": "Titan Company",
+    "TMPV": "Tata Motors passenger vehicles", "BSE": "BSE Limited", "ETERNAL": "Eternal Zomato", "JIOFIN": "Jio Financial Services", "INDIGO": "IndiGo InterGlobe Aviation",
     "MAXHEALTH": "Max Healthcare", "TATACONSUM": "Tata Consumer Products"}
 STOCK_FILE = Path(os.environ.get("BOTKING_STOCK_STATE", str(OUT_FILE.parent / "stock-state.json")))
 
@@ -1385,7 +1378,7 @@ def chains_load():
         rows = (json.loads(CHAINS_FILE.read_text(encoding="utf-8")) or {}).get("rows")
         if isinstance(rows, dict):
             for k, v in rows.items():
-                if isinstance(v, dict):
+                if isinstance(v, dict) and (k in STOCK_ROSTER or k in SYMBOLS):   # B604: a removed share's stored chain is not carried over
                     BOX_STATE["chains"].setdefault(k, v)
     except (OSError, ValueError, AttributeError):
         pass
@@ -1692,7 +1685,7 @@ def candles_load():
         data = json.loads(gzip.decompress(CANDLES_FILE.read_bytes()))
         now = time.time()
         for name, bars in (data.get("bars") or {}).items():
-            if isinstance(bars, list) and bars and name not in BOX_STATE["bars"]:
+            if isinstance(bars, list) and bars and name not in BOX_STATE["bars"] and (name in STOCK_ROSTER or name in SYMBOLS):   # B604: removed shares drop out of the box table
                 BOX_STATE["bars"][name] = [list(b[:6]) for b in bars[-CANDLE_KEEP_BARS:]]
                 if box_table is not None:
                     BOX_STATE["rows"][name] = box_table.build_row(bars, now)
@@ -1861,7 +1854,7 @@ def move_study_loop(key):
             now = time.time()
             ist = datetime.fromtimestamp(now, IST)
             if (ist.hour, ist.minute) >= (16, 0) and ist.weekday() < 5 and ms.due(str(MOVE_FILE), now):
-                old = ms.load(str(MOVE_FILE)).get("symbols", {})
+                old = {n: r for n, r in (ms.load(str(MOVE_FILE)).get("symbols", {}) or {}).items() if n in STOCK_ROSTER or n in SYMBOLS}   # B604
                 roster = list(STOCK_ROSTER)
                 k = ist.timetuple().tm_yday
                 names = list(SYMBOLS) + [roster[(k * 4 + i) % len(roster)] for i in range(4)] if roster else list(SYMBOLS)

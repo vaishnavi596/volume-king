@@ -609,3 +609,7 @@ HTTP code). Votes, thresholds and trade rules unchanged - only stale input is wi
 - Changed: runner STOCK_ROSTER (+news names), auto_bot SECTORS (shadow only), report boxes_complete count 39, sim_bot default shares, phone server_feed roster + watch_symbols + one-time watchlist migration (roster_b604), old audit script 36+3.
 - Ids/lots/expiry/futures/option contracts come from Dhan's scrip master by roster name; equity ids from the server registry. History: the daily-candle loop refetches 75 days for all names (file has <90% of the new roster), boxes load 1-minute bars of the last days at start; night pool engine adds the 6 to mhist. Expired-option history is not fetched by our code.
 - Check 18 Dec: खाली बॉक्स lines show no new name missing T/C/F/O; report रात का शोध has the 6; trades on new names in T lines.
+
+### B604b (owner 17 Dec): the 21 removed names cleared from every active list
+- Removed from: news-name map, bench default (now TECHM, SHRIRAMFIN), the legacy server.py id table, the phone's Tata Motors migration (TMCV), stored chain/candle rows reloaded after a restart (only roster + indices reload), the move-study store, and the bot's pool list (a name outside today's universe drops out).
+- Left on purpose: past journals, trade records, audits and code comments (history), and the phone's one-time removal list (it needs the names to remove them).

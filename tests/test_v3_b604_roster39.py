@@ -1,4 +1,4 @@
-import ast, pathlib
+import ast, pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NEW6 = {"BSE", "ETERNAL", "JIOFIN", "INDIGO", "MAXHEALTH", "TATACONSUM"}
 GONE = {"ASIANPAINT", "BPCL", "BRITANNIA", "CIPLA", "COALINDIA", "GRASIM", "HEROMOTOCO", "HINDUNILVR", "ITC", "JSWSTEEL", "NESTLEIND",
@@ -34,3 +34,26 @@ def test_report_counts_39_and_phone_migrates():
     assert 'b.get("count") == 39' in (ROOT / "backend/server_report.py").read_text(encoding="utf-8")
     m = (ROOT / "src/main.py").read_text(encoding="utf-8")
     assert 'prefs.get("roster_b604")' in m and '"TMCV","TRENT"' in m
+
+
+class RemovedNamesGone(unittest.TestCase):
+    GONE = {"ASIANPAINT", "BPCL", "BRITANNIA", "CIPLA", "COALINDIA", "GRASIM", "HEROMOTOCO", "HINDUNILVR", "ITC", "JSWSTEEL", "NESTLEIND",
+            "NTPC", "ONGC", "POWERGRID", "SBILIFE", "SUNPHARMA", "TATASTEEL", "TMCV", "TRENT", "ULTRACEMCO", "WIPRO"}
+
+    def test_active_lists_hold_no_removed_name(self):
+        src = (ROOT / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")
+        news = src.split("NEWS_NAMES = {", 1)[1].split("}", 1)[0]
+        for g in self.GONE:
+            self.assertNotIn('"%s"' % g, news)
+        bot = (ROOT / "backend" / "auto_bot.py").read_text(encoding="utf-8")
+        self.assertIn('"BOTKING_BENCH", "TECHM,SHRIRAMFIN"', bot)
+        legacy = (ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+        for g in self.GONE:
+            self.assertNotIn('"%s": ("NSE_EQ"' % g, legacy)
+
+    def test_stored_rows_of_removed_names_are_not_reloaded(self):
+        src = (ROOT / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")
+        self.assertIn('isinstance(v, dict) and (k in STOCK_ROSTER or k in SYMBOLS)', src)
+        self.assertIn('not in BOX_STATE["bars"] and (name in STOCK_ROSTER or name in SYMBOLS)', src)
+        bot = (ROOT / "backend" / "auto_bot.py").read_text(encoding="utf-8")
+        self.assertIn('if not universe or n in universe]   # B604', bot)

@@ -7,9 +7,8 @@ from backend import server
 class DhanBatchTests(unittest.TestCase):
     def test_verified_mapping_has_51_equities(self):
         equities = {name: sid for name, (segment, sid, _) in server.DHAN_VERIFIED_INSTRUMENTS.items() if segment == "NSE_EQ"}
-        self.assertEqual(len(equities), 51)
+        self.assertEqual(len(equities), 30)   # B604: legacy table keeps only the old names still on the roster
         self.assertEqual(equities["TMPV"], 3456)
-        self.assertEqual(equities["TMCV"], 759782)
         self.assertEqual(server.DHAN_VERIFIED_INSTRUMENTS["NIFTY"][:2], ("IDX_I", 13))
 
     def test_empty_successful_upstream_is_reported_as_failure(self):
@@ -59,8 +58,8 @@ class DhanBatchTests(unittest.TestCase):
         body = response.json()
         self.assertEqual(body["quotes"]["RELIANCE"], 1320)
         self.assertEqual(body["quotes"]["HDFCBANK"], 788.25)
-        self.assertIn("TMCV", body["unavailable"])
-        self.assertEqual(len(body["quotes"]) + len(body["unavailable"]), 51)
+        self.assertIn("TMPV", body["unavailable"])
+        self.assertEqual(len(body["quotes"]) + len(body["unavailable"]), 30)
         self.assertIs(body["live_orders_enabled"], False)
         self.assertEqual(body["freshness"], "unverified")
 

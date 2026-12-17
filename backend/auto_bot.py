@@ -210,7 +210,7 @@ PLAN_FALLBACK = os.environ.get("BOTKING_PLAN_FALLBACK", "0") == "1"   # B561: si
 SIMPLE_PCT = float(os.environ.get("BOTKING_SIMPLE_PCT", "5") or 5)   # B502: stop/target distance (%) of the simple experiment mode   # B496 (owner 10 Dec): from this IST date every second trade is straight, every other one inverted, in a SIMPLE mode (no advisor timing/levels, no study levels, no averaging; fixed stop/target). "" = off
 NO_WAIT_ORDERS = os.environ.get("BOTKING_NO_WAIT", "1") != "0"     # B484: waiting orders won 22% vs 38% for immediate fills - take now or skip
 RED_CHECK_S, RED_CHECK_WIN_S, RED_CHECK_PCT = 300, 480, float(os.environ.get("BOTKING_RED_PCT", "3"))   # B484: 5-8 min after entry, premium >= 3% below the entry -> out (72 trades red at 3 min: 17% won)
-BENCH = {x.strip().upper() for x in os.environ.get("BOTKING_BENCH", "TECHM,HEROMOTOCO,SHRIRAMFIN,TRENT,GRASIM").split(",") if x.strip()}   # B537: no real trade in these names until BENCH_UNTIL (IST date, not included)
+BENCH = {x.strip().upper() for x in os.environ.get("BOTKING_BENCH", "TECHM,SHRIRAMFIN").split(",") if x.strip()}   # B537: no real trade in these names until BENCH_UNTIL (IST date, not included)
 BENCH_UNTIL = os.environ.get("BOTKING_BENCH_UNTIL", "2026-12-17")
 POOL_NEED_VOTE = os.environ.get("BOTKING_POOL_NEED_VOTE", "1") != "0"   # B549: no new pool slot for a name with fewer than MIN_BOXES voting boxes
 BENCH_POOL = os.environ.get("BOTKING_BENCH_POOL", "1") != "0"   # B549: a benched name does not take one of the pool's share slots (it could not trade anyway)
@@ -1341,7 +1341,7 @@ class AutoBot:
         self._pool_last = now
         pool = self.state.setdefault("pool", {})
         universe = [n for n in uni() if n not in NAMES]
-        cur0 = list(pool.get("extras") or [])
+        cur0 = [n for n in (pool.get("extras") or []) if not universe or n in universe]   # B604: a removed share never stays in the pool (an empty re-rank still keeps the list)
         batches = self.pool_batches(universe, cur0)
         first = not cur0
         if first:

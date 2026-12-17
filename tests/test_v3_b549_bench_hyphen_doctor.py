@@ -32,7 +32,7 @@ class BenchPool(unittest.TestCase):
     def test_benched_till_17_dec(self):
         mon = datetime(2026, 12, 14, 10, 0, tzinfo=ab.IST).timestamp()
         thu = datetime(2026, 12, 17, 10, 0, tzinfo=ab.IST).timestamp()
-        for n in ("TECHM", "SHRIRAMFIN", "HEROMOTOCO"):
+        for n in ("TECHM", "SHRIRAMFIN"):
             self.assertTrue(ab.benched(n, mon))
             self.assertFalse(ab.benched(n, thu))
         self.assertFalse(ab.benched("TCS", mon))
