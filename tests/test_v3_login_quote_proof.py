@@ -1,6 +1,12 @@
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
+import sys
+# B621: the phone-side gateway lives in src/; a test run in the same process may have put backend/ first (backend has its own
+# clone_v2_gateway.py), so load the src one explicitly - shard contents change when a test file is added.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+if not hasattr(sys.modules.get("clone_v2_gateway"), "CloneDhanReadOnly"):
+    sys.modules.pop("clone_v2_gateway", None)
 from clone_v2_gateway import CloneDhanReadOnly, QuotePriceBatch, observed_quote_fields
 from server_feed import FeedError
 
