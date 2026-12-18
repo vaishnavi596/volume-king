@@ -3354,3 +3354,6 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 - Phone: the Doctor's auto restart waits until the same server finding has stood 10 minutes (doctor_seen); a data refresh waits 3 s after a page build (last_page_build) so it updates in place instead of the full rebuild fallback (page vanishing in market hours); Home has a second button "डॉक्टर रिपोर्ट कॉपी करें" (doctor_copy(True)).
 - Tests: tests/test_v3_b611_restart_guard_and_page.py. Not live-ok: the server part installs at 15:45 (owner's market-hours rule).
 - Open: who sent the 09:21-09:40 restarts is still unknown until the AC line shows src (next report).
+
+### 18 Dec 2026 — B612 watchlist cross + open-all (owner 18 Dec 11:02)
+- Cross (remove) now asks "हटाएँ? रद्द / हाँ, हटाएँ" (ask_remove_stock) and sits at the far left of the card header, small, away from the price. New button "सब खोलें / सब बंद करें" opens every card at once (watch_all); a card shut by hand stays shut. Page-only change: no server effect, does not by itself stop runner restarts (those: B611).

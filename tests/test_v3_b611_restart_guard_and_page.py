@@ -58,3 +58,9 @@ def test_refresh_waits_after_page_build():
 
 def test_home_has_doctor_report_button():
     assert "डॉक्टर रिपोर्ट कॉपी करें" in MAIN and "on_click=doctor_copy(True)" in MAIN
+
+
+def test_b612_watch_cross_asks_and_open_all():
+    assert "def ask_remove_stock" in MAIN and "हाँ, हटाएँ" in MAIN
+    assert "on_click=lambda e,v=sym:remove_stock(v)" not in MAIN
+    assert "def watch_open_all" in MAIN and "सब खोलें" in MAIN

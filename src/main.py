@@ -3415,6 +3415,15 @@ def app_main(page:ft.Page):
         else:
             restore_note.value="कोई डिफ़ॉल्ट नाम कम नहीं है"
         select(4)
+    def ask_remove_stock(sym):   # B612 (owner 18 Dec): the cross only asks; the name goes only after "हाँ, हटाएँ"
+        def _close(e=None):
+            dlg.open=False;page.update()
+        def _yes(e):
+            _close();remove_stock(sym)
+        dlg=ft.AlertDialog(title=txt(sym+" को वॉच लिस्ट से हटाएँ?",16,GOLD,True),
+            actions=[ft.TextButton("रद्द",on_click=_close),ft.TextButton("हाँ, हटाएँ",on_click=_yes)])
+        if hasattr(page,"open"):page.open(dlg)
+        else:page.dialog=dlg;dlg.open=True;page.update()
     def remove_stock(sym):
         group=watch_groups[active_watch[0]]
         if sym in group:
@@ -3634,15 +3643,19 @@ def app_main(page:ft.Page):
         if absent:text+=" • पंक्ति नहीं: "+", ".join(absent[:8])
         if novote:text+=" • वोट नहीं: "+", ".join(novote[:8])
         return ft.Container(content=txt(text+srv_tag(),10,GREEN if not absent and not novote else GOLD,True),padding=4,border=ft.border.all(1,BORDER),border_radius=6)
+    watch_all=[False]; watch_shut=set()   # B612: 'सब खोलें' - every card open; a card closed by hand lands in watch_shut
     watch_open=[None]   # B605 (owner 17 Dec): one watch card open at a time; kept in memory only, so every card is closed when the app opens
     watch_fold={}       # sym -> (body Column, chevron Icon) of the cards on screen now
     def watch_fold_tile(sym,title,body_controls):
-        body=ft.Column(body_controls,spacing=2,visible=(watch_open[0]==sym))
+        body=ft.Column(body_controls,spacing=2,visible=(watch_open[0]==sym or (watch_all[0] and sym not in watch_shut)))
         chev=ft.Icon(ft.Icons.KEYBOARD_ARROW_UP if body.visible else ft.Icons.KEYBOARD_ARROW_DOWN,size=18,color=GREEN if body.visible else MUTED)
         def toggle(e,s=sym):
-            watch_open[0]=None if watch_open[0]==s else s
+            if watch_all[0]:
+                (watch_shut.discard if s in watch_shut else watch_shut.add)(s)
+            else:
+                watch_open[0]=None if watch_open[0]==s else s
             for k,(b,c) in list(watch_fold.items()):
-                o=(k==watch_open[0])
+                o=((k not in watch_shut) if watch_all[0] else (k==watch_open[0]))
                 if b.visible!=o:
                     b.visible=o
                     c.name=ft.Icons.KEYBOARD_ARROW_UP if o else ft.Icons.KEYBOARD_ARROW_DOWN
@@ -3731,11 +3744,12 @@ def app_main(page:ft.Page):
             _pcol=((GREEN,ft.Colors.with_opacity(0.55,GREEN)) if _lean and _lean[0]=="BULLISH" else (RED,ft.Colors.with_opacity(0.55,RED)) if _lean and _lean[0]=="BEARISH" else (BORDER,BORDER))
             if _cw:
                 _card=ft.Container(content=ft.Column([
-                    ft.Row([ft.Container(content=ft.Text(sym,size=13,color=WHITE,weight=ft.FontWeight.BOLD,no_wrap=True,max_lines=1,overflow=ft.TextOverflow.ELLIPSIS),expand=True),
+                    ft.Row([ft.IconButton(icon=ft.Icons.CLOSE,icon_size=12,icon_color=ft.Colors.with_opacity(0.6,RED),width=22,height=22,style=ft.ButtonStyle(padding=0),
+                                      tooltip="Remove from this list",on_click=lambda e,v=sym:ask_remove_stock(v)),
+                        ft.Container(content=ft.Text(sym,size=13,color=WHITE,weight=ft.FontWeight.BOLD,no_wrap=True,max_lines=1,overflow=ft.TextOverflow.ELLIPSIS),expand=True),
                         server_badge(sym),
                         ft.Column([price_cell]+([change_cell] if change_cell.value else []),spacing=0,horizontal_alignment=ft.CrossAxisAlignment.END),
-                        ft.IconButton(icon=ft.Icons.CLOSE,icon_size=14,icon_color=RED,width=28,height=28,style=ft.ButtonStyle(padding=0),
-                                      tooltip="Remove from this list",on_click=lambda e,v=sym:remove_stock(v))],
+                        ],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     server_bar(sym),
                     watch_fold_tile(sym,ft.Text("T C F O M S • चाल",size=11,color=MUTED),
@@ -3751,7 +3765,7 @@ def app_main(page:ft.Page):
                                   horizontal_alignment=ft.CrossAxisAlignment.END),
                         ft.IconButton(icon=ft.Icons.CLOSE,icon_size=16,icon_color=RED,
                                       tooltip="Remove from this list",
-                                      on_click=lambda e,v=sym:remove_stock(v))],
+                                      on_click=lambda e,v=sym:ask_remove_stock(v))],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     server_bar(sym),
                     watch_fold_tile(sym,txt("बॉक्स T C F O M S • चाल • विवरण",11,MUTED),
@@ -3766,6 +3780,9 @@ def app_main(page:ft.Page):
             watch_list.controls.append(note(message))
         page.update()
     search.on_change=fill_watch
+    def watch_open_all(e=None):   # B612 (owner 18 Dec): one tap opens / closes every card
+        watch_all[0]=not watch_all[0];watch_shut.clear();watch_open[0]=None
+        fill_watch()
     def clear_watch_search(e):
         search.value=""
         fill_watch()
@@ -4675,7 +4692,8 @@ def app_main(page:ft.Page):
         watch_refresh_button[0]=refresh_btn
         return [   # B601: no big heading; the dead Refresh button and stale English notes are gone
             ft.Row([ft.Container(content=ft.TextButton("सूची "+str(i+1),on_click=lambda e,k=i:change_watch(k),style=ft.ButtonStyle(color=GOLD if active_watch[0]==i else MUTED,padding=2)),expand=True) for i in range(5)],spacing=0),
-            ft.Row([search,ft.IconButton(icon=ft.Icons.CLOSE,tooltip="Clear search",on_click=clear_watch_search)],spacing=2),
+            ft.Row([search,ft.IconButton(icon=ft.Icons.CLOSE,tooltip="Clear search",on_click=clear_watch_search),
+                    ft.TextButton("सब बंद करें" if watch_all[0] else "सब खोलें",on_click=watch_open_all,style=ft.ButtonStyle(padding=4))],spacing=2),
             ft.Row(([ft.TextButton("↩ हटे नाम वापस लाएँ ("+str(len(missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES)))+" कम)",on_click=restore_default_watch,style=ft.ButtonStyle(color=GOLD,padding=2))]
                     if missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES) else [])+[restore_note],spacing=4,wrap=True),
             ft.Row([ft.TextButton(text={"All":"सब","Bullish":"बुलिश","Bearish":"बेयरिश","Neutral":"न्यूट्रल"}[n]+" "+str(watch_chip_counts().get(n,0)),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(GREEN if n=="Bullish" else RED if n=="Bearish" else ORANGE) if watch_filter[0]==n else MUTED,padding=4)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2),
