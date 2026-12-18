@@ -3347,3 +3347,10 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 ## B580 — 15 Dec (शाम)
 - गेटवे RAM (459 MB तक) का संभावित कारण: `auto_chain_rows` हर फ़ाइल-बदलाव पर 6 MB chains-latest.json पूरा decode करता था (~50 MB वस्तुएँ), heap टूटता था। अब ≥45 s अंतराल (डेटा 600 s तक पुराना चलता है) + `malloc_trim`। M2| लाइन से कल बाज़ार में rs/gm देखकर पुष्टि होगी (अभी अनुमान)।
 - आज का दिन: असली सीधा 12 सौदे -1471; 14:36→15:09 की गिरावट = SBILIFE/HINDALCO/NESTLEIND (~-4145) हाथ से बंद होकर BK1 pnl में आए (खुले में पहले से तैर रहे थे)।
+
+### 18 Dec 2026 — B611 restart guard, who-asked, page-vanish, Doctor button (owner 18 Dec)
+- Evidence: 09:52 report: 4 runner restarts 09:21-09:40 (RS term) while AF|आज 0 (the phone Doctor did nothing), peak data age 417-444 s at 09:40 right at the last restart; FZ 1.6 s (page 0) and 1.7 s (page 4) at 09:50/09:51.
+- Server (ops/botking_autoupdate.sh): restart_runner / restart_gateway refused for 15 min in market hours whoever asks (restart_blocked); action-history rows carry src (gh = GitHub note, fp = phone force/update button, ph = phone/Doctor); report AC line shows GH / फ़ोन-बटन / फ़ोन.
+- Phone: the Doctor's auto restart waits until the same server finding has stood 10 minutes (doctor_seen); a data refresh waits 3 s after a page build (last_page_build) so it updates in place instead of the full rebuild fallback (page vanishing in market hours); Home has a second button "डॉक्टर रिपोर्ट कॉपी करें" (doctor_copy(True)).
+- Tests: tests/test_v3_b611_restart_guard_and_page.py. Not live-ok: the server part installs at 15:45 (owner's market-hours rule).
+- Open: who sent the 09:21-09:40 restarts is still unknown until the AC line shows src (next report).

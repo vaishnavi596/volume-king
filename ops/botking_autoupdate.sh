@@ -124,15 +124,16 @@ mark_running(){ printf '{"action":"%s","since":%s}\n' "$1" "$(date +%s)" > "$RUN
 trap 'rm -f "$RUNF"' EXIT
 [ -n "$ACT" ] && mark_running "$ACT"
 act_result(){ [ -n "$GHSRC" ] && printf '%s' "$2" | tail -c 15000 > "$GHLAST"
-python3 - "$RES" "$RID" "$ACT" "$1" "$2" <<'PYR'
+python3 - "$RES" "$RID" "$ACT" "$1" "$2" "${GHSRC:+gh}" "$ARG" <<'PYR'
 import json, sys, time
 path, rid, act, ok, text = sys.argv[1:6]
+src = "gh" if (len(sys.argv) > 6 and sys.argv[6] == "gh") else ("fp" if (len(sys.argv) > 7 and sys.argv[7] == "--force") else "ph")   # B611: who asked - gh = GitHub note, fp = phone force/update button, ph = phone/Doctor
 json.dump({"id": rid, "action": act, "ok": ok == "1", "at": time.time(), "text": text[-3000:]}, open(path + ".tmp", "w"), ensure_ascii=False)
 import os; os.replace(path + ".tmp", path)
 try:   # B595: keep a day history too (server-action-result.json holds only the last action) - the coded report's AC line
     hp = os.path.join(os.path.dirname(path), "action-history.jsonl")
     with open(hp, "a") as fh:
-        fh.write(json.dumps({"at": int(time.time()), "action": act, "ok": ok == "1", "rid": rid[-8:]}) + "\n")
+        fh.write(json.dumps({"at": int(time.time()), "action": act, "ok": ok == "1", "rid": rid[-8:], "src": src}) + "\n")
     rows = open(hp).read().splitlines()
     if len(rows) > 300:
         open(hp + ".tmp", "w").write("\n".join(rows[-200:]) + "\n"); os.replace(hp + ".tmp", hp)
@@ -140,12 +141,25 @@ except Exception:
     pass
 PYR
 }
+# B611 (owner 18 Dec): in market hours the same restart is refused for 15 minutes, whoever asks (phone Doctor, 2nd phone, GitHub note): a restart leaves the bot blind for minutes
+restart_blocked(){ [ "$MARKET" = 1 ] && python3 - "$PRIV/action-history.jsonl" "$1" <<'PYC'
+import json, sys, time
+try:
+    rows = [json.loads(l) for l in open(sys.argv[1]).read().splitlines()[-60:] if l.strip()]
+except Exception:
+    rows = []
+last = max([r.get("at", 0) for r in rows if r.get("action") == sys.argv[2] and r.get("ok")] or [0])
+sys.exit(0 if time.time() - last < 900 else 1)
+PYC
+}
 RUNNER=botking-clone-signal-runner.service; GATE=botking-clone-v2.service
 case "$ACT" in
   "") ;;
   status) act_result 1 "$(for u in $GATE $RUNNER botking-autoupdate.timer; do echo "$u: $(systemctl is-active $u 2>&1)"; done; uptime 2>&1; df -h /home 2>&1 | tail -1; free -m 2>&1 | sed -n 2p; echo "updater: $(cat "$STATUS" 2>/dev/null)")" ;;
-  restart_runner) sudo systemctl restart $RUNNER >/dev/null 2>&1; sleep 3; act_result 1 "runner: $(systemctl is-active $RUNNER 2>&1)" ;;
-  restart_gateway) act_result 1 "gateway restart started (back in ~10 s)"; sudo systemctl restart $GATE >/dev/null 2>&1 ;;
+  restart_runner) if restart_blocked restart_runner; then act_result 0 "restart_runner refused: it already ran in the last 15 minutes (market hours)"
+    else sudo systemctl restart $RUNNER >/dev/null 2>&1; sleep 3; act_result 1 "runner: $(systemctl is-active $RUNNER 2>&1)"; fi ;;
+  restart_gateway) if restart_blocked restart_gateway; then act_result 0 "restart_gateway refused: it already ran in the last 15 minutes (market hours)"
+    else act_result 1 "gateway restart started (back in ~10 s)"; sudo systemctl restart $GATE >/dev/null 2>&1; fi ;;
   restart_all) act_result 1 "restarting runner and gateway (~15 s)"; sudo systemctl restart $RUNNER $GATE >/dev/null 2>&1 ;;
   log_runner) act_result 1 "$(sudo journalctl -u $RUNNER -n 40 --no-pager 2>&1 | cut -c1-220)" ;;
   log_gateway) act_result 1 "$(sudo journalctl -u $GATE -n 40 --no-pager 2>&1 | cut -c1-220)" ;;

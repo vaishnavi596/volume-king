@@ -1211,7 +1211,7 @@ def _ac_line(base, day0):
         pass
     if not rows:
         return "AC|आज 0"
-    return "AC|आज %d|" % len(rows) + "|".join("%s %s %s" % (_hm(r["at"]), str(r.get("action"))[:16], "ok" if r.get("ok") else "fail") for r in rows[-8:])
+    return "AC|आज %d|" % len(rows) + "|".join("%s %s %s %s" % (_hm(r["at"]), str(r.get("action"))[:16], "ok" if r.get("ok") else "fail", {"gh": "GH", "fp": "फ़ोन-बटन", "ph": "फ़ोन"}.get(r.get("src"), "?")) for r in rows[-8:])
 
 
 REPORT_BUILDS = "report-builds.jsonl"

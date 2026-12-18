@@ -12668,6 +12668,7 @@ console.log('BOT KING Lightweight Charts ready');
             rows.append(note("जाँच सिर्फ़ पढ़ती है • चाबी, SSK, ऑर्डर और कोड फ़ाइलों को नहीं छूती"))
             return section("स्मार्ट डॉक्टर",ft.Column(rows,spacing=4))
         return desk_host("doctor",build)
+    doctor_seen={}   # B611: first time each server finding was seen (for the 10-minute wait)
     async def doctor_auto_apply():
         """B310 (owner's standing yes, 01 Dec): after each scan the Doctor itself runs ONE whitelisted, guarded server action for a
         'server:' finding and logs it; what it did not do (and why) is logged too. Paper-only; never orders, keys or code."""
@@ -12675,10 +12676,16 @@ console.log('BOT KING Lightweight Charts ready');
         if not doctor_market_open():return   # B443: market closed -> nothing urgent; the server's own doctor watches the server (a phone restart killed the night simulator)
         res_=doctor_cache.get("result") or {}
         now=time.time()
+        _live_fixes={str(f.get("fix") or "") for f in (res_.get("errors",[])+res_.get("warnings",[]))}
+        for _k in list(doctor_seen):
+            if _k not in _live_fixes:doctor_seen.pop(_k,None)   # B611: the finding went away by itself - forget it
         for f in (res_.get("errors",[])+res_.get("warnings",[])):
             fix=str(f.get("fix") or "")
             if not fix.startswith("server:"):continue
             action=fix[7:]
+            first_=doctor_seen.setdefault(fix,now)
+            if now-first_<600:   # B611 (owner 18 Dec): a stale table in a 429 wave / slow moment is not fixed by a restart (it leaves the bot blind for minutes) - act only if it stays 10 minutes
+                doctor_guard.skipped(action,now,"अभी 10 मिनट नहीं हुए — रीस्टार्ट से पहले इंतज़ार");continue
             ok_,why_=doctor_guard.auto_allowed(action,now,doctor_market_open())
             if not ok_:
                 doctor_guard.skipped(action,now,why_);continue
@@ -13248,6 +13255,7 @@ console.log('BOT KING Lightweight Charts ready');
         at=str(prefs.get("report_copied_at") or "")
         return ft.Column([ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,height=40,
                     style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=16)),on_click=lambda e:page.run_task(copy_full_report)),
+                ft.OutlinedButton("डॉक्टर रिपोर्ट कॉपी करें",icon=ft.Icons.MEDICAL_SERVICES_OUTLINED,height=34,on_click=doctor_copy(True)),   # B611 (owner 18 Dec): the Doctor's own full report, one tap from Home
                 note("एक टैप = पूरी कोड रिपोर्ट"+(" • आख़िरी कॉपी "+at if at else ""))],spacing=2,horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     def reports():
         request_desk_refresh(False)
@@ -13384,6 +13392,7 @@ console.log('BOT KING Lightweight Charts ready');
         return True
     refresh_pending=[False]
     refresh_target=[None]
+    last_page_build=[0.0]   # B611: monotonic time of the last full page build
     async def flush_view_refresh():
         # Adaptive UI pacing, based on measured Python refresh cost only;
         # do not alter Dhan rates, candle 1m/3m/5m or scanner selected timeframe.
@@ -13394,6 +13403,8 @@ console.log('BOT KING Lightweight Charts ready');
         # No broker request is issued from the scroll callback.
         while screen_hold():   # B601: every page - wait while scrolling (+3 s) or while text is selected (max 2 min)
             await asyncio.sleep(.25)
+        while time.monotonic()-last_page_build[0]<3.0:   # B611 (owner 18 Dec): right after a page opens its parts are not attached yet - a refresh then fell back to a FULL rebuild (page vanished and came back); wait 3 s so only the data is updated
+            await asyncio.sleep(.5)
         target=refresh_target[0];refresh_pending[0]=False;refresh_target[0]=None
         # Navigation can invalidate the queued target before this task wakes.
         if target is None or target!=current[0] or not app_active[0] or lifecycle_background[0]:return
@@ -13451,6 +13462,7 @@ console.log('BOT KING Lightweight Charts ready');
         if changed and current[0]==3 and i!=3:
             tv_view[0]=None;tv_context[0]=None;tv_ready[0]=False;tv_booted[0]=False;tv_js_view[0]=None
         current[0]=i
+        last_page_build[0]=time.monotonic()
         if changed:prefs["last_page"]=i;save()
         if (changed and i==1 and prefs.get("source")=="Dhan" and not option_feed_busy[0]
                 and (dhan_feed.connected or clone_v2_gateway.connected)
