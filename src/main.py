@@ -53,6 +53,7 @@ from shared_assessment_ui import assessment_lines
 import v3_server_desk as desk
 import v3_doctor_summary as doctor_sum
 import v3_doctor_guard
+import v3_tree_patch
 import v3_server_candles
 import v3_capital
 import v3_inline_advice as inadv
@@ -12361,7 +12362,12 @@ console.log('BOT KING Lightweight Charts ready');
             if only and name not in only and not any(o.endswith("*") and name.startswith(o[:-1]) for o in only):continue
             if host.page is None:continue
             try:
-                host.content=polish_tree(factory(),"d"+name);host.update()
+                _new=polish_tree(factory(),"d"+name)
+                _done,_n=v3_tree_patch.patch(host.content,_new)   # B615: same shape -> only the changed numbers/words are repainted, the captions stay
+                if _done:
+                    if _n:host.update()
+                else:
+                    host.content=_new;host.update()
             except (AssertionError,RuntimeError) as exc:log_error("desk_host_"+name,exc)
     def desk_tile(name,title,body_fn,sub_fn=None,dynamic=True,lazy=False):
         def build():

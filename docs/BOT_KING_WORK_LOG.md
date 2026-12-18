@@ -3364,3 +3364,7 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 ### 18 Dec 2026 — B614 token_retry (owner 18 Dec 12:40) [live-ok]
 - Evidence: token_health 12:36: keeper HOLD since 09:10 IST ("Invalid TOTP", profile 401); chain stale ~1 h (TR T2 3696 s), no trade after 10:44. Owner has no laptop to re-run the installer.
 - New fixed action token_retry (updater whitelist): prints the server clock/NTP state, clears only the keeper's hold mark, runs the keeper once with the secrets already on the server; refused for 6 h after a run. No secret typed or printed. Result in server-cmd/result.md.
+
+### 18 Dec 2026 — B615 Home trade card repaints in place (owner 18 Dec 14:56)
+- Cause (code): while a trade runs, live price/P&L change every poll, desk_data_unchanged() is never true, and desk_hosts_refresh replaced host.content with a fresh tree every ~15 s -> captions vanished and came back.
+- Fix: src/v3_tree_patch.py - same shape -> only changed values copied onto the mounted controls (handlers always refreshed, so no stale trade id); different shape -> replaced as before. Tests: tests/test_v3_b615_tree_patch.py. App only (OTA).
