@@ -64,7 +64,7 @@ class WatchlistWiringTests(unittest.TestCase):
         self.assertIn("search.on_change=fill_watch", self.source)
         self.assertIn("watch_filter[0]!=signal_direction", self.source)
         self.assertIn("on_click=lambda e,v=sym:open_stock(v)", self.source)
-        self.assertIn("on_click=lambda e,v=sym:remove_stock(v)", self.source)
+        self.assertIn("on_click=lambda e,v=sym:ask_remove_stock(v)", self.source)
 
     def test_dhan_client_allows_only_verified_watchlist_symbols(self):
         feed = (SOURCE.parent / "server_feed.py").read_text(encoding="utf-8")
