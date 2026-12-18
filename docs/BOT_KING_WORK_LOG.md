@@ -3360,3 +3360,7 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 
 ### 18 Dec 2026 — B613 watchlist scroll smooth (owner 18 Dec 11:22)
 - Cause (code): watch_visible_tick (2 s, 36 names) and 0.9 s card animations ran on the UI thread while scrolling. Now: tick waits 1.5 s after any scroll, card animate removed, chip repaint budget 3 -> 2. App only.
+
+### 18 Dec 2026 — B614 token_retry (owner 18 Dec 12:40) [live-ok]
+- Evidence: token_health 12:36: keeper HOLD since 09:10 IST ("Invalid TOTP", profile 401); chain stale ~1 h (TR T2 3696 s), no trade after 10:44. Owner has no laptop to re-run the installer.
+- New fixed action token_retry (updater whitelist): prints the server clock/NTP state, clears only the keeper's hold mark, runs the keeper once with the secrets already on the server; refused for 6 h after a run. No secret typed or printed. Result in server-cmd/result.md.

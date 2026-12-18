@@ -69,3 +69,7 @@ def test_b612_watch_cross_asks_and_open_all():
 def test_b613_watch_scroll_smooth():
     assert "watch_scrolled_at" in MAIN and "time.monotonic()-watch_scrolled_at[0]<1.5" in MAIN
     assert "on_scroll=_watch_scrolled" in MAIN
+
+
+def test_b614_token_retry_is_fixed_and_guarded():
+    assert "  token_retry)" in SH and "< 21600" in SH and 'pop("hold_fingerprint"' in SH

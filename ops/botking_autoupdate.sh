@@ -220,6 +220,35 @@ PYM
   # B531: Dhan token keeper - its last Dhan profile answer (secret-free) + journal; token_check_now runs one keeper pass
   token_health) act_result 1 "$(cat "$PRIV/dhan-token-health.json" 2>&1; sudo journalctl -u botking-dhan-token-keeper.service -n 12 --no-pager -o short-iso 2>&1 | cut -c1-260; systemctl list-timers --all --no-pager 2>&1 | grep -E 'token-keeper|dhan-renewal' | cut -c1-200)" ;;
   token_check_now) sudo systemctl start botking-dhan-token-keeper.service >/dev/null 2>&1; act_result 1 "$(sudo journalctl -u botking-dhan-token-keeper.service -n 4 --no-pager -o cat 2>&1 | cut -c1-260)" ;;
+  # B614 (owner 18 Dec): ONE retry of the Dhan token after "Invalid TOTP" (the keeper holds until the installer is re-run, and the owner has no laptop).
+  # Only the keeper's hold mark is cleared, then the normal keeper runs once with the secrets it already has - nothing typed, nothing printed. Refused if it already ran in the last 6 hours.
+  token_retry) if python3 - "$PRIV/action-history.jsonl" <<'PYT'
+import json, sys, time
+try:
+    rows = [json.loads(l) for l in open(sys.argv[1]).read().splitlines()[-100:] if l.strip()]
+except Exception:
+    rows = []
+last = max([r.get("at", 0) for r in rows if r.get("action") == "token_retry" and r.get("ok")] or [0])
+sys.exit(0 if time.time() - last < 21600 else 1)
+PYT
+  then act_result 0 "token_retry refused: it already ran in the last 6 hours (a wrong PIN too often can lock the Dhan account)"
+  else CLK="$(timedatectl 2>&1 | grep -E 'Local time|System clock|NTP' | cut -c1-120)"
+    sudo -n /usr/bin/python3 - <<'PYK' >/dev/null 2>&1
+import json, os
+p = "/etc/bot-king/dhan-token-keeper.state"
+try:
+    d = json.load(open(p))
+except Exception:
+    d = {}
+d.pop("hold_fingerprint", None)
+d["last_generate_at"] = 0
+open(p + ".tmp", "w").write(json.dumps(d, sort_keys=True) + "\n")
+os.replace(p + ".tmp", p)
+PYK
+    sudo systemctl start botking-dhan-token-keeper.service >/dev/null 2>&1; sleep 12
+    act_result 1 "$CLK
+$(sudo journalctl -u botking-dhan-token-keeper.service -n 4 --no-pager -o cat 2>&1 | cut -c1-260)"
+  fi ;;
   # B572 (owner 14 Dec): the O box back to the option chain only (live_o_off) or the live options-connection O again (live_o_on); takes effect within seconds, no restart
   live_o_off) touch "$PRIV/live-o-off" && act_result 1 "O box: chain only from now (live O off)" || act_result 0 "could not switch" ;;
   live_o_on) rm -f "$PRIV/live-o-off"; act_result 1 "O box: live O on (chain stays as backup)" ;;
