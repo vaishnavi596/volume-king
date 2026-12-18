@@ -12,8 +12,11 @@ Every few minutes (systemd timer, root):
 Safety:
   * PIN and TOTP secret come only from the root-only EnvironmentFile; they go only to auth.dhan.co and are never
     printed, logged or written anywhere else. The token itself is never printed.
-  * Dhan can lock an account after wrong PINs: when Dhan refuses the PIN/TOTP, the keeper HOLDs and does not try again
+  * Dhan can lock an account after wrong PINs: when Dhan refuses the PIN, the keeper HOLDs and does not try again
     until the owner re-runs the installer (the secrets file changes).
+  * B616 (owner 18 Dec): a refusal that names only the TOTP code ("Invalid TOTP") is one bad code, not wrong secrets -
+    on 18 Dec 09:10 one such refusal held the keeper all day and the retry at 13:00 with the same secrets worked.
+    Such a refusal is tried again after COOLDOWN with a fresh code, at most TOTP_TRIES_DAY times per IST day, then HOLD.
   * Network trouble is never a reason to make a new token. At least COOLDOWN between two attempts.
   * Paper only: nothing here places or changes orders.
 """
@@ -44,6 +47,8 @@ PROFILE_URL = "https://api.dhan.co/v2/profile"
 GENERATE_URL = "https://auth.dhan.co/app/generateAccessToken"
 LOW_HOURS = 2.0
 COOLDOWN = 600
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+TOTP_TRIES_DAY = 3             # B616: TOTP-only refusals allowed per IST day before HOLD
 AUTH_REFUSED = (400, 401, 403)
 
 
@@ -195,6 +200,12 @@ def ends_in_market(expires_at, now):
     return now < end <= close
 
 
+def totp_only_refusal(detail):
+    """B616: True when Dhan's refusal names the TOTP code and not the PIN (a bad code, not wrong secrets)."""
+    d = str(detail or "").lower()
+    return "totp" in d and "pin" not in d
+
+
 def secrets_fingerprint(path):
     """Changes whenever the owner re-runs the installer; reveals nothing about the secrets."""
     try:
@@ -261,6 +272,7 @@ def run_once(cfg, opener=None, now=None, force=False, sleep=time.sleep):
             save_expiry_metadata(cfg["expiry_file"], check["expires_at"], source="totp_generated")
             result.update(ok=True, detail="new token verified with Dhan profile")
             state.pop("hold_fingerprint", None)
+            state.pop("totp_refusals", None)
             health.update(profile_ok=True, profile_http=200, expires_at=check["expires_at"],
                           hours_left=_hours_left(check["expires_at"], now), data_plan=check["data_plan"],
                           action="generated", detail=None)
@@ -270,8 +282,16 @@ def run_once(cfg, opener=None, now=None, force=False, sleep=time.sleep):
     else:
         health["action"] = "generate_failed"
         if info.get("refused"):
-            state["hold_fingerprint"] = fp
-            health["hold"] = True
+            day = datetime.fromtimestamp(now, IST_TZ).strftime("%Y-%m-%d")
+            tr = state.get("totp_refusals") if isinstance(state.get("totp_refusals"), dict) else {}
+            n = (int(tr.get("n") or 0) if tr.get("day") == day else 0) + 1
+            state["totp_refusals"] = {"day": day, "n": n}
+            if totp_only_refusal(info.get("detail")) and n < TOTP_TRIES_DAY:
+                result["detail"] = "%s - TOTP %d/%d today, trying again in 10 min with a fresh code" % (
+                    info.get("detail"), n, TOTP_TRIES_DAY)
+            else:
+                state["hold_fingerprint"] = fp
+                health["hold"] = True
     del new
     if not result["ok"]:
         health["detail"] = result["detail"]     # the generate answer, not the old token's profile answer

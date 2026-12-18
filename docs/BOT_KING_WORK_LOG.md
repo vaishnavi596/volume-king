@@ -3368,3 +3368,7 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 ### 18 Dec 2026 — B615 Home trade card repaints in place (owner 18 Dec 14:56)
 - Cause (code): while a trade runs, live price/P&L change every poll, desk_data_unchanged() is never true, and desk_hosts_refresh replaced host.content with a fresh tree every ~15 s -> captions vanished and came back.
 - Fix: src/v3_tree_patch.py - same shape -> only changed values copied onto the mounted controls (handlers always refreshed, so no stale trade id); different shape -> replaced as before. Tests: tests/test_v3_b615_tree_patch.py. App only (OTA).
+
+### 18 Dec 2026 — B616 TOTP-only refusal retried (owner 18 Dec 18:06 "पहले टोकन का मैटर सॉल्व करें")
+- Evidence (slip results): keeper tried at 09:10 IST, Dhan answered HTTP 200 {"message": "Invalid TOTP"} once; keeper went to HOLD (B531 rule: any refusal holds until installer re-run), token ran out ~11:05, data stale till 13:00 IST token_retry (B614) made a 24 h token with the same secrets. Clock was NTP-synced. B610 (pre-market rule) was not the cause: the 2-hour rule already fired at 09:10.
+- Fix: a refusal that names only the TOTP (not the PIN) is retried after the 10-min cooldown with a fresh code, max 3 per IST day, then HOLD; a PIN refusal still holds at once. TK report line adds "नया <date time> ok/फेल" and "रुका" when held. Server only, applies after the close.

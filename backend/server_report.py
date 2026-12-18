@@ -714,7 +714,7 @@ CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपड
             "DH आज की असली Dhan कॉल q भाव/c कैंडल/ch चेन (कॉल/429)|ws टिक से जवाब|पीक सबसे भारी मिनट|429 पहला-आख़िरी|qकौन भाव-कॉल किसने: mq रनर-बैच pp खुले-सौदे pf फ़्यूचर ho हाथ-ऑर्डर fu फ़्यूचर-भाव|cm चेन मेमोरी से|@लिखा • "
             "DL दैनिक घाटा-सीमा|आज नेट|बचा (रुका = सीमा छू गई, नए सौदे बंद) • G में refused = इंजन ने सौदा मना किया, error = बोट-चक्र त्रुटि • RF ताज़ा-डेटा इंतज़ार के बाद अगला रोक (नाम:बार) • TG रुझान-रोक: new = नाम की अपनी 30 मि चाल से रुके, old = पुराना NIFTY नियम रोकता पर अब गए (बार|सही%/जाँचे|T लिए) • G trend_nf = नाम के मिनट कम, NIFTY से रोका • "
             "UP आज के इंस्टॉल hh:mm sha कैसे (force = फ़ोन/डॉक्टर का अभी-अपडेट + कौन, live-ok = ज़रूरी, timer = सामान्य; ✗ फेल = इंस्टॉल नहीं लगा, सब फ़ाइलें वापस: gw/rn हालत, http जाँच-कोड, avMB खाली RAM) • RS रीस्टार्ट gw/rn@समय कारण (upd इंस्टॉल, doc डॉक्टर, rss गेटवे की RAM-सीमा, term/stop systemd रोका, err:X क्रैश, oom कर्नेल ने RAM के लिए मारा, ? पता नहीं) • "
-            "S|ram docMin = डॉक्टर की 1-मिनट जाँच में दिन की सबसे कम खाली RAM, oom +N आज कर्नेल के RAM-किल, cgMax हर सेवा की असली RAM (बच्चों सहित) MB • CH सर्वर की इंडेक्स चेन उम्र NF/BN/SX|बाज़ार max = आज बाज़ार में सबसे पुरानी (s@समय, 5-मिनट नमूना) • HX हर बॉक्स 15 मि बाद सही%/नमूने 5 दिन (M सिर्फ़ नाप, वोट नहीं) • TK Dhan टोकन ok|बचे घंटे|जाँच • "
+            "S|ram docMin = डॉक्टर की 1-मिनट जाँच में दिन की सबसे कम खाली RAM, oom +N आज कर्नेल के RAM-किल, cgMax हर सेवा की असली RAM (बच्चों सहित) MB • CH सर्वर की इंडेक्स चेन उम्र NF/BN/SX|बाज़ार max = आज बाज़ार में सबसे पुरानी (s@समय, 5-मिनट नमूना) • HX हर बॉक्स 15 मि बाद सही%/नमूने 5 दिन (M सिर्फ़ नाप, वोट नहीं) • TK Dhan टोकन ok|बचे घंटे|जाँच|नया = आख़िरी नया टोकन कब, ok/फेल|रुका = कीपर रुका • "
             "ER|सर्वर cy/sr डेटा-चक्र त्रुटि|429 लेन-वार|doc डॉक्टर चेतावनी • ER|बोट इंजन-मना/त्रुटि के टॉप-3 कारण • RE 2+ सौदे वाले नाम n|sl15 स्टॉप के 15 मि में दोबारा|कुल • "
             "T में da = एंट्री पर हर बॉक्स के डेटा की उम्र (s, R पूरी पंक्ति) • bx = हर बॉक्स का झुकाव • sl = भराव बनाम प्लान प्रीमियम % • "
             "B603: WS|मुख्य/ऑप्शन ON/OFF subs re=दोबारा-जुड़े down=बंद-समय drop hटा=हटाए स्ट्राइक|बैंक hit miss(प्लान को भाव नहीं) rest(एक सामान्य कॉल) रोक(नई एंट्री रुकी, क्यों)|विंडो नाम+इंडेक्स±10|fbREST pp खुले-सौदे be बोट-एंट्री ho हाथ|फ़ोन-रोका = बाज़ार में फ़ोन की Dhan कॉल रोकी • "
@@ -1043,8 +1043,14 @@ def _tk_line(base, now):
     if not isinstance(kh.get("checked_at"), (int, float)):
         return "TK|जाँच नहीं मिली"
     left = kh.get("hours_left")
-    return "TK|%s|बचे %s घं|जाँच %s|%s" % ("ok" if kh.get("profile_ok") else "NO", ("%.1f" % left) if isinstance(left, (int, float)) else "?",
+    line = "TK|%s|बचे %s घं|जाँच %s|%s" % ("ok" if kh.get("profile_ok") else "NO", ("%.1f" % left) if isinstance(left, (int, float)) else "?",
                                        datetime.fromtimestamp(kh["checked_at"], IST).strftime("%H:%M"), str(kh.get("action") or "-")[:16])
+    lg = kh.get("last_generate_result")    # B616: when the last fresh token was made and whether Dhan took it
+    if isinstance(lg, dict) and isinstance(lg.get("at"), (int, float)):
+        line += "|नया %s %s" % (datetime.fromtimestamp(lg["at"], IST).strftime("%d %b %H:%M"), "ok" if lg.get("ok") else "फेल")
+    if kh.get("hold"):
+        line += "|रुका"
+    return line
 
 
 def _er_line(base, now):
