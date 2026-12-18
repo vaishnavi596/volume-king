@@ -3357,3 +3357,6 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 
 ### 18 Dec 2026 — B612 watchlist cross + open-all (owner 18 Dec 11:02)
 - Cross (remove) now asks "हटाएँ? रद्द / हाँ, हटाएँ" (ask_remove_stock) and sits at the far left of the card header, small, away from the price. New button "सब खोलें / सब बंद करें" opens every card at once (watch_all); a card shut by hand stays shut. Page-only change: no server effect, does not by itself stop runner restarts (those: B611).
+
+### 18 Dec 2026 — B613 watchlist scroll smooth (owner 18 Dec 11:22)
+- Cause (code): watch_visible_tick (2 s, 36 names) and 0.9 s card animations ran on the UI thread while scrolling. Now: tick waits 1.5 s after any scroll, card animate removed, chip repaint budget 3 -> 2. App only.

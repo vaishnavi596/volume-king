@@ -64,3 +64,8 @@ def test_b612_watch_cross_asks_and_open_all():
     assert "def ask_remove_stock" in MAIN and "हाँ, हटाएँ" in MAIN
     assert "on_click=lambda e,v=sym:remove_stock(v)" not in MAIN
     assert "def watch_open_all" in MAIN and "सब खोलें" in MAIN
+
+
+def test_b613_watch_scroll_smooth():
+    assert "watch_scrolled_at" in MAIN and "time.monotonic()-watch_scrolled_at[0]<1.5" in MAIN
+    assert "on_scroll=_watch_scrolled" in MAIN

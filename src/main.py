@@ -3277,7 +3277,10 @@ def app_main(page:ft.Page):
                         for sym,row in watch_signal_cache.items() if sym in restored_roster}
     if not top5_candidates:top5_last_update[0]="—"
     active_watch=[0]
-    watch_list=ft.Column(spacing=4,scroll=ft.ScrollMode.AUTO)
+    watch_scrolled_at=[0.0]   # B613 (owner 18 Dec): the 2 s tick waits while the page is being scrolled
+    def _watch_scrolled(e):
+        watch_scrolled_at[0]=time.monotonic()
+    watch_list=ft.Column(spacing=4,scroll=ft.ScrollMode.AUTO,on_scroll=_watch_scrolled,on_scroll_interval=100)
     selected_watch=[""]
     watch_filter=["All"]
     add_symbol=ft.TextField(label="Add NSE symbol",hint_text="e.g. HDFCBANK",expand=True)
@@ -3755,7 +3758,7 @@ def app_main(page:ft.Page):
                     watch_fold_tile(sym,ft.Text("T C F O M S • चाल",size=11,color=MUTED),
                         [move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=1),   # B605: own fold (not a remembered ExpansionTile)
                     bgcolor=PANEL,border_radius=8,padding=ft.padding.only(left=6,right=2,top=2,bottom=0),expand=True,
-                    border=ft.border.only(left=ft.border.BorderSide(4,_pcol[0])),animate=ft.Animation(900,ft.AnimationCurve.EASE_IN_OUT),
+                    border=ft.border.only(left=ft.border.BorderSide(4,_pcol[0])),
                     on_click=lambda e,v=sym:open_stock(v))
             else:
               _card=ft.Container(content=ft.Column([
@@ -3771,7 +3774,7 @@ def app_main(page:ft.Page):
                     watch_fold_tile(sym,txt("बॉक्स T C F O M S • चाल • विवरण",11,MUTED),
                         [move_hist_block(sym),five_cell,assessment_cell,signal_cell,freshness_cell])],spacing=2),   # B316 / B492: move history first: thin row, details collapsed
                     bgcolor=PANEL,border_radius=8,padding=5,expand=True,
-                    border=ft.border.only(left=ft.border.BorderSide(5,_pcol[0])),animate=ft.Animation(900,ft.AnimationCurve.EASE_IN_OUT),
+                    border=ft.border.only(left=ft.border.BorderSide(5,_pcol[0])),
                     on_click=lambda e,v=sym:open_stock(v))
             if _lean and _lean[0] in ("BULLISH","BEARISH"):pulse_bars[sym]=(_card,_pcol[0],_pcol[1],float(_lean[1] or 0),[True])
             watch_list.controls.append(ft.Row([_card],spacing=2))
@@ -4464,6 +4467,7 @@ def app_main(page:ft.Page):
         last_filtered_membership=[None]
         while True:
             await asyncio.sleep(2)
+            if time.monotonic()-watch_scrolled_at[0]<1.5:continue   # B613: no work while the finger is scrolling
             if current[0]!=4 or not app_active[0] or lifecycle_background[0]:
                 last_visible_signature=None
                 last_cell_signatures.clear()
@@ -4580,7 +4584,7 @@ def app_main(page:ft.Page):
                     last_filtered_membership[0]=None
                 expected={"Broker API":"Angel One","Dhan":"Dhan",
                           "Yahoo Finance":"Yahoo Finance"}.get(prefs.get("source"),"Dhan")
-                chips_budget=[3]
+                chips_budget=[2]
                 chips_deferred=[False]
                 for sym in visible:
                     cells=watch_row_cells.get(sym)
