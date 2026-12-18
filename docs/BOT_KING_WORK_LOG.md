@@ -3380,3 +3380,10 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
   auto_bot._wv_gate replaces incomplete / categories / low_conf / confirming / refresh; keeps disagree, stale data, ext, trend 30m; new gates 11:00-11:59 (noon11), no-chase last 10% of range (chase), middle third (mid), 5m/15m bias against (trend5_15). Old 3-of-4 twin shadows still recorded. Tape rows: wv, of (old filters that would block). Journal: wv, tl, of. sx.dm. Report lines WV / FS / TR. Pool board shows score % + trend label.
   Chain calls: gap 4 s, no priority / phone-focus chain picks after the close.
 - App (OTA): derived candles cached per minute; phone Dhan lane shut in market hours while the server is reachable; Home trade card fixed slots + fixed-height old-data line; watchlist cards always open, single page scroll; every page's server data (scanner, advice too) saved within 5 s and on background, restored before the first paint; DS report line; pool board trend label.
+
+## B618 (18 Dec, owner "हाँ, 5 सुधार लगाएँ") - app page behaviour, OTA only
+1. Scroll place: a page switch or refresh rebuild returns to the page's saved scroll place (restore_scroll now called; the swap's own scroll-to-0 ignored for 0.6 s).
+2. Kept pages: Home, Options, Watchlist are built once and re-shown on switch (no rebuild, no re-translation) for up to 10 min; only their numbers refresh in place.
+3. Options/Scanner: no whole-page rebuild more than once a minute when their parts cannot update in place.
+4. Fonts: checked - txt() already maps every size to the one scale 11/13/15/20; no change needed.
+5. Saved page data and the after-close option chain are shown up to 10 days old (was 4), so pages are not empty after a long holiday.

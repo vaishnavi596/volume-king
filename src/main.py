@@ -5779,7 +5779,7 @@ def app_main(page:ft.Page):
         age=time.time()-float(t)
         try:open_now=bool(refresh_hours() and regular_hours())
         except NameError:open_now=True
-        if not 0<=age<=(300 if open_now else 4*86400) or not option_chain_display_context(m).get("available"):return False   # B316: after the close show the server's LAST chain (labelled), not an endless 'loading'
+        if not 0<=age<=(300 if open_now else 10*86400) or not option_chain_display_context(m).get("available"):return False   # B316: after the close show the server's LAST chain (labelled), not an endless 'loading'
         if generation!=provider_generation[0] or sym!=chain_symbol.value or option_expiry_choice.value!="Nearest":return False
         expiry.value=chosen;expiry.read_only=True;prefs["option_expiry"]=chosen;save()
         option_expiry_note.value="सर्वर की चेन • "+chosen
@@ -13313,7 +13313,9 @@ console.log('BOT KING Lightweight Charts ready');
     icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]
     names=["होम","ऑप्शन","सेटिंग्स","Scanner","वॉचलिस्ट","Chart"]
     pages.append(reports);icons.append(ft.Icons.ASSESSMENT);names.append("रिपोर्ट")   # B548: page 6 = Reports
+    page_switch_at=[0.0]   # B618 fix 1: monotonic time of the last page switch / rebuild
     def remember_scroll(e):
+        if time.monotonic()-page_switch_at[0]<0.6:return   # B618 fix 1: the swap itself fires a scroll to 0 - it must not overwrite the page's saved place
         prefs.setdefault("page_scroll",{})[str(current[0])]=max(0,float(e.pixels))
         last_scroll_monotonic[0]=time.monotonic()
         watch_scrolled_at[0]=time.monotonic()   # B617 fix 13: the single page scroll is the watchlist scroll too
@@ -13322,7 +13324,7 @@ console.log('BOT KING Lightweight Charts ready');
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
     if current[0] not in (0,1,2,4):current[0]=0   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
     async def restore_scroll(i):
-        await asyncio.sleep(.15)
+        await asyncio.sleep(.05)
         if current[0]==i:
             try:body.scroll_to(offset=float(prefs.get("page_scroll",{}).get(str(i),0)),duration=0)
             except Exception as exc:log_error("scroll",exc)
@@ -13458,6 +13460,8 @@ console.log('BOT KING Lightweight Charts ready');
         if target in (0,1,3) and refresh_mounted_data_sections(target):
             # Preserve persistent Controls, scroll offset and scanner/chart state.
             return
+        if target in (1,3) and time.monotonic()-last_page_build[0]<60:
+            return   # B618 fix 3 (owner 18 Dec): Options/Scanner are not rebuilt whole more than once a minute; their parts update in place
         select(target,refresh_only=True)
     def request_view_refresh(i):
         if current[0]!=i:return
@@ -13476,8 +13480,41 @@ console.log('BOT KING Lightweight Charts ready');
             _tot=time.perf_counter()-_t0
             if _tot>0.7:diagnostics.append(time.strftime("%H:%M:%S")+" SLOW select %s->%s total %.1fs (lock wait %.1fs)"%(_frm,i,_tot,_wait))
         except Exception:pass
+    def render_kept(i,kept):
+        """B618 fix 2 (owner 18 Dec): re-show a page that was built before - no rebuild, no re-translation; only its numbers are refreshed in place."""
+        if current[0]==3:
+            tv_view[0]=None;tv_context[0]=None;tv_ready[0]=False;tv_booted[0]=False;tv_js_view[0]=None
+        current[0]=i;prefs["last_page"]=i;save()
+        page_switch_at[0]=time.monotonic()
+        body.controls[:]=list(kept)
+        for j,(icon,label) in enumerate(nav_items):
+            icon.color=GOLD if i==j else MUTED;label.color=GOLD if i==j else MUTED
+        page.update()
+        page.run_task(restore_scroll,i)
+        if (i==1 and prefs.get("source")=="Dhan" and not option_feed_busy[0]
+                and (dhan_feed.connected or clone_v2_gateway.connected)
+                and chain_symbol.value in DHAN_VERIFIED_OPTION_SYMBOLS
+                and app_active[0] and not lifecycle_background[0]):
+            page.run_task(refresh_selected_options)
+        if (i==4 and refresh_hours() and prefs.get("source")=="Dhan" and dhan_feed.connected
+                and not watch_batch_busy[0]
+                and (watch_batch_last_attempt[0]<=0 or time.monotonic()-watch_batch_last_attempt[0]>=60)
+                and dhan_feed.cooldown_remaining("/v2/snapshot")==0
+                and dhan_feed.cooldown_remaining("/dhan/selected-ltp-batch")==0):
+            page.run_task(refresh_watch_batch)
+        if i==0:
+            try:desk_hosts_refresh()
+            except Exception as exc:log_error("kept_home",exc)
+        request_view_refresh(i)
+    PAGE_KEEP=(0,1,4)   # B618 fix 2 (owner 18 Dec): Home, Options, Watchlist are built once and kept; switching back only refreshes their numbers
+    page_keep={}        # i -> (controls, language, built monotonic)
     def render_page(i):
         changed=current[0]!=i
+        _lang=prefs.get("language","English")
+        _kept=page_keep.get(i) if changed and i in PAGE_KEEP else None
+        if _kept and (_kept[1]!=_lang or time.monotonic()-_kept[2]>600):_kept=None
+        if _kept:
+            return render_kept(i,_kept[0])
         try:
             # Open Chart immediately from exact-generation, same-timeframe cached
             # candles when present; explicit Apply/Refresh still fetches as usual.
@@ -13509,7 +13546,10 @@ console.log('BOT KING Lightweight Charts ready');
             # Opening Options must load the selected chain by itself; the user
             # should not have to re-select the symbol. Same paced, cooldown-aware path.
             page.run_task(refresh_selected_options)
-        body.controls[:]=(list(controls) if i==2 else [ft.Container(height=4)]+list(controls))   # B306: spacer so a floating label is not clipped at the top (Settings: first control is the Language picker, underlined instead)
+        if changed:page_switch_at[0]=time.monotonic()
+        body.controls[:]=(list(controls) if i==2 else [ft.Container(height=4)]+list(controls))
+        if i in PAGE_KEEP:page_keep[i]=(list(body.controls),prefs.get("language","English"),time.monotonic())   # B618 fix 2
+        # B306: spacer so a floating label is not clipped at the top (Settings: first control is the Language picker, underlined instead)
         # Drop detached page-host entries; only the newly built view is kept.
         delta_hosts_keys=(
             ("dashboard_indices","dashboard_analysis",
@@ -13519,8 +13559,9 @@ console.log('BOT KING Lightweight Charts ready');
             if i==1 else
             ("scanner_five","scanner_options","scanner_assessment")
             if i==3 else ())
+        _keep_keys=set(delta_hosts_keys)|({"dashboard_indices","dashboard_analysis","dashboard_options","dashboard_super_five","dashboard_risk"} if 0 in page_keep else set())|({"options_chain","options_ticket"} if 1 in page_keep else set())   # B618 fix 2: kept pages keep their data hosts
         for old_key in tuple(delta_hosts):
-            if old_key not in delta_hosts_keys:
+            if old_key not in _keep_keys:
                 delta_hosts.pop(old_key,None)
         # Navigation must not trigger a duplicate Oracle snapshot request.
         if (changed and i==4 and refresh_hours() and prefs.get("source")=="Dhan" and dhan_feed.connected
@@ -13545,6 +13586,7 @@ console.log('BOT KING Lightweight Charts ready');
             icon.color=GOLD if i==j else MUTED;label.color=GOLD if i==j else MUTED
         for root in page.controls:localize_tree(root,prefs.get("language","English"))
         page.update()
+        if changed:page.run_task(restore_scroll,i)   # B618 fix 1: back to the place the owner left (a same-page refresh keeps its offset)
         if i==3 and scanner_chart_visible[0] and chart_provider[0]=="TradingView Lightweight":
             # An attached Android WebView can miss its about:blank callback.
             # Kick its initialization after page.update rather than waiting
@@ -13595,7 +13637,7 @@ console.log('BOT KING Lightweight Charts ready');
             saved=market_store.get("desk_last","latest") or {}
             d=saved.get("data") if isinstance(saved.get("data"),dict) else {}
             desk_disk_stat["restored_at"]=time.time()
-            if d and type(saved.get("saved")) in (int,float) and 0<=time.time()-saved["saved"]<4*86400 and not desk_cache.get("cards"):
+            if d and type(saved.get("saved")) in (int,float) and 0<=time.time()-saved["saved"]<10*86400 and not desk_cache.get("cards"):   # B618 fix 5: kept 10 days (long holidays)
                 for k in ("cards","book","mhist","scanner","advice"):
                     if isinstance(d.get(k),dict) and not desk_cache.get(k):desk_cache[k]=d[k]
                 if isinstance(d.get("quotes"),dict) and not server_quotes_cache.get("table"):server_quotes_cache["table"]=d["quotes"]
