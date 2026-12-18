@@ -101,7 +101,7 @@ class SharedAnalysisRuntimeTests(unittest.TestCase):
         wrapper = v["decorate_help"](field)
         field.visible = False
         self.assertFalse(v["decorate_help"](wrapper).visible)
-        self.assertGreaterEqual(v["txt"]("Caption", 11).size, 11)   # B601: 11 is the smallest of four sizes
+        self.assertGreaterEqual(v["txt"]("Caption", 11).size, 10)   # B620: smallest size now 10   # B601: 11 is the smallest of four sizes
 
 
 class HistoricalAgreementMemoTests(unittest.TestCase):

@@ -966,14 +966,14 @@ def app_main(page:ft.Page):
         # B601 (owner 16 Dec): the dense layout is always on; the Settings switch is gone (an old saved compact_ui=False is ignored)
         return True
     def text_size(size):
-        # B601 (owner 16 Dec): one fixed scale for the whole app - note 11, normal 13, heading 15, big number 20
+        # B601 (owner 16 Dec): one fixed scale for the whole app. B620 (owner 18 Dec "बहुत ज़्यादा गैप"): one step smaller - note 10, normal 12, heading 13, big number 16
         size=size or 13
-        return 11 if size<=11 else 13 if size<=14 else 15 if size<=18 else 20
+        return 10 if size<=11 else 12 if size<=14 else 13 if size<=18 else 16
     def txt(s,size=14,color=WHITE,bold=False):
         shown=text_size(size)
         return ft.Text(str(s),size=shown,color=color,weight=ft.FontWeight.BOLD if bold else ft.FontWeight.NORMAL)
     def card(*children):
-        return ft.Container(content=ft.Column(list(children),spacing=4,horizontal_alignment=ft.CrossAxisAlignment.STRETCH),bgcolor=PANEL,border_radius=10,padding=6,border=ft.border.all(1,BORDER))
+        return ft.Container(content=ft.Column(list(children),spacing=3,horizontal_alignment=ft.CrossAxisAlignment.STRETCH),bgcolor=PANEL,border_radius=10,padding=4,border=ft.border.all(1,BORDER))   # B620: tighter
     def heading(s):return txt(s,15,ORANGE,True)
     def pill(s,selected=False):
         return ft.Container(content=txt(s,12,BG if selected else MUTED,selected),bgcolor=GOLD if selected else PANEL2,padding=ft.padding.symmetric(10,6),border_radius=16)
@@ -992,7 +992,7 @@ def app_main(page:ft.Page):
                 elif isinstance(c,ft.ElevatedButton):
                     if getattr(c,"bgcolor",None)==GOLD:c.bgcolor=GREEN
                 elif isinstance(c,ft.ExpansionTile):
-                    if getattr(c,"min_tile_height",None) is None:c.min_tile_height=40
+                    if getattr(c,"min_tile_height",None) is None:c.min_tile_height=34   # B620: was 40
                     if c.dense is None:c.dense=True
                     if c.on_change is None:
                         _t=getattr(c.title,"value",None) or ""
@@ -1214,7 +1214,7 @@ def app_main(page:ft.Page):
         if hasattr(page,"open"):page.open(dialog)
         else:page.dialog=dialog;dialog.open=True;page.update()
     def section(title,child):
-        header=ft.Row([ft.Container(content=txt(title,15,ORANGE,True),expand=True),ft.IconButton(icon=ft.Icons.INFO_OUTLINE,icon_color=MUTED,icon_size=16,tooltip="आसान जानकारी और वर्तमान स्थिति",visual_density=ft.VisualDensity.COMPACT,on_click=lambda e:show_help(title))],height=30)
+        header=ft.Row([ft.Container(content=txt(title,15,ORANGE,True),expand=True),ft.IconButton(icon=ft.Icons.INFO_OUTLINE,icon_color=MUTED,icon_size=16,tooltip="आसान जानकारी और वर्तमान स्थिति",visual_density=ft.VisualDensity.COMPACT,on_click=lambda e:show_help(title))],height=24)   # B620: was 30
         return card(header,child)
     def decorate_help(control,parent_wrap=False):
         # Compact groups own their help; never allocate gutters or hidden-field rows.
@@ -2428,7 +2428,7 @@ def app_main(page:ft.Page):
         t=srv_table();row=srv_box_row(sym)
         def chip(text,color):
             return ft.Container(content=ft.Text(text,size=11,color=color,weight=ft.FontWeight.BOLD,text_align=ft.TextAlign.CENTER),
-                                border=ft.border.all(1,color),border_radius=8,padding=5,bgcolor=PANEL2,expand=True)
+                                border=ft.border.all(1,color),border_radius=6,padding=3,bgcolor=PANEL2,expand=True)   # B620: smaller box chips
         if not row:
             at=(server_boxes_cache.get("table") or {}).get("at")
             why=("सर्वर बॉक्स टेबल पुरानी ("+datetime.fromtimestamp(at,timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M")+")") if type(at) in (int,float) else "सर्वर बॉक्स टेबल अभी नहीं आई"
@@ -2440,20 +2440,21 @@ def app_main(page:ft.Page):
             e=row.get(k) or {}
             tag="" if k in counted else " • वोट में नहीं"
             if type(e.get("b")) in (int,float) and type(e.get("s")) in (int,float):
-                cards.append(chip(k+" B"+str(round(e["b"]))+"/S"+str(round(e["s"]))+tag,GREEN if e["b"]>e["s"] else RED if e["s"]>e["b"] else GOLD))
+                cards.append(chip(k+" ▲"+str(round(e["b"]))+" ▼"+str(round(e["s"]))+tag,GREEN if e["b"]>e["s"] else RED if e["s"]>e["b"] else GOLD))   # B620 (owner 18 Dec): ▲ = CE side %, ▼ = PE side %
             else:
                 reason={"T":"कैंडल वोट नहीं","C":"कैंडल कम","F":"फ़्यूचर्स नहीं","O":"ऑप्शन चेन नहीं"}[k]
                 if k in ("T","C") and (row.get("why") or {}).get(k):reason=str(row["why"][k])[:22]
                 cards.append(chip(k+" खाली • "+reason,MUTED))
         m=row.get("M") or {};a=m.get("h30") if isinstance(m,dict) else None
         if isinstance(a,dict) and type(a.get("b")) in (int,float):
-            cards.append(chip("M 30मि B"+str(a["b"])+"/S"+str(a.get("s"))+" • वोट में नहीं",GREEN if a.get("lean")=="BULLISH" else RED if a.get("lean")=="BEARISH" else GOLD))
+            cards.append(chip("M 30मि ▲"+str(a["b"])+" ▼"+str(a.get("s"))+" • वोट में नहीं",GREEN if a.get("lean")=="BULLISH" else RED if a.get("lean")=="BEARISH" else GOLD))
         else:
             cards.append(chip("M खाली (14:30 के बाद नहीं बनता)",MUTED))
         sv=row.get("S") or {}
         if type(sv.get("p")) in (int,float) and sv.get("d"):
             lim=int(t.get("shadow_min") or 70)
-            cards.append(chip(("S शैडो "+("तेज़ी " if sv["d"]>0 else "मंदी ")+str(int(round(sv["p"])))+"% • "+("वोट हाँ" if sv.get("on") else "वोट नहीं ("+str(lim)+" से कम)")),
+            _sp=int(round(sv["p"]));_ce=_sp if sv["d"]>0 else 100-_sp   # B620: the shadow box shows both sides too
+            cards.append(chip(("S शैडो ▲"+str(_ce)+" ▼"+str(100-_ce)+" • "+("वोट हाँ" if sv.get("on") else "वोट नहीं ("+str(lim)+" से कम)")),
                               (GREEN if sv["d"]>0 else RED) if sv.get("on") else GOLD))
         else:
             cards.append(chip("S शैडो • F/C/T पूरे नहीं",MUTED))
@@ -2467,7 +2468,8 @@ def app_main(page:ft.Page):
             head="बोट का बॉक्स-वोट: सर्वर ने अभी नहीं भेजा";hc=MUTED
         if fv.get("d"):head+=" • फ़िल्टर "+("तेज़ी " if fv["d"]>0 else "मंदी ")+str(int(round(fv.get("p") or 0)))+"% ("+str(fv.get("n"))+" वोट)"
         elif fv:head+=" • फ़िल्टर वोट कम ("+str(fv.get("n",0))+")"
-        return ft.Column([txt(head+srv_tag(),10,hc,True),ft.Row(cards[:3],spacing=4),ft.Row(cards[3:],spacing=4)],spacing=4)
+        return ft.Column([txt(head+srv_tag(),10,hc,True),ft.Row(cards[:3],spacing=3),ft.Row(cards[3:],spacing=3),
+                          txt("▲ = CE (तेज़ी) तरफ़ % • ▼ = PE (मंदी) तरफ़ % • दोनों मिलकर 100",9,MUTED)],spacing=3)
     def five_engine_chips(sym, display_timeframe=None):
         """Five independent evidence slots; percentages only when justified."""
         if prefs.get("bot_boxes",True):   # B547 kill switch: prefs bot_boxes=False brings the old phone-calculated boxes back
@@ -3220,9 +3222,9 @@ def app_main(page:ft.Page):
         # Diagnostics and news data remain available in their dedicated views.
         repair_board_signature[0]=None
         # B601 (owner 16 Dec): one Home for everyone - top strip, the one report button, trades, doctor, alerts, market board, pick board
-        return [update_bar(),desk_host("disk_age",disk_age_note),report_button_row(),desk_positions_card(),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
+        return [update_bar(),report_button_row(),desk_positions_card(),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
                 remembered_fold("home_shadow","शैडो जाँच",[shadow_card()])]
-    search=ft.TextField(label="Search in selected list",hint_text="e.g. RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2)
+    search=ft.TextField(label="खोजें",hint_text="नाम लिखें, जैसे RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2,dense=True,content_padding=ft.padding.symmetric(horizontal=8,vertical=6))   # B620: smaller
     watch_symbols=["ADANIENT","ADANIPORTS","APOLLOHOSP","AXISBANK","BAJAJ-AUTO","BAJAJFINSV","BAJFINANCE","BEL","BHARTIARTL","BSE","DIVISLAB","DRREDDY","EICHERMOT","ETERNAL","HCLTECH","HDFCBANK","HDFCLIFE","HINDALCO","ICICIBANK","INDIGO","INDUSINDBK","INFY","JIOFIN","KOTAKBANK","LT","M&M","MARUTI","MAXHEALTH","RELIANCE","SBIN","SHRIRAMFIN","TATACONSUM","TCS","TECHM","TITAN","TMPV"]   # B604 (owner 17 Dec): 36 shares (was 51)
     # Exactly 70 distinct equity holdings across ALL five Watchlists.
     # The three Dashboard-only indices are separate and consume no equity slot.
@@ -3542,17 +3544,17 @@ def app_main(page:ft.Page):
             days=list(r.get("days") or [])   # B547 (owner 12 Dec): every stored day (was the last 7); scroll sideways for older days
             n=len(days)
             def tile(v,up,w=44,dim=False):
-                if not isinstance(v,(int,float)):return ft.Container(width=w,content=txt("–",11,MUTED),alignment=ft.alignment.center,padding=2)
+                if not isinstance(v,(int,float)):return ft.Container(width=w,content=txt("–",11,MUTED),alignment=ft.alignment.center,padding=1)
                 if dim:return ft.Container(width=w,border=ft.border.all(1,GREEN if up else RED),border_radius=4,padding=1,alignment=ft.alignment.center,content=txt("~%.1f"%v,10,GREEN if up else RED))
                 col=((ft.Colors.with_opacity(0.85,GREEN) if v>=1.0 else ft.Colors.with_opacity(0.55,GREEN) if v>=0.5 else ft.Colors.with_opacity(0.3,GREEN)) if up else (ft.Colors.with_opacity(0.85,RED) if v>=1.0 else ft.Colors.with_opacity(0.55,RED) if v>=0.5 else ft.Colors.with_opacity(0.3,RED)))
-                return ft.Container(width=w,bgcolor=col,border_radius=4,padding=2,alignment=ft.alignment.center,content=txt("%.1f"%v,11,WHITE,True))
-            def tile2(v,kind,w=44):   # B504 (owner 10 Dec): the day's high / close / low in % of the OPEN; the close tile is green if the day closed up, red if down
-                if not isinstance(v,(int,float)):return ft.Container(width=w,content=txt("–",11,MUTED),alignment=ft.alignment.center,padding=2)
+                return ft.Container(width=w,bgcolor=col,border_radius=4,padding=1,alignment=ft.alignment.center,content=txt("%.1f"%v,11,WHITE,True))
+            def tile2(v,kind,w=40):   # B504 (owner 10 Dec): the day's high / close / low in % of the OPEN; the close tile is green if the day closed up, red if down
+                if not isinstance(v,(int,float)):return ft.Container(width=w,content=txt("–",11,MUTED),alignment=ft.alignment.center,padding=1)
                 if kind=="u":col,tx=ft.Colors.with_opacity(0.85,GREEN),"+%.1f"%abs(v)
                 elif kind=="d":col,tx=ft.Colors.with_opacity(0.85,RED),"-%.1f"%abs(v)
                 else:col,tx=(ft.Colors.with_opacity(0.85,GREEN) if v>=0 else ft.Colors.with_opacity(0.85,RED)),"%+.1f"%v
-                return ft.Container(width=w,bgcolor=col,border_radius=4,padding=2,alignment=ft.alignment.center,content=txt(tx,11,WHITE,True))
-            label_col=ft.Column([txt("",9,MUTED),txt("▲",11,GREEN,True),txt("●",11,GOLD,True),txt("▼",11,RED,True),txt("30मि",9,MUTED)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER)
+                return ft.Container(width=w,bgcolor=col,border_radius=4,padding=1,alignment=ft.alignment.center,content=txt(tx,11,WHITE,True))   # B620: thinner tiles
+            label_col=ft.Column([txt("",9,MUTED),txt("▲",11,GREEN,True),txt("●",11,GOLD,True),txt("▼",11,RED,True),txt("30मि",9,MUTED)],spacing=2,horizontal_alignment=ft.CrossAxisAlignment.CENTER)
             cols=[]
             big=0;dn_n=up_n=0
             for d in days:
@@ -3564,7 +3566,7 @@ def app_main(page:ft.Page):
                     if dr=="D":dn_n+=1
                     elif dr=="U":up_n+=1
                 m30=("↑%.1f"%u if dr=="U" else "↓%.1f"%dd) if isinstance(u,(int,float)) and isinstance(dd,(int,float)) else "–"
-                cols.append(ft.Column([txt(lab,9,MUTED),tile2(hi_,"u"),tile2(cl_,"c"),tile2(lo_,"d"),txt(m30,9,GREEN if dr=="U" else RED if dr=="D" else MUTED,True)],spacing=3,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
+                cols.append(ft.Column([txt(lab,9,MUTED),tile2(hi_,"u"),tile2(cl_,"c"),tile2(lo_,"d"),txt(m30,9,GREEN if dr=="U" else RED if dr=="D" else MUTED,True)],spacing=2,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
             have=sum(1 for d in days if len(d)>5 and isinstance(d[4],(int,float)))
             lines=[ft.Row([txt("📜 चाल",11,GOLD,True),txt("%d दिन%s%s"%(n," ⚠" if n<5 else ""," • ← पुराने दिन स्क्रॉल करें" if n>6 else ""),10,MUTED),txt("A" if r.get("list")=="A" else "B" if r.get("list")=="B" else "",10,GOLD,True)],spacing=6),
                    ft.Row([label_col,ft.Row(cols,spacing=3,scroll=ft.ScrollMode.AUTO,auto_scroll=True,expand=True)],spacing=3)]   # B547: labels stay put, the newest day shows first
@@ -3609,9 +3611,11 @@ def app_main(page:ft.Page):
         rows=[txt("चुने %d (होम पर): %s"%(len(chosen),", ".join(chosen) or "—"),12,GOLD,True)]
         for k,b in enumerate(batches):
             tag=" ◀ अगली जाँच" if nxt and set(b)==nxt else (" • पिछली जाँच" if bi==k else "")
-            rows.append(txt("टोली %d (%d)%s: %s"%(k+1,len(b),tag,", ".join(b)),11,GREEN if tag.startswith(" ◀") else MUTED))
-        rows.append(note("हर ~90 सेकंड चुने नामों की तुलना एक टोली से • ज़्यादा से ज़्यादा 2 नाम बदलते हैं • आख़िरी चक्र "+str(bd.get("cycle_at") or "—")))
-        return ft.Container(content=ft.Column(rows,spacing=2),padding=6,border=ft.border.all(1,BORDER),border_radius=8)
+            _tl=txt("टोली %d (%d)%s: %s"%(k+1,len(b),tag,", ".join(b)),11,GREEN if tag.startswith(" ◀") else MUTED)
+            _tl.max_lines=1;_tl.overflow=ft.TextOverflow.ELLIPSIS   # B620 (owner 18 Dec): one line per batch
+            rows.append(_tl)
+        rows.append(note("हर ~90 से. तुलना • अधिक 2 नाम बदलें • आख़िरी चक्र "+str(bd.get("cycle_at") or "—")))
+        return ft.Container(content=ft.Column(rows,spacing=1),padding=4,border=ft.border.all(1,BORDER),border_radius=8)
     def watch_vote_coverage():
         """B547 (owner 12 Dec): are all 54 names (3 indices + the watchlist shares) joined to their OWN server row, and which cannot get a bot vote and why."""
         t=srv_table();rows=t.get("rows") or {}
@@ -3631,7 +3635,7 @@ def app_main(page:ft.Page):
         text="%d/%d नाम अपनी सर्वर-पंक्ति से जुड़े • %d पर बोट-वोट बनता"%(len(names)-len(absent),len(names),voted)
         if absent:text+=" • पंक्ति नहीं: "+", ".join(absent[:8])
         if novote:text+=" • वोट नहीं: "+", ".join(novote[:8])
-        return ft.Container(content=txt(text+srv_tag(),10,GREEN if not absent and not novote else GOLD,True),padding=4,border=ft.border.all(1,BORDER),border_radius=6)
+        return ft.Container(content=txt(text+srv_tag(),10,GREEN if not absent and not novote else GOLD,True),padding=3,border=ft.border.all(1,BORDER),border_radius=6)
     watch_all=[False]; watch_shut=set()   # B612: 'सब खोलें' - every card open; a card closed by hand lands in watch_shut
     watch_open=[None]   # B605 (owner 17 Dec): one watch card open at a time; kept in memory only, so every card is closed when the app opens
     watch_fold={}       # sym -> (body Column, chevron Icon) of the cards on screen now
@@ -4681,11 +4685,12 @@ def app_main(page:ft.Page):
                                       (clone_v2_gateway.connected and not refresh_hours()))))
         watch_refresh_button[0]=refresh_btn
         return [   # B601: no big heading; the dead Refresh button and stale English notes are gone
-            ft.Row([ft.Container(content=ft.TextButton("सूची "+str(i+1),on_click=lambda e,k=i:change_watch(k),style=ft.ButtonStyle(color=GOLD if active_watch[0]==i else MUTED,padding=2)),expand=True) for i in range(5)],spacing=0),
-            ft.Row([search,ft.IconButton(icon=ft.Icons.CLOSE,tooltip="Clear search",on_click=clear_watch_search)],spacing=2),   # B617 fix 13: 'सब खोलें' gone - cards are always open
+            ft.Row([ft.Container(content=ft.TextButton(content=txt("सूची "+str(i+1),12,GOLD if active_watch[0]==i else MUTED,active_watch[0]==i),on_click=lambda e,k=i:change_watch(k),style=ft.ButtonStyle(padding=0,visual_density=ft.VisualDensity.COMPACT)),expand=True,height=26) for i in range(5)],spacing=0),   # B620: smaller list tabs
+            ft.Row([search,ft.IconButton(icon=ft.Icons.CLOSE,tooltip="Clear search",on_click=clear_watch_search,visual_density=ft.VisualDensity.COMPACT)],spacing=2),   # B617 fix 13: 'सब खोलें' gone - cards are always open
             ft.Row(([ft.TextButton("↩ हटे नाम वापस लाएँ ("+str(len(missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES)))+" कम)",on_click=restore_default_watch,style=ft.ButtonStyle(color=GOLD,padding=2))]
-                    if missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES) else [])+[restore_note],spacing=4,wrap=True),
-            ft.Row([ft.TextButton(text={"All":"सब","Bullish":"बुलिश","Bearish":"बेयरिश","Neutral":"न्यूट्रल"}[n]+" "+str(watch_chip_counts().get(n,0)),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(GREEN if n=="Bullish" else RED if n=="Bearish" else ORANGE) if watch_filter[0]==n else MUTED,padding=4)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2),
+                    if missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES) else [])+[restore_note],spacing=4,wrap=True,
+                   visible=bool(missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES) or restore_note.value)),   # B620 (owner 18 Dec): this empty row was the big gap under the search box
+            ft.Row([ft.TextButton(text={"All":"सब","Bullish":"बुलिश","Bearish":"बेयरिश","Neutral":"न्यूट्रल"}[n]+" "+str(watch_chip_counts().get(n,0)),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(GREEN if n=="Bullish" else RED if n=="Bearish" else ORANGE) if watch_filter[0]==n else MUTED,padding=2,visual_density=ft.VisualDensity.COMPACT)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2,height=28),
             watch_batch_card(),
             remembered_fold("watch_add","नाम जोड़ें",[ft.Row([add_symbol,ft.ElevatedButton("जोड़ें",on_click=add_watch,bgcolor=GREEN,color=BG)]),feedback]),
             watch_list]
@@ -5185,7 +5190,7 @@ def app_main(page:ft.Page):
     chain_symbol=ft.Dropdown(label="Index / Stock",value=prefs.get("option_symbol","NIFTY"),options=[ft.dropdown.Option(x) for x in selection_symbols()])
     option_add_symbol=ft.TextField(label="Add symbol",hint_text="e.g. HDFCBANK")
     option_expiry_choice=ft.Dropdown(label="Expiry",value=prefs.get("option_expiry_choice","Nearest"),options=[ft.dropdown.Option(x) for x in ["Nearest","Next","Manual"]])
-    expiry=ft.TextField(label="Expiry date (calendar preview)",value=prefs.get("option_expiry",""),read_only=True)
+    expiry=ft.TextField(label="तारीख",value=prefs.get("option_expiry",""),read_only=True)   # B620: short label, it shares a line now
     option_expiry_note=txt("Calendar estimate only; holidays and listed contracts need broker/exchange verification.",11,GOLD)
     def monthly_expiry(year,month,weekday):
         import calendar
@@ -6418,8 +6423,8 @@ def app_main(page:ft.Page):
             return run
         def mode_btn(label,v):
             on=mode_now==v
-            return ft.Container(content=ft.Text(label,size=13,weight=ft.FontWeight.BOLD,color=BG if on else WHITE,text_align=ft.TextAlign.CENTER),
-                                expand=True,bgcolor=GOLD if on else PANEL2,border_radius=8,padding=ft.padding.symmetric(vertical=7),alignment=ft.alignment.center,on_click=set_opt_mode(v))
+            return ft.Container(content=ft.Text(label,size=12,weight=ft.FontWeight.BOLD,color=BG if on else WHITE,text_align=ft.TextAlign.CENTER),
+                                expand=True,bgcolor=GOLD if on else PANEL2,border_radius=8,padding=ft.padding.symmetric(vertical=4),alignment=ft.alignment.center,on_click=set_opt_mode(v))   # B620: was 13 / 7
         ab_refresh_due()
         _sm=ab_summary[0]
         strip_txt=("ऑटो: %s • आज %s/%s सौदे"%("चालू" if _sm[0] else "बंद",_sm[1],_sm[2])) if _sm else "ऑटो: स्थिति आ रही है…"
@@ -6430,7 +6435,8 @@ def app_main(page:ft.Page):
             content.extend(desk_options_tiles())
             return content
         option_status_line.value=str(option_feed_status[0])
-        content=head_rows+[symbol_search(chain_symbol),chain_symbol,option_expiry_choice,expiry,option_expiry_note,option_status_line]
+        # B620 (owner 18 Dec): name, expiry choice and expiry date on ONE line
+        content=head_rows+[symbol_search(chain_symbol),ft.Row([ft.Container(content=chain_symbol,expand=3),ft.Container(content=option_expiry_choice,expand=2),ft.Container(content=expiry,expand=3)],spacing=4),option_expiry_note,option_status_line]
         content.append(wrap_delta_section("options_chain",lambda:section('ऑप्शन चेन', ft.Column([option_chain_preview(), txt('CE/PE भाव या स्ट्राइक पर टैप → ठीक नीचे ऑर्डर टिकट भर जाएगा',10,GOLD),
                        txt('चुना: '+str(option_strike.value or '—')+' '+str(option_side.value)+((' • भाव ₹'+tk['prem']) if tk['prem'] else ''),13,GOLD,True)],spacing=4)),None))   # B601: repainted in place on chain polls
         content.append(wrap_delta_section("options_ticket",ticket_card,None))
@@ -6753,7 +6759,7 @@ def app_main(page:ft.Page):
         try:page.update()
         except Exception as exc:log_error("pin_sessions_paint",exc)
     # ---- B298: paper-only limits saved on the server (daily loss, 15:15 square-off) ----
-    pset_loss=ft.TextField(label="रोज़ का अधिकतम घाटा ₹ (0 = सीमा नहीं)",dense=True,keyboard_type=ft.KeyboardType.NUMBER,width=250)
+    pset_loss=ft.TextField(label="रोज़ का घाटा ₹",suffix_text="0 = सीमा नहीं",dense=True,keyboard_type=ft.KeyboardType.NUMBER,width=230)   # B620 (owner 18 Dec): the long label wrapped over the line above it
     pset_sq=ft.Switch(label="3:15 पर सारे पेपर ट्रेड अपने-आप बंद",value=False)
     pset_msg=ft.Text("",size=13,color=MUTED)
     async def pset_load(e=None):
@@ -6775,7 +6781,7 @@ def app_main(page:ft.Page):
         page.run_task(pset_load)
         return section("पेपर सीमा • सर्वर",ft.Column([
             note("सिर्फ़ पेपर ट्रेड पर लागू • लाइव ऑर्डर हमेशा बंद • घाटा सीमा पार होते ही नए पेपर ट्रेड रुक जाते हैं"),
-            pset_loss,pset_sq,ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(pset_save,ev),bgcolor=GOLD,color=BG),pset_msg],spacing=4))
+            pset_loss,ft.Row([ft.Container(content=pset_sq,expand=True),ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(pset_save,ev),bgcolor=GOLD,color=BG,height=30)],spacing=4),pset_msg],spacing=3))   # B620: switch and Save on one line
     # ---- B318: paper AUTO-BOT rule card (server does the trading; the phone only sets rules and shows status) ----
     ab_on=ft.Switch(label="ऑटो-बोट चालू (सिर्फ़ पेपर)",value=False)
     ab_name=ft.Dropdown(label="नाम",value="NIFTY",dense=True,width=130,options=[ft.dropdown.Option(x) for x in ("NIFTY","BANKNIFTY","SENSEX")])
@@ -9496,7 +9502,7 @@ def app_main(page:ft.Page):
     def settings():
         if not angel_feed.connected and str(connection_status.value).startswith("Angel One connected"):
             connection_status.value="Broker disconnected or session expired; reconnect.";connection_status.color=GOLD
-        content=[status]   # B601: no big heading, no stale note
+        content=[]   # B601: no big heading, no stale note. B620: the broker-off note sits beside the language picker
         if BUILD_ROLE!="clone":content.append(server_control_card())   # B316: server card (2 buttons) right under the Doctor
         content.append(update_tile())
         content.append(capital_card())       # B282
@@ -11676,10 +11682,10 @@ console.log('BOT KING Lightweight Charts ready');
         except (TypeError,ValueError):return True
     def disk_age_note():
         t=desk_cache.get("from_disk")
-        if not t:return ft.Container(height=18)   # B617 fix 12: the slot keeps its height, so Home below it never moves
+        if not t:return ft.Container()   # B620: it sits in the button caption line now, which always keeps its height
         try:hm=datetime.fromtimestamp(float(t),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")
         except Exception:hm="?"
-        return ft.Container(content=txt("पिछला डेटा • %s का • ताज़ा हो रहा है"%hm,11,GOLD,True),height=18)
+        return ft.Container(content=txt("पिछला डेटा • %s का • ताज़ा हो रहा है"%hm,11,GOLD,True))
     def desk_now_ok():
         return app_active[0] and not lifecycle_background[0] and clone_v2_gateway.connected
     def picks_data():
@@ -11830,6 +11836,16 @@ console.log('BOT KING Lightweight Charts ready');
         if not isinstance(b,dict) or not isinstance(b.get("rows"),list) or not b["rows"]:return None
         if desk_old(b.get("at"),180):return None
         return b
+    def pool_box_line(sym):
+        """B620 (owner 18 Dec): one small line per pool name - every voting box's CE-side (▲) and PE-side (▼) share, straight from the server box table."""
+        row=srv_box_row(sym)
+        if not row:return ""
+        parts=[]
+        for k in ("T","C","F","O"):
+            e=row.get(k) or {}
+            if type(e.get("b")) in (int,float) and type(e.get("s")) in (int,float):parts.append("%s ▲%d ▼%d"%(k,round(e["b"]),round(e["s"])))
+            else:parts.append(k+" —")
+        return " • ".join(parts)
     def pool_board_view(b):
         rows=[]
         head=[txt("पूल बोर्ड • %d नाम"%len(b["rows"]),13,GOLD,True)]
@@ -11846,11 +11862,11 @@ console.log('BOT KING Lightweight Charts ready');
             px=r.get("px");price=("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else "—"
             cats=r.get("cats")
             mark=ft.Container(content=ft.Text("●",size=11,color=GREEN),width=12) if r.get("open") else ft.Container(width=12)
-            line=ft.Row([mark,ft.Container(content=txt(str(r["n"])[:12],13,WHITE,True),width=104),
+            line=ft.Row([mark,ft.Container(content=txt(str(r["n"])[:12],12,WHITE,True),width=96),
                          ft.Container(content=txt(price,12,MUTED),expand=True),
                          txt(str(r["tl"]) if r.get("tl") else ("%s/4"%cats) if isinstance(cats,int) else "",10,(GREEN if r.get("tl")=="चढ़ता" else RED if r.get("tl")=="गिरता" else MUTED)),   # B617 fix 15: day trend label in place of x/4
                          ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn or pct is not None) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
-                                      bgcolor=GREEN if up else RED if dn else GOLD if pct is not None else BORDER,border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2),width=78,alignment=ft.alignment.center)],
+                                      bgcolor=GREEN if up else RED if dn else GOLD if pct is not None else BORDER,border_radius=6,padding=ft.padding.symmetric(horizontal=5,vertical=0),width=70,alignment=ft.alignment.center)],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
             why=str(r.get("why") or "")
             if why.startswith("समय-सीमा के बाहर"):why=""   # said once in the header instead of on every row
@@ -11863,12 +11879,15 @@ console.log('BOT KING Lightweight Charts ready');
             elif bl is not None:   # B333: green/red bullish-bearish strip back under each row (owner 02 Dec 20:50)
                 g=max(2,min(98,int(round(bl))))
                 strip=[ft.Row([ft.Container(expand=g,height=4,bgcolor=GREEN,border_radius=3),ft.Container(expand=100-g,height=4,bgcolor=RED,border_radius=3)],spacing=1)]
+            bx=pool_box_line(r["n"])   # B620 (owner 18 Dec): each box's CE ▲% / PE ▼% in place of the colour strip
+            if bx:strip=[txt(bx,9,MUTED)]
             col=[line]+strip+([txt(why,9,MUTED)] if why else [])
-            rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=2),on_click=lambda e,v=r["n"]:open_stock(v)))
+            rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=1),on_click=lambda e,v=r["n"]:open_stock(v)))
             if r.get("idx") and r is b["rows"][min(2,len(b["rows"])-1)] and len(b["rows"])>3:
                 rows.append(ft.Divider(height=1,color=BORDER))
         rows.append(txt(("● पेपर सौदा खुला • % = वजन-स्कोर (आगे वाली दिशा का हिस्सा) • चढ़ता/गिरता/रेंज = नाम का आज का रुझान • नाम दबाएँ → Options") if any((x or {}).get("tl") for x in b["rows"][:16])
                         else "● पेपर सौदा खुला • % = बॉक्स/फ़िल्टर में कम वाला • x/4 = एक दिशा के वर्ग • नाम दबाएँ → Options",10,MUTED))
+        rows.append(txt("नीचे की लाइन: हर बॉक्स ▲ = CE तरफ़ % • ▼ = PE तरफ़ %",9,MUTED))   # B620
         return card(ft.Column(rows,spacing=0))
     def market_board_card():
         # B327 (owner 02 Dec): ONE live pool board (3 fixed indices + the chosen shares) replaces the old market board AND Super Five.
@@ -12067,8 +12086,8 @@ console.log('BOT KING Lightweight Charts ready');
             rows.append(ft.ElevatedButton("अभी लागू करें (ऐप खुद दोबारा खुलेगा)" if _self_open else "अभी लागू करें (ऐप बंद होगा)",on_click=app_restart,bgcolor=GOLD,color=BG))
         if ota_boot:rows.append(note(ota_boot.status()+((" • जाँच: "+OTA_LAST["text"]) if OTA_LAST["text"] else "")))
         if BUILD_ROLE=="master":rows.append(note(v3_prefs_sync.status_line(prefs_sync_state)))   # B550
-        rows.append(ft.OutlinedButton("अपडेट जाँचें",on_click=update_run_check,disabled=upd["busy"]))
-        return ft.Column(rows,spacing=4)
+        rows.append(ft.OutlinedButton("अपडेट जाँचें",on_click=update_run_check,disabled=upd["busy"],height=28))
+        return ft.Column(rows,spacing=2)   # B620: tighter
     def update_tile():
         return desk_host("update",lambda:section("ऐप अपडेट • v"+str(APP_VERSION),update_body()))
     def update_bar():
@@ -12296,7 +12315,7 @@ console.log('BOT KING Lightweight Charts ready');
             ft.Container(content=desk_report_box,padding=6,border=ft.border.all(1,BORDER),border_radius=6),note("रिपोर्ट में कोई चाबी या टोकन नहीं होता • इसे सीधे भेज सकते हैं")],spacing=4))
     def desk_alert_card():
         msgs=desk_cache.get("alerts") or []
-        if not msgs:return note("सूचनाएँ: कोई नई सूचना नहीं")
+        if not msgs:return ft.Container()   # B620 (owner 18 Dec): no empty "कोई नई सूचना नहीं" line taking a row
         return section("सूचनाएँ",ft.Column([desk_text(m) for m in msgs[-6:]],spacing=2))
     # ---- B279: desk cards live INSIDE Options/Settings as collapsible tiles (no 7th tab); hosts are repainted in place ----
     desk_hosts={}
@@ -12544,7 +12563,7 @@ console.log('BOT KING Lightweight Charts ready');
             await server_action_run("status")   # health report after restart
         except asyncio.CancelledError:raise
         except Exception as exc:log_error("server_update_restart",exc)
-    server_ctl_out=ft.TextField(multiline=True,read_only=True,min_lines=3,max_lines=16,text_size=11,color=WHITE,border_color=BORDER,value="")
+    server_ctl_out=ft.TextField(multiline=True,read_only=True,min_lines=2,max_lines=16,text_size=10,color=WHITE,border_color=BORDER,value="",dense=True)   # B620: 2 lines when short
     def sc_make_buttons():
         sc_state["btns"]={}
         out=[]
@@ -12568,9 +12587,9 @@ console.log('BOT KING Lightweight Charts ready');
             try:page.set_clipboard(server_ctl_out.value or "");page.open(ft.SnackBar(content=ft.Text("कॉपी हुआ")))
             except Exception as exc:log_error("server_ctl_copy",exc)
         return section("सर्वर कंट्रोल • MASTER",ft.Column([
-            note("सिर्फ़ तय किए हुए सुरक्षित काम • खुला शेल नहीं • चाबी/ऑर्डर को नहीं छूता • सर्वर ~1 मिनट में चलाता है"),
-            ft.Row(sc_make_buttons(),wrap=True,spacing=6),
-            server_ctl_out,ft.OutlinedButton("नतीजा कॉपी करें",on_click=copy_out)],spacing=4))
+            note("सिर्फ़ तय सुरक्षित काम • चाबी/ऑर्डर नहीं छूता • ~1 मिनट में चलता है"),
+            ft.Row(sc_make_buttons(),wrap=True,spacing=4,run_spacing=2),
+            server_ctl_out,ft.TextButton("नतीजा कॉपी करें",on_click=copy_out,style=ft.ButtonStyle(padding=2,visual_density=ft.VisualDensity.COMPACT))],spacing=3))
     def doctor_status_text():
         r=doctor_cache.get("result")
         if doctor_cache["busy"]:return "जाँच चल रही है…",GOLD
@@ -12581,7 +12600,7 @@ console.log('BOT KING Lightweight Charts ready');
         def build():
             text,color=doctor_status_text()
             at=doctor_cache.get("at")
-            row=ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • अपने-आप जाँच",10,MUTED)],spacing=0,wrap=False),height=18)   # B619: one fixed line
+            row=ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • अपने-आप जाँच",10,MUTED)],spacing=0,wrap=False),height=16)   # B619: one fixed line
             # B619 (owner 18 Dec): the temporary ARM line (B552) is gone; the data-age and feed lines always keep their own fixed slot,
             # so Home never moves when they come or go
             da=paper_hb_cache.get("data_age") or {}
@@ -12589,9 +12608,9 @@ console.log('BOT KING Lightweight Charts ready');
             age_t.max_lines=1;age_t.overflow=ft.TextOverflow.ELLIPSIS
             feed_t=txt(str(da.get("feed") or "")[:150],11,RED,True)
             feed_t.max_lines=1;feed_t.overflow=ft.TextOverflow.ELLIPSIS
-            body=ft.Column([row,ft.Container(content=age_t,height=15),ft.Container(content=feed_t,height=16)],spacing=1)
+            body=ft.Column([row,ft.Container(content=feed_t if da.get("feed") else age_t,height=15)],spacing=1)   # B620: one fixed slot - a feed warning takes the data-age line's place
             return ft.Container(content=body,
-                bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:page.run_task(doctor_scan))   # B606: tap = check now (the Settings doctor card is gone)
+                bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=8,vertical=3),border_radius=8,on_click=lambda e:page.run_task(doctor_scan))   # B606: tap = check now (the Settings doctor card is gone)
         return desk_host("doctor_strip",build)
     def doctor_fix_run(fix):
         def run(e):
@@ -12714,12 +12733,11 @@ console.log('BOT KING Lightweight Charts ready');
         return handler
     def capital_card():
         cap,rp=capital_values()
-        f1=ft.TextField(label="पेपर पूँजी ₹ (रोज़ इसी से शुरू)",value=(str(int(cap)) if cap==int(cap) else str(cap)),dense=True,width=210,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_capital"))
-        f2=ft.TextField(label="जोखिम % प्रति ट्रेड",value=format(rp,"g"),dense=True,width=150,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_risk_pct"))
+        f1=ft.TextField(label="पेपर पूँजी ₹",value=(str(int(cap)) if cap==int(cap) else str(cap)),dense=True,expand=3,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_capital"))
+        f2=ft.TextField(label="जोखिम % / ट्रेड",value=format(rp,"g"),dense=True,expand=2,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_risk_pct"))
         return section("पूँजी और जोखिम • PAPER",ft.Column([
-            ft.Row([f1,f2],wrap=True,spacing=8),
-            note("हर नए दिन पूँजी इसी रकम से शुरू होती है (कल का नुकसान आगे नहीं जाता) • दिन के बीच में कभी भी बदल सकते हैं"),
-            note("लाइव पूँजी: जुड़ी नहीं • Dhan से जुड़ने पर ही असली रकम दिखेगी, ऐप अपने-आप नहीं पढ़ता • असली ऑर्डर बंद हैं")],spacing=4))
+            ft.Row([f1,f2],spacing=6),   # B620 (owner 18 Dec): both fields on one line
+            note("हर दिन पूँजी इसी रकम से शुरू (कल का नुकसान आगे नहीं) • कभी भी बदल सकते हैं • लाइव पूँजी जुड़ी नहीं, असली ऑर्डर बंद")],spacing=3))
     def capital_summary():
         cap,rp=capital_values()
         orders=(desk_cache.get("book") or {}).get("orders") or []
@@ -12821,7 +12839,8 @@ console.log('BOT KING Lightweight Charts ready');
             _rows=day_rows()   # B320 (owner 02 Dec): the heading is fixed - it shows even before any order (zero result + auto-bot status)
             _rows[2:2]=waiting_block()   # B374: waiting orders show even with no open trade
             if not sp_["closed"] and not sp_["cancelled"] and not sp_["waiting"]:_rows.append(note("आज अभी कोई सौदा नहीं"))
-            return section("आज का हिसाब",ft.Column(_rows,spacing=3))
+            _head=_rows.pop(0)   # B620 (owner 18 Dec): the total goes into the card's own heading - no second "आज का हिसाब" line
+            return section(str(getattr(_head,"value","आज का हिसाब")),ft.Column(_rows,spacing=2))
         summ,cap,rp=capital_summary()
         adv={it.get("id"):it for it in ((desk_cache.get("advice") or {}).get("items") or [])}
         act=sum(1 for it in adv.values() if it.get("level")=="act")
@@ -13253,10 +13272,12 @@ console.log('BOT KING Lightweight Charts ready');
     def report_button_row():
         # B601 (owner 16 Dec): the ONE report button lives on Home; the copy time shows under it
         at=str(prefs.get("report_copied_at") or "")
-        return ft.Column([ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,height=40,
-                    style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=16)),on_click=lambda e:page.run_task(copy_full_report)),
-                ft.OutlinedButton("डॉक्टर रिपोर्ट कॉपी करें",icon=ft.Icons.MEDICAL_SERVICES_OUTLINED,height=34,on_click=doctor_copy(True)),   # B611 (owner 18 Dec): the Doctor's own full report, one tap from Home
-                note("एक टैप = पूरी कोड रिपोर्ट"+(" • आख़िरी कॉपी "+at if at else ""))],spacing=2,horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        # B620 (owner 18 Dec): both buttons on one line; the caption line also carries the gold "पिछला डेटा" note (no separate empty slot)
+        return ft.Column([ft.Row([ft.Container(content=ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,height=32,
+                    style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),padding=4),on_click=lambda e:page.run_task(copy_full_report)),expand=62),
+                ft.Container(content=ft.OutlinedButton("डॉक्टर रिपोर्ट कॉपी करें",icon=ft.Icons.MEDICAL_SERVICES_OUTLINED,height=32,style=ft.ButtonStyle(padding=4),on_click=doctor_copy(True)),expand=38)],spacing=4),   # B611 (owner 18 Dec): the Doctor's own full report, one tap from Home
+                ft.Row([note("एक टैप = पूरी कोड रिपोर्ट"+(" • आख़िरी कॉपी "+at if at else "")),desk_host("disk_age",disk_age_note)],spacing=6,height=16),
+                ],spacing=2,horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     def reports():
         request_desk_refresh(False)
         def fold(title,controls):
@@ -13282,7 +13303,7 @@ console.log('BOT KING Lightweight Charts ready');
         prefs.setdefault("page_scroll",{})[str(current[0])]=max(0,float(e.pixels))
         last_scroll_monotonic[0]=time.monotonic()
         watch_scrolled_at[0]=time.monotonic()   # B617 fix 13: the single page scroll is the watchlist scroll too
-    body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=5,on_scroll=remember_scroll,on_scroll_interval=250)   # B601: cards 5 apart
+    body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=3,on_scroll=remember_scroll,on_scroll_interval=250)   # B601: cards 5 apart
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
     if current[0] not in (0,1,2,4):current[0]=0   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
@@ -13292,13 +13313,14 @@ console.log('BOT KING Lightweight Charts ready');
             try:body.scroll_to(offset=float(prefs.get("page_scroll",{}).get(str(i),0)),duration=0)
             except Exception as exc:log_error("scroll",exc)
     def language_panel():
-        picker=ft.Dropdown(label="Language",dense=True,border=ft.InputBorder.UNDERLINE,value=prefs.get("language","English"),
-            options=[ft.dropdown.Option("English"),ft.dropdown.Option("हिंदी")])
+        picker=ft.Dropdown(dense=True,border=ft.InputBorder.UNDERLINE,value=prefs.get("language","English"),text_size=12,content_padding=ft.padding.symmetric(horizontal=4,vertical=2),
+            options=[ft.dropdown.Option("English"),ft.dropdown.Option("हिंदी")])   # B620 (owner 18 Dec): small, no floating label
         def change_language(e):
             if e.control.value not in ("English","हिंदी"):return
             prefs["language"]=e.control.value;save();select(current[0])
         picker.on_change=change_language
-        return picker
+        status.size=10
+        return ft.Row([ft.Container(content=picker,width=104),ft.Container(content=status,expand=True)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER)   # B620: language + broker-off note on one line
     # Scan-result rendering can be expensive on Android. Never hold a
     # bottom-nav click callback behind a full Scanner page rebuild. Coalesce
     # rapid taps to the most recent destination and drain in the Flet
@@ -13511,7 +13533,7 @@ console.log('BOT KING Lightweight Charts ready');
             # should not have to re-select the symbol. Same paced, cooldown-aware path.
             page.run_task(refresh_selected_options)
         if changed:page_switch_at[0]=time.monotonic()
-        body.controls[:]=(list(controls) if i==2 else [ft.Container(height=4)]+list(controls))
+        body.controls[:]=(list(controls) if i in (0,2) else [ft.Container(height=4)]+list(controls))   # B620: Home starts right under the header
         if i in PAGE_KEEP:page_keep[i]=(list(body.controls),prefs.get("language","English"),time.monotonic())   # B618 fix 2
         # B306: spacer so a floating label is not clipped at the top (Settings: first control is the Language picker, underlined instead)
         # Drop detached page-host entries; only the newly built view is kept.

@@ -3388,6 +3388,16 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 4. Fonts: checked - txt() already maps every size to the one scale 11/13/15/20; no change needed.
 5. Saved page data and the after-close option chain are shown up to 10 days old (was 4), so pages are not empty after a long holiday.
 
+## B620 (18 Dec, owner "लगाओ") - compact layout + per-box CE/PE %, OTA only
+1. Text one size smaller everywhere (10/12/13/16); cards, sections and spacings tighter.
+2. Home: no top spacer; two report buttons on one row (half height); gold "पिछला डेटा" sits on the caption line; duplicate "आज का हिसाब" heading gone; empty alerts card hidden; doctor strip two short lines.
+3. Pool board: shorter rows; each name gets a small "T ▲b ▼s • C … • F … • O …" line (CE/PE share per box) in place of the colour strip.
+4. Watchlist: empty restore row under search hidden; smaller tabs, filter chips, chal tiles; "चुने 8" card one line per टोली; 39/39 line tighter.
+5. Box chips: every box shows "▲CE% ▼PE%" (was B/S); M and S shadow chips too; one legend line.
+6. Settings: language picker + broker-off note on one row; पेपर सीमा label shortened (overlap fixed); capital + risk on one row; server control and update cards tighter.
+7. Options: name + expiry choice + date on one row; smaller mode buttons.
+Display only: no vote, trade or server rule changed. Tests updated for the new sizes and rows.
+
 ## B619 (18 Dec, owner "हाँ, 6 हिस्से हटाएँ") - old app parts out, OTA only
 1. Home doctor strip: temporary ARM line (B552) removed; data-age and feed lines have fixed one-line slots; the status row is one fixed line - Home no longer moves when they change.
 2. Super Five local observer (2 s loop that repainted Home) not started.
