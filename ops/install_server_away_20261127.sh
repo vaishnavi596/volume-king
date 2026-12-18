@@ -19,6 +19,9 @@ if [ "$GATE_STATE" != "CI_PASS" ]; then   # B428: ci-green is moved by the B3 wo
 fi
 [ "$GATE_STATE" = "CI_PASS" ] || { echo "BLOCKED: B3 regression gate state=$GATE_STATE"; exit 1; }
 TS="$(date +%Y%m%d%H%M%S)"
+# B621 (owner 18 Dec "हाँ, जोड़ें"): a check that fails AFTER files were copied (runtime import smoke test) puts every file of this run
+# back before it stops, so the runtime never keeps new modules beside the old running gateway (B617 left auto_bot.py without wv_engine.py).
+undo_run(){ _rbn=0; while IFS= read -r -d '' _rb; do { cp -p "$_rb" "${_rb%.rollback-$TS}" && _rbn=$((_rbn+1)); } || true; done < <(find /home/opc -maxdepth 3 -name "*.rollback-$TS" -print0 2>/dev/null); echo "UNDONE files=$_rbn"; }
 WORK="$(mktemp -d "$ROOT/.upd.XXXXXXXX")"; trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$SIG"
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/clone_v2_gateway.py" -o "$WORK/clone_v2_gateway.py"
@@ -90,6 +93,7 @@ grep -q "class AutoBot" "$WORK/auto_bot.py" && grep -q "class Lab" "$WORK/filter
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/market_flow.py" -o "$WORK/market_flow.py"
 python3 -m py_compile "$WORK/market_flow.py"
 grep -q "def flow(" "$WORK/market_flow.py" && grep -q "def trade_view(" "$WORK/market_flow.py" || { echo "BLOCKED: wrong market-flow candidate"; exit 1; }
+curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/wv_engine.py" -o "$WORK/wv_engine.py" && python3 -m py_compile "$WORK/wv_engine.py" && grep -q "def decide" "$WORK/wv_engine.py" || { echo "BLOCKED: wv_engine.py download/compile failed"; exit 1; }   # B621: B617 weighted vote (auto_bot imports it)
 python3 -m py_compile "$WORK/clone_replay.py"
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/dhan_ws.py" -o "$WORK/dhan_ws.py" && python3 -m py_compile "$WORK/dhan_ws.py" && grep -q "class LiveFeed" "$WORK/dhan_ws.py" || { echo "BLOCKED: dhan_ws.py download/compile failed"; exit 1; }   # B440 live tick feed
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/sim_bot.py" -o "$WORK/sim_bot.py" && python3 -m py_compile "$WORK/sim_bot.py" && grep -q "class World" "$WORK/sim_bot.py" || { echo "BLOCKED: sim_bot.py download/compile failed"; exit 1; }   # B439 nightly simulator
@@ -126,6 +130,7 @@ grep -q "snapshot/chains" "$WORK/clone_v2_gateway.py" && grep -q "snapshot/candl
 grep -q "snapshot/boxes" "$WORK/clone_v2_gateway.py" && grep -q "def box_refresh" "$WORK/clone_signal_runner.py" && grep -q "def build_row" "$WORK/box_table.py" || { echo "BLOCKED: wrong box-table candidate"; exit 1; }
 for f in oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_v2_gateway.py device_registry.py dhan_option_metrics.py dhan_feed.py server_paper_positions.py trade_advisor.py server_report.py brain_memory.py pin_login.py oi_backtest.py oi_lock.py history_bank.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done
 for f in auto_bot.py filter_lab.py server_doctor.py journal_stats.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done   # B318
+[ -f "$ROOT/wv_engine.py" ] && cp -p "$ROOT/wv_engine.py" "$ROOT/wv_engine.py.rollback-$TS"; install -m 640 "$WORK/wv_engine.py" "$ROOT/wv_engine.py"   # B621
 [ -f "$ROOT/app_prefs.py" ] && cp -p "$ROOT/app_prefs.py" "$ROOT/app_prefs.py.rollback-$TS"; install -m 640 "$WORK/app_prefs.py" "$ROOT/app_prefs.py"   # B550
 [ -f "$ROOT/deep_record.py" ] && cp -p "$ROOT/deep_record.py" "$ROOT/deep_record.py.rollback-$TS"; install -m 640 "$WORK/deep_record.py" "$ROOT/deep_record.py"   # B551
 [ -f "$ROOT/arm_watch.py" ] && cp -p "$ROOT/arm_watch.py" "$ROOT/arm_watch.py.rollback-$TS"; install -m 640 "$WORK/arm_watch.py" "$ROOT/arm_watch.py"   # B552
@@ -146,8 +151,8 @@ install -m 600 "$WORK/market_flow.py" "$SIG/market_flow.py"
 [ -f "$SIG/sim_bot.py" ] && cp -p "$SIG/sim_bot.py" "$SIG/sim_bot.py.rollback-$TS"; install -m 600 "$WORK/sim_bot.py" "$SIG/sim_bot.py"   # B439
 python3 -m py_compile "$ROOT/market_flow.py"
 # B427: prove the exact module used by AutoBot exists in the runtime and imports before restarting the gateway.
-test -s "$ROOT/market_flow.py" || { echo "BLOCKED: market_flow.py missing after runtime install"; exit 1; }
-PYTHONPATH="$ROOT" /usr/bin/python3.9 -c 'import market_flow; from auto_bot import AutoBot; assert callable(market_flow.flow) and callable(market_flow.trade_view) and AutoBot' || { echo "BLOCKED: runtime market_flow/AutoBot import smoke test failed"; exit 1; }
+test -s "$ROOT/market_flow.py" || { echo "BLOCKED: market_flow.py missing after runtime install"; undo_run; exit 1; }
+PYTHONPATH="$ROOT" /usr/bin/python3.9 -c 'import market_flow, wv_engine; from auto_bot import AutoBot; assert callable(market_flow.flow) and callable(market_flow.trade_view) and callable(wv_engine.decide) and AutoBot' || { echo "BLOCKED: runtime market_flow/AutoBot import smoke test failed"; undo_run; exit 1; }
 if ! sudo systemctl cat "$RUNNER" >/dev/null 2>&1; then
   sudo tee /etc/systemd/system/$RUNNER >/dev/null <<'U'
 [Unit]

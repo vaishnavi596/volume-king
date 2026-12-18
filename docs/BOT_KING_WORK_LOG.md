@@ -3388,6 +3388,12 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 4. Fonts: checked - txt() already maps every size to the one scale 11/13/15/20; no change needed.
 5. Saved page data and the after-close option chain are shown up to 10 days old (was 4), so pages are not empty after a long holiday.
 
+## B621 (18 Dec night, owner "हाँ, जोड़ें") - server installer fetches wv_engine.py
+1. Cause found in the 18 Dec night backup: every server update since 20:55 IST was rolled back (doctor: updater gave up after 3 tries). B617 added backend/wv_engine.py and auto_bot.py imports it, but ops/install_server_away_20261127.sh never fetched it, so the runtime import smoke test failed. Server stayed on B616.
+2. Installer now downloads, compiles, checks and installs wv_engine.py, and the smoke test imports it.
+3. A smoke-test failure after files were copied now puts every file of the run back (undo_run) before stopping, so the runtime never keeps new modules beside the old gateway.
+4. New test test_v3_b621_installer_modules: every load-time backend import of the server entry modules must be fetched by the installer.
+
 ## B620 (18 Dec, owner "लगाओ") - compact layout + per-box CE/PE %, OTA only
 1. Text one size smaller everywhere (10/12/13/16); cards, sections and spacings tighter.
 2. Home: no top spacer; two report buttons on one row (half height); gold "पिछला डेटा" sits on the caption line; duplicate "आज का हिसाब" heading gone; empty alerts card hidden; doctor strip two short lines.
