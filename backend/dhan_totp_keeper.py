@@ -31,7 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 if __package__:
     from .dhan_expiry_store import save_expiry_metadata
@@ -175,6 +175,26 @@ def _hours_left(expires_at, now):
         return None
 
 
+PREMARKET_FROM = (8, 0)     # B610 (owner 18 Dec "हाँ, जोड़ दें"): Mon-Fri 08:00-09:00 IST ...
+PREMARKET_TO = (9, 0)
+MARKET_END = (15, 45)       # ... a token that would end today before 15:45 is replaced before the market opens
+
+
+def ends_in_market(expires_at, now):
+    """B610: True when it is Mon-Fri 08:00-09:00 IST and the token ends today between now and 15:45 IST, so the fresh token is made
+    before the open (the 2-hour rule moves the renewal ~2 h earlier each day and about every 12 days it fell inside market hours)."""
+    try:
+        end = datetime.fromisoformat(expires_at).timestamp()
+    except (TypeError, ValueError):
+        return False
+    ist = timezone(timedelta(hours=5, minutes=30))
+    t = datetime.fromtimestamp(now, ist)
+    if t.weekday() >= 5 or not (PREMARKET_FROM <= (t.hour, t.minute) < PREMARKET_TO):
+        return False
+    close = t.replace(hour=MARKET_END[0], minute=MARKET_END[1], second=0, microsecond=0).timestamp()
+    return now < end <= close
+
+
 def secrets_fingerprint(path):
     """Changes whenever the owner re-runs the installer; reveals nothing about the secrets."""
     try:
@@ -202,6 +222,9 @@ def run_once(cfg, opener=None, now=None, force=False, sleep=time.sleep):
                       hours_left=_hours_left(prof["expires_at"], now))
         if health["hours_left"] is not None and health["hours_left"] < LOW_HOURS:
             need = True
+        elif ends_in_market(prof["expires_at"], now):
+            need = True                 # B610: make the day's token before 09:00 instead of mid-market
+            health["detail"] = "pre-market renewal: token would end in market hours"
         else:
             stamp = _load_json(cfg["expiry_file"])
             if stamp.get("expires_at") != prof["expires_at"] or stamp.get("source") != "totp_generated":

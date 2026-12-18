@@ -94,6 +94,13 @@ python3 -m py_compile "$WORK/clone_replay.py"
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/dhan_ws.py" -o "$WORK/dhan_ws.py" && python3 -m py_compile "$WORK/dhan_ws.py" && grep -q "class LiveFeed" "$WORK/dhan_ws.py" || { echo "BLOCKED: dhan_ws.py download/compile failed"; exit 1; }   # B440 live tick feed
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/sim_bot.py" -o "$WORK/sim_bot.py" && python3 -m py_compile "$WORK/sim_bot.py" && grep -q "class World" "$WORK/sim_bot.py" || { echo "BLOCKED: sim_bot.py download/compile failed"; exit 1; }   # B439 nightly simulator
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/botking_autoupdate.sh" -o "$WORK/botking_autoupdate.sh" && bash -n "$WORK/botking_autoupdate.sh" && grep -q "^LIVE_ORDERS_ENABLED\|LIVE_ORDERS_ENABLED = False" "$WORK/botking_autoupdate.sh" && sudo install -m 755 "$WORK/botking_autoupdate.sh" /usr/local/bin/botking-autoupdate.sh || echo "NOTE: updater self-refresh skipped"
+# B610 (owner 18 Dec): the Dhan token keeper runs from /opt/bot-king-renewal (B531 installer); refresh its one file here so keeper fixes
+# reach the server with the normal update (the timer picks it up on its next 10-minute run; no restart, secrets untouched)
+if sudo test -f /opt/bot-king-renewal/backend/dhan_totp_keeper.py; then
+  curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/dhan_totp_keeper.py" -o "$WORK/dhan_totp_keeper.py" && python3 -m py_compile "$WORK/dhan_totp_keeper.py" \
+    && grep -q "def ends_in_market" "$WORK/dhan_totp_keeper.py" && sudo install -m 644 "$WORK/dhan_totp_keeper.py" /opt/bot-king-renewal/backend/dhan_totp_keeper.py \
+    && echo "KEEPER_REFRESHED" || echo "NOTE: token keeper refresh skipped"
+fi
 # B254: check GitHub every 30 minutes (the updater itself decides: apply only while the market is closed)
 if sudo systemctl cat botking-autoupdate.timer >/dev/null 2>&1; then
   sudo tee /etc/systemd/system/botking-autoupdate.timer >/dev/null <<'TIMER_U'
