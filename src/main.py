@@ -4584,7 +4584,7 @@ def app_main(page:ft.Page):
                     last_filtered_membership[0]=None
                 expected={"Broker API":"Angel One","Dhan":"Dhan",
                           "Yahoo Finance":"Yahoo Finance"}.get(prefs.get("source"),"Dhan")
-                chips_budget=[2]
+                chips_budget=[3]
                 chips_deferred=[False]
                 for sym in visible:
                     cells=watch_row_cells.get(sym)
