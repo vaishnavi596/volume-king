@@ -3372,3 +3372,11 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 ### 18 Dec 2026 — B616 TOTP-only refusal retried (owner 18 Dec 18:06 "पहले टोकन का मैटर सॉल्व करें")
 - Evidence (slip results): keeper tried at 09:10 IST, Dhan answered HTTP 200 {"message": "Invalid TOTP"} once; keeper went to HOLD (B531 rule: any refusal holds until installer re-run), token ran out ~11:05, data stale till 13:00 IST token_retry (B614) made a 24 h token with the same secrets. Clock was NTP-synced. B610 (pre-market rule) was not the cause: the 2-hour rule already fired at 09:10.
 - Fix: a refusal that names only the TOTP (not the PIN) is retried after the 10-min cooldown with a fresh code, max 3 per IST day, then HOLD; a PIN refusal still holds at once. TK report line adds "नया <date time> ok/फेल" and "रुका" when held. Server only, applies after the close.
+
+### 18 Dec 2026 — B617 new decision method + 15 fixes (owner 18 Dec 20:20 IST "15 सुधार लगा दें")
+- Plan: /mnt/project-files/bot-king/new-decision-plan-2026-12-18.md sections 3 and 7.
+- Server (applies after the close; the new decision trades from BOTKING_WV_FROM=2026-12-21, BOTKING_WV=0 switches it off):
+  backend/wv_engine.py = accuracy-weighted vote (inputs T C M F O D, filter FL, sector-opposite SO, day trend DT; weight = shrunk 5-day CE/PE accuracy - 50, 0 below 52%; one side >= 70% of the weight, >= 3 inputs; equal weights if no history).
+  auto_bot._wv_gate replaces incomplete / categories / low_conf / confirming / refresh; keeps disagree, stale data, ext, trend 30m; new gates 11:00-11:59 (noon11), no-chase last 10% of range (chase), middle third (mid), 5m/15m bias against (trend5_15). Old 3-of-4 twin shadows still recorded. Tape rows: wv, of (old filters that would block). Journal: wv, tl, of. sx.dm. Report lines WV / FS / TR. Pool board shows score % + trend label.
+  Chain calls: gap 4 s, no priority / phone-focus chain picks after the close.
+- App (OTA): derived candles cached per minute; phone Dhan lane shut in market hours while the server is reachable; Home trade card fixed slots + fixed-height old-data line; watchlist cards always open, single page scroll; every page's server data (scanner, advice too) saved within 5 s and on background, restored before the first paint; DS report line; pool board trend label.

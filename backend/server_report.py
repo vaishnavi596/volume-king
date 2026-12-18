@@ -427,6 +427,10 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
                 lines.extend(_ab.activity_lines(ast.get("night"), tape, day0, ast.get("mhist")))
                 _bk2 = _ab.compact_lines(jr, ast.get("twins") or [], tape, day0, ast)   # B575: BK2 compact block (inserted near the top below)
                 _bk2 = _bk2[:1] + [_ab.rules_line()] + _bk2[1:] + _ab.compact_extra(jr, tape, day0, ast.get("fstat"), vix=_json(base / "vix-latest.json") or {})   # B576; B595 BN/SX/VIX
+                try:   # B617: weighted-vote lines WV / FS / TR
+                    _bk2.extend(_ab.wv_report_lines(jr, tape, day0, str(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json.tape.json")))
+                except Exception as exc:
+                    _bk2.append("WV|पढ़ नहीं सके (%s)" % type(exc).__name__)
                 try:   # B595: what the 429s cost (429 minutes x the bot's waits / trades / errors)
                     _dc = _json(base / "dhan-count.json") or {}
                     _bk2.append(_ab.q429_line(tape, day0, _dc.get("em"), sum(v for v in (_dc.get("e") or {}).values() if type(v) is int)))

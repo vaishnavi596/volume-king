@@ -56,3 +56,25 @@ def completed_derived_bars(rows, target, *, now_epoch):
         result.append((start,values[0][0],max(v[1] for v in values),
                        min(v[2] for v in values),values[-1][3],sum(v[4] for v in values)))
     return result
+
+
+_DERIVED_CACHE={}
+
+def completed_derived_bars_cached(rows, target, *, now_epoch):
+    """B617 (owner 18 Dec, fix 10): the phone rebuilt the same derived candles on every screen refresh (FZ freezes).
+    Same source rows in the same minute -> the earlier result is reused, so the UI loop does the work at most once a minute."""
+    try:
+        if not rows:
+            return completed_derived_bars(rows,target,now_epoch=now_epoch)
+        first,last=rows[0],rows[-1]
+        key=(target,len(rows),tuple(first[:1]),tuple(last[:6]),int(now_epoch//60))
+    except Exception:
+        return completed_derived_bars(rows,target,now_epoch=now_epoch)
+    hit=_DERIVED_CACHE.get(key)
+    if hit is not None:
+        return hit
+    out=completed_derived_bars(rows,target,now_epoch=now_epoch)
+    if len(_DERIVED_CACHE)>=256:
+        _DERIVED_CACHE.clear()
+    _DERIVED_CACHE[key]=out
+    return out

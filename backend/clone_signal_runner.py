@@ -323,7 +323,8 @@ DAILY_KEEP = 45
 BOX_FILE = Path(os.environ.get("BOTKING_BOXES_OUT", str(OUT_FILE.parent / "boxes-latest.json")))
 BOX_OPEN_PER_CYCLE = 10
 BOX_CLOSED_PER_CYCLE = 18
-OI_CALL_GAP_S = float(os.environ.get("BOTKING_OI_GAP_S", "3.5"))   # B603 (owner 17 Dec): was 3.3 - 54 chain 429s x 12 s cooldown cost ~11 min of chain time
+OI_CALL_GAP_S = float(os.environ.get("BOTKING_OI_GAP_S", "4"))   # B617 (owner 18 Dec): 3.5 -> 4 s, still 429s after the close
+# B603 (owner 17 Dec): was 3.3 - 54 chain 429s x 12 s cooldown cost ~11 min of chain time
 OI_TIER2_MAX = 11   # B603 tier 2: 3 indices + up to 8 shares (open trades counted inside)
 OI_TIER2_DUE_S = float(os.environ.get("BOTKING_TIER2_DUE_S", "40"))
 OI_STALL_S = 90   # B603 item 11/16: no chain saved for this long in market hours = a stall (chain-stalls.jsonl)
@@ -1567,7 +1568,7 @@ def oi_loop(key):
             elif not (fx and fx not in _ord and _turn % 2 == 1):
                 fx = None
             BOX_STATE["oi_focus_turn"] = True
-        if not fx and market_flow:   # B406: the open trades' and the shortlist's chains first (refreshed when older than 30 s / 120 s), then the round robin
+        if not fx and market_flow and not data_quiet(now):   # B617 (owner 18 Dec): no priority chain picks after the close (they skipped quiet_skip and ran till 18:58)   # B406: the open trades' and the shortlist's chains first (refreshed when older than 30 s / 120 s), then the round robin
             try:
                 _po, _pp = market_flow.read_priority(PRIORITY_FILE, now)
                 _pb = market_flow.read_batch(PRIORITY_FILE, now)   # B442
@@ -1592,6 +1593,10 @@ def oi_loop(key):
         picked_focus = bool(fx) and bool(BOX_STATE.get("oi_focus_turn"))
         if picked_focus:   # B310: every other call goes to the chain a phone is viewing; the round-robin still advances on the other turns
             name = fx
+            if quiet_skip((BOX_STATE["chains"].get(name) or {}).get("t"), now):   # B617: after the close a phone-viewed chain that is already final is not fetched again
+                BOX_STATE["oi_focus_turn"] = False
+                time.sleep(1)
+                continue
             # B564: up to OI_FOCUS_RUN priority turns in a row (open trades + the 11 shortlisted names first), then one round-robin turn
             BOX_STATE["oi_focus_run"] = BOX_STATE.get("oi_focus_run", 0) + 1
             BOX_STATE["oi_focus_turn"] = BOX_STATE["oi_focus_run"] < OI_FOCUS_RUN

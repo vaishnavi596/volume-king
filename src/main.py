@@ -3281,7 +3281,7 @@ def app_main(page:ft.Page):
     watch_scrolled_at=[0.0]   # B613 (owner 18 Dec): the 2 s tick waits while the page is being scrolled
     def _watch_scrolled(e):
         watch_scrolled_at[0]=time.monotonic()
-    watch_list=ft.Column(spacing=4,scroll=ft.ScrollMode.AUTO,on_scroll=_watch_scrolled,on_scroll_interval=100)
+    watch_list=ft.Column(spacing=4)   # B617 (owner 18 Dec, fix 13): no inner scroll - the page itself scrolls once (the page scroll also marks watch_scrolled_at)
     selected_watch=[""]
     watch_filter=["All"]
     add_symbol=ft.TextField(label="Add NSE symbol",hint_text="e.g. HDFCBANK",expand=True)
@@ -3651,8 +3651,8 @@ def app_main(page:ft.Page):
     watch_open=[None]   # B605 (owner 17 Dec): one watch card open at a time; kept in memory only, so every card is closed when the app opens
     watch_fold={}       # sym -> (body Column, chevron Icon) of the cards on screen now
     def watch_fold_tile(sym,title,body_controls):
-        body=ft.Column(body_controls,spacing=2,visible=(watch_open[0]==sym or (watch_all[0] and sym not in watch_shut)))
-        chev=ft.Icon(ft.Icons.KEYBOARD_ARROW_UP if body.visible else ft.Icons.KEYBOARD_ARROW_DOWN,size=18,color=GREEN if body.visible else MUTED)
+        body=ft.Column(body_controls,spacing=2,visible=True)   # B617 fix 13: every watch card is always open (no fold)
+        chev=ft.Container(width=0)
         def toggle(e,s=sym):
             if watch_all[0]:
                 (watch_shut.discard if s in watch_shut else watch_shut.add)(s)
@@ -3665,8 +3665,8 @@ def app_main(page:ft.Page):
                     c.name=ft.Icons.KEYBOARD_ARROW_UP if o else ft.Icons.KEYBOARD_ARROW_DOWN
                     c.color=GREEN if o else MUTED
             page.update()
-        head=ft.Container(content=ft.Row([ft.Container(content=title,expand=True),chev],spacing=2,vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                          on_click=toggle,padding=ft.padding.only(top=3,bottom=3,right=6))
+        head=ft.Container(content=ft.Row([ft.Container(content=title,expand=True)],spacing=2,vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                          padding=ft.padding.only(top=3,bottom=3,right=6))
         watch_fold[sym]=(body,chev)
         return ft.Column([head,body],spacing=0)
     def fill_watch(_=None):
@@ -4697,8 +4697,7 @@ def app_main(page:ft.Page):
         watch_refresh_button[0]=refresh_btn
         return [   # B601: no big heading; the dead Refresh button and stale English notes are gone
             ft.Row([ft.Container(content=ft.TextButton("सूची "+str(i+1),on_click=lambda e,k=i:change_watch(k),style=ft.ButtonStyle(color=GOLD if active_watch[0]==i else MUTED,padding=2)),expand=True) for i in range(5)],spacing=0),
-            ft.Row([search,ft.IconButton(icon=ft.Icons.CLOSE,tooltip="Clear search",on_click=clear_watch_search),
-                    ft.TextButton("सब बंद करें" if watch_all[0] else "सब खोलें",on_click=watch_open_all,style=ft.ButtonStyle(padding=4))],spacing=2),
+            ft.Row([search,ft.IconButton(icon=ft.Icons.CLOSE,tooltip="Clear search",on_click=clear_watch_search)],spacing=2),   # B617 fix 13: 'सब खोलें' gone - cards are always open
             ft.Row(([ft.TextButton("↩ हटे नाम वापस लाएँ ("+str(len(missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES)))+" कम)",on_click=restore_default_watch,style=ft.ButtonStyle(color=GOLD,padding=2))]
                     if missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES) else [])+[restore_note],spacing=4,wrap=True),
             ft.Row([ft.TextButton(text={"All":"सब","Bullish":"बुलिश","Bearish":"बेयरिश","Neutral":"न्यूट्रल"}[n]+" "+str(watch_chip_counts().get(n,0)),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(GREEN if n=="Bullish" else RED if n=="Bearish" else ORANGE) if watch_filter[0]==n else MUTED,padding=4)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2),
@@ -10109,7 +10108,7 @@ console.log('BOT KING Lightweight Charts ready');
         if tf=="5m" and not any(valid_candle_history(item.get("bars")) for item in candidates) and expected=="Dhan":
             one=shared_history(sym,"1m")
             if valid_candle_history(one.get("bars")):
-                from dhan_multi_timeframe import completed_derived_bars
+                from dhan_multi_timeframe import completed_derived_bars_cached as completed_derived_bars   # B617 fix 10: reused within the minute
                 completed=completed_derived_bars(one["bars"],"5m",now_epoch=time.time())
                 if valid_candle_history(completed):
                     candidates.append(dict(one,bars=[list(row) for row in completed],
@@ -10126,7 +10125,7 @@ console.log('BOT KING Lightweight Charts ready');
             sources=[item for item in sources if item.get("source")=="Dhan"
                      and item.get("_scanner_timeframe")==base_tf and item.get("bars")]
             if sources:
-                from dhan_multi_timeframe import completed_derived_bars
+                from dhan_multi_timeframe import completed_derived_bars_cached as completed_derived_bars   # B617 fix 10
                 source=max(sources,key=lambda item:len(item.get("bars") or []))
                 completed=completed_derived_bars(source["bars"],tf,now_epoch=time.time())
                 if completed:
@@ -11692,10 +11691,10 @@ console.log('BOT KING Lightweight Charts ready');
         except (TypeError,ValueError):return True
     def disk_age_note():
         t=desk_cache.get("from_disk")
-        if not t:return ft.Container()
+        if not t:return ft.Container(height=18)   # B617 fix 12: the slot keeps its height, so Home below it never moves
         try:hm=datetime.fromtimestamp(float(t),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")
         except Exception:hm="?"
-        return txt("पिछला डेटा • %s का • ताज़ा हो रहा है"%hm,11,GOLD,True)
+        return ft.Container(content=txt("पिछला डेटा • %s का • ताज़ा हो रहा है"%hm,11,GOLD,True),height=18)
     def desk_now_ok():
         return app_active[0] and not lifecycle_background[0] and clone_v2_gateway.connected
     def picks_data():
@@ -11864,7 +11863,7 @@ console.log('BOT KING Lightweight Charts ready');
             mark=ft.Container(content=ft.Text("●",size=11,color=GREEN),width=12) if r.get("open") else ft.Container(width=12)
             line=ft.Row([mark,ft.Container(content=txt(str(r["n"])[:12],13,WHITE,True),width=104),
                          ft.Container(content=txt(price,12,MUTED),expand=True),
-                         txt(("%s/4"%cats) if isinstance(cats,int) else "",10,MUTED),
+                         txt(str(r["tl"]) if r.get("tl") else ("%s/4"%cats) if isinstance(cats,int) else "",10,(GREEN if r.get("tl")=="चढ़ता" else RED if r.get("tl")=="गिरता" else MUTED)),   # B617 fix 15: day trend label in place of x/4
                          ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn or pct is not None) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
                                       bgcolor=GREEN if up else RED if dn else GOLD if pct is not None else BORDER,border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2),width=78,alignment=ft.alignment.center)],
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
@@ -11883,7 +11882,8 @@ console.log('BOT KING Lightweight Charts ready');
             rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=2),on_click=lambda e,v=r["n"]:open_stock(v)))
             if r.get("idx") and r is b["rows"][min(2,len(b["rows"])-1)] and len(b["rows"])>3:
                 rows.append(ft.Divider(height=1,color=BORDER))
-        rows.append(txt("● पेपर सौदा खुला • % = बॉक्स/फ़िल्टर में कम वाला • x/4 = एक दिशा के वर्ग • नाम दबाएँ → Options",10,MUTED))
+        rows.append(txt(("● पेपर सौदा खुला • % = वजन-स्कोर (आगे वाली दिशा का हिस्सा) • चढ़ता/गिरता/रेंज = नाम का आज का रुझान • नाम दबाएँ → Options") if any((x or {}).get("tl") for x in b["rows"][:16])
+                        else "● पेपर सौदा खुला • % = बॉक्स/फ़िल्टर में कम वाला • x/4 = एक दिशा के वर्ग • नाम दबाएँ → Options",10,MUTED))
         return card(ft.Column(rows,spacing=0))
     def market_board_card():
         # B327 (owner 02 Dec): ONE live pool board (3 fixed indices + the chosen shares) replaces the old market board AND Super Five.
@@ -12777,7 +12777,9 @@ console.log('BOT KING Lightweight Charts ready');
             stale=False
             try:stale=(time.time()-float(o.get("opened_at")))>1800 and ltp and entry and abs(ltp-entry)/entry<0.02
             except (TypeError,ValueError):stale=False
-            if age:out.append(txt("⏱ चल रहा: "+age+(" • 30 मि+ से लगभग जगह पर — सलाह देखें" if stale else ""),11,GOLD if stale else MUTED,stale))
+            # B617 (owner 18 Dec, fix 12): every slot is always there (empty when unknown) so the card keeps one height and repaints in place
+            out.append(txt(("⏱ चल रहा: "+age+(" • 30 मि+ से लगभग जगह पर — सलाह देखें" if stale else "")) if age else " ",11,GOLD if stale else MUTED,stale))
+            if not (ltp and entry):out.append(txt(" ",13,WHITE,True))
             if ltp and entry:
                 diff=ltp-entry
                 out.append(txt("एंट्री ₹%s  →  अभी ₹%s   %+.2f (%+.1f%%)"%(format(entry,",.2f"),format(ltp,",.2f"),diff,100*diff/entry),13,GREEN if diff>0 else RED if diff<0 else WHITE,True))
@@ -12785,12 +12787,14 @@ console.log('BOT KING Lightweight Charts ready');
             if ltp and entry and sl is not None and tg is not None and tg>sl:
                 pos=min(1.0,max(0.0,(ltp-sl)/(tg-sl)))
                 out.append(ft.Row([txt("SL %s"%format(sl,",.2f"),10,RED),ft.Container(content=ft.ProgressBar(value=pos,height=8,color=GREEN if ltp>=entry else GOLD,bgcolor=PANEL),expand=True),txt("टार्गेट %s"%format(tg,",.2f"),10,GREEN)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))
-                if qty:
-                    out.append(txt("SL लगा तो %s₹%s • टार्गेट लगा तो +₹%s • SL से %.0f%% दूर • टार्गेट से %.0f%% दूर"%("-" if sl<entry else "+",format(abs((sl-entry)*qty),",.0f"),format((tg-entry)*qty,",.0f"),100*(ltp-sl)/ltp,100*(tg-ltp)/ltp),10,MUTED))
+                out.append(txt("SL लगा तो %s₹%s • टार्गेट लगा तो +₹%s • SL से %.0f%% दूर • टार्गेट से %.0f%% दूर"%("-" if sl<entry else "+",format(abs((sl-entry)*qty),",.0f"),format((tg-entry)*qty,",.0f"),100*(ltp-sl)/ltp,100*(tg-ltp)/ltp),10,MUTED))
+            else:
+                out.append(ft.Row([txt("SL —",10,RED),ft.Container(content=ft.ProgressBar(value=0,height=8,color=PANEL,bgcolor=PANEL),expand=True),txt("टार्गेट —",10,GREEN)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))
+                out.append(txt(" ",10,MUTED))
             inv=o.get("invested") if isinstance(o.get("invested"),(int,float)) else entry*qty
-            if o.get("averaged"):out.append(txt("औसत एंट्री ₹%s  (%s बार में लिया, अब कुल %s मात्रा)"%(format(entry,",.2f"),o.get("buys") or 2,int(qty)),11,GOLD,True))
+            out.append(txt(("औसत एंट्री ₹%s  (%s बार में लिया, अब कुल %s मात्रा)"%(format(entry,",.2f"),o.get("buys") or 2,int(qty))) if o.get("averaged") else " ",11,GOLD,True))
             capv=capital_values()[0]
-            if inv:out.append(txt("लगी पूँजी ₹%s%s"%(format(inv,",.0f"),(" (कुल का %.0f%%)"%(100*inv/capv)) if capv else ""),10,MUTED))
+            out.append(txt("लगी पूँजी ₹%s%s"%(format(inv,",.0f"),(" (कुल का %.0f%%)"%(100*inv/capv)) if capv else ""),10,MUTED))
         except Exception as exc:log_error("home_trade_detail",exc)
         return out
     def desk_positions_build():
@@ -13239,6 +13243,11 @@ console.log('BOT KING Lightweight Charts ready');
                     except Exception as exc:log_error("report_hp",exc)
                     _fz=(["पिछली "+x for x in freeze_prev[-2:]]+list(freeze_log))[-3:]
                     _ph.append("FZ|n%d"%len(freeze_log)+("|"+"|".join(str(x)[:70] for x in _fz) if _fz else ""))
+                    try:   # B617 fix 14: DS = phone copy of every page - restored keys / age at open, saves, fails, last save
+                        _ds=desk_disk_stat
+                        _ph.append("DS|खुला:%s%s|सेव %d|फ़ेल %d|आख़िरी %s|%s"%(_ds.get("restored","-"),(" %dमि पुराना"%(_ds["age"]//60)) if isinstance(_ds.get("age"),int) else "",
+                            _ds.get("saves",0),_ds.get("fails",0),time.strftime("%H:%M",time.localtime(_ds["saved_at"])) if _ds.get("saved_at") else "-",_ds.get("keys","-")))
+                    except Exception as exc:_ph.append("DS|पढ़ नहीं सके (%s)"%type(exc).__name__)
                     _ol=list(order_latency)[-20:]
                     _ph.append("OL|n%d"%len(_ol)+("|avg %.1fs|max %.1fs|fail %d"%(sum(x[1] for x in _ol)/len(_ol),max(x[1] for x in _ol),sum(1 for x in _ol if not x[3])) if _ol else ""))
                     import hashlib as _hl
@@ -13307,6 +13316,7 @@ console.log('BOT KING Lightweight Charts ready');
     def remember_scroll(e):
         prefs.setdefault("page_scroll",{})[str(current[0])]=max(0,float(e.pixels))
         last_scroll_monotonic[0]=time.monotonic()
+        watch_scrolled_at[0]=time.monotonic()   # B617 fix 13: the single page scroll is the watchlist scroll too
     body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=5,on_scroll=remember_scroll,on_scroll_interval=250)   # B601: cards 5 apart
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
@@ -13578,6 +13588,23 @@ console.log('BOT KING Lightweight Charts ready');
         ft.Container(content=navbar,bgcolor=PANEL,padding=ft.padding.symmetric(vertical=3),border=ft.border.only(top=ft.border.BorderSide(1,BORDER)))
     ],expand=True,spacing=0)
     # Whole app text is selectable (long-press, drag, copy) for diagnostics and reports.
+    desk_disk_stat={}   # B617 fix 14: phone copy save / restore counts for the DS report line
+    def desk_disk_restore_now():
+        """B617 fix 14: the last saved copy of every page's server data goes back into the caches BEFORE the first paint."""
+        try:
+            saved=market_store.get("desk_last","latest") or {}
+            d=saved.get("data") if isinstance(saved.get("data"),dict) else {}
+            desk_disk_stat["restored_at"]=time.time()
+            if d and type(saved.get("saved")) in (int,float) and 0<=time.time()-saved["saved"]<4*86400 and not desk_cache.get("cards"):
+                for k in ("cards","book","mhist","scanner","advice"):
+                    if isinstance(d.get(k),dict) and not desk_cache.get(k):desk_cache[k]=d[k]
+                if isinstance(d.get("quotes"),dict) and not server_quotes_cache.get("table"):server_quotes_cache["table"]=d["quotes"]
+                desk_cache["from_disk"]=float(saved["saved"])
+                desk_disk_stat["restored"]=",".join(sorted(d));desk_disk_stat["age"]=int(time.time()-saved["saved"])
+            else:desk_disk_stat["restored"]="-"
+        except Exception as exc:
+            desk_disk_stat["restored"]="err";log_error("desk_disk_restore",exc)
+    desk_disk_restore_now()
     page.add(ft.SafeArea(content=ft.SelectionArea(content=app_shell,on_change=selection_changed),expand=True))   # B601: selection pauses repaints
     building_doctor.milestone("app_shell_submitted")
     # Initialize the provider queue guard before starting scanner tasks.
@@ -14634,7 +14661,12 @@ console.log('BOT KING Lightweight Charts ready');
             return bool(clone_v2_gateway.connected and v3_server_scan.table_ready(desk_cache.get("scanner"),time.time(),bool(refresh_hours() and regular_hours())))
         except Exception:
             return False
-    dhan_feed.server_only=lambda:bool(server_table_fresh())   # B310: phone Dhan lane (quotes/chain/expiry/futures) is shut while the server tables are fresh
+    def _phone_dhan_shut():
+        """B617 (owner 18 Dec, fix 11): in market hours the phone never calls Dhan while the server is reachable (one account, 429s); B310 fresh-table rule kept."""
+        if server_table_fresh():return True
+        try:return bool(regular_hours() and clone_v2_gateway.connected)
+        except Exception:return False
+    dhan_feed.server_only=lambda:bool(server_table_fresh()) or _phone_dhan_shut()   # B310: phone Dhan lane (quotes/chain/expiry/futures) is shut while the server tables are fresh
     async def watch_three_minute_warmup():
         while True:
             await asyncio.sleep(2)  # owner rule: whole Watchlist up to date within ~3 min
@@ -14992,30 +15024,32 @@ console.log('BOT KING Lightweight Charts ready');
             await paper_server_refresh()
     async def desk_disk_keeper():
         """B607 (owner 17 Dec): Home trades, pool board, order book, move history and server prices are kept on the phone, so a reopened app
-        shows the last data at once (labelled with its time) and then only fresh data replaces it. Saved at most every 30 s, only when changed."""
-        try:
-            saved=await asyncio.to_thread(market_store.get,"desk_last","latest") or {}
-            d=saved.get("data") if isinstance(saved.get("data"),dict) else {}
-            if d and type(saved.get("saved")) in (int,float) and 0<=time.time()-saved["saved"]<4*86400 and not desk_cache.get("cards"):
-                for k in ("cards","book","mhist"):
-                    if isinstance(d.get(k),dict) and not desk_cache.get(k):desk_cache[k]=d[k]
-                if isinstance(d.get("quotes"),dict) and not server_quotes_cache.get("table"):server_quotes_cache["table"]=d["quotes"]
-                desk_cache["from_disk"]=float(saved["saved"])
-                request_view_refresh(current[0])
-        except asyncio.CancelledError:raise
-        except Exception as exc:log_error("desk_disk_restore",exc)
-        last_sig=[None]
+        shows the last data at once (labelled with its time) and then only fresh data replaces it.
+        B617 (owner 18 Dec, fix 14): every page's server data (scanner / watchlist, advice, report too) is kept; saved within 5 s of a change and
+        at once when the app goes to the background; restored before the first paint (desk_disk_restore_now); DS line in the report."""
+        if not desk_disk_stat.get("restored_at"):
+            await asyncio.to_thread(desk_disk_restore_now)
+            if desk_cache.get("from_disk"):request_view_refresh(current[0])
         while True:
-            await asyncio.sleep(30)
-            try:
-                if desk_cache.get("from_disk") or not isinstance(desk_cache.get("cards"),dict):continue
-                data={k:desk_cache.get(k) for k in ("cards","book","mhist") if isinstance(desk_cache.get(k),dict)}
-                if isinstance(server_quotes_cache.get("table"),dict):data["quotes"]=server_quotes_cache["table"]
-                sig=hash(json.dumps(data,sort_keys=True,default=str))
-                if sig==last_sig[0]:continue
-                if await asyncio.to_thread(market_store.put,"desk_last",("latest",),{"saved":time.time(),"data":data}):last_sig[0]=sig
-            except asyncio.CancelledError:raise
-            except Exception as exc:log_error("desk_disk_save",exc)
+            await asyncio.sleep(5)
+            if desk_cache.get("from_disk"):continue
+            await desk_save_now()
+    async def desk_save_now(force=False):
+        try:
+            if not isinstance(desk_cache.get("cards"),dict):return
+            data={k:desk_cache.get(k) for k in ("cards","book","mhist","scanner","advice") if isinstance(desk_cache.get(k),dict)}
+            if isinstance(server_quotes_cache.get("table"),dict):data["quotes"]=server_quotes_cache["table"]
+            sig=hash(json.dumps(data,sort_keys=True,default=str))
+            if sig==desk_disk_stat.get("sig") and not force:return
+            ok=await asyncio.to_thread(market_store.put,"desk_last",("latest",),{"saved":time.time(),"data":data})
+            if ok:
+                desk_disk_stat["sig"]=sig;desk_disk_stat["saves"]=desk_disk_stat.get("saves",0)+1;desk_disk_stat["saved_at"]=time.time()
+                desk_disk_stat["keys"]=",".join(sorted(data))
+            else:desk_disk_stat["fails"]=desk_disk_stat.get("fails",0)+1
+        except asyncio.CancelledError:raise
+        except Exception as exc:
+            desk_disk_stat["fails"]=desk_disk_stat.get("fails",0)+1
+            log_error("desk_disk_save",exc)
     async def phone_stats_keeper():
         """B600: today's error tally (DR|top) and AP counts saved on the phone once a minute when changed, restored at start (same day only)."""
         try:
@@ -15694,6 +15728,8 @@ console.log('BOT KING Lightweight Charts ready');
         elif state in ("paused","detached","hidden") or any(state.endswith("."+v) for v in ("paused","detached","hidden")):
             app_active[0]=False
             lifecycle_background[0]=True
+            try:page.run_task(desk_save_now,True)   # B617 fix 14: save every page's data the moment the app leaves the screen
+            except Exception as exc:log_error("desk_save_bg",exc)
         else:
             return
         if not app_active[0]:

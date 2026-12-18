@@ -235,7 +235,7 @@ class SnapshotStore:
         elif kind=="desk_last":   # B607: the phone's last Home/pool/book/prices copy, shown at app open with its time
             d=p.get("data")
             if (type(p.get("saved")) not in (int,float) or not math.isfinite(p["saved"]) or not isinstance(d,dict) or not d
-                    or set(d)-{"cards","book","mhist","quotes"} or any(not isinstance(v,dict) for v in d.values())):return False
+                    or set(d)-{"cards","book","mhist","quotes","scanner","advice","report"} or any(not isinstance(v,dict) for v in d.values())):return False
         elif kind=="news":
             if not isinstance(p.get("items"),list) or not isinstance(p.get("fetched"),(int,float)):return False
             if any(not isinstance(r,dict) or not all(k in r for k in ("title","url","published","source")) for r in p["items"]):return False

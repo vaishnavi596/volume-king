@@ -29,6 +29,10 @@ try:
 except ImportError:
     import market_flow
 try:
+    from . import wv_engine
+except ImportError:
+    import wv_engine
+try:
     from . import deep_record
 except ImportError:
     import deep_record
@@ -432,6 +436,7 @@ def shadow_extra(bars, idx_bars=None, chain=None, vix=None):
             out["adx"] = round(ax, 1)
         if day and day[0][1]:
             mv = 100.0 * (day[-1][4] / day[0][1] - 1.0)
+            out["dm"] = round(mv, 3)   # B617: the name's own move since the open (day-trend input of the weighted vote)
             if idx_bars:
                 ib = [b for b in list(idx_bars)[-900:] if datetime.fromtimestamp(b[0], IST).date() == today]
                 if ib and ib[0][1]:
@@ -1170,7 +1175,8 @@ class AutoBot:
                           ("ठहराव", "cooldown"), ("सुरक्षित क्षेत्र", "regime"), ("पुष्टि", "confirming"), ("समय-सीमा", "time"), ("पहले से खुला", "open"), ("सौदे पूरे", "day_limit"),
                           ("एक साथ", "max_open"), ("ATR आगे", "ext"), ("कुछ दिन के लिए बाहर", "benched"), ("आज इस नाम की दिशा", "name_bad"),   # B551: every block has its own code
                           ("एक ही दिशा", "dir_limit"), ("इसी दिशा का सौदा", "dir_recent"), ("पैसा उलटी", "flow"), ("रुझान-दिन", "trend_day"),
-                          ("मिनट से साफ़", "trend"), ("अपेक्षित कमाई", "ev"), ("प्रतीक्षा-ऑर्डर बंद", "no_wait"), ("ताज़ा डेटा मँगाया", "refresh")):
+                          ("मिनट से साफ़", "trend"), ("अपेक्षित कमाई", "ev"), ("प्रतीक्षा-ऑर्डर बंद", "no_wait"), ("ताज़ा डेटा मँगाया", "refresh"),
+                          ("वोट-भार", "wv_low"), ("11 बजे", "noon11"), ("पीछा-रोक", "chase"), ("बीच-ज़ोन", "mid"), ("रुझान ख़िलाफ़", "trend5_15")):
             if key in why:
                 return code
         return why[:14] or "-"
@@ -1215,6 +1221,7 @@ class AutoBot:
                           "bd": st.get("box_dir") if fresh else None, "fd": st.get("filter_dir") if fresh else None,
                           "cat": st.get("cats") if fresh else None, "bx": st.get("bx") if fresh else None,
                           **({"nx": st.get("pfc")} if code == "refresh" and st.get("pfc") else {}),
+                          **({"wv": st.get("wv"), "of": st.get("of") or ""} if fresh and st.get("wv") is not None else {}),
                           **({"tn": 1} if st.get("tgn") == int(now) else {}),
                           **({"ew": str(st.get("why") or "").split(":", 1)[-1].strip()[:24]} if code in ("error", "refused") else {})})   # B588 33d: the old NIFTY trend rule would have blocked this pass
         del self.tape[:-TAPE_KEEP]
@@ -1511,6 +1518,11 @@ class AutoBot:
                     row["d"], row["pct"] = 0, round(max(bp, fp))
                     arrow = lambda d: "▲" if d > 0 else "▼" if d < 0 else "="
                     row["why"] = "बॉक्स %s%d%% • फ़िल्टर %s%d%%%s" % (arrow(bd), round(bp), arrow(fd), round(fp), (" (बराबर)" if fp else " (सिर्फ़ %d वोट, चाहिए %d)" % (_fn, MIN_VOTES)) if not fd else "")   # B370: say WHY the filter side is empty
+                if wv_engine.on(now) and isinstance(last.get("wv"), (int, float)) and isinstance(last.get("at"), (int, float)) and now - last["at"] < 600:
+                    # B617 (owner 18 Dec, fix 15): from 21 Dec the board shows the weighted score (share of the leading side) and the name's day trend
+                    row["d"], row["pct"], row["tl"] = int(last.get("wvd") or 0), round(last["wv"]), last.get("tl") or "-"
+                    if not row["d"]:
+                        row["why"] = "स्कोर %d%% (चाहिए %g)" % (round(last["wv"]), wv_engine.WV_SHARE)
             except Exception:
                 pass
             try:
@@ -1657,6 +1669,88 @@ class AutoBot:
         except Exception:
             return None
         return v if isinstance(v, dict) and v.get("lean") in (1, -1, 0) else None
+
+    # ---- B617 (owner 18 Dec "15 सुधार"): accuracy-weighted vote ----
+    def _wv_weights(self, now):
+        """Each input's CE/PE weight from the last WV_DAYS dated tape archives (computed once per IST day)."""
+        day = datetime.fromtimestamp(now, IST).date().isoformat()
+        c = getattr(self, "_wv_cache", None)
+        if c and c[0] == day:
+            return c[1]
+        w = wv_engine.flat_if_empty(wv_engine.weights_from(wv_engine.tally(wv_engine.archive_rows(self._tape_path(), day))))[0]
+        self._wv_cache = (day, w)
+        return w
+
+    def _wv_sx(self, name, now):
+        """sm (sector peers' mean move) and dm (own move since the open) for the live vote."""
+        out = {}
+        _gb = self.deps.get("day_bars")
+        if not _gb:
+            return out
+        try:
+            b = [x for x in list(_gb(name) or [])[-900:] if x and x[4]]
+            if b:
+                today = datetime.fromtimestamp(b[-1][0], IST).date()
+                d = [x for x in b if datetime.fromtimestamp(x[0], IST).date() == today]
+                if d and d[0][1]:
+                    out["dm"] = round(100.0 * (d[-1][4] / d[0][1] - 1.0), 3)
+            if name in SECTOR_OF:
+                _c = getattr(self, "_sec_cache", None)
+                if not _c or _c[0] != int(now // 60):
+                    _c = (int(now // 60), sector_moves(_gb))
+                    self._sec_cache = _c
+                _pm = [v for k, v in (_c[1].get(SECTOR_OF[name]) or {}).items() if k != name]
+                if len(_pm) >= 3:
+                    out["sm"] = round(sum(_pm) / len(_pm), 3)
+        except Exception:
+            pass
+        return out
+
+    def _wv_gate(self, name, st, now, minute, rule, box_row, scan_row, bd, bp, fd, fp, in_morning):
+        """The new decision. Returns the trade direction (+1/-1) or None (st["why"] set). Also records which old filters
+        (incomplete / categories / low confidence) would have blocked it (FS line) and keeps the old 3-of-4 twin."""
+        cd, ncat, _sg = category_agreement(bot_votes(((scan_row or {}).get("5m") or {}).get("votes")))
+        st["cats"] = ncat
+        need_box, need_flt = rule["min_box"], rule["min_filter"]
+        if in_morning:
+            morn = self.cfg.get("morning") or {}
+            need_box, need_flt = max(need_box, float(morn.get("min_box", 80))), max(need_flt, float(morn.get("min_filter", 80)))
+        elif name not in NAMES:
+            need_box, need_flt = STOCK_MIN_BOX, STOCK_MIN_FILTER
+        old = []
+        if not bd or not fd:
+            old.append("inc")
+        elif cd != bd:
+            old.append("cat")
+        if bd and fd and (bp < need_box or fp < need_flt):
+            old.append("low")
+        st["of"] = ",".join(old)
+        try:   # the old method stays as the twin: its instant shadows record whenever its own gates pass
+            if not old and bd == fd and _alt_on_now(now) and not self._rechk:
+                self._shadow_instant(name, bd, now)
+                self._shadow_trend(name, bd, now)
+                self._shadow_pullback(name, bd, now)
+        except Exception:
+            pass
+        if bd and fd and bd != fd:
+            st["why"] = "बॉक्स और फ़िल्टर उल्टी दिशा में"
+            return None
+        sx = self._wv_sx(name, now)
+        st["dm"] = sx.get("dm")
+        votes = wv_engine.row_votes(st.get("bx"), fd, sx)
+        d, share, nin, up, dn = wv_engine.decide(votes, self._wv_weights(now))
+        st["wv"], st["wvd"], st["tl"] = share, d, wv_engine.trend_label(sx)
+        if not d:
+            st["why"] = "वोट-भार कम: %.0f%% (चाहिए %g), %d इनपुट (चाहिए %d)" % (share, wv_engine.WV_SHARE, nin, wv_engine.WV_MIN_INPUTS)
+            return None
+        side = "CE" if d > 0 else "PE"
+        _gb = self.deps.get("day_bars")
+        mc = move_ctx(_gb(name), side) if _gb else {}
+        g = wv_engine.gates(minute, mc.get("pos"), side, scan_row)
+        if g:
+            st["why"] = g
+            return None
+        return d
 
     def _bx_with_d(self, bx, name):
         """B608: the box leans plus D (measured only - box_confidence never reads this dict)."""
@@ -3125,53 +3219,71 @@ class AutoBot:
         bd, bp, bn = box_confidence(box_row)
         fd, fp, fn = filter_confidence(scan_row)
         st.update({"box": bp, "box_dir": bd, "boxes": bn, "filter": fp, "filter_dir": fd, "votes": fn, "at": int(now), "bx": self._bx_with_d(box_leans(box_row), name)})
-        if not bd or not fd:
-            st["why"] = "आँकड़े अधूरे / बराबर (बॉक्स %d, फ़िल्टर वोट %d)" % (bn, fn)
-            self.state["seen"].pop(name, None)
-            return
-        if bd != fd:
-            st["why"] = "बॉक्स और फ़िल्टर उल्टी दिशा में"
-            self.state["seen"].pop(name, None)
-            return
-        cd, ncat, _sign = category_agreement(bot_votes(((scan_row or {}).get("5m") or {}).get("votes")))
-        st["cats"] = ncat
-        if cd != bd:
-            st["why"] = "4 में से केवल %d वर्ग एक दिशा में (चाहिए 3)" % ncat
-            self.state["seen"].pop(name, None)
-            return
-        need_box = max(rule["min_box"], float(morn.get("min_box", 80))) if in_morning else rule["min_box"]
-        need_flt = max(rule["min_filter"], float(morn.get("min_filter", 80))) if in_morning else rule["min_filter"]
-        is_stock = name not in NAMES
-        if is_stock and not in_morning:   # B325 experiment (owner 02 Dec): shares' boxes are thinner (F/N/O often empty) -> box 60 / filter 80, with the 3-of-4 categories gate unchanged
-            need_box, need_flt = STOCK_MIN_BOX, STOCK_MIN_FILTER
-        stable, why_unstable = self._direction_stable(name, bd, now, MORNING_STABLE_S if in_morning else STABLE_S)
-        if bp < need_box or fp < need_flt:
-            st["why"] = "भरोसा कम: बॉक्स %.0f%% (चाहिए %.0f), फ़िल्टर %.0f%% (चाहिए %.0f)%s" % (bp, need_box, fp, need_flt, " • सुबह की खिड़की" if in_morning else "")
-            self.state["seen"].pop(name, None)
-            return
-        try:
-            if _alt_on_now(now) and not self._rechk:
-                self._shadow_instant(name, bd, now)   # B519: instant shadows (no stability / confirmation wait)
-        except Exception:
-            pass
-        try:
-            if _alt_on_now(now) and not self._rechk:
-                self._shadow_trend(name, bd, now)   # B522: trend-day straight shadow (records only)
-                self._shadow_pullback(name, bd, now)   # B558: pullback-then-entry shadow (records only)
-        except Exception:
-            pass
-        if not stable:
-            st["why"] = why_unstable
-            self.state["seen"].pop(name, None)
-            return
-        seen = self.state["seen"].get(name) or {"dir": bd, "n": 0}
-        if seen["dir"] != bd:
-            seen = {"dir": bd, "n": 0}
-        seen["n"] += 1
-        self.state["seen"][name] = seen
-        if seen["n"] < CONFIRM_CYCLES:
-            st["why"] = "शर्त पूरी, पुष्टि %d/%d" % (seen["n"], CONFIRM_CYCLES)
-            return
+        _wvon = wv_engine.on(now)   # B617 (owner 18 Dec "15 सुधार"): from 21 Dec the accuracy-weighted vote decides; the old 3-of-4 path stays as the twin
+        if _wvon:
+            _wr = self._wv_gate(name, st, now, minute, rule, box_row, scan_row, bd, bp, fd, fp, in_morning)
+            if _wr is None:
+                self.state["seen"].pop(name, None)
+                return
+            bd, ncat, is_stock = _wr, st.get("cats"), name not in NAMES
+            stable, why_unstable = self._direction_stable(name, bd, now, MORNING_STABLE_S if in_morning else STABLE_S)
+            if not stable:
+                st["why"] = why_unstable
+                self.state["seen"].pop(name, None)
+                return
+            seen = self.state["seen"].get(name) or {"dir": bd, "n": 0}
+            if seen["dir"] != bd:
+                seen = {"dir": bd, "n": 0}
+            seen["n"] += 1
+            self.state["seen"][name] = seen
+        else:
+            if not bd or not fd:
+                st["why"] = "आँकड़े अधूरे / बराबर (बॉक्स %d, फ़िल्टर वोट %d)" % (bn, fn)
+                self.state["seen"].pop(name, None)
+                return
+            if bd != fd:
+                st["why"] = "बॉक्स और फ़िल्टर उल्टी दिशा में"
+                self.state["seen"].pop(name, None)
+                return
+            cd, ncat, _sign = category_agreement(bot_votes(((scan_row or {}).get("5m") or {}).get("votes")))
+            st["cats"] = ncat
+            if cd != bd:
+                st["why"] = "4 में से केवल %d वर्ग एक दिशा में (चाहिए 3)" % ncat
+                self.state["seen"].pop(name, None)
+                return
+            need_box = max(rule["min_box"], float(morn.get("min_box", 80))) if in_morning else rule["min_box"]
+            need_flt = max(rule["min_filter"], float(morn.get("min_filter", 80))) if in_morning else rule["min_filter"]
+            is_stock = name not in NAMES
+            if is_stock and not in_morning:   # B325 experiment (owner 02 Dec): shares' boxes are thinner (F/N/O often empty) -> box 60 / filter 80, with the 3-of-4 categories gate unchanged
+                need_box, need_flt = STOCK_MIN_BOX, STOCK_MIN_FILTER
+            stable, why_unstable = self._direction_stable(name, bd, now, MORNING_STABLE_S if in_morning else STABLE_S)
+            if bp < need_box or fp < need_flt:
+                st["why"] = "भरोसा कम: बॉक्स %.0f%% (चाहिए %.0f), फ़िल्टर %.0f%% (चाहिए %.0f)%s" % (bp, need_box, fp, need_flt, " • सुबह की खिड़की" if in_morning else "")
+                self.state["seen"].pop(name, None)
+                return
+            try:
+                if _alt_on_now(now) and not self._rechk:
+                    self._shadow_instant(name, bd, now)   # B519: instant shadows (no stability / confirmation wait)
+            except Exception:
+                pass
+            try:
+                if _alt_on_now(now) and not self._rechk:
+                    self._shadow_trend(name, bd, now)   # B522: trend-day straight shadow (records only)
+                    self._shadow_pullback(name, bd, now)   # B558: pullback-then-entry shadow (records only)
+            except Exception:
+                pass
+            if not stable:
+                st["why"] = why_unstable
+                self.state["seen"].pop(name, None)
+                return
+            seen = self.state["seen"].get(name) or {"dir": bd, "n": 0}
+            if seen["dir"] != bd:
+                seen = {"dir": bd, "n": 0}
+            seen["n"] += 1
+            self.state["seen"][name] = seen
+            if seen["n"] < CONFIRM_CYCLES:
+                st["why"] = "शर्त पूरी, पुष्टि %d/%d" % (seen["n"], CONFIRM_CYCLES)
+                return
         _gb = self.deps.get("day_bars")   # B457: no trade against a clean 30-minute NIFTY trend
         _exp_on = bool(INVERT_SIGNALS and ALT_FROM and datetime.fromtimestamp(now, IST).date().isoformat() >= ALT_FROM)
         if _gb and not (_exp_on and not REAL_STRAIGHT):   # B533: straight real trades are judged by the trend gate again   # B507 (owner 10 Dec): in the experiment the signal is inverted, so a signal against a clean trend becomes a trade WITH it - the gate must not block those
@@ -3201,7 +3313,7 @@ class AutoBot:
             self._fstat("dir_block", name)
             self.state["seen"].pop(name, None)
             return
-        if FRESH_GATE and self.deps.get("fresh"):
+        if FRESH_GATE and not _wvon and self.deps.get("fresh"):   # B617: the weighted vote does not wait for a refresh
             try:
                 _fa, _oa = self.deps["fresh"](name)
             except Exception:
@@ -3548,6 +3660,9 @@ class AutoBot:
                         {"box": bp, "filter": fp, "cats": ncat, "advisor": plan.get("agree_pct"), "notes": [n for n in notes if n]}, now)
             if _mc:
                 (self._jfind(pos["id"]) or {})["mc"] = _mc   # B585
+            if _wvon:   # B617: the weighted score of this trade, the trend label and which old filters would have blocked it
+                _jj = self._jfind(pos["id"]) or {}
+                _jj["wv"], _jj["tl"], _jj["of"] = st.get("wv"), st.get("tl"), st.get("of") or ""
             if in_morning:
                 self._jfind(pos["id"])["morning"] = True
         except Exception:
@@ -4079,6 +4194,42 @@ def q429_line(tape, day_start, em, n429=0):
     right = sum(1 for r in ok15 if (r["o15"] > 0) == ((r.get("bd") or r.get("fd")) > 0))
     return "Q4|429 मिनट %d (%d बार)|उन मिनटों में फ़ैसले %d|ताज़ा-डेटा रुके %d/%d|सही-दिशा वाले रुके %d/%d|सौदे लिए %d|बोट-त्रुटि %d" % (
         len(em), sum(em.values()), len(inm), len(ref), len(allref), right, len(ok15), len(tk), len(ew))
+
+
+def wv_report_lines(journal, tape, day_start, tape_path=None, now=None):
+    """B617 (owner 18 Dec "15 सुधार"): WV = each input's weight today (CE/PE, accuracy-50; 0 = not used) and the score of every trade;
+    FS = trades the removed filters (inc = incomplete, cat = 3-of-4 categories, low = low confidence) would have blocked, and their Rs;
+    TR = win / Rs of today's trades by the name's own day trend (चढ़ता / गिरता / रेंज) and decisions with a trend that were not taken."""
+    out = []
+    now = now or time.time()
+    try:
+        day = datetime.fromtimestamp(now, IST).date().isoformat()
+        w = wv_engine.weights_from(wv_engine.tally(wv_engine.archive_rows(tape_path, day)))
+        out.append(wv_engine.wv_line(w) + "|%s से %s" % ("चालू" if wv_engine.on(now) else "बंद", wv_engine.WV_FROM))
+    except Exception as exc:
+        out.append("WV|पढ़ नहीं सके (%s)" % type(exc).__name__)
+    js = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0) and j.get("wv") is not None]
+    done = [j for j in js if isinstance((j.get("exit") or {}).get("pnl"), (int, float))]
+    if js:
+        out.append("WV|सौदे|" + " ".join("%s:%.0f%s" % (j.get("name"), j["wv"], ("%+d" % j["exit"]["pnl"]) if j in done else "") for j in js[:12]))
+        fs = [j for j in done if j.get("of")]
+        out.append("FS|पुराने फ़िल्टर रोकते %d/%d सौदे|₹%+d|बाकी ₹%+d|%s|(देर का असर नहीं मापा)" % (
+            len(fs), len(done), sum(j["exit"]["pnl"] for j in fs), sum(j["exit"]["pnl"] for j in done if not j.get("of")),
+            ",".join("%s:%d" % (k, sum(1 for j in fs if k in j["of"])) for k in ("inc", "cat", "low"))))
+        g = {}
+        for j in done:
+            e = g.setdefault(j.get("tl") or "-", [0, 0, 0])
+            e[0] += 1
+            e[1] += 1 if j["exit"]["pnl"] > 0 else 0
+            e[2] += j["exit"]["pnl"]
+        out.append("TR|" + " ".join("%s:%d/%d ₹%+d" % (k, v[1], v[0], v[2]) for k, v in sorted(g.items())))
+    dec = [r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)
+           and isinstance((r.get("sx") or {}).get("dm"), (int, float)) and abs(r["sx"]["dm"]) >= wv_engine.DAY_TREND_MIN and r.get("c") != "taken"]
+    if dec:
+        ok = [r for r in dec if isinstance(r.get("o15"), (int, float)) and abs(r["o15"]) >= wv_engine.WV_MOVE_MIN]
+        good = sum(1 for r in ok if (r["o15"] > 0) == (r["sx"]["dm"] > 0))
+        out.append("TR|छूटे रुझान-फ़ैसले %d|15मि बाद रुझान चला %d/%d" % (len(dec), good, len(ok)))
+    return out
 
 
 def kind_stats(twins, journal, day_start=None):

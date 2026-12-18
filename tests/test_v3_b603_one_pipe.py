@@ -126,7 +126,7 @@ class Tiers(unittest.TestCase):
         t2 = cr.tier2_names(["S5"], ["S%d" % i for i in range(12)], names)
         self.assertEqual(t2[:4], ["NIFTY", "BANKNIFTY", "SENSEX", "S5"])
         self.assertEqual(len(t2), 11)
-        self.assertEqual(cr.OI_CALL_GAP_S, 3.5)
+        self.assertEqual(cr.OI_CALL_GAP_S, 4.0)
         self.assertEqual(df.DhanFeed.OPTION_CHAIN_INTERVAL_SECONDS, 3.5)
 
     def test_chain_stall_note(self):
