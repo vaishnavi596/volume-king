@@ -52,7 +52,7 @@ class MountedDeltaRefreshSourceTests(unittest.TestCase):
         dashboard = source[start:stop]
         self.assertIn("market_board_card()", dashboard)   # B315: server board replaces the three phone-fed Home sections
         self.assertNotIn("desk_super_five_card()", dashboard)   # B327: the pool board replaces Super Five on Home
-        self.assertIn('wrap_delta_section("dashboard_risk"', dashboard)
+        self.assertNotIn('wrap_delta_section("dashboard_risk"', dashboard)   # B619: the old Home (which held the risk section) is deleted
         start = source.index("    def refresh_mounted_data_sections(target):")
         stop = source.index("    refresh_pending=[False]", start)
         path = source[start:stop]

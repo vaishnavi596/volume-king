@@ -3387,3 +3387,12 @@ ops/botking_autoupdate.sh: when the phone asked nothing, the every-minute update
 3. Options/Scanner: no whole-page rebuild more than once a minute when their parts cannot update in place.
 4. Fonts: checked - txt() already maps every size to the one scale 11/13/15/20; no change needed.
 5. Saved page data and the after-close option chain are shown up to 10 days old (was 4), so pages are not empty after a long holiday.
+
+## B619 (18 Dec, owner "हाँ, 6 हिस्से हटाएँ") - old app parts out, OTA only
+1. Home doctor strip: temporary ARM line (B552) removed; data-age and feed lines have fixed one-line slots; the status row is one fixed line - Home no longer moves when they change.
+2. Super Five local observer (2 s loop that repainted Home) not started.
+3. Super Five option-chain poll (8 s, Dhan when the server link drops) not started.
+4. Scanner, Chart and old Reports pages retired: no button opens them (off the bar since B601) and the Scanner roster chain poll is not started; their builders stay as unused code (many contract tests render every page).
+5. Settings doctor card: old "Super Five मरम्मत बोर्ड" removed.
+6. Old Home (_old_full_home_retired) and desk_super_five_card deleted. super_five_card/repair_board functions stay as unused code (16 contract tests read them; no runtime cost).
+Watchlist fallback candle fetches kept (run only when the server is away).

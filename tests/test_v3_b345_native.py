@@ -68,9 +68,9 @@ class PickBoardB346(unittest.TestCase):
     def test_app_wiring(self):
         root = os.path.join(os.path.dirname(__file__), "..")
         m = open(os.path.join(root, "src", "main.py"), encoding="utf-8").read()
-        for k in ("def picks_card", "def pick_dialog", "def pick_open_ticket", "clone_v2_gateway.auto_take", "picks_card(),   # B346"):
+        for k in ("def picks_card", "def pick_dialog", "def pick_open_ticket", "clone_v2_gateway.auto_take", 'desk_host("picks",picks_card)'):
             self.assertIn(k, m)
-        self.assertLess(m.index("picks_card(),   # B346"), m.index("9:20 एक नज़र"))   # board sits just above the collapsed 9:20 tile
+        self.assertNotIn("picks_card(),   # B346", m)   # B619: old Home deleted; the board is on the one Home   # board sits just above the collapsed 9:20 tile
         c = open(os.path.join(root, "src", "clone_v2_gateway.py"), encoding="utf-8").read()
         self.assertIn('"auto/take"', c); self.assertIn("def auto_take", c)
         g = open(os.path.join(root, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()

@@ -3222,21 +3222,6 @@ def app_main(page:ft.Page):
         # B601 (owner 16 Dec): one Home for everyone - top strip, the one report button, trades, doctor, alerts, market board, pick board
         return [update_bar(),desk_host("disk_age",disk_age_note),report_button_row(),desk_positions_card(),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
                 remembered_fold("home_shadow","शैडो जाँच",[shadow_card()])]
-    def _old_full_home_retired():   # B601: the old long Home (light_layout=False) is retired; kept unreachable for one release, then deleted
-        return [
-            update_bar(),
-            desk_positions_card(),   # B320 (owner 02 Dec): orders / profit / loss is the fixed heading at the very top
-            doctor_home_strip(),
-            desk_alert_card(),
-            market_board_card(),
-            ft.Container(content=ft.ExpansionTile(title=txt("सर्वर • आपके पीछे क्या हुआ (दबाकर खोलें)",12,GOLD,True),
-                controls=[server_away_section(),]),bgcolor=PANEL,border_radius=10),   # B316: long server log collapsed
-            wrap_delta_section("dashboard_risk",risk_overview(),risk_overview),
-            picks_card(),   # B346: the 11-name pick board sits just above the collapsed 9:20 tile
-            ft.Container(content=ft.ExpansionTile(title=txt("शैडो जाँच + 9:20 एक नज़र • पीछे की निगरानी (दबाकर खोलें)",12,MUTED,True),
-                controls=[shadow_card(),oi_lock_card(),f18_card()]),bgcolor=PANEL,border_radius=10),   # B320: background watch cards moved to the bottom, collapsed
-        ]
-
     search=ft.TextField(label="Search in selected list",hint_text="e.g. RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2)
     watch_symbols=["ADANIENT","ADANIPORTS","APOLLOHOSP","AXISBANK","BAJAJ-AUTO","BAJAJFINSV","BAJFINANCE","BEL","BHARTIARTL","BSE","DIVISLAB","DRREDDY","EICHERMOT","ETERNAL","HCLTECH","HDFCBANK","HDFCLIFE","HINDALCO","ICICIBANK","INDIGO","INDUSINDBK","INFY","JIOFIN","KOTAKBANK","LT","M&M","MARUTI","MAXHEALTH","RELIANCE","SBIN","SHRIRAMFIN","TATACONSUM","TCS","TECHM","TITAN","TMPV"]   # B604 (owner 17 Dec): 36 shares (was 51)
     # Exactly 70 distinct equity holdings across ALL five Watchlists.
@@ -11920,28 +11905,6 @@ console.log('BOT KING Lightweight Charts ready');
             body.append(note("नाम दबाएँ → Options खुलेगा (Scanner में भी वही शेयर)"))
             return section("मार्केट बोर्ड • सर्वर • 5m",ft.Column(body,spacing=0))
         return desk_host("board",build)
-    def desk_super_five_card():
-        rows=desk.super_five_rows(desk_cache.get("scanner"),time.time())
-        sc=desk_cache.get("scanner") or {}
-        body=[]
-        if not rows:
-            body.append(note("सर्वर Super Five खाली है" + (" (बाज़ार बंद)" if not sc.get("market_open") else " • अभी कोई नाम टिकाऊपन की शर्त पर पूरा नहीं उतरा") if sc else "सर्वर Scanner टेबल अभी नहीं मिली"))
-        if not rows:   # B316: the server clears Super Five after the close -> show the strongest names from the last session's server boxes instead
-            try:
-                names=[x for x in all_watch_symbols()]
-                leans=[(x,server_lean(x)) for x in names];leans=[(x,v) for x,v in leans if v and v[0] in ("BULLISH","BEARISH")]
-                leans.sort(key=lambda t:-t[1][1])
-                for x,(bias,pct,_px) in leans[:5]:
-                    up=bias=="BULLISH"
-                    rows.append((x,"▲" if up else "▼",x+" "+("▲ तेज़ी " if up else "▼ मंदी ")+str(int(round(pct)))+"% • आख़िरी सत्र (बाज़ार बंद)","green" if up else "red","सर्वर बॉक्स T/C/M/O का औसत • टिकाऊपन का अनुमान बाज़ार खुलने पर"))
-                if rows:body.clear()
-            except Exception as exc:log_error("super_five_fallback",exc)
-        for sym,arrow,text,color,why in rows:
-            # B315: tap a share -> Options opens (+ Scanner selects it in the background)
-            body.append(ft.Container(content=ft.Column([txt(text,13,DESK_COLORS.get(color,WHITE),True),txt(why,11,MUTED)],spacing=0),
-                                     on_click=lambda e,v=sym:open_stock(v),padding=ft.padding.symmetric(vertical=3)))
-        body.append(note("टिकाऊपन = 9 अलग जाँचें (1m/5m/15m, VWAP, कल का बंद, 5 व 30 दिन, M60, T/C/F, न्यूज़) • अनुमान है, गारंटी नहीं"))
-        return section("SUPER FIVE • सर्वर • कितनी देर टिक सकता है",ft.Column(body,spacing=2))
     # ---- B298: in-app update from GitHub Releases (check + download link only; Android asks for one install tap) ----
     upd={"res":None,"busy":False,"auto":False,"dl":None,"path":None,"msg":""}
     native={"bridge":None}   # B345: set below when this APK has the native helper
@@ -12618,14 +12581,15 @@ console.log('BOT KING Lightweight Charts ready');
         def build():
             text,color=doctor_status_text()
             at=doctor_cache.get("at")
-            row=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • अपने-आप जाँच",10,MUTED)],spacing=0,wrap=True)
-            arm=paper_hb_cache.get("arm") or {}
-            body=ft.Column([row,txt(str(arm.get("line"))[:150],10,GREEN if arm.get("got") else MUTED)],spacing=1) if arm.get("line") else row   # B552 (owner 13 Dec): temporary ARM caption, remove later
+            row=ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • अपने-आप जाँच",10,MUTED)],spacing=0,wrap=False),height=18)   # B619: one fixed line
+            # B619 (owner 18 Dec): the temporary ARM line (B552) is gone; the data-age and feed lines always keep their own fixed slot,
+            # so Home never moves when they come or go
             da=paper_hb_cache.get("data_age") or {}
-            if da.get("line"):   # B569 (owner 14 Dec): F/O data age of the names that matter + entries held by old data in 15 min
-                body=ft.Column([body,txt(str(da.get("line"))[:180],10,GOLD if da.get("warn") else GREEN)],spacing=1)
-            if da.get("feed"):   # B572 (owner 14 Dec): red line while the live feed is down > 10 s in market hours
-                body=ft.Column([body,txt(str(da.get("feed"))[:150],11,RED,True)],spacing=1)
+            age_t=txt(str(da.get("line") or "")[:180],10,GOLD if da.get("warn") else GREEN)
+            age_t.max_lines=1;age_t.overflow=ft.TextOverflow.ELLIPSIS
+            feed_t=txt(str(da.get("feed") or "")[:150],11,RED,True)
+            feed_t.max_lines=1;feed_t.overflow=ft.TextOverflow.ELLIPSIS
+            body=ft.Column([row,ft.Container(content=age_t,height=15),ft.Container(content=feed_t,height=16)],spacing=1)
             return ft.Container(content=body,
                 bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,on_click=lambda e:page.run_task(doctor_scan))   # B606: tap = check now (the Settings doctor card is gone)
         return desk_host("doctor_strip",build)
@@ -12689,7 +12653,6 @@ console.log('BOT KING Lightweight Charts ready');
                 rows.append(ft.ExpansionTile(title=txt("रिपोर्ट का टेक्स्ट (कॉपी न चले तो यहाँ से चुनें)",11,MUTED),
                     controls=[ft.TextField(value=r["text_short"],multiline=True,read_only=True,min_lines=4,max_lines=12,text_size=11,color=WHITE,border_color=BORDER)]))
                 rows.append(ft.ExpansionTile(title=txt("✅ ठीक चल रहे (%d)"%len(r["healthy"]),12,GREEN),controls=[txt(h,11,MUTED) for h in r["healthy"]]))
-            rows.append(ft.ExpansionTile(title=txt("Super Five मरम्मत बोर्ड • बाक़ी रखा",12,MUTED),controls=[repair_board()]))
             sw=ft.Switch(label="हर कुछ मिनट पर अपने-आप जाँच + घंटी",value=bool(prefs.get("doctor_bg_scan",True)),
                 on_change=lambda e:(prefs.__setitem__("doctor_bg_scan",bool(e.control.value)),save()))
             rows.append(sw)
@@ -13508,6 +13471,7 @@ console.log('BOT KING Lightweight Charts ready');
         request_view_refresh(i)
     PAGE_KEEP=(0,1,4)   # B618 fix 2 (owner 18 Dec): Home, Options, Watchlist are built once and kept; switching back only refreshes their numbers
     page_keep={}        # i -> (controls, language, built monotonic)
+    # B619 (owner 18 Dec): Scanner, Chart and the old Reports page are retired - no button opens them and their pollers are not started
     def render_page(i):
         changed=current[0]!=i
         _lang=prefs.get("language","English")
@@ -15526,10 +15490,10 @@ console.log('BOT KING Lightweight Charts ready');
     page.run_task(server_scanner_poll)
     page.run_task(watch_pulse_poll)
     page.run_task(verified_foreground_alert_poll)
-    page.run_task(super_five_minute_refresh)
+    # B619 (owner 18 Dec "हाँ, 6 हिस्से हटाएँ"): the Super Five local observer is not started - Home has no Super Five; it only repainted Home
     page.run_task(option_poll)
-    page.run_task(top5_option_poll)
-    page.run_task(roster_option_poll)
+    # B619: Super Five option-chain poll not started (the server holds every chain)
+    # B619: Scanner roster chain poll not started (Scanner page retired)
     async def oracle_assessment_poll():
         """Reuse a 180s read-only Oracle cache; never request from a widget."""
         await asyncio.sleep(4)

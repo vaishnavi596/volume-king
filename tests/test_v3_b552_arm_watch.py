@@ -56,7 +56,7 @@ class ArmWatchTests(unittest.TestCase):
         gw = open(os.path.join(root, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
         self.assertIn('_st["arm"] = _aw.cached()', gw)
         app = open(os.path.join(root, "src", "main.py"), encoding="utf-8").read()
-        self.assertIn('arm=paper_hb_cache.get("arm")', app)
+        self.assertNotIn('arm=paper_hb_cache.get("arm")', app)   # B619 (owner 18 Dec): the temporary ARM line is removed from Home
 
 
 if __name__ == "__main__":

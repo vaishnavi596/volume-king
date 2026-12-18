@@ -83,7 +83,7 @@ class Wiring(unittest.TestCase):
             self.assertIn(t, MAIN)
 
     def test_no_order_function_added_to_the_desk(self):
-        block = MAIN[MAIN.index("def desk_super_five_card"):MAIN.index("pages=[dashboard")]
+        block = MAIN[MAIN.index("# ---- B298: in-app update"):MAIN.index("pages=[dashboard")]
         for bad in ("paper_open(", "paper_close(", "open-option", "live_orders_enabled=True"):
             self.assertNotIn(bad, block)
         self.assertEqual(block.count("paper_edit("), 1)   # B282: only the owner's "apply new stop/target" button edits protection levels

@@ -72,7 +72,7 @@ class Feed(unittest.TestCase):
         self.assertIn("live_oi_write(_n5)", GW)
         self.assertIn('"feed": feed', GW)
         self.assertIn('da.get("feed")', APP)
-        self.assertIn('txt(str(da.get("feed"))[:150],11,RED,True)', APP)
+        self.assertIn('feed_t=txt(str(da.get("feed") or "")[:150],11,RED,True)', APP)   # B619: fixed slot
 
 
 class LiveO(unittest.TestCase):

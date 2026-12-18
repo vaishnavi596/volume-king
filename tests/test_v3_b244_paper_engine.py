@@ -143,7 +143,7 @@ class B246ServerAwayTests(unittest.TestCase):
         seg = src[src.index("def read_private_text"):src.index("def paper_poll_once")]
         self.assertNotIn("post(", seg); self.assertNotIn("urlopen", seg)
         app = (root / "src" / "main.py").read_text()
-        self.assertIn("server_away_section(),", app)
+        self.assertIn("def server_away_section", app)   # B619: the old Home that showed it is deleted
 
 
 class B247AreaWatcherTests(unittest.TestCase):

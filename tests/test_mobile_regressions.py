@@ -328,7 +328,7 @@ class MobileRegressionTests(unittest.TestCase):
     def test_super_five_uses_independent_minute_cached_refresh(self):
         source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text()
         self.assertIn("async def super_five_minute_refresh():", source)
-        self.assertIn("page.run_task(super_five_minute_refresh)", source)
+        self.assertNotIn("page.run_task(super_five_minute_refresh)", source)   # B619: retired
         local_loop = source.split("async def super_five_minute_refresh():", 1)[1].split("    def super_five_card():", 1)[0]
         self.assertIn("await asyncio.sleep(SUPER_FIVE_LOCAL_TICK_SECONDS)", local_loop)
         self.assertIn("shared_history(sym)", local_loop)

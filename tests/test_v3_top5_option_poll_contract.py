@@ -15,7 +15,7 @@ def worker_text():
 class Top5OptionPollContract(unittest.TestCase):
     def test_worker_started_once(self):
         text, _ = worker_text()
-        self.assertEqual(text.count("page.run_task(top5_option_poll)"), 1)
+        self.assertEqual(text.count("page.run_task(top5_option_poll)"), 0)   # B619: retired
 
     def test_worker_yields_to_shared_gates(self):
         _, body = worker_text()
