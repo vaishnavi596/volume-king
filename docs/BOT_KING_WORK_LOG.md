@@ -3452,3 +3452,11 @@ Watchlist fallback candle fetches kept (run only when the server is away).
 4. Settings: Dhan trust line, connected-while-closed status, live-orders note in Hindi.
 5. Auto-bot rule text: "5 बॉक्स (T C M F O, कम से कम 4) और 10 फ़िल्टर (कम से कम 4 वोट)" (was "6 बॉक्स और 17 फ़िल्टर"; auto_bot BOXES/MIN_BOXES/MIN_VOTES, DEFAULT_FILTERS=10).
 Report check: UP 01:15 79d7a5c BLOCKED was the B620 smoke-test failure (wv_engine missing), fixed by B621; every later update installed; server now b4eb9b4. ER "doc updater:6" counts those night tries.
+
+## B623 — crypto segment (Delta Exchange India, PAPER ONLY) — 19 Dec 2026
+Owner approved the final list (items 1-19, decisions A-E: both stop variants, both presets, base $15 / $500 per side, server changes after 15:45, gold XAUT + silver SILVERUSD).
+1. backend/crypto_engine.py (stdlib, python3.9): SearchEngine (7 votes T1/T4/M15/ADX/BTC/FUND/OI every 5 min, shadow hit-rate) + WorkEngine (ONE auto-bot: hedge LONG+SHORT ladders, exit the profit side, re-open; modes hedge/long/short; 4 tracks anmol/safe30 x stop -35%/none; separate side wallets; fees, funding, paper liquidation). Delta PUBLIC data only (tickers + history candles), no key, no orders (LIVE_ORDERS_ENABLED = False).
+2. RAM guard: LIGHT in NSE hours (Mon-Fri 09:00-15:45), PAUSE below 120 MB free, RESUME after >=180 MB for 5 min, missed 1m candles replayed (gap). Unit botking-crypto.service: MemoryMax 60M, MemoryHigh 50M, OOMScoreAdjust 900, Nice 15, CPUQuota 20%, Restart=always; in-process watchdog (stuck loop > 5 min -> exit -> systemd restart, crypto only).
+3. Gateway: GET /clone-v2/crypto/state, POST /clone-v2/crypto/settings, POST /clone-v2/crypto/cmd (start/stop/close_all/reset). Installer: crypto steps never block the NSE install (NOTE only); nightly backup gets crypto/ledger.jsonl + crypto/engine.json.
+4. Code report: CR/CX/CT/CF/CE lines. App (OTA): Home "NSE (Dhan) | क्रिप्टो (Delta)" switch, src/crypto_page.py (tracks, coins, LONG|SHORT cards, START/STOP/सब बंद with confirm, report copy, closed trades folded, settings fold).
+Tests: tests/test_b623_crypto.py 22 PASS; related 1300 tests PASS after test_v3_b244 route count 35->38. CI: PENDING at push.

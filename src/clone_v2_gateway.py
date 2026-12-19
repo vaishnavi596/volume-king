@@ -110,12 +110,14 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take")+self._READ_ONLY_EXTRA:
+        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","crypto/state","crypto/settings","crypto/cmd")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
         origin,key=self._origin,self._key
         if path in ("server-report","server-action","app/prefs","server-action/result","app/heartbeat"):   # B332: the heartbeat route lives at /clone-v2/app/heartbeat (not under /paper/): every slip was a 404
+            url=origin+"/clone-v2/"+path
+        elif path.startswith("crypto/"):   # B623: /clone-v2/crypto/...
             url=origin+"/clone-v2/"+path
         else:
             url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/","auto/")) else "paper/"+path)
@@ -256,6 +258,17 @@ class CloneV2Gateway:
 
     def app_prefs_save(self, prefs):
         return self._paper_call("POST","app/prefs",body={"prefs":dict(prefs or {})},timeout=15)
+
+    def crypto_state(self):
+        """B623: crypto segment state (Delta public data, paper ladders) - read only."""
+        return self._paper_call("GET","crypto/state",limit=262144,timeout=12)
+
+    def crypto_settings_save(self, settings):
+        return self._paper_call("POST","crypto/settings",body={"settings":dict(settings or {})},timeout=15)
+
+    def crypto_cmd(self, action):
+        """B623: start / stop / close_all / reset of the PAPER crypto bot only (never an order)."""
+        return self._paper_call("POST","crypto/cmd",body={"action":str(action)},timeout=15)
 
     def server_filter18(self):
         """B299: today's 9:20 18-filter lock (3 indices); display only, never a vote."""

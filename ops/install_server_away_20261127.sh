@@ -94,6 +94,8 @@ curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/market_flow.py" -o "$WORK/market_
 python3 -m py_compile "$WORK/market_flow.py"
 grep -q "def flow(" "$WORK/market_flow.py" && grep -q "def trade_view(" "$WORK/market_flow.py" || { echo "BLOCKED: wrong market-flow candidate"; exit 1; }
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/wv_engine.py" -o "$WORK/wv_engine.py" && python3 -m py_compile "$WORK/wv_engine.py" && grep -q "def decide" "$WORK/wv_engine.py" || { echo "BLOCKED: wv_engine.py download/compile failed"; exit 1; }   # B621: B617 weighted vote (auto_bot imports it)
+# B623 (owner 19 Dec): crypto segment (Delta, paper only). Never blocks the NSE install: a failed crypto download only skips the crypto part.
+CRYPTO_OK=0; curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/crypto_engine.py" -o "$WORK/crypto_engine.py" && python3 -m py_compile "$WORK/crypto_engine.py" && grep -q "^LIVE_ORDERS_ENABLED = False" "$WORK/crypto_engine.py" && grep -q "class Engine" "$WORK/crypto_engine.py" && CRYPTO_OK=1 || echo "NOTE: crypto_engine.py skipped"
 python3 -m py_compile "$WORK/clone_replay.py"
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/dhan_ws.py" -o "$WORK/dhan_ws.py" && python3 -m py_compile "$WORK/dhan_ws.py" && grep -q "class LiveFeed" "$WORK/dhan_ws.py" || { echo "BLOCKED: dhan_ws.py download/compile failed"; exit 1; }   # B440 live tick feed
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/sim_bot.py" -o "$WORK/sim_bot.py" && python3 -m py_compile "$WORK/sim_bot.py" && grep -q "class World" "$WORK/sim_bot.py" || { echo "BLOCKED: sim_bot.py download/compile failed"; exit 1; }   # B439 nightly simulator
@@ -131,6 +133,7 @@ grep -q "snapshot/boxes" "$WORK/clone_v2_gateway.py" && grep -q "def box_refresh
 for f in oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_v2_gateway.py device_registry.py dhan_option_metrics.py dhan_feed.py server_paper_positions.py trade_advisor.py server_report.py brain_memory.py pin_login.py oi_backtest.py oi_lock.py history_bank.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done
 for f in auto_bot.py filter_lab.py server_doctor.py journal_stats.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done   # B318
 [ -f "$ROOT/wv_engine.py" ] && cp -p "$ROOT/wv_engine.py" "$ROOT/wv_engine.py.rollback-$TS"; install -m 640 "$WORK/wv_engine.py" "$ROOT/wv_engine.py"   # B621
+if [ "$CRYPTO_OK" = 1 ]; then [ -f "$ROOT/crypto_engine.py" ] && cp -p "$ROOT/crypto_engine.py" "$ROOT/crypto_engine.py.rollback-$TS"; install -m 640 "$WORK/crypto_engine.py" "$ROOT/crypto_engine.py"; fi   # B623 (gateway + crypto unit import it)
 [ -f "$ROOT/app_prefs.py" ] && cp -p "$ROOT/app_prefs.py" "$ROOT/app_prefs.py.rollback-$TS"; install -m 640 "$WORK/app_prefs.py" "$ROOT/app_prefs.py"   # B550
 [ -f "$ROOT/deep_record.py" ] && cp -p "$ROOT/deep_record.py" "$ROOT/deep_record.py.rollback-$TS"; install -m 640 "$WORK/deep_record.py" "$ROOT/deep_record.py"   # B551
 [ -f "$ROOT/arm_watch.py" ] && cp -p "$ROOT/arm_watch.py" "$ROOT/arm_watch.py.rollback-$TS"; install -m 640 "$WORK/arm_watch.py" "$ROOT/arm_watch.py"   # B552
@@ -206,6 +209,15 @@ sudo systemctl enable "$RUNNER" >/dev/null 2>&1 || true
 if [ "$(awk '/SwapTotal/ {print $2}' /proc/meminfo)" -lt 1500000 ] && [ ! -f /swapfile-botking ] && [ "$(df -Pk / | awk 'NR==2 {print $4}')" -gt 6000000 ]; then
   { sudo fallocate -l 2G /swapfile-botking || sudo dd if=/dev/zero of=/swapfile-botking bs=1M count=2048 status=none; } && sudo chmod 600 /swapfile-botking && sudo mkswap /swapfile-botking >/dev/null && sudo swapon /swapfile-botking && { grep -q swapfile-botking /etc/fstab || echo "/swapfile-botking none swap sw 0 0" | sudo tee -a /etc/fstab >/dev/null; } && echo "NOTE: 2 GB swap added" || echo "NOTE: swap add skipped"
 fi
+# B623 (owner 19 Dec): crypto paper service - its own unit, hard RAM cap 60 MB, killed FIRST if memory runs out (OOMScoreAdjust 900),
+# low CPU/priority, so BOT KING NSE (gateway -300, runner -200) is never disturbed. The engine itself goes light in NSE hours and pauses
+# below the free-RAM floor. Every step here is "|| NOTE" - the NSE install never fails because of crypto.
+if [ "$CRYPTO_OK" = 1 ] || [ -f "$ROOT/crypto_engine.py" ]; then
+  _CPRIV="$(systemctl show "$SERVICE" -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^BOTKING_PRIVATE_DIR=//p' | head -1)"; _CPRIV="${_CPRIV:-/home/opc/botking-clone-v2-private}"
+  printf '[Unit]\nDescription=BOT KING crypto paper engine (Delta public data, PAPER ONLY, no orders)\nAfter=network-online.target\n\n[Service]\nType=simple\nUser=opc\nWorkingDirectory=%s\nEnvironment=BOTKING_PRIVATE_DIR=%s\nEnvironment=MALLOC_ARENA_MAX=2\nExecStart=/usr/bin/python3.9 -u %s/crypto_engine.py\nRestart=always\nRestartSec=30\nNice=15\nCPUQuota=20%%\nMemoryAccounting=yes\nMemoryHigh=50M\nMemoryMax=60M\nOOMScoreAdjust=900\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\n' "$ROOT" "$_CPRIV" "$ROOT" | sudo tee /etc/systemd/system/botking-crypto.service.tmp >/dev/null && sudo mv -f /etc/systemd/system/botking-crypto.service.tmp /etc/systemd/system/botking-crypto.service && sudo systemctl daemon-reload && sudo systemctl enable botking-crypto.service >/dev/null 2>&1 && echo "NOTE: crypto unit ready" || echo "NOTE: crypto unit skipped"
+  # nightly GitHub backup also keeps the crypto ledger and ladders (adds two rows to the existing list once)
+  [ -f /usr/local/bin/botking-journal-backup.py ] && ! grep -q 'crypto/ledger.jsonl' /usr/local/bin/botking-journal-backup.py && sudo cp -p /usr/local/bin/botking-journal-backup.py /usr/local/bin/botking-journal-backup.py.rollback-$TS && sudo sed -i 's|("digest.json", PRIV)\]|("digest.json", PRIV), ("crypto/ledger.jsonl", PRIV), ("crypto/engine.json", PRIV)]|' /usr/local/bin/botking-journal-backup.py && sudo python3 -m py_compile /usr/local/bin/botking-journal-backup.py && echo "NOTE: crypto backup rows added" || true
+fi
 sudo systemctl restart "$SERVICE" "$RUNNER"
 # B429: the gateway needs more than 5 s to come up on this small server (big state files); wait up to 90 s for health instead of rolling back at once
 HEALTH_OK=0
@@ -215,6 +227,7 @@ for _i in $(seq 1 45); do
 done
 if [ "$HEALTH_OK" = 1 ]; then
   echo "SERVER_AWAY_INSTALL_OK gateway=$(systemctl is-active "$SERVICE") runner=$(systemctl is-active "$RUNNER")"
+  [ -f /etc/systemd/system/botking-crypto.service ] && { sudo systemctl restart botking-crypto.service && echo "CRYPTO $(systemctl is-active botking-crypto.service)" || echo "NOTE: crypto start skipped"; }   # B623
   if [ "$(TZ=Asia/Kolkata date +%H)" -ge 16 ] || [ "$(TZ=Asia/Kolkata date +%u)" -ge 6 ] || [ "$(TZ=Asia/Kolkata date +%H)" -lt 9 ]; then
     sudo systemctl start --no-block botking-replay.service || echo "REPLAY_SKIPPED"
   fi
@@ -227,6 +240,7 @@ else
   echo "FAILED: rolling back all files of this run"
   _rbn=0
   while IFS= read -r -d '' _rb; do { cp -p "$_rb" "${_rb%.rollback-$TS}" && _rbn=$((_rbn+1)); } || true; done < <(find /home/opc -maxdepth 3 -name "*.rollback-$TS" -print0 2>/dev/null)
+  sudo systemctl try-restart botking-crypto.service 2>/dev/null || true   # B623: the crypto service goes back to its old file too
   sudo systemctl restart "$SERVICE" "$RUNNER" || true; sleep 3
   echo "ROLLED_BACK files=$_rbn gateway=$(systemctl is-active "$SERVICE") runner=$(systemctl is-active "$RUNNER")"; exit 1
 fi

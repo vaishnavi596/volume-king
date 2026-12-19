@@ -3231,6 +3231,29 @@ def app_main(page:ft.Page):
         for x in reversed(closed):
             ctr.append(note("Server paper closed "+str(x.get("symbol"))+" • "+str(x.get("reason"))+" • P&L ₹"+format(x.get("pnl",0),",.2f")))
         return section("SERVER • आपके पीछे",ft.Column(ctr,spacing=4))
+    # B623 (owner 19 Dec "ओके ... बिल्ड करें"): one app, two segments - an "NSE | क्रिप्टो" switch on top of Home. The crypto segment
+    # (Delta public data, PAPER ONLY) lives in src/crypto_page.py and only reads the server's crypto service; NSE Home stays as it was.
+    crypto_gen=[0];crypto_cache={}
+    def segment_bar():
+        seg=prefs.get("segment","nse")
+        def pick(v):
+            if prefs.get("segment","nse")==v:return
+            prefs["segment"]=v;save();select(0)
+        def chip(v,label):
+            on=seg==v
+            return ft.Container(content=ft.Text(label,size=12,weight=ft.FontWeight.BOLD,color=BG if on else WHITE),bgcolor=GOLD if on else PANEL2,
+                                padding=ft.padding.symmetric(horizontal=10,vertical=4),border_radius=12,on_click=lambda e:pick(v),expand=1,alignment=ft.alignment.center)
+        return ft.Row([chip("nse","NSE (Dhan)"),chip("crypto","क्रिप्टो (Delta)")],spacing=6)
+    def crypto_section():
+        try:
+            import crypto_page
+            crypto_gen[0]+=1;gen=crypto_gen[0]
+            panel=crypto_page.CryptoPanel(ft,page,clone_v2_gateway,{"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER},
+                                          lambda:current[0]==0 and prefs.get("segment")=="crypto" and crypto_gen[0]==gen,log_error,crypto_cache)
+            return panel.start()
+        except Exception as exc:
+            log_error("crypto_section",exc)
+            return note("क्रिप्टो पेज नहीं खुला: "+type(exc).__name__)
     def dashboard():
         # Keep one canonical three-slot index analysis panel. Duplicate market
         # overview, error-monitor and news cards cluttered the Home screen and
@@ -3238,7 +3261,8 @@ def app_main(page:ft.Page):
         # Diagnostics and news data remain available in their dedicated views.
         repair_board_signature[0]=None
         # B601 (owner 16 Dec): one Home for everyone - top strip, the one report button, trades, doctor, alerts, market board, pick board
-        return [update_bar(),report_button_row(),desk_positions_card(),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
+        if prefs.get("segment")=="crypto":return [segment_bar(),crypto_section()]   # B623
+        return [segment_bar(),update_bar(),report_button_row(),desk_positions_card(),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
                 remembered_fold("home_shadow","शैडो जाँच",[shadow_card()])]
     search=ft.TextField(label="खोजें",hint_text="नाम लिखें, जैसे RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2,dense=True,content_padding=ft.padding.symmetric(horizontal=8,vertical=6))   # B620: smaller
     watch_symbols=["ADANIENT","ADANIPORTS","APOLLOHOSP","AXISBANK","BAJAJ-AUTO","BAJAJFINSV","BAJFINANCE","BEL","BHARTIARTL","BSE","DIVISLAB","DRREDDY","EICHERMOT","ETERNAL","HCLTECH","HDFCBANK","HDFCLIFE","HINDALCO","ICICIBANK","INDIGO","INDUSINDBK","INFY","JIOFIN","KOTAKBANK","LT","M&M","MARUTI","MAXHEALTH","RELIANCE","SBIN","SHRIRAMFIN","TATACONSUM","TCS","TECHM","TITAN","TMPV"]   # B604 (owner 17 Dec): 36 shares (was 51)

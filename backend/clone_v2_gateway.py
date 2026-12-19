@@ -1722,6 +1722,57 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 
+    # B623 (owner 19 Dec): crypto segment (Delta, PAPER ONLY) - the gateway only reads the crypto service's state file and writes its
+    # settings / command file; the crypto service itself runs apart (own unit, RAM-capped) so the NSE side is never touched.
+    def _crypto_mod():
+        try:
+            from . import crypto_engine as ce
+        except ImportError:
+            import crypto_engine as ce
+        return ce
+
+    def _crypto_dir():
+        d = os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "crypto")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    class CryptoSettings(BaseModel):
+        settings: dict = {}
+    globals()['CryptoSettings'] = CryptoSettings
+
+    class CryptoCmd(BaseModel):
+        action: str = ""
+    globals()['CryptoCmd'] = CryptoCmd
+
+    @app.get("/clone-v2/crypto/state")
+    def crypto_state(x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        st = _crypto_mod()._read(os.path.join(_crypto_dir(), "state.json"))
+        if not isinstance(st, dict):
+            return paper_json({"ok": False, "reason": "CRYPTO_NOT_RUNNING"})
+        st["ok"] = True
+        st["age"] = int(time.time() - (st.get("at") or 0))
+        return paper_json(st)
+
+    @app.post("/clone-v2/crypto/settings")
+    def crypto_settings(body: CryptoSettings, x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        ce = _crypto_mod()
+        clean = ce.clean_settings(body.settings)
+        ce._write(os.path.join(_crypto_dir(), "settings.json"), clean)
+        return paper_json({"ok": True, "settings": clean})
+
+    @app.post("/clone-v2/crypto/cmd")
+    def crypto_cmd(body: CryptoCmd, x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        ce = _crypto_mod()
+        try:
+            cmd = ce.clean_cmd({"action": body.action})
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        ce._write(os.path.join(_crypto_dir(), "cmd.json"), cmd)
+        return paper_json({"ok": True, "cmd": cmd})
+
     @app.post("/clone-v2/paper/open")
     def paper_open(body: PaperOpen, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)

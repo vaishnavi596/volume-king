@@ -1,0 +1,237 @@
+"""B623 (owner 19 Dec): crypto segment (Delta, paper only) - engine maths, ladders, RAM guard, wiring."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+import crypto_engine as ce
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def cfg(preset="anmol", stop=True):
+    s = ce.clean_settings({})
+    return ce.track_cfg(s, "%s_%s" % (preset, "stop" if stop else "nostop"))
+
+
+class SettingsTests(unittest.TestCase):
+    def test_defaults_and_bad_values_fall_back(self):
+        s = ce.clean_settings({"mode": "x", "wallet_side": -5, "presets": {"anmol": {"mult": 9, "steps": "abc", "max_avg": 4}}, "main_track": "zz"})
+        self.assertEqual(s["mode"], "hedge")
+        self.assertEqual(s["wallet_side"], 500.0)
+        self.assertEqual(s["main_track"], "anmol_stop")
+        self.assertEqual(s["presets"]["anmol"]["mult"], 1.1)
+        self.assertEqual(s["presets"]["anmol"]["steps"], [3.3])
+        self.assertEqual(s["presets"]["anmol"]["max_avg"], 4)
+        self.assertEqual(s["presets"]["safe30"]["steps"], [3, 4, 5, 6, 7, 8])
+        self.assertTrue(s["ram_resume_mb"] > s["ram_pause_mb"])
+
+    def test_anmol_default_matches_owner_screens(self):
+        p = ce.PRESETS["anmol"]
+        self.assertEqual((p["lev"], p["base"], p["avg"], p["mult"], p["max_avg"], p["steps"], p["tp_floor"], p["tp_target"]),
+                         (15, 15.0, 11.0, 1.1, 10, [3.3], 1.3, 1.6))
+
+    def test_cmd_whitelist(self):
+        self.assertEqual(ce.clean_cmd({"action": "close_all"})["action"], "close_all")
+        with self.assertRaises(ValueError):
+            ce.clean_cmd({"action": "buy_live"})
+
+    def test_paper_only(self):
+        src = (ROOT / "backend" / "crypto_engine.py").read_text(encoding="utf-8")
+        self.assertIn("LIVE_ORDERS_ENABLED = False", src)
+        self.assertNotIn("/v2/orders", src)
+        self.assertNotIn("api-key", src.lower())
+
+
+class LadderTests(unittest.TestCase):
+    def run_prices(self, side, prices, c=None, ctx=None):
+        c = c or cfg()
+        sd = ce.new_side(side, 500.0)
+        out = []
+        t = 1000.0
+        for p in prices:
+            t += 60
+            ce.step_side(sd, p, t, c, ctx or {"may_open": True}, out, "ETH", "anmol_stop")
+        return sd, out
+
+    def test_long_averages_on_drop_then_takes_profit_with_trail(self):
+        sd, out = self.run_prices("L", [100, 96.6, 93.4, 97.0, 98.5, 99.0, 98.6])
+        self.assertEqual([r["why"] for r in out], ["tp"])
+        self.assertEqual(out[0]["n"], 2)
+        self.assertGreater(out[0]["pnl"], 0)
+        self.assertEqual(sd["qty"], 0.0)
+
+    def test_short_mirror(self):
+        sd, out = self.run_prices("S", [100, 103.4, 106.9, 103.0, 101.2, 100.8, 101.2])
+        self.assertEqual([r["why"] for r in out], ["tp"])
+        self.assertGreater(out[0]["pnl"], 0)
+
+    def test_hard_stop_35(self):
+        prices = [100] + [100 * (1 - 0.033) ** i for i in range(1, 15)]
+        sd, out = self.run_prices("L", prices, cfg("anmol", True))
+        self.assertTrue({"stop", "liq"} & {r["why"] for r in out})
+
+    def test_no_stop_track_never_stops(self):
+        prices = [100] + [100 * (1 - 0.033) ** i for i in range(1, 15)]
+        sd, out = self.run_prices("L", prices, cfg("anmol", False))
+        self.assertNotIn("stop", [r["why"] for r in out])
+
+    def test_safe30_books_half_first(self):
+        sd, out = self.run_prices("L", [100, 101.1], cfg("safe30", False))
+        self.assertEqual([r["why"] for r in out], ["half"])
+        self.assertTrue(sd["half"])
+
+    def test_trend_guard_stops_averaging_after_three(self):
+        c = cfg("safe30", False)
+        sd, out = self.run_prices("L", [100, 97, 93, 88, 82, 76, 70], c, {"may_open": True, "trend_against": True})
+        self.assertEqual(sd["n"], 3)
+
+    def test_cooldown_before_reopen(self):
+        c = cfg()
+        sd = ce.new_side("L", 500.0)
+        sd["closed_at"] = 1000
+        out = []
+        ce.step_side(sd, 100, 1005, c, {"may_open": True}, out, "BTC", "anmol_stop")
+        self.assertEqual(sd["qty"], 0.0)
+        ce.step_side(sd, 100, 1020, c, {"may_open": True}, out, "BTC", "anmol_stop")
+        self.assertGreater(sd["qty"], 0.0)
+
+    def test_liquidation_on_tiny_wallet(self):
+        c = cfg("anmol", False)
+        c["wallet_side"] = 20.0
+        sd = ce.new_side("L", 20.0)
+        out = []
+        ce.step_side(sd, 100, 1000, c, {"may_open": True}, out, "SOL", "anmol_nostop")
+        ce.step_side(sd, 80, 1100, c, {"may_open": False, "no_new_avg": True}, out, "SOL", "anmol_nostop")
+        self.assertEqual([r["why"] for r in out], ["liq"])
+        self.assertEqual(sd["liq"], 1)
+        self.assertEqual(sd["wallet"], 20.0)
+
+    def test_modes_and_weekend_metals(self):
+        from datetime import datetime
+        s = ce.clean_settings({"mode": "long"})
+        c = ce.track_cfg(s, "safe30_stop")
+        mon = datetime(2026, 12, 21, 12, 0, tzinfo=ce.IST)
+        sun = datetime(2026, 12, 20, 12, 0, tzinfo=ce.IST)
+        self.assertTrue(ce.ctx_for(s, c, "L", None, mon, "BTC")["may_open"])
+        self.assertFalse(ce.ctx_for(s, c, "S", None, mon, "BTC")["may_open"])
+        self.assertFalse(ce.ctx_for(s, c, "L", None, sun, "GOLD")["may_open"])
+        self.assertTrue(ce.ctx_for(s, ce.track_cfg(s, "anmol_stop"), "L", None, sun, "GOLD")["may_open"])
+
+
+class SignalTests(unittest.TestCase):
+    def bars(self, n, start, step, sec):
+        out = []
+        p = start
+        for i in range(n):
+            q = p + step
+            out.append([i * sec, p, max(p, q) * 1.001, min(p, q) * 0.999, q])
+            p = q
+        return out
+
+    def test_uptrend_votes_up(self):
+        h1 = self.bars(200, 100, 0.3, 3600)
+        m1 = self.bars(400, 160, 0.02, 60)
+        v, a, atr = ce.votes(h1, m1, 0.0, 1010, 1000, m1[-61][4])
+        self.assertEqual(v.get("T1"), 1)
+        self.assertEqual(v.get("T4"), 1)
+        self.assertEqual(v.get("OI"), 1)
+        side, conf, strong = ce.lean(v, a)
+        self.assertEqual(side, "UP")
+
+    def test_crowded_funding_votes_against(self):
+        v, a, atr = ce.votes([], [], 0.05, None, None, None)
+        self.assertEqual(v.get("FUND"), -1)
+
+
+class EngineTests(unittest.TestCase):
+    def setUp(self):
+        self._mem = ce.mem_avail_mb
+
+    def tearDown(self):
+        ce.mem_avail_mb = self._mem
+
+    def fake(self, path, params=None, timeout=15):
+        if path.startswith("/v2/tickers/"):
+            return {"result": [{"symbol": s, "mark_price": str(100 + i), "funding_rate": "0.01", "oi": "1000"} for i, s in enumerate(ce.SYMBOL.values())]}
+        if path == "/v2/history/candles":
+            sec = 3600 if params["resolution"] == "1h" else 60
+            n = 100 if sec == 3600 else 50
+            return {"result": [{"time": params["end"] - (n - i) * sec, "open": 100, "high": 101, "low": 99, "close": 100} for i in range(n)]}
+        raise AssertionError(path)
+
+    def test_once_writes_state_and_report_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = [1766140000.0]
+            e = ce.Engine(base=d, now=lambda: t[0], fetch=self.fake)
+            ce.mem_avail_mb = lambda: 400
+            e.once()
+            st = json.load(open(os.path.join(d, "state.json")))
+            self.assertEqual(len(st["coins"]), 5)
+            self.assertFalse(st["live_orders"])
+            self.assertTrue(any(l.startswith("CR|") for l in st["lines"]))
+            self.assertTrue(any(l.startswith("CT|anmol_stop*") for l in st["lines"]))
+            self.assertTrue(st["coins"][0]["sides"]["L"]["open"] and st["coins"][0]["sides"]["S"]["open"])   # hedge opened both sides
+
+    def test_ram_guard_pauses_and_resumes_with_gap_replay(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = [1766140000.0]
+            e = ce.Engine(base=d, now=lambda: t[0], fetch=self.fake)
+            ce.mem_avail_mb = lambda: 400
+            e.once()
+            ce.mem_avail_mb = lambda: 90
+            t[0] += 60
+            self.assertEqual(e.once(), 30)
+            self.assertEqual(e.mode, "PAUSED")
+            ce.mem_avail_mb = lambda: 300
+            t[0] += 60
+            e.once()
+            self.assertEqual(e.mode, "PAUSED")   # must stay high 5 minutes first
+            t[0] += 301
+            e.once()
+            self.assertNotEqual(e.mode, "PAUSED")
+            self.assertEqual(e.pauses, 1)
+
+    def test_close_all_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = [1766140000.0]
+            e = ce.Engine(base=d, now=lambda: t[0], fetch=self.fake)
+            ce.mem_avail_mb = lambda: 400
+            e.once()
+            ce._write(os.path.join(d, "cmd.json"), ce.clean_cmd({"action": "close_all"}))
+            t[0] += 10
+            e.once()
+            self.assertFalse(e.settings["running"])
+            self.assertTrue(all(not v["qty"] for v in e.sides.values()))
+
+
+class WiringTests(unittest.TestCase):
+    def test_gateway_routes(self):
+        gw = (ROOT / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
+        for r in ('"/clone-v2/crypto/state"', '"/clone-v2/crypto/settings"', '"/clone-v2/crypto/cmd"'):
+            self.assertIn(r, gw)
+
+    def test_installer_caps_crypto_and_never_blocks_nse(self):
+        sh = (ROOT / "ops" / "install_server_away_20261127.sh").read_text(encoding="utf-8")
+        self.assertIn("MemoryMax=60M", sh)
+        self.assertIn("OOMScoreAdjust=900", sh)
+        self.assertIn('echo "NOTE: crypto_engine.py skipped"', sh)
+        self.assertNotIn('BLOCKED: crypto', sh)
+
+    def test_home_switch_and_client(self):
+        main = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
+        dash = main[main.index("    def dashboard():"):main.index("    search=ft.TextField(")]
+        self.assertIn('if prefs.get("segment")=="crypto":return [segment_bar(),crypto_section()]', dash)
+        self.assertIn("market_board_card(),", dash)
+        cl = (ROOT / "src" / "clone_v2_gateway.py").read_text(encoding="utf-8")
+        self.assertIn('"crypto/state","crypto/settings","crypto/cmd"', cl)
+        self.assertIn("def crypto_cmd(self, action):", cl)
+
+    def test_report_has_crypto_lines(self):
+        rp = (ROOT / "backend" / "server_report.py").read_text(encoding="utf-8")
+        self.assertIn('Path(base) / "crypto" / "state.json"', rp)
+
+
+if __name__ == "__main__":
+    unittest.main()

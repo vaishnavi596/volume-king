@@ -1,5 +1,7 @@
 # BOT KING — LIVE WORK INDEX (नए चैट में सबसे पहले पढ़ें)
 
+> **CURRENT — B623 (19 Dec 2026):** क्रिप्टो हिस्सा (Delta, सिर्फ़ paper): backend/crypto_engine.py + botking-crypto.service (60 MB सीमा), gateway /clone-v2/crypto/*, Home पर NSE|क्रिप्टो स्विच (src/crypto_page.py, OTA)। रिपोर्ट लाइनें CR/CX/CT/CF/CE। अगला: पहली रिपोर्ट से RAM और feed जाँच।
+
 > **CURRENT — BOT KING V3 (15 Dec 2026 15:00):** शाखा pilot/v1-pure-original-clone-phone-20261120, HEAD ccd944f; CI हरा (B575–B579, 6cae38c)। बोट सिर्फ़ पेपर। अभी की स्थिति, खुली शॉर्टलिस्ट और दिन का सार `docs/V3_EXPERIMENT_JOURNAL.md` ("खुली शॉर्टलिस्ट" + "मंगलवार 15 Dec")। NEXT: `M2|` से गेटवे RAM का बढ़ता हिस्सा; मालिक का फ़ैसला — चालू सौदों में ₹50।
 
 > **CURRENT — R1 Oracle:** #550 2000/2000 PASS; owner token monitor installed, source token 401 / Clone token valid at audit, renewal OPEN; cross-route quota patch CI pending. No deployment or APK.

@@ -1301,6 +1301,15 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
     out.append(_sv_line(base))
     out.append(_dh_line(base, now))   # B586 S5
     out.extend(_b603_lines(base, now))   # B603 (owner 17 Dec): WS, tiers, chain stalls, entry price age, tick candles, live PCR
+    try:   # B623 (owner 19 Dec): crypto segment (Delta, paper only) - the crypto service's own coded lines CR/CX/CT/CF/CE
+        _cs = _json(Path(base) / "crypto" / "state.json") or {}
+        if _cs.get("lines"):
+            _ca = int(now - (_cs.get("at") or now))
+            out.extend([(l + "|age %ss" % _ca) if l.startswith("CR|") else l for l in _cs["lines"]][:10])
+        else:
+            out.append("CR|क्रिप्टो सेवा की फ़ाइल नहीं (सेवा अभी शुरू नहीं हुई)")
+    except Exception as exc:
+        out.append("CR|पढ़ नहीं सके (%s)" % type(exc).__name__)
     _d0 = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     try:   # B592 (owner 16 Dec): installs today, chain ages, token, server error kinds
         out.extend([_up_line(base, now, _d0), _ch_line(base, now), _tk_line(base, now), _er_line(base, now)])
