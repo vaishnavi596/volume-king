@@ -21,7 +21,7 @@ class OptionWindowDisplay127(unittest.TestCase):
         block=SOURCE.split('    def option_chain_preview():',1)[1].split('    def options():',1)[0]
         self.assertIn('context.get("available")',block)
         self.assertIn('signals WAIT',block)
-        self.assertIn('live orders OFF',block)
+        self.assertIn('असली ऑर्डर बंद',block)   # B622e: Hindi
 
 if __name__=="__main__":
     unittest.main()
