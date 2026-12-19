@@ -556,8 +556,8 @@ class AuditTests(unittest.TestCase):
             if isinstance(value,str):values.append(value)
             for child in node._get_children():walk(child)
         walk(v['option_chain_preview']())
-        self.assertTrue(any('Underlying provider: Dhan' in x for x in values))
-        self.assertTrue(any('CE/PE quotes require' in x for x in values))
+        self.assertTrue(any('भाव का स्रोत: Dhan' in x for x in values))
+        self.assertTrue(any('CE/PE भाव Dhan की चेन से ही' in x for x in values))
         self.assertFalse(any('Underlying quotes may come from Yahoo Finance' in x for x in values))
         self.assertTrue(any('Option-chain data not loaded' in x for x in values))
 

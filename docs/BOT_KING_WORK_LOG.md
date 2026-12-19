@@ -3438,3 +3438,9 @@ Watchlist fallback candle fetches kept (run only when the server is away).
 5. Watchlist: "सब N शेयर"; move history shows the newest 10 days with a "+N पुराने" tile for all days (page copy was 66k chars).
 6. Server (backend/trade_advisor.py): wait/stretched reasons say "गिरा" for PE (was always "चढ़ा"). Text only.
 7. "क्यों रुकें"/"क्यों नहीं" full text, up to 2 lines (was cut at 90/80 chars).
+
+## B622e (19 Dec 2026, owner "जो भी है उसको क्रम के हिसाब से करें") - page-wise leftovers (phone only)
+- Home: doctor row, report caption row and data-age slot lose their fixed heights (bigger font clipped/overlapped).
+- Options: chain spot chip shows a whole number at size 8 (83,654.40 spilled over the strike column); name alone on line 1, expiry choice + date on line 2; chain/HIST/provider lines and server-paper lines in Hindi.
+- Settings: Dhan/broker lines say the real share count (share_count) in Hindi instead of "51 verified"; "Signal agreement" -> "संकेत सहमति".
+- Not in this build: the ~3 s freeze (FZ line names page 4 = Watchlist; exact stack needed from the report's FZ line).

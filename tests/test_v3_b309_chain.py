@@ -53,7 +53,7 @@ def test_hooks_in_app():
 
 
 def test_index_strip_and_market_state_present():
-    assert "def market_state_chip()" in SRC and "symbol_search(chain_symbol),ft.Row([ft.Container(content=chain_symbol" in SRC   # B620: one line
+    assert "def market_state_chip()" in SRC and "symbol_search(chain_symbol),ft.Row([ft.Container(content=chain_symbol,expand=1)])" in SRC   # B622e: name alone on line 1
     assert "बाज़ार खुला" in SRC and "खुलने वाला" in SRC and "बाज़ार बंद" in SRC
 
 

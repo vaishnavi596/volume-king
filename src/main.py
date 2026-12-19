@@ -1243,7 +1243,7 @@ def app_main(page:ft.Page):
             return control
         fields=(ft.TextField,ft.Dropdown,ft.Checkbox,ft.Switch,ft.Slider)
         if isinstance(control,fields):
-            label=getattr(control,"_bk_original_label",None) or getattr(control,"label",None) or getattr(control,"tooltip",None) or "Signal agreement"
+            label=getattr(control,"_bk_original_label",None) or getattr(control,"label",None) or getattr(control,"tooltip",None) or "संकेत सहमति"
             width=getattr(control,"width",None);expand=getattr(control,"expand",None)
             if parent_wrap:
                 width=min(300,max(160,float(getattr(page,"width",None) or 420)-90));expand=False
@@ -1257,7 +1257,7 @@ def app_main(page:ft.Page):
                 row=ft.Row([control,ft.Container(content=txt(label,12,MUTED),expand=True),info],spacing=4)
             elif isinstance(control,ft.Slider):
                 control.label="{value}%"
-                control._bk_help_label=txt(f"Signal agreement: {control.value:g}%",12,MUTED)
+                control._bk_help_label=txt(f"संकेत सहमति: {control.value:g}%",12,MUTED)
                 row=ft.Column([ft.Row([ft.Container(content=control._bk_help_label,expand=True),info]),control],horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
             else:
                 row=ft.Row([ft.Container(content=control,expand=True),info],spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
@@ -1415,7 +1415,7 @@ def app_main(page:ft.Page):
         if prefs.get("source")=="Dhan" and (symbol not in tuple(["NIFTY"]+watch_symbols) or (row or {}).get("source")!="Dhan"):
             return note("Unsupported Dhan symbol" if symbol not in tuple(["NIFTY"]+watch_symbols) else "Candle analysis pending • see Platinum Doctor")
         counts=signal_percentages(row or {})
-        if not counts:return note("Signal agreement unavailable")
+        if not counts:return note("संकेत सहमति नहीं मिली")
         bull,bear,total=counts
         stamp=row.get("timestamp")
         historical=row.get("historical") or not regular_hours() or not isinstance(stamp,(int,float)) or not 0<=datetime.now(timezone.utc).timestamp()-stamp<=timeframe_spec("5m")["fresh_seconds"]
@@ -1542,7 +1542,7 @@ def app_main(page:ft.Page):
             note("Server: "+("HTTPS configured" if prefs.get("api_url") else "HTTPS not configured")+" • remote health not independently verified"),
             note("Settings: "+preference_writer.status+" • disk "+("saved" if preference_writer.disk_saved else "not confirmed")),
             note(session_caption()),
-            note("Live orders OFF • historical data is not a live signal"),
+            note("असली ऑर्डर बंद • पुराना डेटा लाइव संकेत नहीं"),
             note("Cache: "+market_store.status),
             note("News: public RSS headlines; experimental phrase cues"),
             note("Latest feed: "+market_status[:130]),
@@ -2729,7 +2729,7 @@ def app_main(page:ft.Page):
             rows=saved_hist[:5]
         if not rows:
             rows=[{"symbol":sym,"bias":"DATA UNAVAILABLE","reason":"No saved analysis; waiting for first successful fetch","timestamp":None} for sym in (all_watch_symbols() if prefs.get("source")=="Dhan" else watch_symbols)[:5]]
-        controls=[note(("Dhan: 51 verified equity mappings • freshness unverified" if prefs.get("source")=="Dhan" else "Configured 51-company watchlist") +" • last completed-candle analysis • not a trade order"),
+        controls=[note(("Dhan: %d शेयर जुड़े • भाव कितना ताज़ा, जाँचा नहीं"%share_count() if prefs.get("source")=="Dhan" else "%d शेयर की सूची"%share_count()) +" • आख़िरी पूरी कैंडल का विश्लेषण • यह ऑर्डर नहीं"),
             note("Historical analysis: "+str(scan_progress["state"])+" • separate from watchlist quote refresh")]
         if disconnected_dhan:
             controls.insert(0,note("Dhan disconnected • saved historical analysis only; no live signal or verified prices."))
@@ -3607,6 +3607,9 @@ def app_main(page:ft.Page):
             r=server_lean(x)
             return -r[1] if r and r[0]!="WAIT" else 1
         except Exception:return 1
+    def share_count():   # B622e: the real number of shares in the lists (indices apart), for every "N शेयर" line
+        try:return len([x for x in dict.fromkeys(all_watch_symbols()) if x not in ("NIFTY","BANKNIFTY","SENSEX","FINNIFTY")])
+        except Exception:return 0
     def watch_chip_counts():
         out={"All":0,"Bullish":0,"Bearish":0,"Neutral":0}
         for x in watch_groups[active_watch[0]]:
@@ -6266,7 +6269,7 @@ def app_main(page:ft.Page):
                     when=datetime.fromtimestamp(float(stamp),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
                 except (TypeError,ValueError,OverflowError,OSError):
                     when="time unknown"
-                hist_chain_label="HIST • last saved Dhan chain • "+when+" • NOT LIVE • signals WAIT"
+                hist_chain_label="पुरानी चेन • Dhan की आख़िरी सेव • "+when+" • लाइव नहीं • संकेत: रुकें"
         if live_chain:
             display_rows=[]
             mp_ok=type(mp_value) in (int,float) and math.isfinite(mp_value) and mp_value>0
@@ -6353,7 +6356,7 @@ def app_main(page:ft.Page):
                     # B309: Dhan-style live-price divider between the strikes just below and just above the index price.
                     _line=lambda i:ft.DataCell(_cell(ft.Container(height=2,width=_W[i],bgcolor=GREEN),i))
                     display_rows.append(ft.DataRow(cells=[_line(0),_line(1),_line(2),
-                        ft.DataCell(_cell(ft.Container(content=_t(format(_spot,",.2f"),BG,True,9),bgcolor=GREEN,border_radius=3,padding=ft.padding.symmetric(horizontal=3,vertical=1)),3)),
+                        ft.DataCell(_cell(ft.Container(content=_t(format(_spot,",.0f"),BG,True,8),bgcolor=GREEN,border_radius=3,padding=ft.padding.symmetric(horizontal=3,vertical=1)),3)),
                         _line(4),_line(5),_line(6)]))
             _today=datetime.now(timezone(timedelta(hours=5,minutes=30))).date().isoformat()
             _exps=[d for d in ((top5_expiry_cache.get((provider_generation[0],_sym)) or (0,[]))[1] or [])][:4]
@@ -6373,7 +6376,7 @@ def app_main(page:ft.Page):
                 ft.Row([_chip(d) for d in _exps],spacing=6,wrap=True) if _exps else ft.Container()],spacing=3)
             return ft.Column([
                 header,
-                txt((hist_chain_label or "Dhan • ATM ±3 • UNVERIFIED • signals WAIT")+" • "+str(chain_symbol.value)+" • live orders OFF",10,MUTED),
+                txt((hist_chain_label or "Dhan • ATM ±3 • समय जाँचा नहीं • संकेत: रुकें")+" • "+str(chain_symbol.value)+" • असली ऑर्डर बंद",10,MUTED),
                 txt(("★ Max Pain "+format(mp_value,",.0f")+(" (इस टेबल की पंक्ति पर)" if mp_strike is not None else " (दिख रही पंक्तियों से बाहर)")+" • Dhan की पूरी चेन से") if mp_ok else "Max Pain: Dhan से अभी नहीं मिला",11,GOLD if mp_ok else MUTED),
                 ft.Row([ft.DataTable(columns=[ft.DataColumn(ft.Container(content=txt(h,10,GOLD,True),width=_W[i],alignment=ft.alignment.center)) for i,h in enumerate(
                     ["CE ₹","CE OI","CE ΔOI","Strike","PE ΔOI","PE OI","PE ₹"])],
@@ -6383,7 +6386,7 @@ def app_main(page:ft.Page):
         if prefs.get("source") == "Dhan":
             return ft.Column([
                 note("Dhan option strikes unavailable for selected symbol/expiry • UNVERIFIED • signals WAIT"),
-                note("Underlying provider: Dhan • "+str(chain_symbol.value)+" • price freshness must be verified separately. CE/PE quotes require verified Dhan option-chain data."),
+                note("भाव का स्रोत: Dhan • "+str(chain_symbol.value)+" • भाव कितना ताज़ा है, अलग से देखें • CE/PE भाव Dhan की चेन से ही"),
                 note("No legacy broker CE/PE rows are shown in Dhan-only mode."),
                 note("Option-chain data not loaded for the selected symbol/expiry • awaiting Dhan auto-refresh. Missing strikes are not zero."),
                 note(option_feed_status[0]),
@@ -6460,7 +6463,7 @@ def app_main(page:ft.Page):
             return content
         option_status_line.value=str(option_feed_status[0])
         # B620 (owner 18 Dec): name, expiry choice and expiry date on ONE line
-        content=head_rows+[symbol_search(chain_symbol),ft.Row([ft.Container(content=chain_symbol,expand=3),ft.Container(content=option_expiry_choice,expand=2),ft.Container(content=expiry,expand=3)],spacing=4),option_expiry_note,option_status_line]
+        content=head_rows+[symbol_search(chain_symbol),ft.Row([ft.Container(content=chain_symbol,expand=1)]),ft.Row([ft.Container(content=option_expiry_choice,expand=1),ft.Container(content=expiry,expand=1)],spacing=4),option_expiry_note,option_status_line]   # B622e (owner 19 Dec): name alone on the first line, expiry choice + date on the second (three in one line overlapped)
         content.append(wrap_delta_section("options_chain",lambda:section('ऑप्शन चेन', ft.Column([option_chain_preview(), txt('CE/PE भाव या स्ट्राइक पर टैप → ठीक नीचे ऑर्डर टिकट भर जाएगा',10,GOLD),
                        txt('चुना: '+str(option_strike.value or '—')+' '+str(option_side.value)+((' • भाव ₹'+tk['prem']) if tk['prem'] else ''),13,GOLD,True)],spacing=4)),None))   # B601: repainted in place on chain polls
         content.append(wrap_delta_section("options_ticket",ticket_card,None))
@@ -6569,7 +6572,7 @@ def app_main(page:ft.Page):
             credential_inputs[label]=field
             controls.append(field)
         credential_column.controls=controls
-        broker_info.value=(name+" • Read-only Angel One market data. Live orders OFF." if name=="Angel One" else "Dhan • server-side read-only quotes and historical candles for 51 verified NSE equities and NIFTY after Connect / Check. Timestamps unverified. Live orders OFF.")
+        broker_info.value=(name+" • सिर्फ़ पढ़ने वाला Angel One डेटा • असली ऑर्डर बंद" if name=="Angel One" else "Dhan • सर्वर से सिर्फ़ पढ़ने वाले भाव और पुरानी कैंडल • "+str(share_count())+" शेयर + 3 इंडेक्स • समय जाँचा नहीं • असली ऑर्डर बंद")
         server_trust.label=("I trust this server to receive my Angel One login" if name=="Angel One" else "Dhan uses server-side credentials; no broker token is sent from this phone")
         connection_status.value=("Dhan: Connect / Check verifies server and NIFTY LTP, then loads watchlist quotes and queues a historical candle scan. Quote timestamps remain unverified; live orders OFF." if name=="Dhan" else "Angel One: connect to enable broker read-only market data.")
         connection_status.color=MUTED
@@ -12631,7 +12634,7 @@ console.log('BOT KING Lightweight Charts ready');
         def build():
             text,color=doctor_status_text()
             at=doctor_cache.get("at") or (None if doctor_cache.get("result") else (prefs.get("doctor_last") or {}).get("at"))
-            row=ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • अपने-आप जाँच",10,MUTED)],spacing=0,wrap=False),height=16)   # B619: one fixed line
+            row=ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • अपने-आप जाँच",10,MUTED)],spacing=0,wrap=False))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
             # B619 (owner 18 Dec): the temporary ARM line (B552) is gone; the data-age and feed lines always keep their own fixed slot,
             # so Home never moves when they come or go
             da=paper_hb_cache.get("data_age") or {}
@@ -12640,7 +12643,7 @@ console.log('BOT KING Lightweight Charts ready');
             feed_t=txt(str(da.get("feed") or "")[:150],11,RED,True)
             feed_t.max_lines=1;feed_t.overflow=ft.TextOverflow.ELLIPSIS
             _has=bool(da.get("feed") or da.get("line"))
-            body=ft.Column([row]+([ft.Container(content=feed_t if da.get("feed") else age_t,height=15)] if _has else []),spacing=1)   # B622 (owner 19 Dec): no empty band when there is no data-age line   # B620: one fixed slot - a feed warning takes the data-age line's place
+            body=ft.Column([row]+([ft.Container(content=feed_t if da.get("feed") else age_t)] if _has else []),spacing=1)   # B622e: no fixed height   # B622 (owner 19 Dec): no empty band when there is no data-age line   # B620: one fixed slot - a feed warning takes the data-age line's place
             return ft.Container(content=body,
                 bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=8,vertical=3),border_radius=8,on_click=lambda e:page.run_task(doctor_scan))   # B606: tap = check now (the Settings doctor card is gone)
         return desk_host("doctor_strip",build)
@@ -13308,7 +13311,7 @@ console.log('BOT KING Lightweight Charts ready');
         return ft.Column([ft.Row([ft.Container(content=ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,height=32,
                     style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),padding=4),on_click=lambda e:page.run_task(copy_full_report)),expand=62),
                 ft.Container(content=ft.OutlinedButton("डॉक्टर कॉपी",icon=ft.Icons.MEDICAL_SERVICES_OUTLINED,height=32,tooltip="डॉक्टर रिपोर्ट कॉपी करें",style=ft.ButtonStyle(padding=4),on_click=doctor_copy(True)),expand=38)],spacing=4),   # B611 (owner 18 Dec): the Doctor's own full report, one tap from Home
-                ft.Row([note("एक टैप = पूरी कोड रिपोर्ट"+(" • आख़िरी कॉपी "+at if at else "")),desk_host("disk_age",disk_age_note)],spacing=6,height=16),
+                ft.Row([note("एक टैप = पूरी कोड रिपोर्ट"+(" • आख़िरी कॉपी "+at if at else "")),desk_host("disk_age",disk_age_note)],spacing=6,wrap=True),   # B622e: no fixed height
                 ],spacing=2,horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     def reports():
         request_desk_refresh(False)
@@ -15350,9 +15353,9 @@ console.log('BOT KING Lightweight Charts ready');
         rep=paper_hb_cache.get("report") or {}
         if not clone_v2_gateway.connected:
             return section("सर्वर पेपर • फ़ोन बंद होने पर भी",ft.Column([note("सर्वर से नहीं जुड़ा • Settings में जोड़ें"),note("असली ऑर्डर बंद • सिर्फ़ पेपर")],spacing=6))
-        ctr=[note(("Server engine OK • open "+str(rep.get("open_count"))+" • closed "+str(rep.get("closed_count"))+" • checked every 20 s in market hours")
-                  if rep.get("reachable") else "Server engine not reachable yet ("+str(rep.get("reason","not checked"))+")"),
-             note("Live orders OFF • paper only • stop-loss and target are checked by the server")]
+        ctr=[note(("सर्वर इंजन ठीक • खुले "+str(rep.get("open_count"))+" • बंद "+str(rep.get("closed_count"))+" • बाज़ार में हर 20 सेकंड जाँच")
+                  if rep.get("reachable") else "सर्वर इंजन अभी नहीं मिला ("+str(rep.get("reason","जाँच नहीं हुई"))+")"),
+             note("असली ऑर्डर बंद • सिर्फ़ पेपर • स्टॉप-लॉस और टारगेट सर्वर जाँचता है")]
         if show_controls:
             ctr.append(srv_paper_status)
             ctr.append(ft.Row([srv_paper_qty,srv_paper_sl,srv_paper_tg],wrap=True,spacing=8))

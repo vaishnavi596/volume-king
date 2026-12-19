@@ -14,8 +14,8 @@ class OptionChainHistFallbackContract(unittest.TestCase):
         self.assertIn('market_store.get("option_context_last_good","Dhan",chain_symbol.value,preview_expiry)', self.body)
 
     def test_hist_label_is_not_live_and_signals_wait(self):
-        self.assertIn("HIST • last saved Dhan chain", self.body)
-        self.assertIn("NOT LIVE • signals WAIT", self.body)
+        self.assertIn("पुरानी चेन • Dhan की आख़िरी सेव", self.body)
+        self.assertIn("लाइव नहीं • संकेत: रुकें", self.body)   # B622e: Hindi
 
     def test_saved_chain_must_match_symbol_expiry_and_be_available(self):
         self.assertIn('saved.get("symbol") == chain_symbol.value', self.body)
