@@ -3422,3 +3422,4 @@ Watchlist fallback candle fetches kept (run only when the server is away).
 6. Auto-bot status not answered yet -> "बोट की स्थिति आ रही है…" instead of "स्थिति नहीं मिली".
 7. Only the newest "रात का शोध" log line, one line with ellipsis, tap = full.
 8. Pool board footer: two explanation lines merged into one.
+- B622b: tests b610/b616 run on a fixed 18 Dec day; the expiry store checked "future" with the real clock, so they broke on 19 Dec. The store clock is now pinned in those two tests (no keeper/store change).

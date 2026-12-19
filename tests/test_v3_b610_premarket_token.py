@@ -13,6 +13,20 @@ from tests.test_b531_dhan_totp_keeper import CID, OLD, NEW, PIN, SECRET, FakeDha
 IST = ZoneInfo("Asia/Kolkata")
 
 
+def frozen_store_clock(ts):
+    """B622: the expiry store checks 'expiry is in the future' with the real clock; these tests run on a fixed 18 Dec 2026 day,
+    so the store's clock is pinned to the test's own time (no change to the keeper or the store)."""
+    import sys as _sys
+    from datetime import datetime as _dt, timezone as _tz
+    from unittest import mock as _mock
+    mod = _sys.modules[k.save_expiry_metadata.__module__]
+    class _Fixed(_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return _dt.fromtimestamp(ts[0] if isinstance(ts, list) else ts, tz or _tz.utc)
+    return _mock.patch.object(mod, "datetime", _Fixed)
+
+
 def at(h, m, day=18):   # 18 Dec 2026 = Friday, 19 = Saturday
     return datetime(2026, 12, day, h, m, 10, tzinfo=IST).timestamp()
 
@@ -39,6 +53,7 @@ class PreMarket(unittest.TestCase):
         os.chmod(cfg["token_file"], 0o600)
         Path(cfg["secrets_file"]).write_text("x")
         now = at(8, 10) // 30 * 30 + 10
+        _clk = frozen_store_clock(now + 600); _clk.start(); self.addCleanup(_clk.stop)
         code, h = k.run_once(cfg, opener=FakeDhan(valid={OLD}, validity_hours=3, now=now), now=now, sleep=lambda s: None)
         self.assertEqual((code, h["action"]), (0, "generated"))
         self.assertEqual(Path(cfg["token_file"]).read_text().strip(), NEW)

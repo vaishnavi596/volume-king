@@ -21,6 +21,20 @@ from tests.test_b531_dhan_totp_keeper import CID, OLD, PIN, SECRET, FakeDhan, _R
 IST = ZoneInfo("Asia/Kolkata")
 
 
+def frozen_store_clock(ts):
+    """B622: the expiry store checks 'expiry is in the future' with the real clock; these tests run on a fixed 18 Dec 2026 day,
+    so the store's clock is pinned to the test's own time (no change to the keeper or the store)."""
+    import sys as _sys
+    from datetime import datetime as _dt, timezone as _tz
+    from unittest import mock as _mock
+    mod = _sys.modules[k.save_expiry_metadata.__module__]
+    class _Fixed(_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return _dt.fromtimestamp(ts[0] if isinstance(ts, list) else ts, tz or _tz.utc)
+    return _mock.patch.object(mod, "datetime", _Fixed)
+
+
 class TotpDhan(FakeDhan):
     """Answers HTTP 200 {"message": "Invalid TOTP"} to the first `bad` generate calls, like Dhan did on 18 Dec."""
     def __init__(self, bad, **kw):
@@ -47,7 +61,8 @@ class TotpRetry(unittest.TestCase):
 
     def run_keeper(self, dhan):
         dhan.now = self.now
-        return k.run_once(self.cfg, opener=dhan, now=self.now, sleep=lambda s: None)
+        with frozen_store_clock(self.now):
+            return k.run_once(self.cfg, opener=dhan, now=self.now, sleep=lambda s: None)
 
     def test_classifier(self):
         self.assertTrue(k.totp_only_refusal('{"message": "Invalid TOTP", "status": "error"}'))
