@@ -128,7 +128,7 @@ class CryptoPanel:
             rows.append(ft.Row([self.t(("★ " if k == main else "") + TRACK_NAMES[k], 10, c["GOLD"] if k == main else c["WHITE"], k == main),
                                 self.t("नेट %s$" % _f(v.get("net")), 10, col, True), self.t("खुले %s • TP %s • स्टॉप %s • liq %s" % (
                                     v.get("open", 0), v.get("tp", 0), v.get("stops", 0), v.get("liq", 0)), 10, c["MUTED"]),
-                                self.t("फ़ीस %s funding %s" % (_f(v.get("fees")), _f(v.get("fund"))), 10, c["MUTED"])], wrap=True, spacing=6))
+                                self.t("फ़ीस %s funding %s • गिरावट %s" % (_f(v.get("fees")), _f(v.get("fund")), _f(v.get("maxdd"))), 10, c["MUTED"])], wrap=True, spacing=6))
         tracks = self.box([self.t("%d paper ट्रैक (★ = सेटिंग वाला)" % len(TRACK_NAMES), 11, c["GOLD"], True)] + rows)
         # coins table
         hdr = ft.Row([self.t(x, 10, c["MUTED"]) for x in ("कॉइन", "भाव", "1h%", "funding", "दिशा", "ADX")], spacing=0,
@@ -158,6 +158,9 @@ class CryptoPanel:
                     body = [self.t("%s • औसत %s/%s" % (name, d.get("n", 0), d.get("max", 0)), 10, col, True),
                             self.t("औसत भाव %s • P&L %s$" % (_px(d.get("avg")), _f(up)), 10, c["GREEN"] if up >= 0 else c["RED"]),
                             self.t("अगला औसत %s • TP %s" % (_px(d.get("next")), _px(d.get("tp"))), 10, c["MUTED"])]
+                    lp = d.get("liq_pct")
+                    if d.get("liq"):   # B627: how far liquidation is; red under 10 %
+                        body.append(self.t("liq %s • %s%% दूर" % (_px(d.get("liq")), _f(lp, 1)), 10, c["RED"] if lp is not None and lp < 10 else c["MUTED"], lp is not None and lp < 10))
                 else:
                     body = [self.t("%s • खाली" % name, 10, col, True), self.t("चक्र %s • कुल %s$" % (d.get("cycles", 0), _f(d.get("pnl"))), 10, c["MUTED"])]
                 body += self.ladder_lines(d)   # B625: average prices, the 25 / 35 % marks and the wallet each needs
@@ -165,7 +168,7 @@ class CryptoPanel:
             cards.append(ft.Column([self.t("%s  %s" % (r["coin"], _px(r.get("px"))), 11, c["WHITE"], True), ft.Row(halves, spacing=4)], spacing=2))
         ladders = self.box([self.t("हेज: हर कॉइन LONG | SHORT • ट्रैक चुनें (★ = सेटिंग वाला)", 11, c["GOLD"], True), chips] + cards)
         closed = [self.t("%s • %s %s • %s • %s$%s" % (time.strftime("%d %H:%M", time.gmtime((x.get("t") or 0) + 19800)), x.get("coin"), "L" if x.get("side") == "L" else "S",
-                                                     WHY.get(x.get("why"), x.get("why")), _f(x.get("pnl")), " (gap)" if x.get("gap") else ""), 10,
+                                                     WHY.get(x.get("why"), x.get("why")), _f(x.get("pnl")), " (गैप)" if x.get("gap") else ""), 10,
                          c["GREEN"] if (x.get("pnl") or 0) >= 0 else c["RED"]) for x in list(reversed([y for y in (st.get("recent") or []) if y.get("track") in (None, view)]))[:15]]
         sh = st.get("shadow") or {}
         acc = " • ".join("%s %s%%/%s" % (k, v.get("pct") if v.get("pct") is not None else "—", v.get("n")) for k, v in sh.items()) or "अभी नमूना नहीं (60 मिनट बाद)"
@@ -185,8 +188,9 @@ class CryptoPanel:
         rows, tc, tu = [], 0.0, 0.0
         for r in st.get("coins") or []:
             sides = (r.get("tracks") or {}).get(view) or {}
-            cl = sum(float((sides.get(x) or {}).get("pnl") or 0) for x in ("L", "S"))
             up = sum(float((sides.get(x) or {}).get("upnl") or 0) for x in ("L", "S"))
+            nt = sum(float((sides.get(x) or {}).get("net", (sides.get(x) or {}).get("pnl")) or 0) for x in ("L", "S"))
+            cl = nt - up   # B627: closed = true net minus the running part (every fee, funding and slippage already inside)
             tc, tu = tc + cl, tu + up
             col = c["GREEN"] if cl + up >= 0 else c["RED"]
             rows.append(ft.Row([self.t(r["coin"], 11, None, True), self.t("बंद %s$" % _f(cl), 10, c["MUTED"]), self.t("चल %s$" % _f(up), 10, c["MUTED"]),
@@ -196,8 +200,10 @@ class CryptoPanel:
         top = ft.Row([self.t("कुल लाभ-हानि • " + TRACK_NAMES.get(view, view), 11, c["GOLD"], True),
                       self.t("नेट %s$" % _f(net), 13, c["GREEN"] if net >= 0 else c["RED"], True)], wrap=True, spacing=8,
                      alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
-        sub = self.t("बंद %s$ + चल रहे %s$ • इनमें कटी फ़ीस %s$ और funding %s$" % (_f(tc), _f(tu), _f(tv.get("fees")), _f(tv.get("fund"))), 10, c["MUTED"])
-        return self.box([top, sub] + rows)
+        sub = self.t("बंद %s$ + चल रहे %s$ • फ़ीस %s$, funding %s$ और फिसलन %s$ नेट में कट चुके" % (
+            _f(tc), _f(tu), _f(tv.get("fees")), _f(tv.get("fund")), _f(tv.get("slip"))), 10, c["MUTED"])
+        dd = self.t("अब तक सबसे बड़ी गिरावट %s$ (सबसे अच्छे नेट %s$ से)" % (_f(tv.get("maxdd")), _f(tv.get("peak"))), 10, c["RED"] if (tv.get("maxdd") or 0) < 0 else c["MUTED"])
+        return self.box([top, sub, dd] + rows)
 
     def ladder_lines(self, d):
         c = self.c

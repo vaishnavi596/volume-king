@@ -3478,3 +3478,12 @@ Later (owner): gold/silver own thresholds, keep shadow samples over restarts, IV
 
 ## B626 — crypto "कुल लाभ-हानि" block (owner 19 Dec "अभी बनाओ")
 Top of the crypto tab: total net of the chosen track (closed + running) and one row per coin (closed / running / net); fees and funding of the track shown. Engine: entry fees now also subtract from pnl (exit fees and funding already did), so "closed" is fully net. Default wallet stays $600 (owner did not ask to change it).
+
+## B627 (prepared 20 Dec, on branch self/b627-crypto-prep; goes to the V3 branch only with the owner's morning crypto report fixes)
+Owner list 19 Dec: gap fill + fee fix ("कल के साथ"), liq distance / slippage / max drawdown ("3, 4, 5 जोड़ो").
+1. True net per side = wallet + running P&L - money put in (start, +100 migration, liq refills): every fee, funding and slippage inside (fixes "फ़ीस 1.33 but net 0.00").
+2. Gap fill: after a RAM pause AND after the service itself was off (saved_at in engine.json), missed 1m candles replayed per side on its worst path (long o-l-h-c, short o-h-l-c, so TP+stop in one candle = stop), cut into <=0.05 % steps so each average / TP / stop / liq fills at its own price; trades marked गैप; CR line shows gap minutes / trades.
+3. Liquidation price + % away on each open card (red under 10 %).
+4. Slippage: half the live bid/ask spread from Delta's ticker quotes (capped 0.5 %) on every paper fill; total per track.
+5. Max drawdown per track (fall of net from its best point) on the P&L box, track rows and CT line.
+6. Averaging trigger now "3.3 % below the last fill" (was 3.3 % of the new price), same as the card's ladder prices.

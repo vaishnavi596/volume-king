@@ -256,7 +256,7 @@ def lean(v, adx_val, w=None):
 def new_side(side, wallet):
     return {"side": side, "qty": 0.0, "cost": 0.0, "first": 0.0, "last": 0.0, "n": 0, "peak": 0.0, "armed": False, "half": False,
             "wallet": wallet, "fees": 0.0, "fund": 0.0, "pnl": 0.0, "cycles": 0, "tp": 0, "stops": 0, "liq": 0, "closed_at": 0.0,
-            "opened_at": 0.0, "dd": 0.0}
+            "opened_at": 0.0, "dd": 0.0, "dep": wallet, "slip": 0.0}   # B627: dep = paper money put in (start + refills)
 
 
 def side_avg(sd):
@@ -269,7 +269,18 @@ def side_upnl(sd, px):
     return (px - side_avg(sd)) * sd["qty"] * (1 if sd["side"] == "L" else -1)
 
 
-def _fill(sd, px, margin, lev, fee_pct):
+def _slipped(sd, px, opening, slip_pct):
+    """B627: paper fills pay half Delta's live spread - a buy fills a little higher, a sell a little lower."""
+    if not slip_pct:
+        return px
+    buy = (sd["side"] == "L") == opening
+    return px * (1 + slip_pct / 100) if buy else px * (1 - slip_pct / 100)
+
+
+def _fill(sd, px, margin, lev, fee_pct, slip_pct=0.0):
+    fp = _slipped(sd, px, True, slip_pct)
+    sd["slip"] = sd.get("slip", 0.0) + abs(fp - px) * margin * lev / fp
+    px = fp
     notional = margin * lev
     q = notional / px
     sd["qty"] += q
@@ -281,10 +292,13 @@ def _fill(sd, px, margin, lev, fee_pct):
     sd["last"] = px
 
 
-def _close(sd, px, frac, fee_pct, reason, t, out, coin, track, gap):
+def _close(sd, px, frac, fee_pct, reason, t, out, coin, track, gap, slip_pct=0.0):
     q = sd["qty"] * frac
     if q <= 0:
         return
+    fp = _slipped(sd, px, False, slip_pct)
+    sd["slip"] = sd.get("slip", 0.0) + abs(fp - px) * q
+    px = fp
     avgp = side_avg(sd)
     gross = (px - avgp) * q * (1 if sd["side"] == "L" else -1)
     fee = q * px * fee_pct / 100
@@ -304,11 +318,13 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
     """Advance one side at price px. cfg = preset + stop + fee; ctx = {may_open, may_avg_deep, double_base, no_new_avg}."""
     long_ = sd["side"] == "L"
     fee = cfg["fee_pct"]
+    sl = ctx.get("slip", 0.0)
+    sd.setdefault("dep", cfg["wallet_side"])
     if not sd["qty"]:
         if ctx.get("may_open") and t - sd["closed_at"] >= cfg["cooldown"]:
             if sd["wallet"] < cfg["base"]:
                 return
-            _fill(sd, px, cfg["base"] * (2 if ctx.get("double_base") else 1), cfg["lev"], fee)
+            _fill(sd, px, cfg["base"] * (2 if ctx.get("double_base") else 1), cfg["lev"], fee, sl)
             sd["first"] = px
             sd["opened_at"] = t
         return
@@ -317,18 +333,19 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
     sd["dd"] = min(sd["dd"], gain)
     # liquidation (cross margin inside this side's own wallet)
     if sd["wallet"] + side_upnl(sd, px) <= MAINT * sd["qty"] * px:
-        _close(sd, px, 1.0, fee, "liq", t, out, coin, track, gap)
+        _close(sd, px, 1.0, fee, "liq", t, out, coin, track, gap, sl)
         sd["liq"] += 1
+        sd["dep"] = sd.get("dep", cfg["wallet_side"]) + (cfg["wallet_side"] - sd["wallet"])   # B627: the refill counts as new money put in
         sd["wallet"] = cfg["wallet_side"]   # paper: refill and count it
         return
     if cfg.get("stop_pct") and sd["first"]:
         move = (px / sd["first"] - 1) * 100 * (1 if long_ else -1)
         if move <= -cfg["stop_pct"]:
-            _close(sd, px, 1.0, fee, "stop", t, out, coin, track, gap)
+            _close(sd, px, 1.0, fee, "stop", t, out, coin, track, gap, sl)
             sd["stops"] += 1
             return
     if cfg["part_tp"] and not sd["half"] and gain >= cfg["part_tp"]:
-        _close(sd, px, 0.5, fee, "half", t, out, coin, track, gap)
+        _close(sd, px, 0.5, fee, "half", t, out, coin, track, gap, sl)
         sd["half"] = True
         return
     if gain >= cfg["tp_target"] and not sd["armed"]:
@@ -339,18 +356,18 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
         trail = sd["peak"] * (0.997 if long_ else 1.003)
         hit = px <= max(floor, trail) if long_ else px >= min(floor, trail)
         if hit:
-            _close(sd, px, 1.0, fee, "tp", t, out, coin, track, gap)
+            _close(sd, px, 1.0, fee, "tp", t, out, coin, track, gap, sl)
             sd["tp"] += 1
         return
     if sd["n"] < cfg["max_avg"] and not ctx.get("no_new_avg"):
         if ctx.get("trend_against") and sd["n"] >= 3:
             return   # owner's 30 % plan: in a strong trend against this side, stop averaging after average 3
         st = cfg["steps"][min(sd["n"], len(cfg["steps"]) - 1)]
-        drop = (sd["last"] / px - 1) * 100 if long_ else (px / sd["last"] - 1) * 100
+        drop = (1 - px / sd["last"]) * 100 if long_ else (px / sd["last"] - 1) * 100   # B627: 3.3 % below the last fill (same as the card)
         if drop >= st:
             m = cfg["avg"] * (cfg["mult"] ** sd["n"])
             if sd["wallet"] + side_upnl(sd, px) - m > MAINT * (sd["qty"] * px + m * cfg["lev"]):
-                _fill(sd, px, m, cfg["lev"], fee)
+                _fill(sd, px, m, cfg["lev"], fee, sl)
                 sd["n"] += 1
 
 
@@ -363,6 +380,20 @@ def track_cfg(settings, track):
     cfg["fee_pct"] = settings["fee_pct"]
     cfg["wallet_side"] = settings["wallet_side"]
     return cfg
+
+
+def liq_price(sd, maint=MAINT):
+    """B627: price where this side's own wallet + running P&L falls to maintenance (paper cross margin inside the side wallet)."""
+    q, w, a = sd["qty"], sd["wallet"], side_avg(sd)
+    if not q:
+        return None
+    p = (a * q - w) / ((1 - maint) * q) if sd["side"] == "L" else (w + a * q) / ((1 + maint) * q)
+    return p if p > 0 else None
+
+
+def side_net(sd, px):
+    """B627: true net of one side = wallet + running P&L - money put in; every fee, funding and slippage is already inside."""
+    return sd["wallet"] + side_upnl(sd, px) - sd.get("dep", sd["wallet"])
 
 
 def ladder_need(cfg, move):
@@ -412,6 +443,14 @@ def ctx_for(settings, cfg, side, ln, t_ist, coin):
 
 
 # ---------------------------------------------------------------- the service
+def walk(seq, step_pct=0.05):
+    out = [seq[0]]
+    for a, b in zip(seq[:-1], seq[1:]):
+        n = max(1, int(abs(b / a - 1) * 100 / step_pct + 0.999)) if a else 1
+        out.extend(a + (b - a) * i / n for i in range(1, n + 1))
+    return out
+
+
 def http_json(path, params=None, timeout=15):
     url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
     req = urllib.request.Request(url, headers={"User-Agent": "botking-crypto/1", "Accept": "application/json"})
@@ -471,6 +510,9 @@ class Engine:
         self.high_since = 0
         self.low_reads = 0
         self.pause_info = st.get("pause_info") or {}
+        self.gap_trades = st.get("gap_trades", 0)
+        self.ddmax = st.get("ddmax") if isinstance(st.get("ddmax"), dict) else {}
+        self.boot_gap_from = st.get("saved_at") or 0   # B627: the service itself was off (install/restart) - fill that gap too
         self.err = 0
         self.last_err = ""
         self.feed_ok_at = 0
@@ -487,11 +529,15 @@ class Engine:
                     _write(os.path.join(self.dir, "settings.json"), self.settings)
             for sd in self.sides.values():
                 sd["wallet"] = sd.get("wallet", 500.0) + 100.0
+                sd["dep"] = sd.get("dep", 500.0) + 100.0
             self.note("wallet 500 -> 600 per side")
         for tr in TRACKS:
             for c in COINS:
                 for s in ("L", "S"):
                     self.sides.setdefault("%s|%s|%s" % (tr, c, s), new_side(s, self.settings["wallet_side"]))
+        for sd in self.sides.values():   # B627: sides from before the "money put in" field: start money = the wallet size then
+            sd.setdefault("dep", 600.0 if st.get("ver", 1) >= 2 or sd.get("wallet", 0) > 550 else self.settings["wallet_side"])
+            sd.setdefault("slip", 0.0)
 
     # -- logging
     def note(self, text):
@@ -530,7 +576,15 @@ class Engine:
                 continue
             fr = r.get("funding_rate")
             oi = r.get("oi")
-            self.tick[c] = {"px": px, "fund": float(fr) if fr is not None else None, "oi": float(oi) if oi not in (None, "") else None, "t": t}
+            sp = None
+            try:   # B627: half the live bid/ask spread is the paper slippage (capped 0.5 %)
+                qd = r.get("quotes") or {}
+                bid, ask = float(qd.get("best_bid")), float(qd.get("best_ask"))
+                if 0 < bid < ask:
+                    sp = min(0.5, (ask - bid) / ((ask + bid) / 2) * 100 / 2)
+            except (TypeError, ValueError):
+                pass
+            self.tick[c] = {"px": px, "fund": float(fr) if fr is not None else None, "oi": float(oi) if oi not in (None, "") else None, "t": t, "slip": sp or 0.0}
             if self.tick[c]["oi"]:
                 self.oi_hist[c].append((t, self.tick[c]["oi"], px))
             bars = self.m1[c]
@@ -592,17 +646,22 @@ class Engine:
             self.snaps[c] = keep
 
     # -- paper work engine
-    def work(self, coin, px, t, gap=False):
+    def work(self, coin, px, t, gap=False, only=("L", "S")):
         out = []
         ln = self.lean.get(coin)
         t_ist = datetime.fromtimestamp(t, IST)
+        slip = (self.tick.get(coin) or {}).get("slip") or 0.0
         for tr in TRACKS:
             cfg = track_cfg(self.settings, tr)
-            for s in ("L", "S"):
+            for s in only:
                 sd = self.sides["%s|%s|%s" % (tr, coin, s)]
-                step_side(sd, px, t, cfg, ctx_for(self.settings, cfg, s, ln, t_ist, coin), out, coin, tr, gap)
+                ctx = ctx_for(self.settings, cfg, s, ln, t_ist, coin)
+                ctx["slip"] = slip
+                step_side(sd, px, t, cfg, ctx, out, coin, tr, gap)
         if out:
             self.log_closed(out)
+            if gap:
+                self.gap_trades += len(out)
         return out
 
     def log_closed(self, out):
@@ -637,9 +696,12 @@ class Engine:
                 self.note("gap %s %s" % (c, type(exc).__name__))
                 continue
             for b in new:
-                seq = (b[1], b[3], b[2], b[4]) if b[4] >= b[1] else (b[1], b[2], b[3], b[4])
-                for p in seq:
-                    self.work(c, p, b[0] + 30, gap=True)
+                # B627: each side walks its own WORST path first (long: open-low-high-close, short: open-high-low-close), so a candle that
+                # touched both its TP and its stop counts the stop; the path is cut into <= 0.05 % steps so every average / TP / stop /
+                # liquidation fills within 0.05 % of its own price, not at the candle's extreme.
+                for side, seq in (("L", (b[1], b[3], b[2], b[4])), ("S", (b[1], b[2], b[3], b[4]))):
+                    for p in walk(seq):
+                        self.work(c, p, b[0] + 30, gap=True, only=(side,))
             mins = max(mins, len(new))
         self.gap_min += mins
         return mins
@@ -686,7 +748,7 @@ class Engine:
                     sd = self.sides["%s|%s|%s" % (tr, c, s)]
                     px = (self.tick.get(c) or {}).get("px") or 0
                     eq += sd["wallet"] + side_upnl(sd, px)
-                    net += sd["pnl"]
+                    net += side_net(sd, px)
                     fees += sd["fees"]
                     fund += sd["fund"]
                     tp += sd["tp"]
@@ -695,7 +757,12 @@ class Engine:
                     cyc += sd["cycles"]
                     n += 1 if sd["qty"] else 0
             start = self.settings["wallet_side"] * len(COINS) * 2
+            dm = self.ddmax.setdefault(tr, {"peak": 0.0, "dd": 0.0})   # B627: biggest fall of the track's net from its best point
+            dm["peak"] = max(dm["peak"], net)
+            dm["dd"] = min(dm["dd"], net - dm["peak"])
+            slip = sum(self.sides["%s|%s|%s" % (tr, c, s)].get("slip", 0.0) for c in COINS for s in ("L", "S"))
             tracks[tr] = {"equity": round(eq, 2), "start": start, "net": round(net, 2), "fees": round(fees, 2), "fund": round(fund, 2),
+                          "slip": round(slip, 2), "maxdd": round(dm["dd"], 2), "peak": round(dm["peak"], 2),
                           "open": n, "tp": tp, "stops": st, "liq": lq, "cycles": cyc}
         main = self.settings["main_track"]
         coins = []
@@ -724,7 +791,10 @@ class Engine:
                     lv, mk = ladder_levels(cfg, s, sd["first"] or px or 0)
                     n25, _a25 = ladder_need(cfg, 25)
                     n35, _a35 = ladder_need(cfg, 35)
+                    lq = liq_price(sd)
                     row["tracks"][tr][s] = {"open": bool(sd["qty"]), "avg": round(avgp, 6) if sd["qty"] else None, "n": sd["n"], "max": cfg["max_avg"],
+                                            "net": round(side_net(sd, px or 0), 2), "liq": round(lq, 6) if lq else None,
+                                            "liq_pct": round(abs(lq / px - 1) * 100, 1) if lq and px else None,
                                             "levels": lv, "marks": mk, "need25": n25, "need35": n35, "fills25": _a25, "fills35": _a35,
                                             "upnl": round(side_upnl(sd, px or 0), 2), "next": round(nxt, 6) if nxt else None, "tp": round(tpx, 6) if tpx else None,
                                             "first": sd["first"] or None, "wallet": round(sd["wallet"], 2), "cycles": sd["cycles"], "pnl": round(sd["pnl"], 2),
@@ -733,7 +803,7 @@ class Engine:
             coins.append(row)
         acc = {f: {"n": v["n"], "pct": round(100.0 * v["hit"] / v["n"]) if v["n"] else None} for f, v in self.shadow.items()}
         st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,
-              "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min},
+              "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
               "coins": coins, "tracks": tracks, "shadow": acc, "settings": self.settings, "events": list(self.events), "live_orders": False,
               "recent": list(self.recent)[-60:], "pause": self.pause_info}
@@ -746,6 +816,7 @@ class Engine:
         if full or t - self.last_save > 30:
             _write(os.path.join(self.dir, "engine.json"), {"ver": 2, "sides": self.sides, "shadow": self.shadow, "last_cmd": self.last_cmd, "fund_at": self.fund_at,
                                                            "pauses": self.pauses, "gap_min": self.gap_min, "paused_since": self.paused_since, "pause_info": self.pause_info,
+                                                           "gap_trades": self.gap_trades, "ddmax": self.ddmax, "saved_at": int(t),
                                                            "events": list(self.events), "recent": list(self.recent)})
             self.last_save = t
 
@@ -794,6 +865,12 @@ class Engine:
                 for c in COINS:
                     self.load_history(c, None)
                 self.last_h1 = t
+                if self.boot_gap_from and t - self.boot_gap_from > 120:
+                    try:
+                        self.note("off-gap replay %d min" % self.replay_gap(self.boot_gap_from))
+                    except Exception as exc:
+                        self.note("off-gap fail " + type(exc).__name__)
+                self.boot_gap_from = 0
             self.poll_tickers()
             self.funding(t)
             if t - self.last_vote >= 300:
@@ -811,8 +888,8 @@ class Engine:
 def report_lines(st):
     """Coded lines for the one-button full report (CR / CX / CT / CF / CE)."""
     r = st.get("ram") or {}
-    out = ["CR|%s|%s|rss %sMB|free %sMB|pause %s|gap %smin|feed %ss|err %s" % (
-        st.get("mode"), "चालू" if st.get("running") else "रुका", r.get("rss"), r.get("avail"), r.get("pauses"), r.get("gap_min"),
+    out = ["CR|%s|%s|rss %sMB|free %sMB|pause %s|gap %smin/%s सौदे|feed %ss|err %s" % (
+        st.get("mode"), "चालू" if st.get("running") else "रुका", r.get("rss"), r.get("avail"), r.get("pauses"), r.get("gap_min"), r.get("gap_trades", 0),
         st.get("feed_age"), st.get("err"))]
     cx = []
     for c in st.get("coins") or []:
@@ -820,8 +897,9 @@ def report_lines(st):
         cx.append("%s %s %s%s%s" % (c["coin"], ("%.4g" % px) if px else "-", (c.get("lean") or "-")[:1], c.get("conf"), "!" if c.get("strong") else ""))
     out.append("CX|" + "|".join(cx))
     for tr, v in (st.get("tracks") or {}).items():
-        out.append("CT|%s%s|eq %.0f/%.0f|net %+.2f|fee %.2f|fund %+.2f|open %d|tp %d st %d lq %d" % (
-            tr, "*" if tr == st.get("main_track") else "", v["equity"], v["start"], v["net"], v["fees"], v["fund"], v["open"], v["tp"], v["stops"], v["liq"]))
+        out.append("CT|%s%s|eq %.0f/%.0f|net %+.2f|fee %.2f|fund %+.2f|slip %.2f|maxDD %.2f|open %d|tp %d st %d lq %d" % (
+            tr, "*" if tr == st.get("main_track") else "", v["equity"], v["start"], v["net"], v["fees"], v["fund"], v.get("slip", 0), v.get("maxdd", 0),
+            v["open"], v["tp"], v["stops"], v["liq"]))
     sh = st.get("shadow") or {}
     out.append("CF|" + " ".join("%s %s/%d" % (f, ("%d%%" % sh[f]["pct"]) if sh[f].get("pct") is not None else "-", sh[f]["n"])
                                for f in FILTERS + ["LEAN"] if f in sh) if sh else "CF|अभी नमूना नहीं (60 मिनट बाद)")

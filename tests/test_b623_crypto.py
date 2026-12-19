@@ -171,6 +171,79 @@ class B625Tests(unittest.TestCase):
             self.assertEqual(e2.sides["anmol_stop|BTC|L"]["wallet"], 600.0)   # not bumped twice
 
 
+class B627Tests(unittest.TestCase):
+    def test_slippage_buys_higher_sells_lower(self):
+        sd = ce.new_side("L", 600.0)
+        ce._fill(sd, 100.0, 15, 15, 0.0, 0.1)
+        self.assertAlmostEqual(ce.side_avg(sd), 100.1, places=6)
+        self.assertGreater(sd["slip"], 0)
+        sh = ce.new_side("S", 600.0)
+        ce._fill(sh, 100.0, 15, 15, 0.0, 0.1)
+        self.assertAlmostEqual(ce.side_avg(sh), 99.9, places=6)
+
+    def test_net_counts_every_fee(self):
+        sd = ce.new_side("L", 600.0)
+        ce._fill(sd, 100.0, 15, 15, 0.059)
+        self.assertLess(ce.side_net(sd, 100.0), 0)   # fee already out although price did not move
+        self.assertAlmostEqual(ce.side_net(sd, 100.0), -sd["fees"], places=9)
+
+    def test_liq_price(self):
+        big = ce.new_side("L", 600.0)
+        ce._fill(big, 100.0, 15, 15, 0.0)
+        self.assertIsNone(ce.liq_price(big))   # $225 long on a $600 wallet can not be liquidated
+        sd = ce.new_side("L", 60.0)
+        ce._fill(sd, 100.0, 15, 15, 0.0)
+        lp = ce.liq_price(sd)
+        self.assertAlmostEqual(60.0 + ce.side_upnl(sd, lp), ce.MAINT * sd["qty"] * lp, places=6)
+        sh = ce.new_side("S", 60.0)
+        ce._fill(sh, 100.0, 15, 15, 0.0)
+        lp = ce.liq_price(sh)
+        self.assertGreater(lp, 100)
+        self.assertAlmostEqual(60.0 + ce.side_upnl(sh, lp), ce.MAINT * sh["qty"] * lp, places=6)
+
+    def test_walk_fills_near_trigger(self):
+        pts = ce.walk((100, 90))
+        self.assertTrue(all(abs(b / a - 1) <= 0.0006 for a, b in zip(pts[:-1], pts[1:])))
+        c = cfg("anmol", False)
+        sd = ce.new_side("L", 600.0)
+        out = []
+        t = 1000.0
+        for p in pts:
+            t += 1
+            ce.step_side(sd, p, t, c, {"may_open": True}, out, "BTC", "anmol_nostop", True)
+        self.assertGreaterEqual(sd["n"], 2)
+        self.assertAlmostEqual(sd["last"], 100 * 0.967 ** 3, delta=0.1)   # each average at its own price (3.3 % below the last), not at 90
+
+    def test_gap_replay_is_marked_and_counted(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = [1766140000.0]
+            mem = ce.mem_avail_mb
+            ce.mem_avail_mb = lambda: 400
+
+            def fetch(path, params=None, timeout=15):
+                if path.startswith("/v2/tickers/"):
+                    return {"result": [{"symbol": s, "mark_price": "100", "funding_rate": "0", "oi": "1000", "quotes": {"best_bid": "99.99", "best_ask": "100.01"}}
+                                       for s in ce.SYMBOL.values()]}
+                if params["resolution"] == "1h":
+                    return {"result": [{"time": params["end"] - (60 - i) * 3600, "open": 100, "high": 100, "low": 100, "close": 100} for i in range(60)]}
+                if params["start"] > 1766140000 - 3600:   # the missed minutes: a 5 % drop and back
+                    return {"result": [{"time": params["start"] + 60, "open": 100, "high": 106, "low": 95, "close": 105}]}
+                return {"result": []}
+            try:
+                e = ce.Engine(base=d, now=lambda: t[0], fetch=fetch)
+                e.once()
+                n = e.replay_gap(t[0] - 1800)
+                self.assertEqual(n, 1)
+                self.assertGreater(e.gap_trades, 0)
+                self.assertTrue(all(r["gap"] for r in e.recent))
+                st = e.state()
+                self.assertIn("/", [l for l in st["lines"] if l.startswith("CR|")][0])
+                self.assertIn("maxDD", " ".join(st["lines"]))
+                self.assertGreater(e.tick["BTC"]["slip"], 0)
+            finally:
+                ce.mem_avail_mb = mem
+
+
 class SignalTests(unittest.TestCase):
     def bars(self, n, start, step, sec):
         out = []
