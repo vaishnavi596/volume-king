@@ -103,16 +103,22 @@ class CryptoPanel:
         ram = st.get("ram") or {}
         mode = st.get("mode")
         mcol = c["GREEN"] if mode == "FULL" else (c["RED"] if mode == "PAUSED" else c["GOLD"])
-        head = ft.Row([self.t("क्रिप्टो • paper", 13, c["GOLD"], True), self.t(MODE_NAMES.get(mode, mode), 11, mcol, True),
+        mname = MODE_NAMES.get(mode, mode)
+        pz = st.get("pause") or {}
+        if mode == "PAUSED" and pz.get("at"):   # B624: say when and at how much free RAM it paused, and when it comes back
+            mname = "रुका: %s पर खाली RAM %s MB थी • %s MB 2 मिनट रहने पर चालू" % (time.strftime("%H:%M", time.gmtime(pz["at"] + 19800)), pz.get("free"),
+                                                                              (st.get("settings") or {}).get("ram_resume_mb", 180))
+        head = ft.Row([self.t("क्रिप्टो • paper", 13, c["GOLD"], True), self.t(mname, 11, mcol, True),
                        self.t("बोट %s" % ("चालू" if st.get("running") else "रुका"), 11, c["GREEN"] if st.get("running") else c["RED"]),
                        self.t("RAM %s MB • खाली %s MB • डेटा %ss पुराना" % (ram.get("rss", "—"), ram.get("avail", "—"), st.get("feed_age", "—")), 10, c["MUTED"])],
                       wrap=True, spacing=8)
-        btn = lambda label, col, fn: ft.Container(content=ft.ElevatedButton(label, bgcolor=col, color=c["BG"], height=30, style=ft.ButtonStyle(padding=4),
+        btn = lambda label, col, fn: ft.Container(content=ft.ElevatedButton(label, bgcolor=col, color=c["BG"], height=34, style=ft.ButtonStyle(padding=4),
                                                                            on_click=fn), expand=1)
         buttons = ft.Row([btn("START", c["GREEN"], lambda e: self.ask("start")), btn("STOP", c["RED"], lambda e: self.ask("stop")),
                           btn("सब बंद", c["GOLD"], lambda e: self.ask("close_all")),
-                          ft.Container(content=ft.OutlinedButton("रिपोर्ट कॉपी", icon=ft.Icons.COPY, height=30, style=ft.ButtonStyle(padding=4),
-                                                                 on_click=lambda e: self.copy()), expand=1)], spacing=4)
+                          ft.Container(content=ft.OutlinedButton(content=ft.Text("रिपोर्ट", size=12, no_wrap=True), height=34,
+                                                                 style=ft.ButtonStyle(padding=ft.padding.symmetric(horizontal=2, vertical=0)),
+                                                                 tooltip="क्रिप्टो रिपोर्ट कॉपी करें", on_click=lambda e: self.copy()), expand=1)], spacing=4)
         main = st.get("main_track")
         tr = st.get("tracks") or {}
         rows = []
@@ -137,9 +143,13 @@ class CryptoPanel:
                                 self.t("%s %s%%%s" % ({"UP": "ऊपर", "DOWN": "नीचे", "RANGE": "दायरा"}.get(ln, ln), r.get("conf", ""), " ✱" if r.get("strong") else ""), 11, lc, True),
                                 self.t(_f(r.get("adx"), 0), 11)], spacing=0, alignment=ft.MainAxisAlignment.SPACE_BETWEEN))
         coins = self.box([self.t("5 कॉइन • दिशा हर 5 मिनट (✱ = मज़बूत ट्रेंड)", 11, c["GOLD"], True)] + crow)
+        view = self.cache.get("view") if self.cache.get("view") in TRACK_NAMES else main
+        chips = ft.Row([ft.Container(content=self.t(("★ " if k == main else "") + TRACK_NAMES[k], 10, c["BG"] if k == view else c["WHITE"], k == view),
+                                     bgcolor=c["GOLD"] if k == view else c["PANEL2"], border_radius=10, padding=ft.padding.symmetric(horizontal=6, vertical=3),
+                                     on_click=lambda e, k=k: self.pick_view(k)) for k in TRACK_NAMES], wrap=True, spacing=4, run_spacing=4)
         cards = []
         for r in st.get("coins") or []:
-            sides = r.get("sides") or {}
+            sides = (r.get("tracks") or {}).get(view) or r.get("sides") or {}
             halves = []
             for s, name, col in (("L", "LONG", c["GREEN"]), ("S", "SHORT", c["RED"])):
                 d = sides.get(s) or {}
@@ -152,13 +162,13 @@ class CryptoPanel:
                     body = [self.t("%s • खाली" % name, 10, col, True), self.t("चक्र %s • कुल %s$" % (d.get("cycles", 0), _f(d.get("pnl"))), 10, c["MUTED"])]
                 halves.append(ft.Container(content=ft.Column(body, spacing=1), expand=1, padding=4, border_radius=6, bgcolor=c["PANEL2"]))
             cards.append(ft.Column([self.t("%s  %s" % (r["coin"], _px(r.get("px"))), 11, c["WHITE"], True), ft.Row(halves, spacing=4)], spacing=2))
-        ladders = self.box([self.t("हेज: हर कॉइन LONG | SHORT (★ ट्रैक)", 11, c["GOLD"], True)] + cards)
+        ladders = self.box([self.t("हेज: हर कॉइन LONG | SHORT • ट्रैक चुनें (★ = सेटिंग वाला)", 11, c["GOLD"], True), chips] + cards)
         closed = [self.t("%s • %s %s • %s • %s$%s" % (time.strftime("%d %H:%M", time.gmtime((x.get("t") or 0) + 19800)), x.get("coin"), "L" if x.get("side") == "L" else "S",
                                                      WHY.get(x.get("why"), x.get("why")), _f(x.get("pnl")), " (gap)" if x.get("gap") else ""), 10,
-                         c["GREEN"] if (x.get("pnl") or 0) >= 0 else c["RED"]) for x in reversed(st.get("recent") or [])]
+                         c["GREEN"] if (x.get("pnl") or 0) >= 0 else c["RED"]) for x in list(reversed([y for y in (st.get("recent") or []) if y.get("track") in (None, view)]))[:15]]
         sh = st.get("shadow") or {}
         acc = " • ".join("%s %s%%/%s" % (k, v.get("pct") if v.get("pct") is not None else "—", v.get("n")) for k, v in sh.items()) or "अभी नमूना नहीं (60 मिनट बाद)"
-        folds = ft.ExpansionTile(title=self.t("बंद सौदे और फ़िल्टर जाँच", 11, c["GOLD"], True), controls=[
+        folds = ft.ExpansionTile(title=self.t("बंद सौदे (चुना ट्रैक) और फ़िल्टर जाँच", 11, c["GOLD"], True), controls=[
             self.box(closed or [self.t("अभी कोई बंद सौदा नहीं", 10, c["MUTED"])]),
             self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 10), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 10, c["MUTED"])])],
             collapsed_text_color=c["GOLD"], text_color=c["GOLD"], initially_expanded=False, tile_padding=0)
@@ -168,6 +178,14 @@ class CryptoPanel:
             self.settings_built = True
 
     # ---------- actions
+    def pick_view(self, k):
+        self.cache["view"] = k
+        self.paint()
+        try:
+            self.control.update()
+        except Exception:
+            pass
+
     def ask(self, action):
         ft = self.ft
         text = {"start": "क्रिप्टो paper बोट चालू करें?", "stop": "क्रिप्टो paper बोट रोकें? (खुले सौदे चलते रहेंगे, नए नहीं खुलेंगे)",

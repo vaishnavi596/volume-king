@@ -3231,25 +3231,15 @@ def app_main(page:ft.Page):
         for x in reversed(closed):
             ctr.append(note("Server paper closed "+str(x.get("symbol"))+" • "+str(x.get("reason"))+" • P&L ₹"+format(x.get("pnl",0),",.2f")))
         return section("SERVER • आपके पीछे",ft.Column(ctr,spacing=4))
-    # B623 (owner 19 Dec "ओके ... बिल्ड करें"): one app, two segments - an "NSE | क्रिप्टो" switch on top of Home. The crypto segment
-    # (Delta public data, PAPER ONLY) lives in src/crypto_page.py and only reads the server's crypto service; NSE Home stays as it was.
+    # B623 (owner 19 Dec "ओके ... बिल्ड करें"): one app, two segments. B624 (owner 19 Dec "हाँ, बनाओ"): crypto is its own 5th bottom tab
+    # (page 7, Delta public data, PAPER ONLY, src/crypto_page.py, reads only the server's crypto service); NSE Home is back as it was.
     crypto_gen=[0];crypto_cache={}
-    def segment_bar():
-        seg=prefs.get("segment","nse")
-        def pick(v):
-            if prefs.get("segment","nse")==v:return
-            prefs["segment"]=v;save();select(0)
-        def chip(v,label):
-            on=seg==v
-            return ft.Container(content=ft.Text(label,size=12,weight=ft.FontWeight.BOLD,color=BG if on else WHITE),bgcolor=GOLD if on else PANEL2,
-                                padding=ft.padding.symmetric(horizontal=10,vertical=4),border_radius=12,on_click=lambda e:pick(v),expand=1,alignment=ft.alignment.center)
-        return ft.Row([chip("nse","NSE (Dhan)"),chip("crypto","क्रिप्टो (Delta)")],spacing=6)
     def crypto_section():
         try:
             import crypto_page
             crypto_gen[0]+=1;gen=crypto_gen[0]
             panel=crypto_page.CryptoPanel(ft,page,clone_v2_gateway,{"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER},
-                                          lambda:current[0]==0 and prefs.get("segment")=="crypto" and crypto_gen[0]==gen,log_error,crypto_cache)
+                                          lambda:current[0]==7 and crypto_gen[0]==gen,log_error,crypto_cache)
             return panel.start()
         except Exception as exc:
             log_error("crypto_section",exc)
@@ -3261,8 +3251,7 @@ def app_main(page:ft.Page):
         # Diagnostics and news data remain available in their dedicated views.
         repair_board_signature[0]=None
         # B601 (owner 16 Dec): one Home for everyone - top strip, the one report button, trades, doctor, alerts, market board, pick board
-        if prefs.get("segment")=="crypto":return [segment_bar(),crypto_section()]   # B623
-        return [segment_bar(),update_bar(),report_button_row(),desk_positions_card(),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
+        return [update_bar(),report_button_row(),desk_positions_card(),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
                 remembered_fold("home_shadow","शैडो जाँच",[shadow_card()])]
     search=ft.TextField(label="खोजें",hint_text="नाम लिखें, जैसे RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2,dense=True,content_padding=ft.padding.symmetric(horizontal=8,vertical=6))   # B620: smaller
     watch_symbols=["ADANIENT","ADANIPORTS","APOLLOHOSP","AXISBANK","BAJAJ-AUTO","BAJAJFINSV","BAJFINANCE","BEL","BHARTIARTL","BSE","DIVISLAB","DRREDDY","EICHERMOT","ETERNAL","HCLTECH","HDFCBANK","HDFCLIFE","HINDALCO","ICICIBANK","INDIGO","INDUSINDBK","INFY","JIOFIN","KOTAKBANK","LT","M&M","MARUTI","MAXHEALTH","RELIANCE","SBIN","SHRIRAMFIN","TATACONSUM","TCS","TECHM","TITAN","TMPV"]   # B604 (owner 17 Dec): 36 shares (was 51)
@@ -13357,6 +13346,8 @@ console.log('BOT KING Lightweight Charts ready');
     icons=[ft.Icons.DASHBOARD,ft.Icons.TABLE_CHART,ft.Icons.SETTINGS,ft.Icons.SEARCH,ft.Icons.LIST,ft.Icons.CANDLESTICK_CHART]
     names=["होम","ऑप्शन","सेटिंग्स","Scanner","वॉचलिस्ट","Chart"]
     pages.append(reports);icons.append(ft.Icons.ASSESSMENT);names.append("रिपोर्ट")   # B548: page 6 = Reports
+    def crypto_tab():return [crypto_section()]
+    pages.append(crypto_tab);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append("क्रिप्टो")   # B624: page 7 = crypto (Delta, paper)
     page_switch_at=[0.0]   # B618 fix 1: monotonic time of the last page switch / rebuild
     def remember_scroll(e):
         if time.monotonic()-page_switch_at[0]<0.6:return   # B618 fix 1: the swap itself fires a scroll to 0 - it must not overwrite the page's saved place
@@ -13366,7 +13357,7 @@ console.log('BOT KING Lightweight Charts ready');
     body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=3,on_scroll=remember_scroll,on_scroll_interval=250)   # B601: cards 5 apart
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
-    if current[0] not in (0,1,2,4):current[0]=0   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
+    if current[0] not in (0,1,2,4,7):current[0]=0   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
     async def restore_scroll(i):
         await asyncio.sleep(.05)
         if current[0]==i:
@@ -13424,7 +13415,7 @@ console.log('BOT KING Lightweight Charts ready');
             drain_navigation()
     nav_items=[]
     navbar_buttons={}
-    NAV_ORDER=(0,1,4,2)   # B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
+    NAV_ORDER=(0,1,4,2,7)   # B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
     for j in range(len(pages)):
         icon=ft.Icon(icons[j],color=MUTED,size=19)
         label=ft.Text(names[j],size=13,color=MUTED,max_lines=1,no_wrap=True,overflow=ft.TextOverflow.ELLIPSIS,text_align=ft.TextAlign.CENTER)

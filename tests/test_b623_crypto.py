@@ -173,6 +173,8 @@ class EngineTests(unittest.TestCase):
             self.assertTrue(any(l.startswith("CR|") for l in st["lines"]))
             self.assertTrue(any(l.startswith("CT|anmol_stop*") for l in st["lines"]))
             self.assertTrue(st["coins"][0]["sides"]["L"]["open"] and st["coins"][0]["sides"]["S"]["open"])   # hedge opened both sides
+            self.assertEqual(st["coins"][0]["tracks"]["safe30_stop"]["L"]["max"], 6)   # B624: each track's own average count
+            self.assertEqual(st["coins"][0]["tracks"]["anmol_stop"]["L"]["max"], 10)
 
     def test_ram_guard_pauses_and_resumes_with_gap_replay(self):
         with tempfile.TemporaryDirectory() as d:
@@ -182,13 +184,17 @@ class EngineTests(unittest.TestCase):
             e.once()
             ce.mem_avail_mb = lambda: 90
             t[0] += 60
+            self.assertEqual(e.once(), 10)   # B624: one low read is only re-checked
+            self.assertNotEqual(e.mode, "PAUSED")
+            t[0] += 10
             self.assertEqual(e.once(), 30)
             self.assertEqual(e.mode, "PAUSED")
+            self.assertEqual(e.pause_info["free"], 90)
             ce.mem_avail_mb = lambda: 300
             t[0] += 60
             e.once()
-            self.assertEqual(e.mode, "PAUSED")   # must stay high 5 minutes first
-            t[0] += 301
+            self.assertEqual(e.mode, "PAUSED")   # must stay high 2 minutes first
+            t[0] += 121
             e.once()
             self.assertNotEqual(e.mode, "PAUSED")
             self.assertEqual(e.pauses, 1)
@@ -222,7 +228,9 @@ class WiringTests(unittest.TestCase):
     def test_home_switch_and_client(self):
         main = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
         dash = main[main.index("    def dashboard():"):main.index("    search=ft.TextField(")]
-        self.assertIn('if prefs.get("segment")=="crypto":return [segment_bar(),crypto_section()]', dash)
+        self.assertNotIn("segment_bar", dash)   # B624: crypto is its own tab now
+        self.assertIn("NAV_ORDER=(0,1,4,2,7)", main)
+        self.assertIn("lambda:current[0]==7 and crypto_gen[0]==gen", main)
         self.assertIn("market_board_card(),", dash)
         cl = (ROOT / "src" / "clone_v2_gateway.py").read_text(encoding="utf-8")
         self.assertIn('"crypto/state","crypto/settings","crypto/cmd"', cl)
@@ -235,3 +243,38 @@ class WiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PagePaintTests(unittest.TestCase):
+    def test_panel_paints_engine_state_for_every_track(self):
+        import flet as ft
+        import crypto_page
+        with tempfile.TemporaryDirectory() as d:
+            t = [1766140000.0]
+            mem = ce.mem_avail_mb
+            ce.mem_avail_mb = lambda: 400
+            try:
+                e = ce.Engine(base=d, now=lambda: t[0], fetch=EngineTests.fake.__get__(EngineTests()))
+                e.once()
+                st = json.load(open(os.path.join(d, "state.json")))
+            finally:
+                ce.mem_avail_mb = mem
+        st["pause"] = {"at": 1766140000, "free": 95}
+        st["mode"] = "PAUSED"
+        cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER")}
+        p = crypto_page.CryptoPanel(ft, object(), object(), cols, lambda: False, cache={"state": st})
+        for view in crypto_page.TRACK_NAMES:
+            p.cache["view"] = view
+            p.paint()
+        texts = []
+
+        def walk(c):
+            if isinstance(c, ft.Text):
+                texts.append(c.value)
+            for ch in c._get_children():
+                walk(ch)
+        walk(p.control)
+        joined = " | ".join(texts)
+        self.assertIn("औसत 0/6", joined)   # the 30% track's own count (last view painted = safe30_nostop)
+        self.assertIn("खाली RAM 95 MB", joined)
+        self.assertTrue(p.settings_built)

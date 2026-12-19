@@ -3460,3 +3460,10 @@ Owner approved the final list (items 1-19, decisions A-E: both stop variants, bo
 3. Gateway: GET /clone-v2/crypto/state, POST /clone-v2/crypto/settings, POST /clone-v2/crypto/cmd (start/stop/close_all/reset). Installer: crypto steps never block the NSE install (NOTE only); nightly backup gets crypto/ledger.jsonl + crypto/engine.json.
 4. Code report: CR/CX/CT/CF/CE lines. App (OTA): Home "NSE (Dhan) | क्रिप्टो (Delta)" switch, src/crypto_page.py (tracks, coins, LONG|SHORT cards, START/STOP/सब बंद with confirm, report copy, closed trades folded, settings fold).
 Tests: tests/test_b623_crypto.py 22 PASS; related 1300 tests PASS after test_v3_b244 route count 35->38. CI: PENDING at push.
+
+## B624 — crypto tab fixes after OTA 1273 test (owner 19 Dec "हाँ, बनाओ")
+1. Crypto is its own 5th bottom tab "क्रिप्टो" (page 7, NAV_ORDER 0,1,4,2,7); the Home NSE/crypto switch is removed (Home is as before B623).
+2. "रुका (RAM कम)" with 325 MB free: the guard paused on a single low MemAvailable read (a short dip, e.g. report build or restart) and waited 5 min. Now it needs 2 low reads 10 s apart, resumes after 2 min >= 180 MB, and the header says when and at how much free RAM it paused.
+3. Report button: text only, taller (Hindi marks no longer cut); START/STOP/सब बंद 34 px.
+4. Cards: track chips choose which of the 4 tracks the LONG|SHORT cards show; each shows its own average count (Anmol /10, 30% सुरक्षित /6). Closed trades follow the chosen track.
+Tests: test_b623_crypto 23 PASS; related 1312 PASS (nav tests now expect 5 tabs).

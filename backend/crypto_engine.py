@@ -420,6 +420,8 @@ class Engine:
         self.mode = "START"
         self.paused_since = st.get("paused_since") or 0
         self.high_since = 0
+        self.low_reads = 0
+        self.pause_info = st.get("pause_info") or {}
         self.err = 0
         self.last_err = ""
         self.feed_ok_at = 0
@@ -650,27 +652,30 @@ class Engine:
             ln = self.lean.get(c) or ("—", 50, False)
             row = {"coin": c, "sym": SYMBOL[c], "px": px, "chg1h": chg, "fund": tk.get("fund"), "oi": tk.get("oi"), "lean": ln[0], "conf": ln[1],
                    "strong": ln[2], "votes": self.votes.get(c, {}), "adx": (self.regime.get(c) or {}).get("adx"), "atr": (self.regime.get(c) or {}).get("atr"),
-                   "on": self.settings["coins"].get(c, True), "sides": {}}
-            for s in ("L", "S"):
-                sd = self.sides["%s|%s|%s" % (main, c, s)]
-                cfg = track_cfg(self.settings, main)
-                avgp = side_avg(sd)
-                nxt = None
-                if sd["qty"] and sd["n"] < cfg["max_avg"]:
-                    stp = cfg["steps"][min(sd["n"], len(cfg["steps"]) - 1)]
-                    nxt = sd["last"] * (1 - stp / 100) if s == "L" else sd["last"] * (1 + stp / 100)
-                tpx = (avgp * (1 + cfg["tp_target"] / 100) if s == "L" else avgp * (1 - cfg["tp_target"] / 100)) if sd["qty"] else None
-                row["sides"][s] = {"open": bool(sd["qty"]), "avg": round(avgp, 6) if sd["qty"] else None, "n": sd["n"], "max": cfg["max_avg"],
-                                   "upnl": round(side_upnl(sd, px or 0), 2), "next": round(nxt, 6) if nxt else None, "tp": round(tpx, 6) if tpx else None,
-                                   "first": sd["first"] or None, "wallet": round(sd["wallet"], 2), "cycles": sd["cycles"], "pnl": round(sd["pnl"], 2),
-                                   "notional": round(sd["qty"] * (px or 0), 2)}
+                   "on": self.settings["coins"].get(c, True), "sides": {}, "tracks": {}}
+            for tr in TRACKS:   # B624: every track's ladders, so the phone can show the chosen track with its own average count
+                cfg = track_cfg(self.settings, tr)
+                row["tracks"][tr] = {}
+                for s in ("L", "S"):
+                    sd = self.sides["%s|%s|%s" % (tr, c, s)]
+                    avgp = side_avg(sd)
+                    nxt = None
+                    if sd["qty"] and sd["n"] < cfg["max_avg"]:
+                        stp = cfg["steps"][min(sd["n"], len(cfg["steps"]) - 1)]
+                        nxt = sd["last"] * (1 - stp / 100) if s == "L" else sd["last"] * (1 + stp / 100)
+                    tpx = (avgp * (1 + cfg["tp_target"] / 100) if s == "L" else avgp * (1 - cfg["tp_target"] / 100)) if sd["qty"] else None
+                    row["tracks"][tr][s] = {"open": bool(sd["qty"]), "avg": round(avgp, 6) if sd["qty"] else None, "n": sd["n"], "max": cfg["max_avg"],
+                                            "upnl": round(side_upnl(sd, px or 0), 2), "next": round(nxt, 6) if nxt else None, "tp": round(tpx, 6) if tpx else None,
+                                            "first": sd["first"] or None, "wallet": round(sd["wallet"], 2), "cycles": sd["cycles"], "pnl": round(sd["pnl"], 2),
+                                            "notional": round(sd["qty"] * (px or 0), 2)}
+            row["sides"] = row["tracks"][main]
             coins.append(row)
         acc = {f: {"n": v["n"], "pct": round(100.0 * v["hit"] / v["n"]) if v["n"] else None} for f, v in self.shadow.items()}
         st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,
               "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
               "coins": coins, "tracks": tracks, "shadow": acc, "settings": self.settings, "events": list(self.events), "live_orders": False,
-              "recent": [r for r in self.recent if r.get("track") == main][-15:]}
+              "recent": list(self.recent)[-60:], "pause": self.pause_info}
         st["lines"] = report_lines(st)
         return st
 
@@ -679,7 +684,7 @@ class Engine:
         _write(os.path.join(self.dir, "state.json"), self.state())
         if full or t - self.last_save > 30:
             _write(os.path.join(self.dir, "engine.json"), {"sides": self.sides, "shadow": self.shadow, "last_cmd": self.last_cmd, "fund_at": self.fund_at,
-                                                           "pauses": self.pauses, "gap_min": self.gap_min, "paused_since": self.paused_since,
+                                                           "pauses": self.pauses, "gap_min": self.gap_min, "paused_since": self.paused_since, "pause_info": self.pause_info,
                                                            "events": list(self.events), "recent": list(self.recent)})
             self.last_save = t
 
@@ -691,7 +696,12 @@ class Engine:
         self.apply_cmd()
         avail = mem_avail_mb()
         t_ist = datetime.fromtimestamp(t, IST)
-        if self.mode != "PAUSED" and avail is not None and avail < self.settings["ram_pause_mb"]:
+        low = avail is not None and avail < self.settings["ram_pause_mb"]
+        self.low_reads = self.low_reads + 1 if low else 0
+        if self.mode != "PAUSED" and low and self.low_reads < 2:
+            return 10   # B624: one low read (a report build / restart blip) is checked again in 10 s before pausing
+        if self.mode != "PAUSED" and low:
+            self.pause_info = {"at": int(t), "free": avail}
             self.mode = "PAUSED"
             self.paused_since = t
             self.pauses += 1
@@ -702,7 +712,7 @@ class Engine:
         if self.mode == "PAUSED":
             if avail is not None and avail >= self.settings["ram_resume_mb"]:
                 self.high_since = self.high_since or t
-                if t - self.high_since >= 300:
+                if t - self.high_since >= 120:   # B624: 2 minutes of enough free RAM (was 5)
                     self.mode = "RESUME"
                     self.note("RESUME free %d MB" % avail)
                     try:
@@ -711,6 +721,7 @@ class Engine:
                     except Exception as exc:
                         self.note("gap fail " + type(exc).__name__)
                     self.paused_since = 0
+                    self.pause_info = dict(self.pause_info, resumed=int(t))
             else:
                 self.high_since = 0
             if self.mode == "PAUSED":
