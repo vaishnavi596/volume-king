@@ -28,9 +28,9 @@ class CloneClosedSessionGatewayTests(unittest.TestCase):
         self.assertLess(quote,activation)
         branch=body[session_gate:no_quote]
         self.assertIn("equity_session_closed_detail()",branch)
-        self.assertIn("market-data quotes unverified",branch)
-        self.assertIn("HIST cache only",branch)
-        self.assertIn("LIVE OFF",branch)
+        self.assertIn("भाव जाँचे नहीं",branch)
+        self.assertIn("सिर्फ़ पुराना डेटा",branch)
+        self.assertIn("असली ऑर्डर बंद",branch)
         self.assertNotIn("provider_changed(",branch)
         self.assertNotIn("dhan_feed.activate_with_quote",branch)
         self.assertNotIn("provider_generation",branch)
