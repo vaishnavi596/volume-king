@@ -173,10 +173,31 @@ class CryptoPanel:
             self.box(closed or [self.t("अभी कोई बंद सौदा नहीं", 10, c["MUTED"])]),
             self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 10), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 10, c["MUTED"])])],
             collapsed_text_color=c["GOLD"], text_color=c["GOLD"], initially_expanded=False, tile_padding=0)
-        self.live.controls = [self.box([head, buttons]), tracks, coins, ladders, folds]
+        self.live.controls = [self.box([head, buttons]), self.pnl_box(st, view), tracks, coins, ladders, folds]
         if not self.settings_built and st.get("settings"):
             self.settings_host.content = self.settings_fold(st["settings"])
             self.settings_built = True
+
+    def pnl_box(self, st, view):
+        """B626 (owner 19 Dec "अभी बनाओ"): total profit/loss of the chosen track on top - closed (already net of fees and funding) +
+        running, overall and one line per coin."""
+        ft, c = self.ft, self.c
+        rows, tc, tu = [], 0.0, 0.0
+        for r in st.get("coins") or []:
+            sides = (r.get("tracks") or {}).get(view) or {}
+            cl = sum(float((sides.get(x) or {}).get("pnl") or 0) for x in ("L", "S"))
+            up = sum(float((sides.get(x) or {}).get("upnl") or 0) for x in ("L", "S"))
+            tc, tu = tc + cl, tu + up
+            col = c["GREEN"] if cl + up >= 0 else c["RED"]
+            rows.append(ft.Row([self.t(r["coin"], 11, None, True), self.t("बंद %s$" % _f(cl), 10, c["MUTED"]), self.t("चल %s$" % _f(up), 10, c["MUTED"]),
+                                self.t("नेट %s$" % _f(cl + up), 11, col, True)], spacing=0, alignment=ft.MainAxisAlignment.SPACE_BETWEEN))
+        tv = (st.get("tracks") or {}).get(view) or {}
+        net = tc + tu
+        top = ft.Row([self.t("कुल लाभ-हानि • " + TRACK_NAMES.get(view, view), 11, c["GOLD"], True),
+                      self.t("नेट %s$" % _f(net), 13, c["GREEN"] if net >= 0 else c["RED"], True)], wrap=True, spacing=8,
+                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+        sub = self.t("बंद %s$ + चल रहे %s$ • इनमें कटी फ़ीस %s$ और funding %s$" % (_f(tc), _f(tu), _f(tv.get("fees")), _f(tv.get("fund"))), 10, c["MUTED"])
+        return self.box([top, sub] + rows)
 
     def ladder_lines(self, d):
         c = self.c

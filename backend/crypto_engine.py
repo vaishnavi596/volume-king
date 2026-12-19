@@ -277,6 +277,7 @@ def _fill(sd, px, margin, lev, fee_pct):
     fee = notional * fee_pct / 100
     sd["fees"] += fee
     sd["wallet"] -= fee
+    sd["pnl"] -= fee   # B626: entry fees count in the profit/loss too (exit fees already did)
     sd["last"] = px
 
 

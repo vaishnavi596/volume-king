@@ -3475,3 +3475,6 @@ Tests: test_b623_crypto 23 PASS; related 1312 PASS (nav tests now expect 5 tabs)
 4. Filters: new VOL vote (last completed 1h volume >= 1.5x the 20-hour average, candle direction); votes weighted by shadow hit-rate (0.5x-1.5x after 20 samples), like the NSE weighted vote.
 5. Paper wallet per side 500 -> 600 (one-time migration: settings + +100 on every existing side, engine.json ver 2).
 Later (owner): gold/silver own thresholds, keep shadow samples over restarts, IV/basis filters. Tests: test_b623_crypto 29 PASS + nav/report 77 PASS.
+
+## B626 — crypto "कुल लाभ-हानि" block (owner 19 Dec "अभी बनाओ")
+Top of the crypto tab: total net of the chosen track (closed + running) and one row per coin (closed / running / net); fees and funding of the track shown. Engine: entry fees now also subtract from pnl (exit fees and funding already did), so "closed" is fully net. Default wallet stays $600 (owner did not ask to change it).

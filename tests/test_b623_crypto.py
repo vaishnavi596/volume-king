@@ -331,5 +331,7 @@ class PagePaintTests(unittest.TestCase):
         self.assertTrue(p.settings_built)
         self.assertTrue("काफ़ी" in joined or " कम" in joined)
         self.assertTrue(any(x.startswith("सीढ़ी: ") for x in texts))
+        self.assertTrue(any(x.startswith("कुल लाभ-हानि • 30% सुरक्षित") for x in texts))   # B626: follows the chosen track
+        self.assertTrue(any(x.startswith("बंद ") and "funding" in x for x in texts))
         self.assertTrue(any("35%:" in x and "चाहिए $" in x for x in texts))
         self.assertNotIn("selectable=True", (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8"))
