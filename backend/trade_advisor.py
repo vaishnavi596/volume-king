@@ -288,16 +288,16 @@ def option_entry(call, spot, strike, expiry_ts, premium, ctx, now):
     if days <= 1:
         notes.append("एक्सपायरी का दिन: समय-क्षय तेज़ है, ज़्यादा देर रुकने का नुकसान है")
     if ext > 1.5:
-        notes.append("अंडरलाइंग VWAP से %.1f ATR आगे निकल चुका है (चढ़ा हुआ)" % ext)
+        notes.append("अंडरलाइंग VWAP से %.1f ATR आगे निकल चुका है (%s हुआ)" % (ext, "चढ़ा" if call else "गिरा"))   # B622d: PE side says fallen
     if base["verdict"] == "न लें" or pct < 45:
         plan = "AVOID"
         text = "अभी न लगाएँ: बाज़ार इस दिशा में साथ नहीं (%d%% संकेत)" % pct
     elif ext > 1.5 and wait and pct >= 55:
         plan = "WAIT"
-        text = "रुककर लगाइए: अंडरलाइंग चढ़ा हुआ है। पुलबैक पर प्रीमियम लगभग %.2f तक आ सकता है (पक्का नहीं)" % wait[0]["premium"]
+        text = "रुककर लगाइए: अंडरलाइंग %s हुआ है। पुलबैक पर प्रीमियम लगभग %.2f तक आ सकता है (पक्का नहीं)" % (("चढ़ा" if call else "गिरा"), wait[0]["premium"])
     elif ext > 1.5 and pct >= 55:
         plan = "WAIT"
-        text = "रुकिए: अंडरलाइंग बहुत चढ़ा हुआ है, पुलबैक का इंतज़ार कीजिए। जल्दी लेनी ही हो तो %.2f से ऊपर नहीं" % max_pay
+        text = "रुकिए: अंडरलाइंग बहुत %s हुआ है, पुलबैक का इंतज़ार कीजिए। जल्दी लेनी ही हो तो %.2f से ऊपर नहीं" % (("चढ़ा" if call else "गिरा"), max_pay)
     elif rr_now >= 1.5 and pct >= 60:
         plan = "NOW"
         text = "अभी लगा सकते हैं, पर %.2f से ऊपर नहीं" % max_pay

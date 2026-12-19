@@ -1556,7 +1556,7 @@ def app_main(page:ft.Page):
             note("54-symbol filters • "+str(coverage_counts["ANALYZED"])+" analyzed • "+
                  str(coverage_counts["ERROR"])+" errors • "+str(coverage_counts["INSUFFICIENT"])+
                  " insufficient • "+str(coverage_counts["PENDING"])+" pending") if dhan else note("Selected-feed analysis coverage"),
-            ft.ExpansionTile(title=note("Diagnostics • 51 equities + 3 indices"),initially_expanded=False,controls=details),
+            ft.ExpansionTile(title=note("जाँच विवरण • %d शेयर + 3 इंडेक्स"%max(0,len([x for x in all_watch_symbols() if x not in ("NIFTY","BANKNIFTY","SENSEX","FINNIFTY")]))),initially_expanded=False,controls=details),
             ft.TextButton("Retry data",on_click=lambda e:page.run_task(retry_selected_data))
         ],spacing=2)
     def news_event_overview():
@@ -3311,7 +3311,7 @@ def app_main(page:ft.Page):
             values=list(dict.fromkeys(symbols+([picker.value] if picker.value else [])+(["Custom"] if picker is bot_symbol else [])))
             picker.options=[ft.dropdown.Option(x) for x in values]
     def symbol_search(picker):
-        field=ft.TextField(label="Find stock / index",hint_text="TCS, HDFCBANK, NIFTY…",dense=True)
+        field=ft.TextField(label="शेयर / इंडेक्स खोजें",hint_text="TCS, HDFCBANK, NIFTY…",dense=True)
         def search_symbols(e):
             query=(field.value or "").strip().upper()
             values=selection_symbols()+(["Custom"] if picker is bot_symbol else [])
@@ -3550,6 +3550,7 @@ def app_main(page:ft.Page):
         b=max(2,min(98,int(round(b))))
         return ft.Row([ft.Container(expand=b,height=height,bgcolor=GREEN,border_radius=3),
                        ft.Container(expand=100-b,height=height,bgcolor=RED,border_radius=3)],spacing=1)
+    mh_full=set()   # B622d: cards whose full move history was asked for
     def move_hist_block(sym):
         """B492: compact move history in the watchlist card: per day the biggest rise / fall inside any 30 minutes (the journal's winning window is 5-30 min), when it started, dark colour blocks by size."""
         try:
@@ -3557,7 +3558,8 @@ def app_main(page:ft.Page):
             r=(doc.get("rows") or {}).get(sym) if isinstance(doc,dict) else None
             if not r:
                 return txt("📜 चाल: लोड हो रहा…" if not isinstance(doc,dict) else "📜 चाल: इस नाम का इतिहास अभी नहीं",10,MUTED)
-            days=list(r.get("days") or [])   # B547 (owner 12 Dec): every stored day (was the last 7); scroll sideways for older days
+            days_all=list(r.get("days") or [])   # B547 (owner 12 Dec): every stored day (was the last 7); scroll sideways for older days
+            days=days_all if sym in mh_full else days_all[-10:]   # B622d (owner 19 Dec): newest 10 days on the card (page copy was 66k chars); tap for all
             n=len(days)
             def tile(v,up,w=44,dim=False):
                 if not isinstance(v,(int,float)):return ft.Container(width=w,content=txt("–",11,MUTED),alignment=ft.alignment.center,padding=1)
@@ -3583,6 +3585,12 @@ def app_main(page:ft.Page):
                     elif dr=="U":up_n+=1
                 m30=("↑%.1f"%u if dr=="U" else "↓%.1f"%dd) if isinstance(u,(int,float)) and isinstance(dd,(int,float)) else "–"
                 cols.append(ft.Column([txt(lab,9,MUTED),tile2(hi_,"u"),tile2(cl_,"c"),tile2(lo_,"d"),txt(m30,9,GREEN if dr=="U" else RED if dr=="D" else MUTED,True)],spacing=2,horizontal_alignment=ft.CrossAxisAlignment.CENTER))
+            if len(days_all)>len(days):
+                def _more(e,s=sym):
+                    mh_full.add(s)
+                    try:fill_watch()
+                    except Exception as exc:log_error("mh_more",exc)
+                cols.insert(0,ft.Container(content=txt("+%d\nपुराने"%(len(days_all)-len(days)),9,GOLD,True),on_click=_more,padding=2))
             have=sum(1 for d in days if len(d)>5 and isinstance(d[4],(int,float)))
             lines=[ft.Row([txt("📜 चाल",11,GOLD,True),txt("%d दिन%s%s"%(n," ⚠" if n<5 else ""," • ← पुराने दिन स्क्रॉल करें" if n>6 else ""),10,MUTED),txt("A" if r.get("list")=="A" else "B" if r.get("list")=="B" else "",10,GOLD,True)],spacing=6),
                    ft.Row([label_col,ft.Row(cols,spacing=3,scroll=ft.ScrollMode.AUTO,auto_scroll=True,expand=True)],spacing=3)]   # B547: labels stay put, the newest day shows first
@@ -4706,7 +4714,7 @@ def app_main(page:ft.Page):
             ft.Row(([ft.TextButton("↩ हटे नाम वापस लाएँ ("+str(len(missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES)))+" कम)",on_click=restore_default_watch,style=ft.ButtonStyle(color=GOLD,padding=2))]
                     if missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES) else [])+[restore_note],spacing=4,wrap=True,
                    visible=bool(missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES) or restore_note.value)),   # B620 (owner 18 Dec): this empty row was the big gap under the search box
-            ft.Row([ft.TextButton(text={"All":"सब","Bullish":"बुलिश","Bearish":"बेयरिश","Neutral":"न्यूट्रल"}[n]+" "+str(watch_chip_counts().get(n,0)),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(GREEN if n=="Bullish" else RED if n=="Bearish" else ORANGE) if watch_filter[0]==n else MUTED,padding=2,visual_density=ft.VisualDensity.COMPACT)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2,height=28),
+            ft.Row([ft.TextButton(text={"All":"सब","Bullish":"बुलिश","Bearish":"बेयरिश","Neutral":"न्यूट्रल"}[n]+" "+str(watch_chip_counts().get(n,0))+(" शेयर" if n=="All" else ""),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(GREEN if n=="Bullish" else RED if n=="Bearish" else ORANGE) if watch_filter[0]==n else MUTED,padding=2,visual_density=ft.VisualDensity.COMPACT)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2,height=28),
             watch_batch_card(),
             remembered_fold("watch_add","नाम जोड़ें",[ft.Row([add_symbol,ft.ElevatedButton("जोड़ें",on_click=add_watch,bgcolor=GREEN,color=BG)]),feedback]),
             watch_list]
@@ -5241,7 +5249,7 @@ def app_main(page:ft.Page):
             expiry.read_only=True
             # Never show calculated calendar dates as broker-listed contracts.
             expiry.value=""
-            option_expiry_note.value="Loading Dhan broker-listed expiries for "+str(chain_symbol.value)
+            option_expiry_note.value=("Dhan से एक्सपायरी आ रही है • "+str(chain_symbol.value)) if dhan_feed.connected else "एक्सपायरी सर्वर की चेन से • फ़ोन खुद Dhan से नहीं जुड़ता"   # B622d
         prefs.update(option_symbol=chain_symbol.value,option_expiry_choice=option_expiry_choice.value,option_expiry=expiry.value or "")
         save()
         if e is not None:
@@ -6764,13 +6772,18 @@ def app_main(page:ft.Page):
         if not res.get("ok"):
             pin_rows.controls.append(note("PIN फ़ोन सूची नहीं मिली ("+str(res.get("reason"))+")"))
         else:
+            _old_rows=[]
             for sess in res.get("sessions",[]):
                 async def out(ev,i=sess["id"]):
                     await asyncio.to_thread(clone_v2_gateway.pin_revoke,i);await pin_sessions_refresh()
-                pin_rows.controls.append(ft.Row([
+                _row=ft.Row([
                     ft.Column([txt("%s • मोबाइल …%s"%(sess.get("name") or "Phone",sess.get("mobile_tail","")),13,WHITE,True),
                                note("आख़िरी बार: "+fmt_seen(sess.get("last_seen")))],spacing=0,expand=True),
-                    ft.OutlinedButton("साइन-आउट",on_click=lambda ev,r=out:page.run_task(r,ev))],vertical_alignment=ft.CrossAxisAlignment.CENTER))
+                    ft.OutlinedButton("साइन-आउट",on_click=lambda ev,r=out:page.run_task(r,ev))],vertical_alignment=ft.CrossAxisAlignment.CENTER)
+                try:_recent=time.time()-float(sess.get("last_seen") or 0)<24*3600
+                except (TypeError,ValueError):_recent=True
+                (pin_rows.controls if _recent else _old_rows).append(_row)   # B622d (owner 19 Dec): only the last 24 h in view
+            if _old_rows:pin_rows.controls.append(ft.ExpansionTile(title=note("पुराने (%d) • 24 घंटे से नहीं दिखे"%len(_old_rows)),initially_expanded=False,dense=True,controls=_old_rows))
             if not res.get("sessions"):pin_rows.controls.append(note("अभी PIN से कोई फ़ोन साइन-इन नहीं"))
         try:page.update()
         except Exception as exc:log_error("pin_sessions_paint",exc)
@@ -9547,7 +9560,7 @@ def app_main(page:ft.Page):
                 content.insert(0,section('सर्वर से जुड़ें • मोबाइल + पिन',ft.Column([ft.Row([pin_mobile, pin_code], spacing=6, wrap=True),
                     ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG),connection_status,
                     note('नए इंस्टॉल में बस यही दो चीज़ें • पिन सर्वर पर पहले से बना है • जुड़ते ही सर्वर से सब डेटा आएगा')],spacing=6)))
-            adv.append(section('ब्रोकर और डेटा स्रोत', ft.Column([broker, broker_info, source, credential_column] + ([] if _pin_top else [ft.Row([pin_mobile, pin_code], spacing=6, wrap=True)]) + [ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True)] + ([] if _pin_top else [connection_status]) + [note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])))
+            adv.append(section('ब्रोकर और डेटा स्रोत', ft.Column([broker, broker_info, source, credential_column] + ([] if _pin_top else [ft.Row([pin_mobile, pin_code], spacing=6, wrap=True)]) + [ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.ExpansionTile(title=note('पुराने टूल (SSK से जुड़ना, Dhan ब्राउज़र, जाँच)'), initially_expanded=False, dense=True, controls=[ft.Row([ft.OutlinedButton('Authorize Dhan in Browser (Clone)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('Connect Clone V2 (SSK)', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('Disconnect Clone V2', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Check Clone B3 Dhan Quotes (test only)', on_click=check_clone_v2_market)], wrap=True), note('Dhan Browser → SSK → Check Quotes. Existing Oracle callback: /dhan/callback. Quote timestamps unverified; live orders OFF.')])] + ([] if _pin_top else [connection_status]) + [])))
             adv.append(device_control_section())
             content.append(paper_settings_card())
         adv.extend([
@@ -11722,7 +11735,9 @@ console.log('BOT KING Lightweight Charts ready');
         c=desk_cache.get("cards")
         b=(c or {}).get("picks") if isinstance(c,dict) else None
         if not isinstance(b,dict) or not isinstance(b.get("rows"),list) or not b["rows"]:return None
-        if desk_old(b.get("at"),240):return None
+        try:_age=time.time()-float(b.get("at") or 0)
+        except (TypeError,ValueError):_age=1e9
+        if _age>240:return None   # B622d (owner 19 Dec): the phone copy no longer brings back old picks (Friday's showed on Saturday's first open)
         return b
     def pick_open_ticket(r,mode="now"):
         """Board row -> Options ticket, filled with the board's strike, premium, lots, stop and target (all still editable).
@@ -11850,9 +11865,9 @@ console.log('BOT KING Lightweight Charts ready');
             if r.get("strike") and (good or wt):
                 extra=[txt("%s लॉट • SL ₹%s • टारगेट ₹%s%s"%(r.get("lots"),r.get("stop"),r.get("target"),(" • प्रतीक्षा ₹%s"%r["wait"]) if (wt and r.get("wait")) else ""),9,MUTED)]
             if wt and r.get("why"):   # B364: a waiting name says WHY it waits (advisor text: stretched price / weak risk:reward / better premium nearby)
-                extra.append(txt("क्यों रुकें: "+str(r["why"])[:90],9,GOLD))
+                _wy=txt("क्यों रुकें: "+str(r["why"]),9,GOLD);_wy.max_lines=2;_wy.overflow=ft.TextOverflow.ELLIPSIS;extra.append(_wy)   # B622d: whole reason, up to 2 lines
             if r.get("strike") and not (good or wt) and r.get("why"):   # B358: a refused name says WHY right under its row
-                extra=[txt("क्यों नहीं: "+str(r["why"])[:80],9,MUTED)]
+                _wn=txt("क्यों नहीं: "+str(r["why"]),9,MUTED);_wn.max_lines=2;_wn.overflow=ft.TextOverflow.ELLIPSIS;extra=[_wn]
             cell=ft.Container(content=ft.Column([line]+extra,spacing=0),padding=ft.padding.symmetric(vertical=2),
                               on_click=(lambda e,v=r:pick_dialog(v)) if (r.get("strike") and (good or wt)) else None)
             rows.append(cell)
@@ -12463,6 +12478,11 @@ console.log('BOT KING Lightweight Charts ready');
             result=doctor_sum.build(master,active,checks,ctx,stamp)
             prev=doctor_cache["prev_errors"]
             doctor_cache["result"]=result;doctor_cache["at"]=stamp;doctor_cache["msg"]=""
+            try:   # B622d (owner 19 Dec): the last check is kept on the phone, so a reopened app shows it at once instead of "अभी जाँच नहीं हुई"
+                _e,_w,_h=result["counts"];_dl={"e":int(_e),"w":int(_w),"at":stamp};_old=prefs.get("doctor_last") or {}
+                if (_old.get("e"),_old.get("w"))!=(_dl["e"],_dl["w"]) or time.time()-float(_old.get("t") or 0)>600:
+                    _dl["t"]=time.time();prefs["doctor_last"]=_dl;save()
+            except Exception as exc:log_error("doctor_last",exc)
             n=len(result["errors"])
             doctor_cache["prev_errors"]=n
             if announce and n and (prev is None or n>prev) and app_active[0]:
@@ -12599,13 +12619,18 @@ console.log('BOT KING Lightweight Charts ready');
     def doctor_status_text():
         r=doctor_cache.get("result")
         if doctor_cache["busy"]:return "जाँच चल रही है…",GOLD
-        if not r:return (doctor_cache.get("msg") or "अभी जाँच नहीं हुई"),(RED if str(doctor_cache.get("msg") or "").startswith("जाँच में") else MUTED)
+        if not r:
+            _dl=prefs.get("doctor_last") if not doctor_cache.get("msg") else None
+            if isinstance(_dl,dict) and _dl.get("at"):   # B622d: last check from the phone copy until the fresh one runs
+                e_,w_=int(_dl.get("e") or 0),int(_dl.get("w") or 0)
+                return ("पिछली जाँच: "+("❌ %d गड़बड़ी"%e_ if e_ else "⚠ %d सावधानी"%w_ if w_ else "✅ सब ठीक")),(RED if e_ else GOLD if w_ else GREEN)
+            return (doctor_cache.get("msg") or "अभी जाँच नहीं हुई"),(RED if str(doctor_cache.get("msg") or "").startswith("जाँच में") else MUTED)
         e,w,h=r["counts"]
         return ("❌ %d गड़बड़ी"%e if e else "⚠ %d सावधानी"%w if w else "✅ सब ठीक"),(RED if e else GOLD if w else GREEN)
     def doctor_home_strip():
         def build():
             text,color=doctor_status_text()
-            at=doctor_cache.get("at")
+            at=doctor_cache.get("at") or (None if doctor_cache.get("result") else (prefs.get("doctor_last") or {}).get("at"))
             row=ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • अपने-आप जाँच",10,MUTED)],spacing=0,wrap=False),height=16)   # B619: one fixed line
             # B619 (owner 18 Dec): the temporary ARM line (B552) is gone; the data-age and feed lines always keep their own fixed slot,
             # so Home never moves when they come or go
@@ -15324,7 +15349,7 @@ console.log('BOT KING Lightweight Charts ready');
     def server_paper_section(show_controls=True):
         rep=paper_hb_cache.get("report") or {}
         if not clone_v2_gateway.connected:
-            return section("Server Paper • runs when phone is off",ft.Column([note("SSK/Oracle not connected • connect in Settings"),note("Live orders OFF • paper only")],spacing=6))
+            return section("सर्वर पेपर • फ़ोन बंद होने पर भी",ft.Column([note("सर्वर से नहीं जुड़ा • Settings में जोड़ें"),note("असली ऑर्डर बंद • सिर्फ़ पेपर")],spacing=6))
         ctr=[note(("Server engine OK • open "+str(rep.get("open_count"))+" • closed "+str(rep.get("closed_count"))+" • checked every 20 s in market hours")
                   if rep.get("reachable") else "Server engine not reachable yet ("+str(rep.get("reason","not checked"))+")"),
              note("Live orders OFF • paper only • stop-loss and target are checked by the server")]
@@ -15352,10 +15377,10 @@ console.log('BOT KING Lightweight Charts ready');
                 # B310 (owner 11:33): text uses the FULL width; the two buttons sit in one row under it (was: buttons beside a squeezed text column)
                 ft.Row(([] if (_live or {}).get("bot") else [ft.OutlinedButton("सुधारें",on_click=lambda e,p_=x:paper_edit_dialog(p_),height=34)])
                        +[ft.OutlinedButton("Close",on_click=lambda e,i=x["id"]:page.run_task(paper_server_close,i),height=34)],spacing=8)],spacing=4))
-        if not opens:ctr.append(note("No open server paper positions"))
+        if not opens:ctr.append(note("सर्वर पर कोई खुला पेपर सौदा नहीं"))
         for x in reversed(closed):
-            ctr.append(note("Closed "+x["symbol"]+" "+x["side"]+" • "+inadv.closed_lines(x)[0]["text"]))
-        return section("Server Paper • runs when phone is off",ft.Column(ctr,spacing=6))
+            ctr.append(note("बंद "+x["symbol"]+" "+x["side"]+" • "+inadv.closed_lines(x)[0]["text"]))
+        return section("सर्वर पेपर • फ़ोन बंद होने पर भी",ft.Column(ctr,spacing=6))
     def paper_heartbeat_snapshot():
         rep=paper_hb_cache.get("report")
         if rep is None:

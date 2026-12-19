@@ -3429,3 +3429,12 @@ Watchlist fallback candle fetches kept (run only when the server is away).
 2. Language picker taller (Hindi vowel marks were cut).
 3. "जोखिम % / ट्रेड" -> "जोखिम %"; 4. auto-bot "अंत समय" (hint HH:MM), ticket "SL ₹".
 5. Server-control fixed English replies shown in Hindi; a result older than 6 h says "पुराना".
+
+## B622d (19 Dec 2026, owner "हाँ, बनाओ") - first open, Settings/Options/Watchlist tidy, PE reason (phone + one server text line)
+1. picks_data: own 4-min age check; the phone copy no longer brings back old picks (Friday's showed at Saturday's first open). Doctor's last result kept in prefs (doctor_last) and shown as "पिछली जाँच: …" until the fresh check.
+2. Settings: old Clone buttons + English note folded into "पुराने टूल"; diagnostics title counts real shares ("%d शेयर + 3 इंडेक्स", was "51 equities").
+3. PIN sign-ins: only the last 24 h in view, the rest in "पुराने (N)".
+4. Options: Hindi search label, "सर्वर पेपर • फ़ोन बंद होने पर भी", Hindi closed lines; STOP_LOSS etc. mapped in v3_inline_advice; expiry note says it comes from the server chain when the phone has no Dhan link.
+5. Watchlist: "सब N शेयर"; move history shows the newest 10 days with a "+N पुराने" tile for all days (page copy was 66k chars).
+6. Server (backend/trade_advisor.py): wait/stretched reasons say "गिरा" for PE (was always "चढ़ा"). Text only.
+7. "क्यों रुकें"/"क्यों नहीं" full text, up to 2 lines (was cut at 90/80 chars).

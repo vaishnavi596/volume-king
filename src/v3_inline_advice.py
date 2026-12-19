@@ -314,7 +314,7 @@ def closed_lines(o):
     if pnl is None:
         return [line("बंद", "muted")]
     reason = str(o.get("reason") or "")
-    why = {"TARGET": "टारगेट लगा", "STOP": "स्टॉप लगा", "MANUAL": "हाथ से बंद", "SQUAREOFF": "दिन के अंत में बंद"}.get(reason.upper(), reason)
+    why = {"TARGET": "टारगेट लगा", "STOP": "स्टॉप लगा", "STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET_HIT": "टारगेट लगा", "SQUARE_OFF": "दिन के अंत में बंद", "TIME": "समय पूरा", "TRAIL": "ट्रेल स्टॉप लगा", "MANUAL": "हाथ से बंद", "SQUAREOFF": "दिन के अंत में बंद"}.get(reason.upper(), reason)
     return [line("%s • %s₹%s" % (why, "+" if pnl >= 0 else "-", _m(abs(pnl))), "good" if pnl > 0 else "bad" if pnl < 0 else "muted")]
 
 

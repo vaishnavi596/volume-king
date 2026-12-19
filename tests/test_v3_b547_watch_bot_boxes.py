@@ -87,8 +87,11 @@ class B547Tests(unittest.TestCase):
                     walk(y)
         walk(block)
         self.assertTrue(rows, "the day grid must scroll sideways")
-        self.assertEqual(len(rows[0].controls), 20)   # no day is trimmed
-        self.assertIn("20 दिन", " ".join(texts(block)))
+        self.assertEqual(len(rows[0].controls), 11)   # B622d (owner 19 Dec): newest 10 days + a "+10 पुराने" tile
+        self.assertIn("10 दिन", " ".join(texts(block)))
+        v["mh_full"].add("TCS")   # the tile asks for every day
+        rows.clear();walk(v["move_hist_block"]("TCS"))
+        self.assertEqual(len(rows[0].controls), 20)   # no day is lost
 
     def test_news_off_by_default(self):
         _, v = start()

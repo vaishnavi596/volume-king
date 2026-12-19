@@ -1016,7 +1016,7 @@ class B363NoDuplicateDistance(unittest.TestCase):
 class B364WhyWait(unittest.TestCase):
     def test_wiring(self):
         m=open(os.path.join(os.path.dirname(__file__),"..","src","main.py"),encoding="utf-8").read()
-        self.assertIn('"क्यों रुकें: "+str(r["why"])[:90]',m)
+        self.assertIn('"क्यों रुकें: "+str(r["why"]),9,GOLD);_wy.max_lines=2',m)   # B622d: whole reason, 2 lines
 
 
 class B365WaitOrder(unittest.TestCase):

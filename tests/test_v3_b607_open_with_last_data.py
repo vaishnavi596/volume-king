@@ -12,7 +12,7 @@ class OpenWithLastData(unittest.TestCase):
         self.assertIn('desk_cache["from_disk"]=float(saved["saved"])', SRC)
         self.assertIn('desk_host("disk_age",disk_age_note)', SRC)
         self.assertIn("पिछला डेटा • %s का • ताज़ा हो रहा है", SRC)
-        self.assertEqual(SRC.count("if desk_old("), 3)
+        self.assertEqual(SRC.count("if desk_old("), 2)   # B622d: picks no longer use the phone-copy exemption
 
     def test_first_prices_without_60s_wait(self):
         self.assertIn('await asyncio.sleep(1.5 if _quick else (4 if q.get("market_open") else 60))', SRC)
