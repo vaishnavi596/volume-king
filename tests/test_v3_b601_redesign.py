@@ -30,9 +30,9 @@ class B601Tests(unittest.TestCase):
         g = v["txt"].__globals__
         self.assertEqual((g["BG"], g["PANEL"], g["GREEN"], g["GOLD"], g["RED"]), ("#0B1118", "#151D26", "#2ED47A", "#F5A04A", "#FF5C6C"))
         sizes = {s: v["txt"]("x", s).size for s in (9, 10, 11, 12, 13, 14, 15, 17, 18, 20, 22)}
-        self.assertEqual(set(sizes.values()), {10, 12, 13, 16})   # B620: one size smaller
-        self.assertEqual(v["note"]("x").size, 10)   # B620
-        self.assertEqual(v["heading"]("x").size, 13)   # B620
+        self.assertEqual(set(sizes.values()), {11, 13, 14, 18})   # B622: one step back up
+        self.assertEqual(v["note"]("x").size, 11)   # B622
+        self.assertEqual(v["heading"]("x").size, 14)   # B622
 
     def test_no_pulse_switch_no_quote_line_no_big_headings(self):
         _, v = start({"scanner_live": False})

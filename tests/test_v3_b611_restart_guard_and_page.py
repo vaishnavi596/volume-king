@@ -57,7 +57,7 @@ def test_refresh_waits_after_page_build():
 
 
 def test_home_has_doctor_report_button():
-    assert "डॉक्टर रिपोर्ट कॉपी करें" in MAIN and "on_click=doctor_copy(True)" in MAIN
+    assert "डॉक्टर कॉपी" in MAIN and "on_click=doctor_copy(True)" in MAIN
 
 
 def test_b612_watch_cross_asks_and_open_all():

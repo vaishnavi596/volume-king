@@ -968,7 +968,7 @@ def app_main(page:ft.Page):
     def text_size(size):
         # B601 (owner 16 Dec): one fixed scale for the whole app. B620 (owner 18 Dec "बहुत ज़्यादा गैप"): one step smaller - note 10, normal 12, heading 13, big number 16
         size=size or 13
-        return 10 if size<=11 else 12 if size<=14 else 13 if size<=18 else 16
+        return 11 if size<=11 else 13 if size<=14 else 14 if size<=18 else 18   # B622 (owner 19 Dec "फ़ॉन्ट बहुत छोटा"): one step back up, gaps stay tight
     def txt(s,size=14,color=WHITE,bold=False):
         shown=text_size(size)
         return ft.Text(str(s),size=shown,color=color,weight=ft.FontWeight.BOLD if bold else ft.FontWeight.NORMAL)
@@ -6801,14 +6801,27 @@ def app_main(page:ft.Page):
     ab_summary=[None]   # B340: (on, trades today, max/day) for the strip shown in BOTH Options modes
     def ab_paint_status(st):
         ab_status.controls=[]
-        if not isinstance(st,dict) or not st.get("ok",True) and not st.get("names"):
+        if not isinstance(st,dict):   # B622: not answered yet (app just opened / reconnecting)
+            ab_status.controls.append(note("बोट की स्थिति आ रही है…"));return
+        if not st.get("ok",True) and not st.get("names"):
             ab_status.controls.append(note("स्थिति नहीं मिली"));return
         ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"चालू" if st.get("enabled") else "बंद"),12,GOLD,True))
         ab_summary[0]=(bool(st.get("enabled")),st.get("trades_today",0),st.get("max_day","?"))
         for nm,v in (st.get("names") or {}).items():
             ab_status.controls.append(txt("%s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s"%(nm,v.get("box","—"),v.get("filter","—"),v.get("cats","—"),v.get("why","")),11,MUTED))
-        for line in (st.get("log") or [])[-6:]:
-            ab_status.controls.append(txt(str(line),11,GREEN if "सौदा" in str(line) or "@" in str(line) else MUTED))
+        _lg=[str(x) for x in (st.get("log") or [])[-6:]]
+        _nr=[x for x in _lg if "रात का शोध" in x]
+        for line in _lg:
+            if "रात का शोध" in line and line is not _nr[-1]:continue   # B622 (owner 19 Dec): only the newest night-research line
+            t_=txt(line,11,GREEN if "सौदा" in line or "@" in line else MUTED)
+            if "रात का शोध" in line:
+                t_.max_lines=1;t_.overflow=ft.TextOverflow.ELLIPSIS
+                def _tog(e,t=t_):
+                    t.max_lines=None if t.max_lines else 1
+                    try:t.update()
+                    except Exception:pass
+                ab_status.controls.append(ft.Container(content=t_,on_click=_tog));continue
+            ab_status.controls.append(t_)
     async def ab_load(e=None):
         res=await asyncio.to_thread(clone_v2_gateway.auto_config)
         if res.get("ok",True) and "rules" in res:
@@ -11880,14 +11893,13 @@ console.log('BOT KING Lightweight Charts ready');
                 g=max(2,min(98,int(round(bl))))
                 strip=[ft.Row([ft.Container(expand=g,height=4,bgcolor=GREEN,border_radius=3),ft.Container(expand=100-g,height=4,bgcolor=RED,border_radius=3)],spacing=1)]
             bx=pool_box_line(r["n"])   # B620 (owner 18 Dec): each box's CE ▲% / PE ▼% in place of the colour strip
-            if bx:strip=[txt(bx,9,MUTED)]
+            if bx:strip=strip+[txt(bx,9,MUTED)]   # B622 (owner 19 Dec): green/red strip stays, box % line under it
             col=[line]+strip+([txt(why,9,MUTED)] if why else [])
             rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=1),on_click=lambda e,v=r["n"]:open_stock(v)))
             if r.get("idx") and r is b["rows"][min(2,len(b["rows"])-1)] and len(b["rows"])>3:
                 rows.append(ft.Divider(height=1,color=BORDER))
-        rows.append(txt(("● पेपर सौदा खुला • % = वजन-स्कोर (आगे वाली दिशा का हिस्सा) • चढ़ता/गिरता/रेंज = नाम का आज का रुझान • नाम दबाएँ → Options") if any((x or {}).get("tl") for x in b["rows"][:16])
-                        else "● पेपर सौदा खुला • % = बॉक्स/फ़िल्टर में कम वाला • x/4 = एक दिशा के वर्ग • नाम दबाएँ → Options",10,MUTED))
-        rows.append(txt("नीचे की लाइन: हर बॉक्स ▲ = CE तरफ़ % • ▼ = PE तरफ़ %",9,MUTED))   # B620
+        rows.append(txt(("● खुला • % = वजन-स्कोर • चढ़ता/गिरता/रेंज = आज का रुझान • ▲CE ▼PE तरफ़ % • नाम → Options") if any((x or {}).get("tl") for x in b["rows"][:16])
+                        else "● खुला • % = बॉक्स/फ़िल्टर में कम वाला • x/4 = वर्ग • ▲CE ▼PE तरफ़ % • नाम → Options",10,MUTED))   # B622: one line
         return card(ft.Column(rows,spacing=0))
     def market_board_card():
         # B327 (owner 02 Dec): ONE live pool board (3 fixed indices + the chosen shares) replaces the old market board AND Super Five.
@@ -11897,32 +11909,10 @@ console.log('BOT KING Lightweight Charts ready');
             if _pb:
                 try:return pool_board_view(_pb)
                 except Exception as exc:log_error("pool_board",exc)
-            if not isinstance(desk_cache.get("cards"),dict) and time.time()-desk_cache.setdefault("board_wait_since",time.time())<40:
-                # app just started: the server cards have not arrived yet -> a short placeholder instead of flashing the OLD board first (owner 02 Dec 17:28)
-                return card(ft.Column([txt("पूल बोर्ड • आ रहा है…",13,GOLD,True),txt("सर्वर से पहली बार आते ही यहाँ दिखेगा",10,MUTED)],spacing=2))
+            # B622 (owner 19 Dec): the old 8-name market board (B327 fallback) is gone - until the server's pool board comes, only this line shows
             sc=desk_cache.get("scanner") or {}
-            names=["NIFTY","BANKNIFTY","SENSEX","FINNIFTY"]
-            idx={n:server_lean(n) for n in names}
-            pool=[x for x in all_watch_symbols() if x not in names]
-            leans={x:server_lean(x) for x in pool}
-            bull=sorted([(x,v) for x,v in leans.items() if v and v[0]=="BULLISH"],key=lambda t:-t[1][1])[:3]
-            bear=sorted([(x,v) for x,v in leans.items() if v and v[0]=="BEARISH"],key=lambda t:-t[1][1])[:2]
-            def line(sym,v):
-                bias,pct,px=v
-                up=bias=="BULLISH";dn=bias=="BEARISH"
-                col=GREEN if up else RED if dn else GOLD
-                tag=("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%"
-                price=("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else (("₹"+srv_price(sym)) if srv_price(sym) else "—")
-                return ft.Container(content=ft.Column([ft.Row([txt(sym,13,WHITE,True),txt(price,12,MUTED),
-                        ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn) else WHITE,weight=ft.FontWeight.BOLD,no_wrap=True),
-                                     bgcolor=col,border_radius=8,padding=ft.padding.symmetric(horizontal=8,vertical=2))],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN),server_bar(sym,4)],spacing=2),
-                    padding=ft.padding.symmetric(vertical=3),on_click=lambda e,v=sym:open_stock(v))
-            body=[line(n,idx[n]) for n in names if idx.get(n)]+[line(x,v) for x,v in bull+bear]
-            if not body:
-                body=[note("सर्वर टेबल अभी खाली/पुरानी है"+(" (बाज़ार बंद)" if not sc.get("market_open") else "")+" • आते ही यहाँ दिखेगा")]
-            body.append(note("नाम दबाएँ → Options खुलेगा (Scanner में भी वही शेयर)"))
-            return section("मार्केट बोर्ड • सर्वर • 5m",ft.Column(body,spacing=0))
+            return card(ft.Column([txt("पूल बोर्ड • आ रहा है…",13,GOLD,True),
+                                   txt("सर्वर से आते ही यहाँ दिखेगा"+(" (बाज़ार बंद)" if not sc.get("market_open") else ""),10,MUTED)],spacing=2))
         return desk_host("board",build)
     # ---- B298: in-app update from GitHub Releases (check + download link only; Android asks for one install tap) ----
     upd={"res":None,"busy":False,"auto":False,"dl":None,"path":None,"msg":""}
@@ -12608,7 +12598,8 @@ console.log('BOT KING Lightweight Charts ready');
             age_t.max_lines=1;age_t.overflow=ft.TextOverflow.ELLIPSIS
             feed_t=txt(str(da.get("feed") or "")[:150],11,RED,True)
             feed_t.max_lines=1;feed_t.overflow=ft.TextOverflow.ELLIPSIS
-            body=ft.Column([row,ft.Container(content=feed_t if da.get("feed") else age_t,height=15)],spacing=1)   # B620: one fixed slot - a feed warning takes the data-age line's place
+            _has=bool(da.get("feed") or da.get("line"))
+            body=ft.Column([row]+([ft.Container(content=feed_t if da.get("feed") else age_t,height=15)] if _has else []),spacing=1)   # B622 (owner 19 Dec): no empty band when there is no data-age line   # B620: one fixed slot - a feed warning takes the data-age line's place
             return ft.Container(content=body,
                 bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=8,vertical=3),border_radius=8,on_click=lambda e:page.run_task(doctor_scan))   # B606: tap = check now (the Settings doctor card is gone)
         return desk_host("doctor_strip",build)
@@ -13275,7 +13266,7 @@ console.log('BOT KING Lightweight Charts ready');
         # B620 (owner 18 Dec): both buttons on one line; the caption line also carries the gold "पिछला डेटा" note (no separate empty slot)
         return ft.Column([ft.Row([ft.Container(content=ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,height=32,
                     style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),padding=4),on_click=lambda e:page.run_task(copy_full_report)),expand=62),
-                ft.Container(content=ft.OutlinedButton("डॉक्टर रिपोर्ट कॉपी करें",icon=ft.Icons.MEDICAL_SERVICES_OUTLINED,height=32,style=ft.ButtonStyle(padding=4),on_click=doctor_copy(True)),expand=38)],spacing=4),   # B611 (owner 18 Dec): the Doctor's own full report, one tap from Home
+                ft.Container(content=ft.OutlinedButton("डॉक्टर कॉपी",icon=ft.Icons.MEDICAL_SERVICES_OUTLINED,height=32,tooltip="डॉक्टर रिपोर्ट कॉपी करें",style=ft.ButtonStyle(padding=4),on_click=doctor_copy(True)),expand=38)],spacing=4),   # B611 (owner 18 Dec): the Doctor's own full report, one tap from Home
                 ft.Row([note("एक टैप = पूरी कोड रिपोर्ट"+(" • आख़िरी कॉपी "+at if at else "")),desk_host("disk_age",disk_age_note)],spacing=6,height=16),
                 ],spacing=2,horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     def reports():

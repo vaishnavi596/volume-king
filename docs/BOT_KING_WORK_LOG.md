@@ -3412,3 +3412,13 @@ Display only: no vote, trade or server rule changed. Tests updated for the new s
 5. Settings doctor card: old "Super Five मरम्मत बोर्ड" removed.
 6. Old Home (_old_full_home_retired) and desk_super_five_card deleted. super_five_card/repair_board functions stay as unused code (16 contract tests read them; no runtime cost).
 Watchlist fallback candle fetches kept (run only when the server is away).
+
+## B622 (19 Dec 2026, owner "हाँ ठीक है, बनाइए") - Home: 8 UI fixes on OTA 1262 screenshots (phone only, no server change)
+1. Old 8-name "मार्केट बोर्ड • सर्वर • 5m" fallback removed; until the server pool board comes only "पूल बोर्ड • आ रहा है…" shows (also drops the "Scanner में भी वही शेयर" line).
+2. Pool board: green/red strip back under each row; the box ▲/▼ % line now sits under the strip (B620 had replaced the strip).
+3. Text scale one step back up: 11/13/14/18 (was 10/12/13/16 in B620); gaps stay tight.
+4. Doctor copy button label shortened to "डॉक्टर कॉपी" (was clipped at height 32).
+5. Doctor strip: the data-age slot is left out when there is no line (empty band on closed days).
+6. Auto-bot status not answered yet -> "बोट की स्थिति आ रही है…" instead of "स्थिति नहीं मिली".
+7. Only the newest "रात का शोध" log line, one line with ellipsis, tap = full.
+8. Pool board footer: two explanation lines merged into one.
