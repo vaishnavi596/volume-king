@@ -33,10 +33,10 @@ PRESETS = {
     "safe30": {"name": "30% सुरक्षित", "lev": 15, "base": 15.0, "avg": 15.0, "mult": 1.25, "max_avg": 6, "steps": [3, 4, 5, 6, 7, 8],
                "tp_floor": 1.3, "tp_target": 1.6, "part_tp": 1.0, "cooldown": 15, "guard": True},
 }
-TRACKS = ["anmol_stop", "anmol_nostop", "safe30_stop", "safe30_nostop"]
-DEFAULTS = {"running": True, "mode": "hedge", "coins": {c: True for c in COINS}, "presets": PRESETS, "wallet_side": 500.0,
+TRACKS = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop"]   # B625: + Anmol with the trend guard (no stop)
+DEFAULTS = {"running": True, "mode": "hedge", "coins": {c: True for c in COINS}, "presets": PRESETS, "wallet_side": 600.0,
             "fee_pct": 0.059, "stop_pct": 35.0, "main_track": "anmol_stop", "ram_pause_mb": 120, "ram_resume_mb": 180}
-FILTERS = ["T1", "T4", "M15", "ADX", "BTC", "FUND", "OI"]
+FILTERS = ["T1", "T4", "M15", "ADX", "BTC", "FUND", "OI", "VOL"]
 MAINT = 0.005   # maintenance margin share of notional for the paper liquidation check
 
 
@@ -222,12 +222,30 @@ def votes(h1, m1, funding, oi_now, oi_then, px_then, btc_t1=None):
     if oi_now and oi_then and px_then and m1:
         doi, dpx = oi_now / oi_then - 1, m1[-1][4] / px_then - 1
         v["OI"] = 0 if doi <= 0.002 else (1 if dpx > 0.001 else (-1 if dpx < -0.001 else 0))
+    done = [b for b in h1[:-1] if len(b) > 5 and b[5] > 0]   # B625: volume vote on the last COMPLETED hour (the running hour has no volume yet)
+    if len(done) >= 21:
+        last, avg = done[-1], sum(b[5] for b in done[-21:-1]) / 20.0
+        if avg > 0 and last[5] >= 1.5 * avg:
+            v["VOL"] = 1 if last[4] > last[1] else (-1 if last[4] < last[1] else 0)
+        else:
+            v["VOL"] = 0
     return v, a, atr_pct(h1[-30:])
 
 
-def lean(v, adx_val):
-    up = sum(1 for x in v.values() if x > 0)
-    dn = sum(1 for x in v.values() if x < 0)
+def weights(shadow):
+    """B625: like the NSE weighted vote - a filter that was right more often counts more (after 20 checked samples), 0.5x .. 1.5x."""
+    w = {}
+    for f, k in (shadow or {}).items():
+        n = (k or {}).get("n", 0)
+        if f != "LEAN" and n >= 20:
+            w[f] = max(0.5, min(1.5, (100.0 * k.get("hit", 0) / n) / 50.0))
+    return w
+
+
+def lean(v, adx_val, w=None):
+    w = w or {}
+    up = sum(w.get(f, 1.0) for f, x in v.items() if x > 0)
+    dn = sum(w.get(f, 1.0) for f, x in v.items() if x < 0)
     conf = round(100.0 * max(up, dn) / (up + dn)) if up + dn else 50
     side = "UP" if up - dn >= 2 else ("DOWN" if dn - up >= 2 else "RANGE")
     strong = side != "RANGE" and conf >= 70 and (adx_val or 0) > 25
@@ -339,9 +357,39 @@ def track_cfg(settings, track):
     preset, stop = track.split("_")
     cfg = dict(settings["presets"][preset])
     cfg["stop_pct"] = settings["stop_pct"] if stop == "stop" else 0
+    if stop == "guard":
+        cfg["guard"] = True   # B625: same preset, but the filters may hold averaging / double the winning side
     cfg["fee_pct"] = settings["fee_pct"]
     cfg["wallet_side"] = settings["wallet_side"]
     return cfg
+
+
+def ladder_need(cfg, move):
+    """B625: wallet one side needs so a straight move of `move` % from the first entry, with every average that fits filled, does not
+    liquidate (loss + maintenance). Pure % maths - the same for every coin and price. Also the averages it fills."""
+    lev, last, n = cfg["lev"], 100.0, 0
+    qty, cost = cfg["base"] * lev / 100.0, cfg["base"] * lev
+    while n < cfg["max_avg"]:
+        nxt = last * (1 - cfg["steps"][min(n, len(cfg["steps"]) - 1)] / 100)
+        if 100 - nxt > move + 1e-9:
+            break
+        m = cfg["avg"] * cfg["mult"] ** n
+        qty += m * lev / nxt
+        cost += m * lev
+        last, n = nxt, n + 1
+    p = 100 - move
+    return round(cost - qty * p + MAINT * qty * p, 1), n
+
+
+def ladder_levels(cfg, side, first):
+    """Prices where each average triggers (if price walks straight there), plus the +-25 / +-35 % marks from the first entry."""
+    out, last = [], first
+    sgn = -1 if side == "L" else 1
+    for n in range(cfg["max_avg"]):
+        st = cfg["steps"][min(n, len(cfg["steps"]) - 1)]
+        last = last * (1 + sgn * st / 100)
+        out.append(round(last, 6))
+    return out, {"25": round(first * (1 + sgn * 0.25), 6), "35": round(first * (1 + sgn * 0.35), 6)}
 
 
 def ctx_for(settings, cfg, side, ln, t_ist, coin):
@@ -431,6 +479,14 @@ class Engine:
         self.beat = time.time()
         self.events = deque(st.get("events") or [], maxlen=20)
         self.recent = deque(st.get("recent") or [], maxlen=120)
+        if st.get("ver", 1) < 2:   # B625 (owner 19 Dec): paper wallet per side 500 -> 600, so a 35 % move can be measured
+            if self.settings["wallet_side"] == 500.0:
+                self.settings["wallet_side"] = 600.0
+                if os.path.exists(os.path.join(self.dir, "settings.json")):
+                    _write(os.path.join(self.dir, "settings.json"), self.settings)
+            for sd in self.sides.values():
+                sd["wallet"] = sd.get("wallet", 500.0) + 100.0
+            self.note("wallet 500 -> 600 per side")
         for tr in TRACKS:
             for c in COINS:
                 for s in ("L", "S"):
@@ -446,7 +502,7 @@ class Engine:
         end = int(self.now())
         if since is None:
             h = self.fetch("/v2/history/candles", {"resolution": "1h", "symbol": sym, "start": end - 30 * 86400, "end": end})
-            self.h1[coin] = [[int(x["time"]), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])]
+            self.h1[coin] = [[int(x["time"]), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"]), float(x.get("volume") or 0)]
                              for x in sorted((h or {}).get("result") or [], key=lambda x: x["time"])]
             since = end - 600 * 60
         m = self.fetch("/v2/history/candles", {"resolution": "1m", "symbol": sym, "start": int(since), "end": end})
@@ -506,7 +562,7 @@ class Engine:
                 btc_t1 = v.get("T1")
             self.votes[c] = v
             self.regime[c] = {"adx": round(a, 1) if a is not None else None, "atr": round(atr, 2) if atr is not None else None}
-            self.lean[c] = lean(v, a)
+            self.lean[c] = lean(v, a, weights(self.shadow))
             self.snaps[c].append((t, self.tick[c]["px"], v, self.lean[c][0]))
         self.score_shadow(t)
         self.last_vote = t
@@ -664,7 +720,11 @@ class Engine:
                         stp = cfg["steps"][min(sd["n"], len(cfg["steps"]) - 1)]
                         nxt = sd["last"] * (1 - stp / 100) if s == "L" else sd["last"] * (1 + stp / 100)
                     tpx = (avgp * (1 + cfg["tp_target"] / 100) if s == "L" else avgp * (1 - cfg["tp_target"] / 100)) if sd["qty"] else None
+                    lv, mk = ladder_levels(cfg, s, sd["first"] or px or 0)
+                    n25, _a25 = ladder_need(cfg, 25)
+                    n35, _a35 = ladder_need(cfg, 35)
                     row["tracks"][tr][s] = {"open": bool(sd["qty"]), "avg": round(avgp, 6) if sd["qty"] else None, "n": sd["n"], "max": cfg["max_avg"],
+                                            "levels": lv, "marks": mk, "need25": n25, "need35": n35, "fills25": _a25, "fills35": _a35,
                                             "upnl": round(side_upnl(sd, px or 0), 2), "next": round(nxt, 6) if nxt else None, "tp": round(tpx, 6) if tpx else None,
                                             "first": sd["first"] or None, "wallet": round(sd["wallet"], 2), "cycles": sd["cycles"], "pnl": round(sd["pnl"], 2),
                                             "notional": round(sd["qty"] * (px or 0), 2)}
@@ -683,7 +743,7 @@ class Engine:
         t = self.now()
         _write(os.path.join(self.dir, "state.json"), self.state())
         if full or t - self.last_save > 30:
-            _write(os.path.join(self.dir, "engine.json"), {"sides": self.sides, "shadow": self.shadow, "last_cmd": self.last_cmd, "fund_at": self.fund_at,
+            _write(os.path.join(self.dir, "engine.json"), {"ver": 2, "sides": self.sides, "shadow": self.shadow, "last_cmd": self.last_cmd, "fund_at": self.fund_at,
                                                            "pauses": self.pauses, "gap_min": self.gap_min, "paused_since": self.paused_since, "pause_info": self.pause_info,
                                                            "events": list(self.events), "recent": list(self.recent)})
             self.last_save = t

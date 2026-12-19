@@ -6,7 +6,7 @@ Buttons: START / STOP / close all (paper, with a confirm). The live part repaint
 import asyncio
 import time
 
-TRACK_NAMES = {"anmol_stop": "Anmol • -35% स्टॉप", "anmol_nostop": "Anmol • बिना स्टॉप", "safe30_stop": "30% सुरक्षित • -35% स्टॉप", "safe30_nostop": "30% सुरक्षित • बिना स्टॉप"}
+TRACK_NAMES = {"anmol_stop": "Anmol • -35% स्टॉप", "anmol_nostop": "Anmol • बिना स्टॉप", "anmol_guard": "Anmol • ट्रेंड गार्ड", "safe30_stop": "30% सुरक्षित • -35% स्टॉप", "safe30_nostop": "30% सुरक्षित • बिना स्टॉप"}
 MODE_NAMES = {"FULL": "पूरा", "LIGHT": "हल्का (NSE समय)", "PAUSED": "रुका (RAM कम)", "RESUME": "फिर शुरू", "START": "शुरू हो रहा"}
 WHY = {"tp": "TP", "half": "आधा TP", "stop": "स्टॉप", "liq": "liq", "manual": "हाथ से"}
 PRESET_FIELDS = [("base", "शुरू USDT"), ("avg", "औसत USDT"), ("mult", "गुणा"), ("max_avg", "अधिकतम औसत"), ("steps", "गिरावट % (कॉमा)"),
@@ -43,7 +43,7 @@ class CryptoPanel:
 
     # ---------- small helpers
     def t(self, text, size=11, color=None, bold=False):
-        return self.ft.Text(str(text), size=size, color=color or self.c["WHITE"], weight=self.ft.FontWeight.BOLD if bold else None, selectable=True)
+        return self.ft.Text(str(text), size=size, color=color or self.c["WHITE"], weight=self.ft.FontWeight.BOLD if bold else None)   # B625: no own selection - the app's "select all" covers the whole page
 
     def box(self, controls, pad=6):
         return self.ft.Container(content=self.ft.Column(controls, spacing=2), bgcolor=self.c["PANEL"], border_radius=8, padding=pad,
@@ -122,14 +122,14 @@ class CryptoPanel:
         main = st.get("main_track")
         tr = st.get("tracks") or {}
         rows = []
-        for k in ("anmol_stop", "anmol_nostop", "safe30_stop", "safe30_nostop"):
+        for k in TRACK_NAMES:
             v = tr.get(k) or {}
             col = c["GREEN"] if (v.get("net") or 0) >= 0 else c["RED"]
             rows.append(ft.Row([self.t(("★ " if k == main else "") + TRACK_NAMES[k], 10, c["GOLD"] if k == main else c["WHITE"], k == main),
                                 self.t("नेट %s$" % _f(v.get("net")), 10, col, True), self.t("खुले %s • TP %s • स्टॉप %s • liq %s" % (
                                     v.get("open", 0), v.get("tp", 0), v.get("stops", 0), v.get("liq", 0)), 10, c["MUTED"]),
                                 self.t("फ़ीस %s funding %s" % (_f(v.get("fees")), _f(v.get("fund"))), 10, c["MUTED"])], wrap=True, spacing=6))
-        tracks = self.box([self.t("4 paper ट्रैक (★ = कार्ड वाला)", 11, c["GOLD"], True)] + rows)
+        tracks = self.box([self.t("%d paper ट्रैक (★ = सेटिंग वाला)" % len(TRACK_NAMES), 11, c["GOLD"], True)] + rows)
         # coins table
         hdr = ft.Row([self.t(x, 10, c["MUTED"]) for x in ("कॉइन", "भाव", "1h%", "funding", "दिशा", "ADX")], spacing=0,
                      alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
@@ -160,6 +160,7 @@ class CryptoPanel:
                             self.t("अगला औसत %s • TP %s" % (_px(d.get("next")), _px(d.get("tp"))), 10, c["MUTED"])]
                 else:
                     body = [self.t("%s • खाली" % name, 10, col, True), self.t("चक्र %s • कुल %s$" % (d.get("cycles", 0), _f(d.get("pnl"))), 10, c["MUTED"])]
+                body += self.ladder_lines(d)   # B625: average prices, the 25 / 35 % marks and the wallet each needs
                 halves.append(ft.Container(content=ft.Column(body, spacing=1), expand=1, padding=4, border_radius=6, bgcolor=c["PANEL2"]))
             cards.append(ft.Column([self.t("%s  %s" % (r["coin"], _px(r.get("px"))), 11, c["WHITE"], True), ft.Row(halves, spacing=4)], spacing=2))
         ladders = self.box([self.t("हेज: हर कॉइन LONG | SHORT • ट्रैक चुनें (★ = सेटिंग वाला)", 11, c["GOLD"], True), chips] + cards)
@@ -176,6 +177,23 @@ class CryptoPanel:
         if not self.settings_built and st.get("settings"):
             self.settings_host.content = self.settings_fold(st["settings"])
             self.settings_built = True
+
+    def ladder_lines(self, d):
+        c = self.c
+        lv = d.get("levels") or []
+        if not lv:
+            return []
+        done = int(d.get("n") or 0) if d.get("open") else 0
+        steps = " ".join(("✓" if i < done else "") + _px(x) for i, x in enumerate(lv))
+        mk = d.get("marks") or {}
+        w = d.get("wallet") or 0
+        out = [self.t("सीढ़ी: " + steps, 9, c["MUTED"])]
+        for k in ("25", "35"):
+            need = d.get("need" + k)
+            ok = need is not None and w >= need
+            out.append(self.t("%s%%: %s • चाहिए $%s (%s औसत) • वॉलेट $%s %s" % (k, _px(mk.get(k)), _f(need, 0), d.get("fills" + k, "—"), _f(w, 0), "काफ़ी" if ok else "कम"),
+                              9, c["GREEN"] if ok else c["RED"]))
+        return out
 
     # ---------- actions
     def pick_view(self, k):

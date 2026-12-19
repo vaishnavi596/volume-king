@@ -19,7 +19,7 @@ class SettingsTests(unittest.TestCase):
     def test_defaults_and_bad_values_fall_back(self):
         s = ce.clean_settings({"mode": "x", "wallet_side": -5, "presets": {"anmol": {"mult": 9, "steps": "abc", "max_avg": 4}}, "main_track": "zz"})
         self.assertEqual(s["mode"], "hedge")
-        self.assertEqual(s["wallet_side"], 500.0)
+        self.assertEqual(s["wallet_side"], 600.0)   # B625
         self.assertEqual(s["main_track"], "anmol_stop")
         self.assertEqual(s["presets"]["anmol"]["mult"], 1.1)
         self.assertEqual(s["presets"]["anmol"]["steps"], [3.3])
@@ -118,6 +118,57 @@ class LadderTests(unittest.TestCase):
         self.assertFalse(ce.ctx_for(s, c, "S", None, mon, "BTC")["may_open"])
         self.assertFalse(ce.ctx_for(s, c, "L", None, sun, "GOLD")["may_open"])
         self.assertTrue(ce.ctx_for(s, ce.track_cfg(s, "anmol_stop"), "L", None, sun, "GOLD")["may_open"])
+
+
+class B625Tests(unittest.TestCase):
+    def test_capital_needed_for_25_and_35(self):
+        anm = cfg("anmol", False)
+        n25, f25 = ce.ladder_need(anm, 25)
+        n35, f35 = ce.ladder_need(anm, 35)
+        self.assertTrue(260 < n25 < 290 and 580 < n35 < 620, (n25, n35))
+        self.assertEqual((f25, f35), (8, 10))
+        self.assertLess(n35, 600.1 + 5)
+
+    def test_levels_and_marks(self):
+        lv, mk = ce.ladder_levels(cfg("anmol"), "L", 100.0)
+        self.assertEqual(len(lv), 10)
+        self.assertAlmostEqual(lv[0], 96.7, places=4)
+        self.assertEqual(mk, {"25": 75.0, "35": 65.0})
+        lv, mk = ce.ladder_levels(cfg("safe30"), "S", 100.0)
+        self.assertAlmostEqual(lv[0], 103.0, places=4)
+        self.assertEqual(mk["35"], 135.0)
+
+    def test_guard_track_is_anmol_with_guard_and_no_stop(self):
+        s = ce.clean_settings({})
+        g = ce.track_cfg(s, "anmol_guard")
+        self.assertTrue(g["guard"])
+        self.assertEqual(g["stop_pct"], 0)
+        self.assertEqual(g["max_avg"], 10)
+        self.assertFalse(ce.track_cfg(s, "anmol_nostop")["guard"])
+        self.assertIn("anmol_guard", ce.TRACKS)
+
+    def test_weights_need_20_samples(self):
+        w = ce.weights({"T1": {"n": 40, "hit": 30}, "OI": {"n": 10, "hit": 10}, "FUND": {"n": 30, "hit": 6}, "LEAN": {"n": 99, "hit": 99}})
+        self.assertEqual(w, {"T1": 1.5, "FUND": 0.5})
+        self.assertEqual(ce.lean({"T1": 1, "FUND": -1, "M15": 1}, 30, w)[0], "UP")
+
+    def test_volume_vote(self):
+        h1 = [[i * 3600, 100, 101, 99, 100, 10.0] for i in range(30)]
+        h1[-2] = [28 * 3600, 100, 103, 99, 102.5, 30.0]   # last completed hour: 3x volume, green
+        v, _a, _t = ce.votes(h1, [], None, None, None, None)
+        self.assertEqual(v["VOL"], 1)
+
+    def test_wallet_migrates_to_600_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            ce._write(os.path.join(d, "settings.json"), ce.clean_settings({"wallet_side": 500}))
+            ce._write(os.path.join(d, "engine.json"), {"sides": {"anmol_stop|BTC|L": ce.new_side("L", 500.0)}})
+            e = ce.Engine(base=d, now=lambda: 1766140000.0, fetch=lambda *a, **k: {})
+            self.assertEqual(e.settings["wallet_side"], 600.0)
+            self.assertEqual(e.sides["anmol_stop|BTC|L"]["wallet"], 600.0)
+            self.assertEqual(e.sides["anmol_guard|BTC|L"]["wallet"], 600.0)
+            e.save()
+            e2 = ce.Engine(base=d, now=lambda: 1766140000.0, fetch=lambda *a, **k: {})
+            self.assertEqual(e2.sides["anmol_stop|BTC|L"]["wallet"], 600.0)   # not bumped twice
 
 
 class SignalTests(unittest.TestCase):
@@ -278,3 +329,7 @@ class PagePaintTests(unittest.TestCase):
         self.assertIn("औसत 0/6", joined)   # the 30% track's own count (last view painted = safe30_nostop)
         self.assertIn("खाली RAM 95 MB", joined)
         self.assertTrue(p.settings_built)
+        self.assertTrue("काफ़ी" in joined or " कम" in joined)
+        self.assertTrue(any(x.startswith("सीढ़ी: ") for x in texts))
+        self.assertTrue(any("35%:" in x and "चाहिए $" in x for x in texts))
+        self.assertNotIn("selectable=True", (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8"))

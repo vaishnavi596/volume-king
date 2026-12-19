@@ -3467,3 +3467,11 @@ Tests: tests/test_b623_crypto.py 22 PASS; related 1300 tests PASS after test_v3_
 3. Report button: text only, taller (Hindi marks no longer cut); START/STOP/सब बंद 34 px.
 4. Cards: track chips choose which of the 4 tracks the LONG|SHORT cards show; each shows its own average count (Anmol /10, 30% सुरक्षित /6). Closed trades follow the chosen track.
 Tests: test_b623_crypto 23 PASS; related 1312 PASS (nav tests now expect 5 tabs).
+
+## B625 — crypto tab round 3 (owner 19 Dec "हाँ, सब बनाओ")
+1. Select-all: crypto_page Text no longer selectable=True (each was its own selection island inside the app SelectionArea).
+2. Every card: each average's trigger price (✓ = filled), +-25 % / +-35 % prices from the first entry, wallet needed for a straight 25 % / 35 % move (ladder_need: Anmol ~$274 / ~$601, 30% safe ~$284 / ~$585) and "काफ़ी/कम" against the side's wallet.
+3. 5th paper track anmol_guard = Anmol preset, no stop, trend guard on (filters may stop averaging after 3 / double the winning side).
+4. Filters: new VOL vote (last completed 1h volume >= 1.5x the 20-hour average, candle direction); votes weighted by shadow hit-rate (0.5x-1.5x after 20 samples), like the NSE weighted vote.
+5. Paper wallet per side 500 -> 600 (one-time migration: settings + +100 on every existing side, engine.json ver 2).
+Later (owner): gold/silver own thresholds, keep shadow samples over restarts, IV/basis filters. Tests: test_b623_crypto 29 PASS + nav/report 77 PASS.
