@@ -15,12 +15,12 @@ class OptionWindowDisplay127(unittest.TestCase):
         self.assertIn('delta=cur-prev',block)
         self.assertIn('"CE ΔOI"',block)
         self.assertIn('"PE ΔOI"',block)
-        self.assertIn('NOT traded cash',block)
+        self.assertIn('ΔOI असली पैसा नहीं',block)   # B622f: Hindi
 
     def test_option_remains_display_only(self):
         block=SOURCE.split('    def option_chain_preview():',1)[1].split('    def options():',1)[0]
         self.assertIn('context.get("available")',block)
-        self.assertIn('signals WAIT',block)
+        self.assertIn('संकेत: रुकें',block)
         self.assertIn('असली ऑर्डर बंद',block)   # B622e: Hindi
 
 if __name__=="__main__":

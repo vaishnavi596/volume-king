@@ -3444,3 +3444,11 @@ Watchlist fallback candle fetches kept (run only when the server is away).
 - Options: chain spot chip shows a whole number at size 8 (83,654.40 spilled over the strike column); name alone on line 1, expiry choice + date on line 2; chain/HIST/provider lines and server-paper lines in Hindi.
 - Settings: Dhan/broker lines say the real share count (share_count) in Hindi instead of "51 verified"; "Signal agreement" -> "संकेत सहमति".
 - Not in this build: the ~3 s freeze (FZ line names page 4 = Watchlist; exact stack needed from the report's FZ line).
+
+## B622f (19 Dec 2026, owner's earlier "कितने भी सुधार अभी लगाने हैं") - 18:42 report items (phone only)
+1. FZ: loop stalled 2.2 s on page 4 (Watchlist) in Flet's message encoding: the page had ~4,900 controls. Move history now shows the newest 5 days (+N पुराने tile): ~3,250 controls (-33%). Page 2 (Settings) stall cause not confirmed.
+2. Watchlist HIST close caption in Hindi ("पिछला बंद भाव • … • लाइव नहीं • स्रोत जाँचा नहीं").
+3. Options: server-chain/strike-missing/OI notes, strike hint, chain tap note, units-per-lot line in Hindi; trade-review cards no longer repeat "सही/ग़लत संकेत" when the server lines carry them.
+4. Settings: Dhan trust line, connected-while-closed status, live-orders note in Hindi.
+5. Auto-bot rule text: "5 बॉक्स (T C M F O, कम से कम 4) और 10 फ़िल्टर (कम से कम 4 वोट)" (was "6 बॉक्स और 17 फ़िल्टर"; auto_bot BOXES/MIN_BOXES/MIN_VOTES, DEFAULT_FILTERS=10).
+Report check: UP 01:15 79d7a5c BLOCKED was the B620 smoke-test failure (wv_engine missing), fixed by B621; every later update installed; server now b4eb9b4. ER "doc updater:6" counts those night tries.

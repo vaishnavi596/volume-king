@@ -26,8 +26,8 @@ class IntradayLastGoodWatchlist(unittest.TestCase):
         self.assertFalse(ui["dhan_feed"].connected)
         price,caption=ui["watch_price_and_status"](sym)
         self.assertEqual(price,"HIST 103.50")
-        self.assertIn("NOT LIVE",caption)
-        self.assertIn("HIST CLOSE",caption)
+        self.assertIn("लाइव नहीं",caption)
+        self.assertIn("पिछला बंद भाव",caption)
 
     def test_missing_last_valid_data_is_not_fabricated(self):
         _,ui=start({"source":"Dhan","scanner_live":False})

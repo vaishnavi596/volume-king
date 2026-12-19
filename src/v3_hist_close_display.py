@@ -32,4 +32,4 @@ def historical_close_display(history, *, now, frame="3m"):
         clock=datetime.fromtimestamp(stamp,IST).strftime("%d %b %H:%M IST")
     except (ValueError,OverflowError,OSError):
         return None
-    return (f"HIST {closing:,.2f}",f"HIST CLOSE • {clock} • NOT LIVE • source unverified")
+    return (f"HIST {closing:,.2f}",f"पिछला बंद भाव • {clock} • लाइव नहीं • स्रोत जाँचा नहीं")

@@ -14,9 +14,9 @@ class HistoricalCloseDisplayTests(unittest.TestCase):
     def test_completed_matching_dhan_history_is_explicitly_not_live(self):
         result=historical_close_display(self.hist,now=self.now)
         self.assertEqual(result[0],"HIST 102.25")
-        self.assertIn("HIST CLOSE",result[1])
-        self.assertIn("NOT LIVE",result[1])
-        self.assertIn("source unverified",result[1])
+        self.assertIn("पिछला बंद भाव",result[1])
+        self.assertIn("लाइव नहीं",result[1])
+        self.assertIn("स्रोत जाँचा नहीं",result[1])
 
     def test_no_cross_timeframe_or_source(self):
         for field,val in (("_scanner_timeframe","1m"),("source","Yahoo Finance")):
