@@ -53,8 +53,31 @@ def waiting_text(action, ph, elapsed, got=None):
     return out
 
 
+# B622c (owner 19 Dec): the server's fixed English one-liners shown in Hindi on the phone (logs and status tables stay as they are)
+HINDI = {
+    "update check started - see updater status": "अपडेट की जाँच शुरू हुई • नतीजा अपडेटर स्थिति में",
+    "gateway restart started (back in ~10 s)": "गेटवे रीस्टार्ट शुरू (~10 सेकंड में वापस)",
+    "restarting runner and gateway (~15 s)": "रनर और गेटवे रीस्टार्ट हो रहे हैं (~15 सेकंड)",
+    "replay started (takes ~5 min)": "रीप्ले शुरू (~5 मिनट)",
+    "restart_runner refused: it already ran in the last 15 minutes (market hours)": "रनर रीस्टार्ट नहीं हुआ: बाज़ार में 15 मिनट में एक बार ही",
+    "restart_gateway refused: it already ran in the last 15 minutes (market hours)": "गेटवे रीस्टार्ट नहीं हुआ: बाज़ार में 15 मिनट में एक बार ही",
+    "token_retry refused: it already ran in the last 6 hours (a wrong PIN too often can lock the Dhan account)": "टोकन दोबारा नहीं बना: 6 घंटे में एक बार ही (बार-बार गलत PIN से Dhan खाता बंद हो सकता है)",
+    "O box: chain only from now (live O off)": "O बॉक्स: अब सिर्फ़ चेन से (लाइव O बंद)",
+    "O box: live O on (chain stays as backup)": "O बॉक्स: लाइव O चालू (चेन बैकअप में)",
+    "could not switch": "बदल नहीं पाया",
+    "full backup started - files in 4g-ai-memory/server-backup/ within ~2 min": "पूरा बैकअप शुरू • ~2 मिनट में 4g-ai-memory/server-backup/ में",
+    "request older than 30 min - not run (send it again with a fresh time)": "अनुरोध 30 मिनट से पुराना था, नहीं चला • दोबारा भेजें",
+    "unknown action": "अनजान काम",
+}
+
+
+def hindi_text(text):
+    t = str(text or "")
+    return HINDI.get(t.strip(), t)
+
+
 def done_text(action, got):
-    return ("✅ " if got.get("ok") else "❌ ") + label(action) + "\n" + str(got.get("text", ""))[:2500]
+    return ("✅ " if got.get("ok") else "❌ ") + label(action) + "\n" + hindi_text(got.get("text", ""))[:2500]
 
 
 def refusal_text(res):
@@ -76,7 +99,11 @@ def last_text(got):
     if not isinstance(got, dict) or not got.get("action") or got.get("ok") is None or not got.get("id"):
         return ""
     when = ist_hm(got.get("at"))
-    return "पिछला नतीजा%s\n%s" % (" • " + when if when else "", done_text(got.get("action"), got))
+    try:
+        old = time.time() - float(got.get("at")) > 6 * 3600   # B622c: an old result says so
+    except (TypeError, ValueError):
+        old = False
+    return "पिछला नतीजा%s%s\n%s" % (" • " + when if when else "", " • पुराना" if old else "", done_text(got.get("action"), got))
 
 
 def busy_now(got):

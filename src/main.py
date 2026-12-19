@@ -1019,9 +1019,25 @@ def app_main(page:ft.Page):
             desk_refresh_deferred[0]=False
             try:desk_hosts_refresh()
             except Exception as exc:log_error("desk_deferred",exc)
+    sel_copy={"text":"","fab":None}   # B622c (owner 19 Dec): the app's own copy button for selected text (Android's menu drops after "select all")
     def selection_changed(e):
-        picked=str(getattr(e,"data","") or "").strip()
+        raw=str(getattr(e,"data","") or "")
+        picked=raw.strip()
         selection_until[0]=time.monotonic()+120 if picked else 0.0
+        sel_copy["text"]=raw if picked else ""
+        fab=sel_copy.get("fab")
+        if fab is not None:
+            try:
+                fab.visible=bool(picked)
+                fab.content.text="कॉपी करें (%d)"%len(picked) if picked else "कॉपी करें"
+                fab.update()
+            except Exception:pass
+    def copy_selected(e=None):
+        t=sel_copy.get("text") or ""
+        if not t:return
+        try:
+            page.set_clipboard(t);page.open(ft.SnackBar(content=ft.Text("कॉपी हुआ (%d अक्षर)"%len(t.strip())),duration=2000))
+        except Exception as exc:log_error("copy_selected",exc)
     def remembered_fold(key,title,controls,default_open=False):
         # B601 (owner 16 Dec): a fold the owner opened stays open after a refresh or restart (closed by default)
         opened=prefs.setdefault("fold_open",{})
@@ -6789,7 +6805,7 @@ def app_main(page:ft.Page):
     ab_flt=ft.TextField(label="फ़िल्टर ≥ %",value="70",dense=True,width=100,keyboard_type=ft.KeyboardType.NUMBER)
     ab_lots=ft.TextField(label="लॉट",value="1",dense=True,width=70,keyboard_type=ft.KeyboardType.NUMBER)
     ab_start=ft.TextField(label="शुरू HH:MM",value="09:20",dense=True,width=105)
-    ab_end=ft.TextField(label="अंत HH:MM (≤15:15)",value="14:30",dense=True,width=105)
+    ab_end=ft.TextField(label="अंत समय",hint_text="HH:MM ≤15:15",value="14:30",dense=True,width=105)
     ab_dirty=[False]   # B438: the 20-second server refresh overwrote the fields while the owner was typing (time never changed)
     def ab_mark_dirty(e=None):
         ab_dirty[0]=True
@@ -12725,7 +12741,7 @@ console.log('BOT KING Lightweight Charts ready');
     def capital_card():
         cap,rp=capital_values()
         f1=ft.TextField(label="पेपर पूँजी ₹",value=(str(int(cap)) if cap==int(cap) else str(cap)),dense=True,expand=3,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_capital"))
-        f2=ft.TextField(label="जोखिम % / ट्रेड",value=format(rp,"g"),dense=True,expand=2,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_risk_pct"))
+        f2=ft.TextField(label="जोखिम %",tooltip="हर ट्रेड पर पूँजी का कितना % जोखिम",value=format(rp,"g"),dense=True,expand=2,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_risk_pct"))
         return section("पूँजी और जोखिम • PAPER",ft.Column([
             ft.Row([f1,f2],spacing=6),   # B620 (owner 18 Dec): both fields on one line
             note("हर दिन पूँजी इसी रकम से शुरू (कल का नुकसान आगे नहीं) • कभी भी बदल सकते हैं • लाइव पूँजी जुड़ी नहीं, असली ऑर्डर बंद")],spacing=3))
@@ -13304,8 +13320,8 @@ console.log('BOT KING Lightweight Charts ready');
             try:body.scroll_to(offset=float(prefs.get("page_scroll",{}).get(str(i),0)),duration=0)
             except Exception as exc:log_error("scroll",exc)
     def language_panel():
-        picker=ft.Dropdown(dense=True,border=ft.InputBorder.UNDERLINE,value=prefs.get("language","English"),text_size=12,content_padding=ft.padding.symmetric(horizontal=4,vertical=2),
-            options=[ft.dropdown.Option("English"),ft.dropdown.Option("हिंदी")])   # B620 (owner 18 Dec): small, no floating label
+        picker=ft.Dropdown(dense=True,border=ft.InputBorder.UNDERLINE,value=prefs.get("language","English"),text_size=13,content_padding=ft.padding.only(left=4,right=4,top=8,bottom=6),
+            options=[ft.dropdown.Option("English"),ft.dropdown.Option("हिंदी")])   # B620: small, no floating label   # B622c (owner 19 Dec): taller so the Hindi vowel marks are not cut
         def change_language(e):
             if e.control.value not in ("English","हिंदी"):return
             prefs["language"]=e.control.value;save();select(current[0])
@@ -13599,11 +13615,14 @@ console.log('BOT KING Lightweight Charts ready');
                           style=ft.ButtonStyle(padding=0),on_click=lambda e:show_signal_bell())
         ],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER),
         height=HEADER_H,padding=ft.padding.only(left=10,right=6,top=0,bottom=0),bgcolor=ft.Colors.with_opacity(0.85,BG),left=0,right=0,top=0,clip_behavior=ft.ClipBehavior.HARD_EDGE)
+    sel_copy_fab=ft.Container(content=ft.ElevatedButton("कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,on_click=copy_selected),
+                              right=10,bottom=10,visible=False)   # B622c: shows only while text is selected, on every page
+    sel_copy["fab"]=sel_copy_fab
     app_shell=ft.Column([
         ft.Stack([
             ft.Container(content=body,left=0,right=0,top=0,bottom=0,
                          padding=ft.padding.only(left=3,right=3,top=HEADER_H+2,bottom=2)),   # B601: dense, 95% of the screen used   # B306 note: flet Column has no padding; first-label clip fixed by body spacer below
-            header],expand=True),
+            header,sel_copy_fab],expand=True),
         ft.Container(content=navbar,bgcolor=PANEL,padding=ft.padding.symmetric(vertical=3),border=ft.border.only(top=ft.border.BorderSide(1,BORDER)))
     ],expand=True,spacing=0)
     # Whole app text is selectable (long-press, drag, copy) for diagnostics and reports.
@@ -15275,7 +15294,7 @@ console.log('BOT KING Lightweight Charts ready');
         def val(k):return "" if x.get(k) is None else str(x[k])
         _adv=next((it for it in ((desk_cache.get("advice") or {}).get("items") or []) if it.get("id")==x.get("id")),None) or {}
         _ns,_nt=_adv.get("new_stop"),_adv.get("new_target")
-        f_sl=ft.TextField(label="SL ₹ (बदल सकते हैं)",value=(str(_ns) if _ns is not None else val("stop")),dense=True,width=130,data="compact_group")
+        f_sl=ft.TextField(label="SL ₹",value=(str(_ns) if _ns is not None else val("stop")),dense=True,width=130,data="compact_group")
         f_tg=ft.TextField(label="Target ₹ (खाली=हटाएँ)",value=(str(_nt) if _nt is not None else val("target")),dense=True,width=150,data="compact_group")
         f_asl=ft.TextField(label="औसत पर SL ₹",value=val("stop_if_averaged"),dense=True,width=130,data="compact_group")
         f_atg=ft.TextField(label="औसत पर Target ₹",value=val("target_if_averaged"),dense=True,width=150,data="compact_group")

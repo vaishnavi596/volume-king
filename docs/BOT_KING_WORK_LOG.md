@@ -3423,3 +3423,9 @@ Watchlist fallback candle fetches kept (run only when the server is away).
 7. Only the newest "रात का शोध" log line, one line with ellipsis, tap = full.
 8. Pool board footer: two explanation lines merged into one.
 - B622b: tests b610/b616 run on a fixed 18 Dec day; the expiry store checked "future" with the real clock, so they broke on 19 Dec. The store clock is now pinned in those two tests (no keeper/store change).
+
+## B622c (19 Dec 2026, owner "हाँ, बनाओ") - copy button + Settings labels (phone only)
+1. Own "कॉपी करें (N)" button bottom-right on every page while text is selected (Android's copy menu dropped after "select all"); copies the selection.
+2. Language picker taller (Hindi vowel marks were cut).
+3. "जोखिम % / ट्रेड" -> "जोखिम %"; 4. auto-bot "अंत समय" (hint HH:MM), ticket "SL ₹".
+5. Server-control fixed English replies shown in Hindi; a result older than 6 h says "पुराना".
