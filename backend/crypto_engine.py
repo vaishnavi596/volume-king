@@ -844,7 +844,7 @@ class Engine:
             dm["dd"] = min(dm["dd"], net - dm["peak"])
             slip = sum(self.sides["%s|%s|%s" % (tr, c, s)].get("slip", 0.0) for c in COINS for s in ("L", "S"))
             tracks[tr] = {"equity": round(eq, 2), "start": start, "net": round(net, 2), "fees": round(fees, 2), "fund": round(fund, 2),
-                          "slip": round(slip, 2), "maxdd": round(dm["dd"], 2), "peak": round(dm["peak"], 2),
+                          "slip": round(slip, 4), "maxdd": round(dm["dd"], 2), "peak": round(dm["peak"], 2),
                           "open": n, "tp": tp, "stops": st, "liq": lq, "cycles": cyc}
         main = self.settings["main_track"]
         coins = []
@@ -858,7 +858,7 @@ class Engine:
             h1 = self.h1[c]
             chg24 = round((px / h1[-25][4] - 1) * 100, 2) if px and len(h1) > 25 and h1[-25][4] else None   # B628: for the coin's detail view
             ln = self.lean.get(c) or ("—", 50, False)
-            row = {"coin": c, "sym": SYMBOL[c], "px": px, "px_age": int(t - tk["t"]) if tk.get("t") else None, "chg1h": chg, "chg24": chg24, "fund": tk.get("fund"), "oi": tk.get("oi"), "lean": ln[0], "conf": ln[1],
+            row = {"coin": c, "sym": SYMBOL[c], "px": px, "px_age": int(t - tk["t"]) if tk.get("t") else None, "chg1h": chg, "chg24": chg24, "spread": tk.get("slip") if tk.get("t") else None, "fund": tk.get("fund"), "oi": tk.get("oi"), "lean": ln[0], "conf": ln[1],
                    "strong": ln[2], "votes": self.votes.get(c, {}), "adx": (self.regime.get(c) or {}).get("adx"), "atr": (self.regime.get(c) or {}).get("atr"),
                    "on": self.settings["coins"].get(c, True), "sides": {}, "tracks": {}}
             for tr in TRACKS:   # B624: every track's ladders, so the phone can show the chosen track with its own average count
@@ -985,9 +985,10 @@ def report_lines(st):
         cx.append("%s %s %s%s%s" % (c["coin"], ("%.4g" % px) if px else "-", (c.get("lean") or "-")[:1], c.get("conf"), "!" if c.get("strong") else ""))
     out.append("CX|" + "|".join(cx))
     for tr, v in (st.get("tracks") or {}).items():
-        out.append("CT|%s%s|eq %.0f/%.0f|net %+.2f|fee %.2f|fund %+.2f|slip %.2f|maxDD %.2f|open %d|tp %d st %d lq %d" % (
+        out.append("CT|%s%s|eq %.0f/%.0f|net %+.2f|fee %.2f|fund %+.2f|slip %.3f|maxDD %.2f|open %d|tp %d st %d lq %d" % (
             tr, "*" if tr == st.get("main_track") else "", v["equity"], v["start"], v["net"], v["fees"], v["fund"], v.get("slip", 0), v.get("maxdd", 0),
             v["open"], v["tp"], v["stops"], v["liq"]))
+    out.append("CS|" + " ".join("%s %s%%" % (c["coin"], ("%.4f" % c["spread"]) if c.get("spread") is not None else "-") for c in st.get("coins") or []))   # B632: live half-spread % = paper slippage per fill
     sh = st.get("shadow") or {}
     out.append("CF|" + " ".join("%s %s/%d" % (f, ("%d%%" % sh[f]["pct"]) if sh[f].get("pct") is not None else "-", sh[f]["n"])
                                for f in FILTERS + ["LEAN"] if f in sh) if sh else "CF|अभी नमूना नहीं (60 मिनट बाद)")

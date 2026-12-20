@@ -365,7 +365,7 @@ class CryptoPanel:
                       self.t("नेट %s$" % _f(net), 18, c["GREEN"] if net >= 0 else c["RED"], True)], wrap=True, spacing=8,
                      alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
         sub = self.t("बंद %s$ + चल रहे %s$ • फ़ीस %s$, funding %s$ और फिसलन %s$ नेट में कट चुके" % (
-            _f(tc), _f(tu), _f(tv.get("fees")), _f(tv.get("fund")), _f(tv.get("slip"))), 12, c["MUTED"])
+            _f(tc), _f(tu), _f(tv.get("fees")), _f(tv.get("fund")), _f(tv.get("slip"), 3)), 12, c["MUTED"])
         dd = self.t("अब तक सबसे बड़ी गिरावट %s$ (सबसे अच्छे नेट %s$ से)" % (_f(tv.get("maxdd")), _f(tv.get("peak"))), 12, c["RED"] if (tv.get("maxdd") or 0) < 0 else c["MUTED"])
         return self.box([top, sub, dd] + ([self.t("ट्रैक चुनें (★ = सेटिंग वाला)", 12, c["MUTED"]), chips] if chips is not None else []), pad=8)
 

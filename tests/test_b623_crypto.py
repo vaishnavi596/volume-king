@@ -552,3 +552,14 @@ class B631Tests(unittest.TestCase):
         cp = (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8")
         self.assertIn("ft.ResponsiveRow(ctrls", cp)
         self.assertIn('("base", "शुरू $")', cp)
+
+
+class B632Tests(unittest.TestCase):
+    def test_crypto_page_not_rebuilt_and_spread_line(self):
+        src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("if target==7:return   # B632", src)
+        self.assertIn("if current[0]!=7:select(current[0])", src)
+        lines = ce.report_lines({"coins": [{"coin": "BTC", "px": 1.0, "lean": "UP", "conf": 60, "spread": 0.0005}],
+                                 "tracks": {"anmol_stop": {"equity": 1, "start": 1, "net": 0, "fees": 0, "fund": 0, "slip": 0.0004, "open": 0, "tp": 0, "stops": 0, "liq": 0}}})
+        self.assertIn("CS|BTC 0.0005%", lines)
+        self.assertTrue(any("slip 0.000" in x for x in lines))

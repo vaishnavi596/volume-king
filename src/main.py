@@ -13533,6 +13533,7 @@ console.log('BOT KING Lightweight Charts ready');
         target=refresh_target[0];refresh_pending[0]=False;refresh_target[0]=None
         # Navigation can invalidate the queued target before this task wakes.
         if target is None or target!=current[0] or not app_active[0] or lifecycle_background[0]:return
+        if target==7:return   # B632 (owner 20 Dec "क्रिप्टो का पेज आ रहा है, जा रहा है"): the crypto page repaints its own numbers every 5 s - a "refresh" never rebuilds it
         if target==4 and current[0]==4 and watch_list.page is not None:
             # Quotes and filters are repainted by watch_visible_tick in-place.
             return
@@ -15830,7 +15831,7 @@ console.log('BOT KING Lightweight Charts ready');
                             chart_snapshots[(chart_sym,chart_tf,generation)]=chart_data
             if generation==provider_generation[0] and app_active[0]:
                 runtime_status.value="App resumed • selected data checked • no automatic broker order"
-                select(current[0])
+                if current[0]!=7:select(current[0])   # B632: the crypto page refreshes itself; a full rebuild made it blink
         except Exception as exc:
             if generation==provider_generation[0] and app_active[0] and not lifecycle_background[0]:
                 log_error("resume",exc)

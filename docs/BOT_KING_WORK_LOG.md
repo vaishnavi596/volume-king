@@ -3512,3 +3512,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Closed-market price bold (STALE grey).
 - Forms: crypto settings in a ResponsiveRow (3 per row, short captions); help-wrapped fields in wrap rows now two per row (150-230 px) app-wide.
 - Crypto P&L: separate boxes - hedge bots (5 tracks, each net), filter bot (net/open/TP/stop/win %), crypto total; tap selects that bot for the coin rows.
+
+## B632 (20 Dec 2026) crypto page no longer blinks, slippage visible
+- Owner 20 Dec "क्रिप्टो का पेज आ रहा है, जा रहा है" then "हाँ, बनाओ".
+- flush_view_refresh returns for page 7 and refresh_after_resume does not select(7): the crypto panel repaints itself every 5 s; a full rebuild made it vanish and come back.
+- Slippage shown to 3 decimals (page + CT line); new CS report line = each coin's live half-spread % (the paper slippage per fill).
