@@ -6,10 +6,11 @@ Buttons: START / STOP / close all (paper, with a confirm). The live part repaint
 import asyncio
 import time
 
-TRACK_NAMES = {"anmol_stop": "Anmol • -35% स्टॉप", "anmol_nostop": "Anmol • बिना स्टॉप", "anmol_guard": "Anmol • ट्रेंड गार्ड", "safe30_stop": "30% सुरक्षित • -35% स्टॉप", "safe30_nostop": "30% सुरक्षित • बिना स्टॉप"}
+TRACK_NAMES = {"anmol_stop": "Anmol • -35% स्टॉप", "anmol_nostop": "Anmol • बिना स्टॉप", "anmol_guard": "Anmol • ट्रेंड गार्ड", "safe30_stop": "30% सुरक्षित • -35% स्टॉप", "safe30_nostop": "30% सुरक्षित • बिना स्टॉप", "filter_bot": "फ़िल्टर बोट (4 वर्ग)"}
 MODE_NAMES = {"FULL": "पूरा", "LIGHT": "हल्का (NSE समय)", "LOW": "कम RAM • भाव चालू", "PAUSED": "कम RAM • भाव चालू", "RESUME": "फिर शुरू", "START": "शुरू हो रहा"}
 VOTE_NAMES = {"T1": "1 घंटा ट्रेंड", "T4": "4 घंटा ट्रेंड", "M15": "15 मिनट रफ़्तार", "ADX": "ADX ताक़त", "BTC": "BTC साथ", "FUND": "funding", "OI": "OI", "VOL": "वॉल्यूम"}
-WHY = {"tp": "TP", "half": "आधा TP", "stop": "स्टॉप", "liq": "liq", "manual": "हाथ से"}
+WHY = {"tp": "TP", "half": "आधा TP", "stop": "स्टॉप", "liq": "liq", "manual": "हाथ से", "trail": "ट्रेल स्टॉप", "flip": "वर्ग उलटे"}
+GROUP_NAMES = {"T": "T ट्रेंड", "C": "C रफ़्तार", "F": "F ताक़त", "O": "O पैसा"}
 PRESET_FIELDS = [("base", "शुरू USDT"), ("avg", "औसत USDT"), ("mult", "गुणा"), ("max_avg", "अधिकतम औसत"), ("steps", "गिरावट % (कॉमा)"),
                  ("tp_floor", "TP नीचे %"), ("tp_target", "TP लक्ष्य %"), ("part_tp", "आधा TP % (0=बंद)"), ("lev", "लीवरेज"), ("cooldown", "रुकें s")]
 
@@ -67,8 +68,8 @@ class CryptoPanel:
         c = self.c
         if px is None:
             return self.t("—", size, c["MUTED"])
-        if age is None or age > 20:
-            return self.t(_px(px) + " • पुराना", size - 1, c["MUTED"])
+        if age is None or age > 20:   # B630: old price in its own dark grey (the brighter B629 note grey looked white)
+            return self.t(_px(px) + " • पुराना", size - 1, c.get("STALE", "#6F7D8A"))
         now = time.monotonic()
         last = self.px_seen.get(coin)
         if last is None:
@@ -265,10 +266,21 @@ class CryptoPanel:
             pct = (sh.get(f) or {}).get("pct")
             vl.append(self.t("%s: %s • सही %s" % (name, word, ("%s%%" % pct) if pct is not None else "—"), 12, col))
         out.append(self.box([self.t("फ़िल्टर वोट (सही % = अब तक)", 13, c["GOLD"], True)] + vl, pad=6))
+        gr = r.get("groups") or {}
+        if gr.get("g"):   # B630: the filter bot's 4 groups (3 the same way = a trade)
+            gw = lambda x: "ऊपर" if x > 0 else ("नीचे" if x < 0 else "—")
+            sig = {"UP": "LONG ले सकता है", "DOWN": "SHORT ले सकता है"}.get(gr.get("sig"), "सौदा नहीं (3/4 चाहिए)")
+            out.append(self.t("फ़िल्टर बोट वर्ग: " + " • ".join("%s %s" % (GROUP_NAMES[k], gw(gr["g"].get(k, 0))) for k in GROUP_NAMES)
+                              + " → ऊपर %s/4, नीचे %s/4 • %s" % (gr.get("up", 0), gr.get("dn", 0), sig), 12, c["GOLD"], True))
         sides = (r.get("tracks") or {}).get(view) or r.get("sides") or {}
         for s, name, col in (("L", "LONG", c["GREEN"]), ("S", "SHORT", c["RED"])):
             d = sides.get(s) or {}
-            if d.get("open"):
+            if d.get("open") and view == "filter_bot":   # B630: one filter trade - why, stop, target (no ladder)
+                up = d.get("upnl") or 0
+                body = [self.t("%s • %s" % (name, d.get("why") or "फ़िल्टर सौदा"), 14, col, True),
+                        self.t("एंट्री %s • P&L %s$" % (_px(d.get("avg")), _f(up)), 13, c["GREEN"] if up >= 0 else c["RED"]),
+                        self.t("स्टॉप %s • लक्ष्य %s" % (_px(d.get("stop")), _px(d.get("tp"))), 13, c["MUTED"])]
+            elif d.get("open"):
                 up = d.get("upnl") or 0
                 body = [self.t("%s • औसत किए %s/%s" % (name, d.get("n", 0), d.get("max", 0)), 14, col, True),
                         self.t("एंट्री/औसत भाव %s • P&L %s$" % (_px(d.get("avg")), _f(up)), 13, c["GREEN"] if up >= 0 else c["RED"]),

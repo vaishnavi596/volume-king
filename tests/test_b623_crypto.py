@@ -412,6 +412,8 @@ class PagePaintTests(unittest.TestCase):
         for view in crypto_page.TRACK_NAMES:
             p.cache["view"] = view
             p.paint()
+        p.cache["view"] = "safe30_nostop"   # B630: filter_bot is now the last chip; check the 30% track's own view
+        p.paint()
         texts = []
 
         def walk(c):
@@ -483,7 +485,7 @@ class B629Tests(unittest.TestCase):
         self.assertEqual(p.price_text("BTC", 100.5, 3).color, "#ff0000")   # down: flashes red
         old = p.price_text("BTC", 100.5, 60)
         self.assertIn("पुराना", old.value)
-        self.assertEqual(old.color, "#999999")
+        self.assertEqual(old.color, "#6F7D8A")   # B630: own dark grey (STALE)
 
     def test_conn_strip_and_fonts_wired(self):
         src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
@@ -492,3 +494,47 @@ class B629Tests(unittest.TestCase):
         self.assertIn('live_px("pool|"', src)
         gw = (ROOT / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
         self.assertIn('_st["conn"] = conn_status(time.time())', gw)
+
+
+class B630Tests(unittest.TestCase):
+    def test_groups_need_three_of_four(self):
+        g, sig, up, dn = ce.group_votes({"T1": 1, "T4": 1, "M15": 1, "ADX": 1, "BTC": 0, "FUND": -1, "OI": 0})
+        self.assertEqual((sig, up, dn), ("UP", 3, 1))
+        self.assertEqual(ce.group_votes({"T1": 1, "M15": -1})[1], None)
+
+    def _sides(self):
+        return {"L": ce.new_side("L", 650.0), "S": ce.new_side("S", 650.0)}
+
+    def test_filter_trade_entry_stop_target_trail_flip(self):
+        sd = self._sides()
+        out = []
+        ce.step_filter(sd, 100.0, 1000, ("UP", 3, 0), 15, 1.0, True, 0.059, 0, out, "BTC")
+        self.assertFalse(sd["L"]["qty"])   # ADX below 20: no trade
+        ce.step_filter(sd, 100.0, 1000, ("UP", 3, 0), 25, 1.0, True, 0.059, 0, out, "BTC")
+        L = sd["L"]
+        self.assertTrue(L["qty"] and not sd["S"]["qty"])
+        self.assertAlmostEqual(L["fstop"], 98.5, 2)   # 1.5 x ATR 1 %
+        self.assertAlmostEqual(L["ftgt"], 103.0, 2)   # 2 x the stop
+        self.assertEqual(L["fwhy"], "3/4 वर्ग ऊपर")
+        ce.step_filter(sd, 102.0, 1010, (None, 2, 1), 25, 1.0, True, 0.059, 0, out, "BTC")
+        self.assertAlmostEqual(L["fstop"], 102.0 * 0.985, 2)   # trailing after +1 %
+        ce.step_filter(sd, 100.4, 1020, (None, 2, 1), 25, 1.0, True, 0.059, 0, out, "BTC")
+        self.assertEqual(out[-1]["why"], "trail")
+        self.assertGreater(out[-1]["pnl"], 0)
+        ce.step_filter(sd, 100.0, 1100, ("DOWN", 0, 3), 25, 1.0, True, 0.059, 0, out, "BTC")
+        self.assertFalse(sd["S"]["qty"])   # 15 min cooldown
+        ce.step_filter(sd, 100.0, 2000, ("DOWN", 0, 3), 25, 1.0, True, 0.059, 0, out, "BTC")
+        self.assertTrue(sd["S"]["qty"])
+        ce.step_filter(sd, 100.1, 2010, ("UP", 3, 0), 25, 1.0, True, 0.059, 0, out, "BTC")
+        self.assertEqual(out[-1]["why"], "flip")
+
+    def test_engine_has_filter_track_and_page_shows_it(self):
+        import flet as ft
+        import crypto_page
+        self.assertIn("filter_bot", ce.TRACKS)
+        self.assertIn("filter_bot", crypto_page.TRACK_NAMES)
+        self.assertEqual(ce.track_cfg(ce.clean_settings({}), "filter_bot")["max_avg"], 0)
+        self.assertEqual(ce.clean_settings({"main_track": "filter_bot"})["main_track"], "filter_bot")
+        src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('" • बंद"', src)
+        self.assertIn("STALE if (prefs.get(\"source\")==\"Dhan\"", src)

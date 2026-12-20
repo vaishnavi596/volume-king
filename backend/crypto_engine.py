@@ -33,7 +33,10 @@ PRESETS = {
     "safe30": {"name": "30% सुरक्षित", "lev": 15, "base": 15.0, "avg": 15.0, "mult": 1.25, "max_avg": 6, "steps": [3, 4, 5, 6, 7, 8],
                "tp_floor": 1.3, "tp_target": 1.6, "part_tp": 1.0, "cooldown": 15, "guard": True},
 }
-TRACKS = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop"]   # B625: + Anmol with the trend guard (no stop)
+FILTER_TRACK = "filter_bot"   # B630 (owner 20 Dec "हाँ, दोनों बनाओ"): NIFTY-style paper bot - trades only when 3 of 4 vote groups agree
+TRACKS = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop", FILTER_TRACK]   # B625: + Anmol with the trend guard (no stop)
+GROUPS = {"T": ("T1", "T4"), "C": ("M15", "VOL"), "F": ("ADX", "BTC"), "O": ("FUND", "OI")}
+FB = {"base": 15.0, "lev": 10, "atr_mult": 1.5, "stop_min": 0.8, "stop_max": 3.0, "rr": 2.0, "trail_at": 1.0, "adx_min": 20.0, "cooldown": 900}
 DEFAULTS = {"running": True, "mode": "hedge", "coins": {c: True for c in COINS}, "presets": PRESETS, "wallet_side": 650.0,
             "fee_pct": 0.059, "stop_pct": 35.0, "main_track": "anmol_stop", "ram_pause_mb": 120, "ram_resume_mb": 180}
 FILTERS = ["T1", "T4", "M15", "ADX", "BTC", "FUND", "OI", "VOL"]
@@ -252,6 +255,59 @@ def lean(v, adx_val, w=None):
     return side, conf, strong
 
 
+def group_votes(v):
+    """B630: the 8 filters folded into 4 groups like the NIFTY bot's T / C / F / O; each group +1 / -1 / 0. Signal = 3 of 4 the same way."""
+    g = {}
+    for k, fs in GROUPS.items():
+        sm = sum(v.get(f, 0) for f in fs)
+        g[k] = 1 if sm > 0 else (-1 if sm < 0 else 0)
+    up = sum(1 for x in g.values() if x > 0)
+    dn = sum(1 for x in g.values() if x < 0)
+    return g, ("UP" if up >= 3 else ("DOWN" if dn >= 3 else None)), up, dn
+
+
+def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, coin):
+    """B630: one paper trade per coin. sides = {"L": sd, "S": sd}. sig = (signal, up, down)."""
+    sgn = {"L": 1, "S": -1}
+    for s, sd in sides.items():
+        if not sd["qty"]:
+            continue
+        if s == "L":
+            sd["peak"] = max(sd["peak"] or px, px)
+        else:
+            sd["peak"] = min(sd["peak"] or px, px)
+        dist = sd.get("fdist") or 1.0
+        gain = (px / sd["first"] - 1) * 100 * sgn[s]
+        if gain >= FB["trail_at"]:   # trail: the stop follows the best price at the same distance
+            trail = sd["peak"] * (1 - sgn[s] * dist / 100)
+            sd["fstop"] = max(sd["fstop"], trail) if s == "L" else min(sd["fstop"], trail)
+            sd["armed"] = True
+        why = None
+        if (px <= sd["fstop"]) if s == "L" else (px >= sd["fstop"]):
+            why = "trail" if sd.get("armed") and gain > 0 else "stop"
+        elif (px >= sd["ftgt"]) if s == "L" else (px <= sd["ftgt"]):
+            why = "tp"
+        elif sig[0] and sig[0] != ("UP" if s == "L" else "DOWN"):
+            why = "flip"
+        if why:
+            sd["tp" if why in ("tp", "trail") else "stops"] += 1
+            _close(sd, px, 1.0, fee, why, t, out, coin, FILTER_TRACK, False, slip)
+    if not may_open or not sig[0] or (adx_val or 0) < FB["adx_min"]:
+        return
+    if any(sd["qty"] for sd in sides.values()):
+        return
+    s = "L" if sig[0] == "UP" else "S"
+    sd = sides[s]
+    if t - max(sides["L"].get("closed_at") or 0, sides["S"].get("closed_at") or 0) < FB["cooldown"]:
+        return
+    dist = min(FB["stop_max"], max(FB["stop_min"], FB["atr_mult"] * (atr_pct or 1.0)))
+    _fill(sd, px, FB["base"], FB["lev"], fee, slip)
+    a = side_avg(sd)
+    sd.update(first=a, opened_at=t, peak=a, armed=False, n=0, fdist=round(dist, 3),
+              fstop=a * (1 - sgn[s] * dist / 100), ftgt=a * (1 + sgn[s] * dist * FB["rr"] / 100),
+              fwhy="%d/4 वर्ग %s" % (sig[1] if s == "L" else sig[2], "ऊपर" if s == "L" else "नीचे"))
+
+
 # ---------------------------------------------------------------- one ladder side (pure, tested)
 def new_side(side, wallet):
     return {"side": side, "qty": 0.0, "cost": 0.0, "first": 0.0, "last": 0.0, "n": 0, "peak": 0.0, "armed": False, "half": False,
@@ -372,6 +428,10 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
 
 
 def track_cfg(settings, track):
+    if track == FILTER_TRACK:   # B630: one entry, no averages; stop / target come from ATR (step_filter)
+        cfg = dict(settings["presets"]["anmol"], base=FB["base"], lev=FB["lev"], max_avg=0, guard=False, part_tp=0)
+        cfg.update(stop_pct=0, fee_pct=settings["fee_pct"], wallet_side=settings["wallet_side"], filter=True)
+        return cfg
     preset, stop = track.split("_")
     cfg = dict(settings["presets"][preset])
     cfg["stop_pct"] = settings["stop_pct"] if stop == "stop" else 0
@@ -503,6 +563,8 @@ class Engine:
         self.oi_hist = {c: deque(maxlen=200) for c in COINS}
         self.snaps = {c: deque(maxlen=40) for c in COINS}
         self.lean = {}
+        self.fsig = {}
+        self.fgroups = {}
         self.votes = {}
         self.regime = {}
         self.mode = "START"
@@ -627,6 +689,9 @@ class Engine:
             self.votes[c] = v
             self.regime[c] = {"adx": round(a, 1) if a is not None else None, "atr": round(atr, 2) if atr is not None else None}
             self.lean[c] = lean(v, a, weights(self.shadow))
+            g, sg, up, dn = group_votes(v)   # B630: the filter bot's 4 groups
+            self.fgroups[c] = g
+            self.fsig[c] = (sg, up, dn)
             self.snaps[c].append((t, self.tick[c]["px"], v, self.lean[c][0]))
         self.score_shadow(t)
         self.last_vote = t
@@ -661,6 +726,14 @@ class Engine:
         t_ist = datetime.fromtimestamp(t, IST)
         slip = (self.tick.get(coin) or {}).get("slip") or 0.0
         for tr in TRACKS:
+            if tr == FILTER_TRACK:   # B630: the filter bot moves on live prices only (no gap replay for it)
+                if not gap:
+                    fs = self.fsig.get(coin) or (None, 0, 0)
+                    may = self.settings["running"] and self.settings["coins"].get(coin, True)
+                    rg = self.regime.get(coin) or {}
+                    step_filter({s: self.sides["%s|%s|%s" % (tr, coin, s)] for s in ("L", "S")}, px, t, fs, rg.get("adx"), rg.get("atr"),
+                                may, self.settings["fee_pct"], slip, out, coin)
+                continue
             cfg = track_cfg(self.settings, tr)
             for s in only:
                 sd = self.sides["%s|%s|%s" % (tr, coin, s)]
@@ -799,6 +872,8 @@ class Engine:
                         stp = cfg["steps"][min(sd["n"], len(cfg["steps"]) - 1)]
                         nxt = sd["last"] * (1 - stp / 100) if s == "L" else sd["last"] * (1 + stp / 100)
                     tpx = (avgp * (1 + cfg["tp_target"] / 100) if s == "L" else avgp * (1 - cfg["tp_target"] / 100)) if sd["qty"] else None
+                    if tr == FILTER_TRACK:
+                        tpx = sd.get("ftgt") if sd["qty"] else None
                     lv, mk = ladder_levels(cfg, s, sd["first"] or px or 0)
                     n25, _a25 = ladder_need(cfg, 25)
                     n35, _a35 = ladder_need(cfg, 35)
@@ -810,7 +885,11 @@ class Engine:
                                             "upnl": round(side_upnl(sd, px or 0), 2), "next": round(nxt, 6) if nxt else None, "tp": round(tpx, 6) if tpx else None,
                                             "first": sd["first"] or None, "wallet": round(sd["wallet"], 2), "cycles": sd["cycles"], "pnl": round(sd["pnl"], 2),
                                             "notional": round(sd["qty"] * (px or 0), 2)}
+                    if tr == FILTER_TRACK:   # B630
+                        row["tracks"][tr][s].update(stop=round(sd["fstop"], 6) if sd["qty"] and sd.get("fstop") else None, why=sd.get("fwhy") if sd["qty"] else None)
             row["sides"] = row["tracks"][main]
+            fsg = self.fsig.get(c) or (None, 0, 0)
+            row["groups"] = {"g": self.fgroups.get(c, {}), "sig": fsg[0], "up": fsg[1], "dn": fsg[2]}
             coins.append(row)
         acc = {f: {"n": v["n"], "pct": round(100.0 * v["hit"] / v["n"]) if v["n"] else None} for f, v in self.shadow.items()}
         st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,

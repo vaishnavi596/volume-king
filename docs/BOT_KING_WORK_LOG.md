@@ -3500,3 +3500,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Whole app: txt() one step bigger (12/14/15/19), plain text W_500, brighter WHITE/MUTED; raw ft.Text get W_500 + white via polish_tree.
 - Live price: bold light blue (LIVE), flashes green/red ~1 s on change, grey + "पुराना" when stale (crypto coins, Home pool board).
 - Home top strip: phone<->server (last read age) and server<->Dhan (token keeper verdict + live feed) + market open/closed; server /clone-v2/state adds "conn".
+
+## B630 (20 Dec 2026) crypto filter bot (paper) + old-price dark grey
+- Owner 20 Dec "हाँ, दोनों बनाओ".
+- New 6th crypto track filter_bot: 8 filters -> 4 groups T(T1,T4) C(M15,VOL) F(ADX,BTC) O(FUND,OI); entry when 3/4 groups agree and ADX >= 20; one trade per coin, $15 x10, no averages; stop 1.5x ATR (0.8-3 %), target 2x stop, trail after +1 %, exit when 3 groups flip; 15 min cooldown. Phone: 6th chip, coin detail shows groups, why, entry, stop, target.
+- Old/closed-market prices: own dark grey STALE #6F7D8A, one line, "बंद" when the market is closed (pool board, crypto); watchlist last-close price dark grey.
