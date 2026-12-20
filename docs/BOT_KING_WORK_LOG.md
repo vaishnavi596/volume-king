@@ -3488,3 +3488,8 @@ Owner list 19 Dec: gap fill + fee fix ("कल के साथ"), liq distance 
 5. Max drawdown per track (fall of net from its best point) on the P&L box, track rows and CT line.
 6. Averaging trigger now "3.3 % below the last fill" (was 3.3 % of the new price), same as the card's ladder prices.
 B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rss 25 MB, free 363 MB, 1 pause / 6 min gap, err 0; CF T1 41%/157, T4 49%, M15 34%, ADX 50%, BTC 54%/97, VOL 16%/19, LEAN 40%). The earlier CF 0% was a first-hour sample, not a bug (score_shadow logic checked). Report showed old "net" (+5.99) beside equity 5999/6000: the old net left out running losses - B627's equity-based net fixes it. Page-7 freeze (dhan_three_minute in the freeze stack) not touched here: needs the exact FZ stack line.
+
+## B628 (20 Dec 2026) crypto: live prices on low RAM, bigger page, tap coin for detail, wallet $650
+- Owner 20 Dec ("फॉन्ट छोटा... कार्ड क्लिक पर सब खुले... भाव लाइव नहीं" then "हाँ, $650 के साथ").
+- Engine: low free RAM -> LOW mode (prices + paper ladders keep running, only hourly history waits); prices every 5 s (10 s NSE hours/LOW); per-coin px_age, chg24; wallet per side 600 -> 650 once (engine ver 3, +50 wallet/dep).
+- Page: bigger text, one row per coin (price, 1h, direction, L/S P&L, net); tap opens detail (price age, 1h/24h, funding/OI, ADX, filter votes with right %, LONG/SHORT with "औसत किए", "एंट्री/औसत भाव", liq "नहीं (वॉलेट काफ़ी)"/"बहुत दूर", ladder, last 5 trades); track compare + closed + settings folded; refresh 5 s.

@@ -7,7 +7,8 @@ import asyncio
 import time
 
 TRACK_NAMES = {"anmol_stop": "Anmol • -35% स्टॉप", "anmol_nostop": "Anmol • बिना स्टॉप", "anmol_guard": "Anmol • ट्रेंड गार्ड", "safe30_stop": "30% सुरक्षित • -35% स्टॉप", "safe30_nostop": "30% सुरक्षित • बिना स्टॉप"}
-MODE_NAMES = {"FULL": "पूरा", "LIGHT": "हल्का (NSE समय)", "PAUSED": "रुका (RAM कम)", "RESUME": "फिर शुरू", "START": "शुरू हो रहा"}
+MODE_NAMES = {"FULL": "पूरा", "LIGHT": "हल्का (NSE समय)", "LOW": "कम RAM • भाव चालू", "PAUSED": "कम RAM • भाव चालू", "RESUME": "फिर शुरू", "START": "शुरू हो रहा"}
+VOTE_NAMES = {"T1": "1 घंटा ट्रेंड", "T4": "4 घंटा ट्रेंड", "M15": "15 मिनट रफ़्तार", "ADX": "ADX ताक़त", "BTC": "BTC साथ", "FUND": "funding", "OI": "OI", "VOL": "वॉल्यूम"}
 WHY = {"tp": "TP", "half": "आधा TP", "stop": "स्टॉप", "liq": "liq", "manual": "हाथ से"}
 PRESET_FIELDS = [("base", "शुरू USDT"), ("avg", "औसत USDT"), ("mult", "गुणा"), ("max_avg", "अधिकतम औसत"), ("steps", "गिरावट % (कॉमा)"),
                  ("tp_floor", "TP नीचे %"), ("tp_target", "TP लक्ष्य %"), ("part_tp", "आधा TP % (0=बंद)"), ("lev", "लीवरेज"), ("cooldown", "रुकें s")]
@@ -42,7 +43,7 @@ class CryptoPanel:
         self.settings_built = False
 
     # ---------- small helpers
-    def t(self, text, size=11, color=None, bold=False):
+    def t(self, text, size=13, color=None, bold=False):
         return self.ft.Text(str(text), size=size, color=color or self.c["WHITE"], weight=self.ft.FontWeight.BOLD if bold else None)   # B625: no own selection - the app's "select all" covers the whole page
 
     def box(self, controls, pad=6):
@@ -67,7 +68,7 @@ class CryptoPanel:
         try:
             while self.visible():
                 await self.refresh()
-                for _ in range(10):
+                for _ in range(5):   # B628: every 5 s while the tab is open
                     await asyncio.sleep(1)
                     if not self.visible():
                         break
@@ -93,117 +94,181 @@ class CryptoPanel:
 
     # ---------- the live part
     def paint(self):
+        """B628 (owner 20 Dec): bigger text, one row per coin; a tap on a coin opens its full detail (live price, direction, votes,
+        both sides, ladder, last trades) right under it. Track compare, closed trades and settings stay folded."""
         ft, c, st = self.ft, self.c, self.state or {}
         if not st.get("coins"):
             why = st.get("reason") or st.get("detail") or "डेटा आ रहा है"
             msg = {"DISCONNECTED": "सर्वर से जुड़ा नहीं • Settings में जोड़ें", "CRYPTO_NOT_RUNNING": "क्रिप्टो सेवा अभी शुरू नहीं हुई • सर्वर अपडेट के बाद अपने-आप चलेगी",
                    "HTTP_404": "सर्वर पर क्रिप्टो अभी नहीं पहुँचा • आज रात के अपडेट के बाद"}.get(why, "क्रिप्टो: " + str(why))
-            self.live.controls = [self.box([self.t("क्रिप्टो (Delta) • सिर्फ़ paper", 13, c["GOLD"], True), self.t(msg, 11, c["MUTED"])])]
+            self.live.controls = [self.box([self.t("क्रिप्टो (Delta) • सिर्फ़ paper", 16, c["GOLD"], True), self.t(msg, 14, c["MUTED"])])]
             return
         ram = st.get("ram") or {}
         mode = st.get("mode")
-        mcol = c["GREEN"] if mode == "FULL" else (c["RED"] if mode == "PAUSED" else c["GOLD"])
+        mcol = c["GREEN"] if mode in ("FULL", "LIGHT") else c["GOLD"]
         mname = MODE_NAMES.get(mode, mode)
         pz = st.get("pause") or {}
-        if mode == "PAUSED" and pz.get("at"):   # B624: say when and at how much free RAM it paused, and when it comes back
-            mname = "रुका: %s पर खाली RAM %s MB थी • %s MB 2 मिनट रहने पर चालू" % (time.strftime("%H:%M", time.gmtime(pz["at"] + 19800)), pz.get("free"),
-                                                                              (st.get("settings") or {}).get("ram_resume_mb", 180))
-        head = ft.Row([self.t("क्रिप्टो • paper", 13, c["GOLD"], True), self.t(mname, 11, mcol, True),
-                       self.t("बोट %s" % ("चालू" if st.get("running") else "रुका"), 11, c["GREEN"] if st.get("running") else c["RED"]),
-                       self.t("RAM %s MB • खाली %s MB • डेटा %ss पुराना" % (ram.get("rss", "—"), ram.get("avail", "—"), st.get("feed_age", "—")), 10, c["MUTED"])],
-                      wrap=True, spacing=8)
-        btn = lambda label, col, fn: ft.Container(content=ft.ElevatedButton(label, bgcolor=col, color=c["BG"], height=34, style=ft.ButtonStyle(padding=4),
-                                                                           on_click=fn), expand=1)
+        if mode in ("LOW", "PAUSED") and pz.get("at"):   # B628: low RAM now only waits the hourly history; prices keep coming
+            mname = "कम RAM (%s पर खाली RAM %s MB) • भाव चालू" % (time.strftime("%H:%M", time.gmtime(pz["at"] + 19800)), pz.get("free"))
+        age = self.price_age(st)
+        acol = c["GREEN"] if age is not None and age <= 20 else c["RED"]
+        head = ft.Row([self.t("क्रिप्टो • paper", 16, c["GOLD"], True), self.t(mname, 13, mcol, True),
+                       self.t("बोट %s" % ("चालू" if st.get("running") else "रुका"), 13, c["GREEN"] if st.get("running") else c["RED"], True),
+                       self.t("भाव %s पुराना" % ("%ss" % age if age is not None else "—"), 13, acol, True),
+                       self.t("RAM %s MB • खाली %s MB" % (ram.get("rss", "—"), ram.get("avail", "—")), 12, c["MUTED"])], wrap=True, spacing=10)
+        btn = lambda label, col, fn: ft.Container(content=ft.ElevatedButton(content=ft.Text(label, size=14, weight=ft.FontWeight.BOLD, no_wrap=True), bgcolor=col,
+                                                                           color=c["BG"], height=40, style=ft.ButtonStyle(padding=4), on_click=fn), expand=1)
         buttons = ft.Row([btn("START", c["GREEN"], lambda e: self.ask("start")), btn("STOP", c["RED"], lambda e: self.ask("stop")),
                           btn("सब बंद", c["GOLD"], lambda e: self.ask("close_all")),
-                          ft.Container(content=ft.OutlinedButton(content=ft.Text("रिपोर्ट", size=12, no_wrap=True), height=34,
+                          ft.Container(content=ft.OutlinedButton(content=ft.Text("रिपोर्ट", size=14, no_wrap=True), height=40,
                                                                  style=ft.ButtonStyle(padding=ft.padding.symmetric(horizontal=2, vertical=0)),
                                                                  tooltip="क्रिप्टो रिपोर्ट कॉपी करें", on_click=lambda e: self.copy()), expand=1)], spacing=4)
         main = st.get("main_track")
+        view = self.cache.get("view") if self.cache.get("view") in TRACK_NAMES else main
+        chips = ft.Row([ft.Container(content=self.t(("★ " if k == main else "") + TRACK_NAMES[k], 12, c["BG"] if k == view else c["WHITE"], k == view),
+                                     bgcolor=c["GOLD"] if k == view else c["PANEL2"], border_radius=12, padding=ft.padding.symmetric(horizontal=8, vertical=5),
+                                     on_click=lambda e, k=k: self.pick_view(k)) for k in TRACK_NAMES], wrap=True, spacing=4, run_spacing=4)
+        opened = self.cache.get("open_coin")
+        crows = [self.t("कॉइन • टैप करें = पूरी जानकारी", 14, c["GOLD"], True)]
+        for r in st.get("coins") or []:
+            crows.append(self.coin_row(r, view, r["coin"] == opened))
+            if r["coin"] == opened:
+                crows.append(self.coin_detail(r, view, st))
+        coins = self.box(crows, pad=8)
         tr = st.get("tracks") or {}
         rows = []
         for k in TRACK_NAMES:
             v = tr.get(k) or {}
             col = c["GREEN"] if (v.get("net") or 0) >= 0 else c["RED"]
-            rows.append(ft.Row([self.t(("★ " if k == main else "") + TRACK_NAMES[k], 10, c["GOLD"] if k == main else c["WHITE"], k == main),
-                                self.t("नेट %s$" % _f(v.get("net")), 10, col, True), self.t("खुले %s • TP %s • स्टॉप %s • liq %s" % (
-                                    v.get("open", 0), v.get("tp", 0), v.get("stops", 0), v.get("liq", 0)), 10, c["MUTED"]),
-                                self.t("फ़ीस %s funding %s • गिरावट %s" % (_f(v.get("fees")), _f(v.get("fund")), _f(v.get("maxdd"))), 10, c["MUTED"])], wrap=True, spacing=6))
-        tracks = self.box([self.t("%d paper ट्रैक (★ = सेटिंग वाला)" % len(TRACK_NAMES), 11, c["GOLD"], True)] + rows)
-        # coins table
-        hdr = ft.Row([self.t(x, 10, c["MUTED"]) for x in ("कॉइन", "भाव", "1h%", "funding", "दिशा", "ADX")], spacing=0,
-                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
-        crow = [hdr]
-        for r in st.get("coins") or []:
-            ln = r.get("lean") or "—"
-            lc = c["GREEN"] if ln == "UP" else (c["RED"] if ln == "DOWN" else c["GOLD"])
-            ch = r.get("chg1h")
-            crow.append(ft.Row([self.t(r["coin"] + ("" if r.get("on", True) else " (बंद)"), 11, None, True), self.t(_px(r.get("px")), 11),
-                                self.t(_f(ch), 11, c["GREEN"] if (ch or 0) >= 0 else c["RED"]), self.t(_f(r.get("fund"), 3), 11),
-                                self.t("%s %s%%%s" % ({"UP": "ऊपर", "DOWN": "नीचे", "RANGE": "दायरा"}.get(ln, ln), r.get("conf", ""), " ✱" if r.get("strong") else ""), 11, lc, True),
-                                self.t(_f(r.get("adx"), 0), 11)], spacing=0, alignment=ft.MainAxisAlignment.SPACE_BETWEEN))
-        coins = self.box([self.t("5 कॉइन • दिशा हर 5 मिनट (✱ = मज़बूत ट्रेंड)", 11, c["GOLD"], True)] + crow)
-        view = self.cache.get("view") if self.cache.get("view") in TRACK_NAMES else main
-        chips = ft.Row([ft.Container(content=self.t(("★ " if k == main else "") + TRACK_NAMES[k], 10, c["BG"] if k == view else c["WHITE"], k == view),
-                                     bgcolor=c["GOLD"] if k == view else c["PANEL2"], border_radius=10, padding=ft.padding.symmetric(horizontal=6, vertical=3),
-                                     on_click=lambda e, k=k: self.pick_view(k)) for k in TRACK_NAMES], wrap=True, spacing=4, run_spacing=4)
-        cards = []
-        for r in st.get("coins") or []:
-            sides = (r.get("tracks") or {}).get(view) or r.get("sides") or {}
-            halves = []
-            for s, name, col in (("L", "LONG", c["GREEN"]), ("S", "SHORT", c["RED"])):
-                d = sides.get(s) or {}
-                if d.get("open"):
-                    up = d.get("upnl") or 0
-                    body = [self.t("%s • औसत %s/%s" % (name, d.get("n", 0), d.get("max", 0)), 10, col, True),
-                            self.t("औसत भाव %s • P&L %s$" % (_px(d.get("avg")), _f(up)), 10, c["GREEN"] if up >= 0 else c["RED"]),
-                            self.t("अगला औसत %s • TP %s" % (_px(d.get("next")), _px(d.get("tp"))), 10, c["MUTED"])]
-                    lp = d.get("liq_pct")
-                    if d.get("liq"):   # B627: how far liquidation is; red under 10 %
-                        body.append(self.t("liq %s • %s%% दूर" % (_px(d.get("liq")), _f(lp, 1)), 10, c["RED"] if lp is not None and lp < 10 else c["MUTED"], lp is not None and lp < 10))
-                else:
-                    body = [self.t("%s • खाली" % name, 10, col, True), self.t("चक्र %s • कुल %s$" % (d.get("cycles", 0), _f(d.get("pnl"))), 10, c["MUTED"])]
-                body += self.ladder_lines(d)   # B625: average prices, the 25 / 35 % marks and the wallet each needs
-                halves.append(ft.Container(content=ft.Column(body, spacing=1), expand=1, padding=4, border_radius=6, bgcolor=c["PANEL2"]))
-            cards.append(ft.Column([self.t("%s  %s" % (r["coin"], _px(r.get("px"))), 11, c["WHITE"], True), ft.Row(halves, spacing=4)], spacing=2))
-        ladders = self.box([self.t("हेज: हर कॉइन LONG | SHORT • ट्रैक चुनें (★ = सेटिंग वाला)", 11, c["GOLD"], True), chips] + cards)
-        closed = [self.t("%s • %s %s • %s • %s$%s" % (time.strftime("%d %H:%M", time.gmtime((x.get("t") or 0) + 19800)), x.get("coin"), "L" if x.get("side") == "L" else "S",
-                                                     WHY.get(x.get("why"), x.get("why")), _f(x.get("pnl")), " (गैप)" if x.get("gap") else ""), 10,
-                         c["GREEN"] if (x.get("pnl") or 0) >= 0 else c["RED"]) for x in list(reversed([y for y in (st.get("recent") or []) if y.get("track") in (None, view)]))[:15]]
+            rows.append(ft.Column([ft.Row([self.t(("★ " if k == main else "") + TRACK_NAMES[k], 13, c["GOLD"] if k == main else c["WHITE"], True),
+                                           self.t("नेट %s$" % _f(v.get("net")), 14, col, True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                                   self.t("खुले %s • TP %s • स्टॉप %s • liq %s • फ़ीस %s$ • funding %s$ • गिरावट %s$" % (
+                                       v.get("open", 0), v.get("tp", 0), v.get("stops", 0), v.get("liq", 0), _f(v.get("fees")), _f(v.get("fund")), _f(v.get("maxdd"))), 12, c["MUTED"])],
+                                  spacing=1))
+        tracks = ft.ExpansionTile(title=self.t("%d ट्रैक की तुलना" % len(TRACK_NAMES), 14, c["GOLD"], True), controls=[self.box(rows, pad=8)],
+                                  collapsed_text_color=c["GOLD"], text_color=c["GOLD"], initially_expanded=False, tile_padding=0)
+        closed = [self.trade_line(x) for x in list(reversed([y for y in (st.get("recent") or []) if y.get("track") in (None, view)]))[:15]]
         sh = st.get("shadow") or {}
         acc = " • ".join("%s %s%%/%s" % (k, v.get("pct") if v.get("pct") is not None else "—", v.get("n")) for k, v in sh.items()) or "अभी नमूना नहीं (60 मिनट बाद)"
-        folds = ft.ExpansionTile(title=self.t("बंद सौदे (चुना ट्रैक) और फ़िल्टर जाँच", 11, c["GOLD"], True), controls=[
-            self.box(closed or [self.t("अभी कोई बंद सौदा नहीं", 10, c["MUTED"])]),
-            self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 10), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 10, c["MUTED"])])],
+        folds = ft.ExpansionTile(title=self.t("बंद सौदे (चुना ट्रैक) और फ़िल्टर जाँच", 14, c["GOLD"], True), controls=[
+            self.box(closed or [self.t("अभी कोई बंद सौदा नहीं", 13, c["MUTED"])], pad=8),
+            self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 13), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 12, c["MUTED"])], pad=8)],
             collapsed_text_color=c["GOLD"], text_color=c["GOLD"], initially_expanded=False, tile_padding=0)
-        self.live.controls = [self.box([head, buttons]), self.pnl_box(st, view), tracks, coins, ladders, folds]
+        self.live.controls = [self.box([head, buttons], pad=8), self.pnl_box(st, view, chips), coins, tracks, folds]
         if not self.settings_built and st.get("settings"):
             self.settings_host.content = self.settings_fold(st["settings"])
             self.settings_built = True
 
-    def pnl_box(self, st, view):
-        """B626 (owner 19 Dec "अभी बनाओ"): total profit/loss of the chosen track on top - closed (already net of fees and funding) +
-        running, overall and one line per coin."""
+    def price_age(self, st):
+        """Seconds since the server last got a price: the engine's own feed age + how old the state file was when the phone read it."""
+        fa = st.get("feed_age")
+        if fa is None:
+            return None
+        try:
+            return int(fa) + max(0, int(st.get("age") or 0))
+        except (TypeError, ValueError):
+            return None
+
+    def coin_row(self, r, view, opened):
         ft, c = self.ft, self.c
-        rows, tc, tu = [], 0.0, 0.0
+        ln = r.get("lean") or "—"
+        lc = c["GREEN"] if ln == "UP" else (c["RED"] if ln == "DOWN" else c["GOLD"])
+        ch = r.get("chg1h")
+        sides = (r.get("tracks") or {}).get(view) or r.get("sides") or {}
+        nl = float((sides.get("L") or {}).get("net") or 0)
+        ns = float((sides.get("S") or {}).get("net") or 0)
+        ul = float((sides.get("L") or {}).get("upnl") or 0)
+        us = float((sides.get("S") or {}).get("upnl") or 0)
+        g = lambda x: c["GREEN"] if x >= 0 else c["RED"]
+        top = ft.Row([self.t(r["coin"] + ("" if r.get("on", True) else " (बंद)"), 15, None, True), self.t(_px(r.get("px")), 15, None, True),
+                      self.t("%s%%" % _f(ch), 13, g(ch or 0)),
+                      self.t("%s %s%%%s" % ({"UP": "ऊपर", "DOWN": "नीचे", "RANGE": "दायरा"}.get(ln, ln), r.get("conf", ""), " ✱" if r.get("strong") else ""), 13, lc, True),
+                      self.t("▾" if opened else "›", 16, c["GOLD"], True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+        bot = ft.Row([self.t("L %s$" % _f(ul), 13, g(ul)), self.t("S %s$" % _f(us), 13, g(us)), self.t("नेट %s$" % _f(nl + ns), 13, g(nl + ns), True)],
+                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+        return ft.Container(content=ft.Column([top, bot], spacing=2), padding=ft.padding.symmetric(horizontal=6, vertical=6), border_radius=8,
+                            bgcolor=c["PANEL2"], on_click=lambda e, k=r["coin"]: self.toggle_coin(k))
+
+    def coin_detail(self, r, view, st):
+        ft, c = self.ft, self.c
+        pa = r.get("px_age")
+        if pa is not None:
+            pa = int(pa) + max(0, int(st.get("age") or 0))
+        out = [ft.Row([self.t("%s  %s" % (r["coin"], _px(r.get("px"))), 16, c["WHITE"], True),
+                       self.t("भाव %s पुराना" % ("%ss" % pa if pa is not None else "—"), 13, c["GREEN"] if pa is not None and pa <= 20 else c["RED"], True)],
+                      wrap=True, spacing=10),
+               self.t("1 घंटा %s%% • 24 घंटे %s%% • funding %s • OI %s" % (_f(r.get("chg1h")), _f(r.get("chg24")), _f(r.get("fund"), 4), _f(r.get("oi"), 0)), 13),
+               self.t("दिशा: %s %s%% • ADX %s • ATR %s%%" % ({"UP": "ऊपर", "DOWN": "नीचे", "RANGE": "दायरा"}.get(r.get("lean"), r.get("lean") or "—"), r.get("conf", "—"),
+                                                          _f(r.get("adx"), 0), _f(r.get("atr"))), 13)]
+        sh = st.get("shadow") or {}
+        vv = r.get("votes") or {}
+        vl = []
+        for f, name in VOTE_NAMES.items():
+            x = vv.get(f)
+            word, col = ("ऊपर", c["GREEN"]) if x == 1 else (("नीचे", c["RED"]) if x == -1 else ("—", c["MUTED"]))
+            pct = (sh.get(f) or {}).get("pct")
+            vl.append(self.t("%s: %s • सही %s" % (name, word, ("%s%%" % pct) if pct is not None else "—"), 12, col))
+        out.append(self.box([self.t("फ़िल्टर वोट (सही % = अब तक)", 13, c["GOLD"], True)] + vl, pad=6))
+        sides = (r.get("tracks") or {}).get(view) or r.get("sides") or {}
+        for s, name, col in (("L", "LONG", c["GREEN"]), ("S", "SHORT", c["RED"])):
+            d = sides.get(s) or {}
+            if d.get("open"):
+                up = d.get("upnl") or 0
+                body = [self.t("%s • औसत किए %s/%s" % (name, d.get("n", 0), d.get("max", 0)), 14, col, True),
+                        self.t("एंट्री/औसत भाव %s • P&L %s$" % (_px(d.get("avg")), _f(up)), 13, c["GREEN"] if up >= 0 else c["RED"]),
+                        self.t("वॉलेट $%s • अगला औसत %s • TP %s" % (_f(d.get("wallet"), 0), _px(d.get("next")), _px(d.get("tp"))), 13, c["MUTED"]),
+                        self.liq_line(d)]
+            else:
+                body = [self.t("%s • खाली (अगला सौदा जल्द)" % name, 14, col, True), self.t("चक्र %s • कुल %s$" % (d.get("cycles", 0), _f(d.get("pnl"))), 13, c["MUTED"])]
+            body += self.ladder_lines(d)
+            out.append(ft.Container(content=ft.Column(body, spacing=2), padding=6, border_radius=6, bgcolor=c["PANEL2"]))
+        last = [y for y in (st.get("recent") or []) if y.get("coin") == r["coin"] and y.get("track") in (None, view)]
+        out.append(self.t("आख़िरी 5 बंद सौदे", 13, c["GOLD"], True))
+        out += [self.trade_line(x) for x in list(reversed(last))[:5]] or [self.t("अभी कोई नहीं", 12, c["MUTED"])]
+        return ft.Container(content=ft.Column(out, spacing=4), padding=6, border_radius=8, border=self.ft.border.all(1, c["GOLD"]))
+
+    def liq_line(self, d):
+        c = self.c
+        lp = d.get("liq_pct")
+        if not d.get("liq"):
+            return self.t("liquidation: नहीं (वॉलेट काफ़ी)", 13, c["GREEN"])
+        if lp is not None and lp > 100:
+            return self.t("liquidation: बहुत दूर (>100%%) • %s" % _px(d.get("liq")), 13, c["GREEN"])
+        red = lp is not None and lp < 10
+        return self.t("liquidation %s • %s%% दूर" % (_px(d.get("liq")), _f(lp, 1)), 13, c["RED"] if red else c["MUTED"], red)
+
+    def trade_line(self, x):
+        c = self.c
+        return self.t("%s • %s %s • %s • %s$%s" % (time.strftime("%d %H:%M", time.gmtime((x.get("t") or 0) + 19800)), x.get("coin"), "L" if x.get("side") == "L" else "S",
+                                                 WHY.get(x.get("why"), x.get("why")), _f(x.get("pnl")), " (गैप)" if x.get("gap") else ""), 12,
+                      c["GREEN"] if (x.get("pnl") or 0) >= 0 else c["RED"])
+
+    def toggle_coin(self, k):
+        self.cache["open_coin"] = None if self.cache.get("open_coin") == k else k   # one coin open at a time
+        self.paint()
+        try:
+            self.control.update()
+        except Exception:
+            pass
+
+    def pnl_box(self, st, view, chips=None):
+        """B626: total profit/loss of the chosen track on top (closed + running). B628: bigger, track picker inside, per-coin lines moved to the coin rows."""
+        ft, c = self.ft, self.c
+        tc, tu = 0.0, 0.0
         for r in st.get("coins") or []:
             sides = (r.get("tracks") or {}).get(view) or {}
             up = sum(float((sides.get(x) or {}).get("upnl") or 0) for x in ("L", "S"))
             nt = sum(float((sides.get(x) or {}).get("net", (sides.get(x) or {}).get("pnl")) or 0) for x in ("L", "S"))
-            cl = nt - up   # B627: closed = true net minus the running part (every fee, funding and slippage already inside)
-            tc, tu = tc + cl, tu + up
-            col = c["GREEN"] if cl + up >= 0 else c["RED"]
-            rows.append(ft.Row([self.t(r["coin"], 11, None, True), self.t("बंद %s$" % _f(cl), 10, c["MUTED"]), self.t("चल %s$" % _f(up), 10, c["MUTED"]),
-                                self.t("नेट %s$" % _f(cl + up), 11, col, True)], spacing=0, alignment=ft.MainAxisAlignment.SPACE_BETWEEN))
+            tc, tu = tc + nt - up, tu + up   # closed = true net minus the running part
         tv = (st.get("tracks") or {}).get(view) or {}
         net = tc + tu
-        top = ft.Row([self.t("कुल लाभ-हानि • " + TRACK_NAMES.get(view, view), 11, c["GOLD"], True),
-                      self.t("नेट %s$" % _f(net), 13, c["GREEN"] if net >= 0 else c["RED"], True)], wrap=True, spacing=8,
+        top = ft.Row([self.t("कुल लाभ-हानि • " + TRACK_NAMES.get(view, view), 14, c["GOLD"], True),
+                      self.t("नेट %s$" % _f(net), 18, c["GREEN"] if net >= 0 else c["RED"], True)], wrap=True, spacing=8,
                      alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
         sub = self.t("बंद %s$ + चल रहे %s$ • फ़ीस %s$, funding %s$ और फिसलन %s$ नेट में कट चुके" % (
-            _f(tc), _f(tu), _f(tv.get("fees")), _f(tv.get("fund")), _f(tv.get("slip"))), 10, c["MUTED"])
-        dd = self.t("अब तक सबसे बड़ी गिरावट %s$ (सबसे अच्छे नेट %s$ से)" % (_f(tv.get("maxdd")), _f(tv.get("peak"))), 10, c["RED"] if (tv.get("maxdd") or 0) < 0 else c["MUTED"])
-        return self.box([top, sub, dd] + rows)
+            _f(tc), _f(tu), _f(tv.get("fees")), _f(tv.get("fund")), _f(tv.get("slip"))), 12, c["MUTED"])
+        dd = self.t("अब तक सबसे बड़ी गिरावट %s$ (सबसे अच्छे नेट %s$ से)" % (_f(tv.get("maxdd")), _f(tv.get("peak"))), 12, c["RED"] if (tv.get("maxdd") or 0) < 0 else c["MUTED"])
+        return self.box([top, sub, dd] + ([self.t("ट्रैक चुनें (★ = सेटिंग वाला)", 12, c["MUTED"]), chips] if chips is not None else []), pad=8)
 
     def ladder_lines(self, d):
         c = self.c
@@ -214,12 +279,12 @@ class CryptoPanel:
         steps = " ".join(("✓" if i < done else "") + _px(x) for i, x in enumerate(lv))
         mk = d.get("marks") or {}
         w = d.get("wallet") or 0
-        out = [self.t("सीढ़ी: " + steps, 9, c["MUTED"])]
+        out = [self.t("सीढ़ी: " + steps, 12, c["MUTED"])]
         for k in ("25", "35"):
             need = d.get("need" + k)
             ok = need is not None and w >= need
             out.append(self.t("%s%%: %s • चाहिए $%s (%s औसत) • वॉलेट $%s %s" % (k, _px(mk.get(k)), _f(need, 0), d.get("fills" + k, "—"), _f(w, 0), "काफ़ी" if ok else "कम"),
-                              9, c["GREEN"] if ok else c["RED"]))
+                              12, c["GREEN"] if ok else c["RED"]))
         return out
 
     # ---------- actions

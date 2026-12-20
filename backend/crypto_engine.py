@@ -34,7 +34,7 @@ PRESETS = {
                "tp_floor": 1.3, "tp_target": 1.6, "part_tp": 1.0, "cooldown": 15, "guard": True},
 }
 TRACKS = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop"]   # B625: + Anmol with the trend guard (no stop)
-DEFAULTS = {"running": True, "mode": "hedge", "coins": {c: True for c in COINS}, "presets": PRESETS, "wallet_side": 600.0,
+DEFAULTS = {"running": True, "mode": "hedge", "coins": {c: True for c in COINS}, "presets": PRESETS, "wallet_side": 650.0,
             "fee_pct": 0.059, "stop_pct": 35.0, "main_track": "anmol_stop", "ram_pause_mb": 120, "ram_resume_mb": 180}
 FILTERS = ["T1", "T4", "M15", "ADX", "BTC", "FUND", "OI", "VOL"]
 MAINT = 0.005   # maintenance margin share of notional for the paper liquidation check
@@ -531,12 +531,21 @@ class Engine:
                 sd["wallet"] = sd.get("wallet", 500.0) + 100.0
                 sd["dep"] = sd.get("dep", 500.0) + 100.0
             self.note("wallet 500 -> 600 per side")
+        if st.get("ver", 1) < 3 and st:   # B628 (owner 20 Dec "हाँ, $650 के साथ"): wallet per side 600 -> 650, so a 35 % move shows "काफ़ी"
+            if self.settings["wallet_side"] == 600.0:
+                self.settings["wallet_side"] = 650.0
+                if os.path.exists(os.path.join(self.dir, "settings.json")):
+                    _write(os.path.join(self.dir, "settings.json"), self.settings)
+                for sd in self.sides.values():
+                    sd["wallet"] = sd.get("wallet", 600.0) + 50.0
+                    sd["dep"] = sd.get("dep", 600.0) + 50.0
+                self.note("wallet 600 -> 650 per side")
         for tr in TRACKS:
             for c in COINS:
                 for s in ("L", "S"):
                     self.sides.setdefault("%s|%s|%s" % (tr, c, s), new_side(s, self.settings["wallet_side"]))
         for sd in self.sides.values():   # B627: sides from before the "money put in" field: start money = the wallet size then
-            sd.setdefault("dep", 600.0 if st.get("ver", 1) >= 2 or sd.get("wallet", 0) > 550 else self.settings["wallet_side"])
+            sd.setdefault("dep", self.settings["wallet_side"] if st.get("ver", 1) >= 3 else (650.0 if st.get("ver", 1) >= 2 or sd.get("wallet", 0) > 550 else self.settings["wallet_side"]))
             sd.setdefault("slip", 0.0)
 
     # -- logging
@@ -773,8 +782,10 @@ class Engine:
             chg = None
             if px and len(m1) > 60:
                 chg = round((px / m1[-61][4] - 1) * 100, 2)
+            h1 = self.h1[c]
+            chg24 = round((px / h1[-25][4] - 1) * 100, 2) if px and len(h1) > 25 and h1[-25][4] else None   # B628: for the coin's detail view
             ln = self.lean.get(c) or ("—", 50, False)
-            row = {"coin": c, "sym": SYMBOL[c], "px": px, "chg1h": chg, "fund": tk.get("fund"), "oi": tk.get("oi"), "lean": ln[0], "conf": ln[1],
+            row = {"coin": c, "sym": SYMBOL[c], "px": px, "px_age": int(t - tk["t"]) if tk.get("t") else None, "chg1h": chg, "chg24": chg24, "fund": tk.get("fund"), "oi": tk.get("oi"), "lean": ln[0], "conf": ln[1],
                    "strong": ln[2], "votes": self.votes.get(c, {}), "adx": (self.regime.get(c) or {}).get("adx"), "atr": (self.regime.get(c) or {}).get("atr"),
                    "on": self.settings["coins"].get(c, True), "sides": {}, "tracks": {}}
             for tr in TRACKS:   # B624: every track's ladders, so the phone can show the chosen track with its own average count
@@ -814,7 +825,7 @@ class Engine:
         t = self.now()
         _write(os.path.join(self.dir, "state.json"), self.state())
         if full or t - self.last_save > 30:
-            _write(os.path.join(self.dir, "engine.json"), {"ver": 2, "sides": self.sides, "shadow": self.shadow, "last_cmd": self.last_cmd, "fund_at": self.fund_at,
+            _write(os.path.join(self.dir, "engine.json"), {"ver": 3, "sides": self.sides, "shadow": self.shadow, "last_cmd": self.last_cmd, "fund_at": self.fund_at,
                                                            "pauses": self.pauses, "gap_min": self.gap_min, "paused_since": self.paused_since, "pause_info": self.pause_info,
                                                            "gap_trades": self.gap_trades, "ddmax": self.ddmax, "saved_at": int(t),
                                                            "events": list(self.events), "recent": list(self.recent)})
@@ -830,38 +841,36 @@ class Engine:
         t_ist = datetime.fromtimestamp(t, IST)
         low = avail is not None and avail < self.settings["ram_pause_mb"]
         self.low_reads = self.low_reads + 1 if low else 0
-        if self.mode != "PAUSED" and low and self.low_reads < 2:
-            return 10   # B624: one low read (a report build / restart blip) is checked again in 10 s before pausing
-        if self.mode != "PAUSED" and low:
+        # B628 (owner 20 Dec "भाव लाइव नहीं"): low free RAM no longer stops prices - the engine itself is ~25 MB, stopping freed nothing.
+        # LOW = prices + paper ladders keep running, only the hourly history download waits; back to normal after 2 minutes of enough RAM.
+        if self.low_reads >= 2 and self.mode != "LOW":
             self.pause_info = {"at": int(t), "free": avail}
-            self.mode = "PAUSED"
-            self.paused_since = t
             self.pauses += 1
             self.high_since = 0
-            self.note("PAUSE free %d MB" % avail)
-            self.save()
-            return 30
-        if self.mode == "PAUSED":
+            self.note("LOW free %d MB (भाव चालू)" % avail)
+            self.mode = "LOW"
+        elif self.mode in ("LOW", "PAUSED"):
             if avail is not None and avail >= self.settings["ram_resume_mb"]:
                 self.high_since = self.high_since or t
-                if t - self.high_since >= 120:   # B624: 2 minutes of enough free RAM (was 5)
-                    self.mode = "RESUME"
-                    self.note("RESUME free %d MB" % avail)
-                    try:
-                        m = self.replay_gap(self.paused_since)
-                        self.note("gap replay %d min" % m)
-                    except Exception as exc:
-                        self.note("gap fail " + type(exc).__name__)
-                    self.paused_since = 0
+                if t - self.high_since >= 120:
+                    self.note("RAM ok free %d MB" % avail)
                     self.pause_info = dict(self.pause_info, resumed=int(t))
-            else:
+                    self.mode = "RESUME"
+                    if self.paused_since:   # an old (B627) pause left in engine.json: fill its missed minutes once
+                        try:
+                            self.note("gap replay %d min" % self.replay_gap(self.paused_since))
+                        except Exception as exc:
+                            self.note("gap fail " + type(exc).__name__)
+                        self.paused_since = 0
+            elif not low:
                 self.high_since = 0
-            if self.mode == "PAUSED":
-                self.save(False)
-                return 30
-        self.mode = "LIGHT" if nse_hours(t_ist) else "FULL"
+        if self.mode in ("PAUSED",):
+            self.mode = "LOW"
+        heavy_ok = self.mode != "LOW"
+        if self.mode != "LOW":
+            self.mode = "LIGHT" if nse_hours(t_ist) else "FULL"
         try:
-            if not self.h1["BTC"] or t - self.last_h1 > 3600:   # hourly: 30 days of 1h + the last 10 h of 1m (10 calls)
+            if not self.h1["BTC"] or (heavy_ok and t - self.last_h1 > 3600):   # hourly: 30 days of 1h + the last 10 h of 1m (10 calls)
                 for c in COINS:
                     self.load_history(c, None)
                 self.last_h1 = t
@@ -882,7 +891,7 @@ class Engine:
             self.err += 1
             self.last_err = "%s %s" % (type(exc).__name__, str(exc)[:80])
         self.save(False)
-        return 15 if self.mode == "LIGHT" else 5
+        return 5 if self.mode == "FULL" else 10   # B628: prices every 5 s (10 s in NSE hours / low RAM)
 
 
 def report_lines(st):

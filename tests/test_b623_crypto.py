@@ -19,7 +19,7 @@ class SettingsTests(unittest.TestCase):
     def test_defaults_and_bad_values_fall_back(self):
         s = ce.clean_settings({"mode": "x", "wallet_side": -5, "presets": {"anmol": {"mult": 9, "steps": "abc", "max_avg": 4}}, "main_track": "zz"})
         self.assertEqual(s["mode"], "hedge")
-        self.assertEqual(s["wallet_side"], 600.0)   # B625
+        self.assertEqual(s["wallet_side"], 650.0)   # B628 (was 600 in B625)
         self.assertEqual(s["main_track"], "anmol_stop")
         self.assertEqual(s["presets"]["anmol"]["mult"], 1.1)
         self.assertEqual(s["presets"]["anmol"]["steps"], [3.3])
@@ -163,12 +163,12 @@ class B625Tests(unittest.TestCase):
             ce._write(os.path.join(d, "settings.json"), ce.clean_settings({"wallet_side": 500}))
             ce._write(os.path.join(d, "engine.json"), {"sides": {"anmol_stop|BTC|L": ce.new_side("L", 500.0)}})
             e = ce.Engine(base=d, now=lambda: 1766140000.0, fetch=lambda *a, **k: {})
-            self.assertEqual(e.settings["wallet_side"], 600.0)
-            self.assertEqual(e.sides["anmol_stop|BTC|L"]["wallet"], 600.0)
-            self.assertEqual(e.sides["anmol_guard|BTC|L"]["wallet"], 600.0)
+            self.assertEqual(e.settings["wallet_side"], 650.0)   # 500 -> 600 (B625) -> 650 (B628)
+            self.assertEqual(e.sides["anmol_stop|BTC|L"]["wallet"], 650.0)
+            self.assertEqual(e.sides["anmol_guard|BTC|L"]["wallet"], 650.0)
             e.save()
             e2 = ce.Engine(base=d, now=lambda: 1766140000.0, fetch=lambda *a, **k: {})
-            self.assertEqual(e2.sides["anmol_stop|BTC|L"]["wallet"], 600.0)   # not bumped twice
+            self.assertEqual(e2.sides["anmol_stop|BTC|L"]["wallet"], 650.0)   # not bumped twice
 
 
 class B627Tests(unittest.TestCase):
@@ -300,7 +300,8 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(st["coins"][0]["tracks"]["safe30_stop"]["L"]["max"], 6)   # B624: each track's own average count
             self.assertEqual(st["coins"][0]["tracks"]["anmol_stop"]["L"]["max"], 10)
 
-    def test_ram_guard_pauses_and_resumes_with_gap_replay(self):
+    def test_ram_low_keeps_prices_running(self):
+        """B628 (owner 20 Dec): low free RAM = LOW mode; prices and paper ladders keep running, only the hourly history waits."""
         with tempfile.TemporaryDirectory() as d:
             t = [1766140000.0]
             e = ce.Engine(base=d, now=lambda: t[0], fetch=self.fake)
@@ -308,20 +309,40 @@ class EngineTests(unittest.TestCase):
             e.once()
             ce.mem_avail_mb = lambda: 90
             t[0] += 60
-            self.assertEqual(e.once(), 10)   # B624: one low read is only re-checked
-            self.assertNotEqual(e.mode, "PAUSED")
+            e.once()
+            self.assertNotEqual(e.mode, "LOW")   # one low read is not enough
             t[0] += 10
-            self.assertEqual(e.once(), 30)
-            self.assertEqual(e.mode, "PAUSED")
+            e.once()
+            self.assertEqual(e.mode, "LOW")
             self.assertEqual(e.pause_info["free"], 90)
+            fed = e.feed_ok_at
+            t[0] += 10
+            e.once()
+            self.assertEqual(e.feed_ok_at, t[0])   # prices still fetched while RAM is low
+            self.assertGreater(e.feed_ok_at, fed)
+            self.assertEqual(e.state()["coins"][0]["px_age"], 0)
             ce.mem_avail_mb = lambda: 300
             t[0] += 60
             e.once()
-            self.assertEqual(e.mode, "PAUSED")   # must stay high 2 minutes first
+            self.assertEqual(e.mode, "LOW")   # must stay high 2 minutes first
             t[0] += 121
             e.once()
-            self.assertNotEqual(e.mode, "PAUSED")
+            self.assertIn(e.mode, ("FULL", "LIGHT"))
             self.assertEqual(e.pauses, 1)
+
+    def test_wallet_650_migration(self):
+        with tempfile.TemporaryDirectory() as d:
+            sd = ce.new_side("L", 600.0)
+            ce._write(os.path.join(d, "engine.json"), {"ver": 2, "sides": {"anmol_stop|BTC|L": sd}})
+            ce._write(os.path.join(d, "settings.json"), dict(ce.clean_settings({}), wallet_side=600.0))
+            e = ce.Engine(base=d, now=lambda: 1766140000.0, fetch=self.fake)
+            self.assertEqual(e.settings["wallet_side"], 650.0)
+            self.assertEqual(e.sides["anmol_stop|BTC|L"]["wallet"], 650.0)
+            self.assertEqual(e.sides["anmol_stop|BTC|L"]["dep"], 650.0)
+            self.assertEqual(e.sides["anmol_stop|ETH|S"]["wallet"], 650.0)
+            self.assertEqual(ce.clean_settings({})["wallet_side"], 650.0)
+            n35, _f = ce.ladder_need(ce.track_cfg(e.settings, "anmol_stop"), 35)
+            self.assertLessEqual(n35, 650.0)
 
     def test_close_all_command(self):
         with tempfile.TemporaryDirectory() as d:
@@ -384,9 +405,10 @@ class PagePaintTests(unittest.TestCase):
             finally:
                 ce.mem_avail_mb = mem
         st["pause"] = {"at": 1766140000, "free": 95}
-        st["mode"] = "PAUSED"
+        st["mode"] = "LOW"
+        st["age"] = 3
         cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER")}
-        p = crypto_page.CryptoPanel(ft, object(), object(), cols, lambda: False, cache={"state": st})
+        p = crypto_page.CryptoPanel(ft, object(), object(), cols, lambda: False, cache={"state": st, "open_coin": "BTC"})
         for view in crypto_page.TRACK_NAMES:
             p.cache["view"] = view
             p.paint()
@@ -399,8 +421,15 @@ class PagePaintTests(unittest.TestCase):
                 walk(ch)
         walk(p.control)
         joined = " | ".join(texts)
-        self.assertIn("औसत 0/6", joined)   # the 30% track's own count (last view painted = safe30_nostop)
-        self.assertIn("खाली RAM 95 MB", joined)
+        self.assertIn("औसत किए 0/6", joined)   # B628 wording; the 30% track's own count (last view painted = safe30_nostop)
+        self.assertIn("खाली RAM 95 MB) • भाव चालू", joined)   # B628: low RAM keeps prices
+        self.assertTrue(any(x.startswith("भाव ") and x.endswith("s पुराना") for x in texts))   # price age shown
+        self.assertIn("एंट्री/औसत भाव", joined)
+        self.assertTrue("liquidation: नहीं (वॉलेट काफ़ी)" in joined or "बहुत दूर" in joined or "% दूर" in joined)
+        self.assertIn("1 घंटा ट्रेंड:", joined)   # the opened coin's filter votes
+        self.assertIn("आख़िरी 5 बंद सौदे", joined)
+        p.toggle_coin("BTC")
+        self.assertIsNone(p.cache["open_coin"])
         self.assertTrue(p.settings_built)
         self.assertTrue("काफ़ी" in joined or " कम" in joined)
         self.assertTrue(any(x.startswith("सीढ़ी: ") for x in texts))
