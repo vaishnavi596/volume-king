@@ -84,6 +84,7 @@ class LadderTests(unittest.TestCase):
 
     def test_trend_guard_stops_averaging_after_three(self):
         c = cfg("safe30", False)
+        c["lev"] = 3   # B638: isolated margin - a low leverage keeps the ladder alive for this averaging test
         sd, out = self.run_prices("L", [100, 97, 93, 88, 82, 76, 70], c, {"may_open": True, "trend_against": True})
         self.assertEqual(sd["n"], 3)
 
@@ -187,24 +188,27 @@ class B627Tests(unittest.TestCase):
         self.assertLess(ce.side_net(sd, 100.0), 0)   # fee already out although price did not move
         self.assertAlmostEqual(ce.side_net(sd, 100.0), -sd["fees"], places=9)
 
-    def test_liq_price(self):
-        big = ce.new_side("L", 600.0)
-        ce._fill(big, 100.0, 15, 15, 0.0)
-        self.assertIsNone(ce.liq_price(big))   # $225 long on a $600 wallet can not be liquidated
-        sd = ce.new_side("L", 60.0)
+    def test_liq_price(self):   # B638: isolated margin - only the $15 put in this position counts, not the $600 wallet
+        sd = ce.new_side("L", 600.0)
         ce._fill(sd, 100.0, 15, 15, 0.0)
         lp = ce.liq_price(sd)
-        self.assertAlmostEqual(60.0 + ce.side_upnl(sd, lp), ce.MAINT * sd["qty"] * lp, places=6)
-        sh = ce.new_side("S", 60.0)
+        self.assertAlmostEqual(15.0 + ce.side_upnl(sd, lp), ce.MAINT * sd["qty"] * lp, places=6)
+        self.assertTrue(92 < lp < 94)   # ~1/15 below the entry, like Delta
+        sh = ce.new_side("S", 600.0)
         ce._fill(sh, 100.0, 15, 15, 0.0)
         lp = ce.liq_price(sh)
-        self.assertGreater(lp, 100)
-        self.assertAlmostEqual(60.0 + ce.side_upnl(sh, lp), ce.MAINT * sh["qty"] * lp, places=6)
+        self.assertTrue(106 < lp < 107)
+        ce._fill(sd, 96.7, 11, 15, 0.0)   # an average adds its own margin
+        self.assertAlmostEqual(sd["margin"], 26.0)
+        out = []
+        ce._close(sd, 99.0, 1.0, 0.0, "tp", 1, out, "BTC", "anmol_stop", False)
+        self.assertEqual(sd["margin"], 0.0)
 
     def test_walk_fills_near_trigger(self):
         pts = ce.walk((100, 90))
         self.assertTrue(all(abs(b / a - 1) <= 0.0006 for a, b in zip(pts[:-1], pts[1:])))
         c = cfg("anmol", False)
+        c["lev"] = 5   # B638: isolated margin - low leverage so the ladder reaches its third average
         sd = ce.new_side("L", 600.0)
         out = []
         t = 1000.0
@@ -716,8 +720,8 @@ class B637CoinOwnBotTests(unittest.TestCase):
         import crypto_engine as ce
         old = ce.clean_settings({"main_track": "safe30_stop", "presets": {"safe30": {"lev": 12}}, "coins": {"SOL": False}})
         self.assertEqual(old["coin_cfg"]["BTC"]["track"], "safe30_stop")
-        self.assertEqual(old["coin_cfg"]["BTC"]["lev"], 12)
-        self.assertEqual(old["coin_cfg"]["BTC"]["stop_pct"], 35.0)
+        self.assertEqual(old["coin_cfg"]["BTC"]["L"]["lev"], 12)
+        self.assertEqual(old["coin_cfg"]["BTC"]["S"]["stop_pct"], 35.0)
         self.assertFalse(old["coin_cfg"]["SOL"]["on"])
         self.assertFalse(old["coin_fb"]["SOL"]["on"])
 
@@ -729,7 +733,7 @@ class B637CoinOwnBotTests(unittest.TestCase):
         self.assertEqual(ce.track_cfg(s, "anmol_stop", "BTC")["lev"], 15)
         self.assertEqual(ce.track_cfg(s, "safe30_stop", "SOL")["lev"], 15)   # the comparison ladders keep the preset
         self.assertEqual(ce.track_cfg(s, "filter_bot", "ETH")["lev"], 3)
-        self.assertEqual(ce.clean_settings({"coin_cfg": {"SOL": {"lev": 999}}})["coin_cfg"]["SOL"]["lev"], 15)
+        self.assertEqual(ce.clean_settings({"coin_cfg": {"SOL": {"lev": 999}}})["coin_cfg"]["SOL"]["L"]["lev"], 15)
 
     def test_stopped_coin_opens_nothing_but_compare_runs(self):
         import crypto_engine as ce
@@ -757,3 +761,30 @@ class B637CoinOwnBotTests(unittest.TestCase):
         src = (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8")
         self.assertIn("def coin_bot_box", src)
         self.assertIn('new = dict((self.state or {}).get("settings") or {})', src)   # the general save keeps every coin's settings
+
+
+class B638Tests(unittest.TestCase):
+    def test_long_and_short_have_their_own_settings(self):
+        s = ce.clean_settings({"coin_cfg": {"BTC": {"track": "anmol_stop", "L": {"lev": 8, "on": True}, "S": {"lev": 4, "on": False}}}})
+        self.assertEqual(ce.track_cfg(s, "anmol_stop", "BTC", "L")["lev"], 8)
+        self.assertEqual(ce.track_cfg(s, "anmol_stop", "BTC", "S")["lev"], 4)
+        self.assertFalse(ce.track_cfg(s, "anmol_stop", "BTC", "S")["on_coin"])
+        old = ce.clean_settings({"coin_cfg": {"ETH": {"lev": 6, "track": "anmol_stop"}}})   # a B637 single setting seeds both sides
+        self.assertEqual((old["coin_cfg"]["ETH"]["L"]["lev"], old["coin_cfg"]["ETH"]["S"]["lev"]), (6, 6))
+
+    def test_old_open_position_gets_margin(self):
+        with tempfile.TemporaryDirectory() as d:
+            sd = ce.new_side("L", 650.0)
+            ce._fill(sd, 100.0, 15, 15, 0.0)
+            sd.pop("margin")
+            ce._write(os.path.join(d, "engine.json"), {"ver": 3, "sides": {"anmol_stop|BTC|L": sd}})
+            e = ce.Engine(d)
+            self.assertAlmostEqual(e.sides["anmol_stop|BTC|L"]["margin"], 15.0, places=3)
+
+    def test_phone_pages(self):
+        src = (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8")
+        self.assertIn("def hedge_pnl", src)
+        self.assertIn("संकेत का इंतज़ार", src)
+        self.assertIn('"ऑटो • " if x.get("track") == "filter_bot" else "हेज • "', src)
+        self.assertIn("run_spacing=16", src)
+        self.assertIn("mg += m", src)   # averaging boxes: isolated liq

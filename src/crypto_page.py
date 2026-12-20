@@ -156,11 +156,15 @@ class CryptoPanel:
             return r.get("mine") or {}
         return (r.get("tracks") or {}).get(view) or {}
 
-    def ccfg(self, st, coin, view):
-        """B637: the settings that drive this coin on this page (its own hedge bot, its own auto bot, or a compared preset)."""
+    def ccfg(self, st, coin, view, side=None):
+        """B637: the settings that drive this coin on this page (its own hedge bot, its own auto bot, or a compared preset).
+        B638: the hedge bot has its own numbers per side (side = "L" / "S")."""
         s = st.get("settings") or {}
         if view == "mine":
-            return (s.get("coin_cfg") or {}).get(coin) or {}
+            cc = (s.get("coin_cfg") or {}).get(coin) or {}
+            if side:
+                return cc.get(side) if isinstance(cc.get(side), dict) else cc
+            return cc
         if view == "filter_bot":
             return (s.get("coin_fb") or {}).get(coin) or {}
         return (s.get("presets") or {}).get(str(view).split("_")[0]) or {}
@@ -297,11 +301,17 @@ class CryptoPanel:
                                   spacing=1))
         tracks = self.fold("tracks", self.t("%d ट्रैक की तुलना" % len(TRACK_NAMES), 14, c["GOLD"], True), [self.box(rows, pad=8)])
         mt = {r.get("coin"): (r.get("mine") or {}).get("track") for r in st.get("coins") or []}
-        closed = [self.trade_line(x) for x in list(reversed([y for y in (st.get("recent") or []) if y.get("track") in (None, view) or
-                                                             (view == "mine" and y.get("track") in (mt.get(y.get("coin")), "filter_bot"))]))[:15]]
+        if self.kind == "dash":   # B638: dashboard - both bots, each line says which
+            pick = lambda y: y.get("track") in (mt.get(y.get("coin")), "filter_bot")
+        elif view == "mine":   # hedge page - only the coin's own hedge bot
+            pick = lambda y: y.get("track") == mt.get(y.get("coin"))
+        else:
+            pick = lambda y: y.get("track") == view
+        closed = [self.trade_line(x, self.kind == "dash") for x in list(reversed([y for y in (st.get("recent") or []) if pick(y)]))[:15]]
         sh = st.get("shadow") or {}
         acc = " • ".join("%s %s%%/%s" % (k, v.get("pct") if v.get("pct") is not None else "—", v.get("n")) for k, v in sh.items()) or "अभी नमूना नहीं (60 मिनट बाद)"
-        folds = self.fold("closed", self.t("बंद सौदे (चुना ट्रैक) और फ़िल्टर जाँच", 14, c["GOLD"], True), [
+        folds = self.fold("closed", self.t({"dash": "बंद सौदे (हेज + ऑटो) और फ़िल्टर जाँच", "hedge": "बंद सौदे (हेज बोट) और फ़िल्टर जाँच",
+                                            "filter": "बंद सौदे (ऑटो बोट) और फ़िल्टर जाँच"}.get(self.kind, "बंद सौदे और फ़िल्टर जाँच"), 14, c["GOLD"], True), [
             self.box(closed or [self.t("अभी कोई बंद सौदा नहीं", 13, c["MUTED"])], pad=8),
             self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 13), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 12, c["MUTED"])], pad=8)])
         top = [head, buttons]
@@ -318,7 +328,8 @@ class CryptoPanel:
             new = [self.box(top, pad=8), self.dash_tiles(st, view), self.bot_rows(st, view), pnl, folds]
         elif k == "hedge":   # B637: one row per coin; a tap opens that coin's own bot (settings, run/stop, averaging boxes)
             new = [self.box([self.t("हेज बोट • कॉइन टैप करें = उसका अपना बोट और सेटिंग", 14, c["GOLD"], True),
-                             self.t("हर कॉइन अलग चलता है। बदलाव अगले ऑर्डर से लागू, लीवरेज सिर्फ़ नई पोज़िशन पर।", 12, c["MUTED"])] + stale, pad=8), coins, folds]
+                             self.t("हर कॉइन अलग चलता है। बदलाव अगले ऑर्डर से लागू, लीवरेज सिर्फ़ नई पोज़िशन पर।", 12, c["MUTED"])] + stale, pad=8),
+                   self.hedge_pnl(st), coins, folds]
         elif k == "hset":
             new = [self.box([self.t("हेज सेटिंग • बोट चलते हुए भी बदल सकते हैं", 14, c["GOLD"], True),
                                             self.t("बदलाव अगले ऑर्डर से लागू होगा। लीवरेज सिर्फ़ नई पोज़िशन पर लगेगा, खुली पोज़िशन अपना लीवरेज रखेगी।", 12, c["MUTED"])] + stale, pad=8)]
@@ -365,8 +376,10 @@ class CryptoPanel:
                       self.t("%s %s%%%s" % ({"UP": "ऊपर", "DOWN": "नीचे", "RANGE": "दायरा"}.get(ln, ln), r.get("conf", ""), " ✱" if r.get("strong") else ""), 13, lc, True),
                       self.t("▾" if opened else "›", 16, c["GOLD"], True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
         info = ""
-        if view == "mine":   # B637: the coin's own method and leverage, so you see which bot runs it
-            info = "%s • %sx" % (TRACK_NAMES.get(cf.get("track"), "—"), cf.get("lev", "—"))
+        if view == "mine":   # B637: the coin's own method and leverage, so you see which bot runs it; B638: per side
+            lc, sc = self.ccfg(self.state or {}, r["coin"], view, "L"), self.ccfg(self.state or {}, r["coin"], view, "S")
+            info = "%s • L %sx%s • S %sx%s" % (TRACK_NAMES.get(cf.get("track"), "—"), lc.get("lev", "—"), "" if lc.get("on", True) else " रुका",
+                                               sc.get("lev", "—"), "" if sc.get("on", True) else " रुका")
         elif view == "filter_bot":
             info = "$%s • %sx" % (_f(cf.get("base"), 0), cf.get("lev", "—"))
         bot = ft.Row([self.t(info, 12, c["MUTED"]), self.t("नेट %s$" % _f(nl + ns), 13, g(nl + ns), True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
@@ -378,8 +391,9 @@ class CryptoPanel:
         """B633 (owner 20 Dec): each side says loss/profit in colour, averages done and how far the next average is."""
         c = self.c
         name = "LONG" if s == "L" else "SHORT"
-        if not d.get("open"):
-            return self.t("%s • खाली" % name, 12, c["MUTED"])
+        if not d.get("open"):   # B638: say why it is empty
+            why = "संकेत का इंतज़ार" if view == "filter_bot" else ("रुका" if d.get("on") is False else "अगला सौदा जल्द")
+            return self.t("%s • खाली • %s" % (name, why), 12, c["MUTED"])
         up = float(d.get("upnl") or 0)
         word = "लाभ" if up >= 0 else "घाटा"
         parts = ["%s %s%s$ (%s)" % (name, "+" if up >= 0 else "", _f(up), word)]
@@ -436,7 +450,8 @@ class CryptoPanel:
                         self.t("वॉलेट $%s • अगला औसत %s • TP %s" % (_f(d.get("wallet"), 0), _px(d.get("next")), _px(d.get("tp"))), 13, c["MUTED"]),
                         self.liq_line(d)]
             else:
-                body = [self.t("%s • खाली (अगला सौदा जल्द)" % name, 14, col, True), self.t("चक्र %s • कुल %s$" % (d.get("cycles", 0), _f(d.get("pnl"))), 13, c["MUTED"])]
+                why = "संकेत का इंतज़ार (3 वर्ग एक तरफ़ चाहिए)" if view == "filter_bot" else ("रुका" if d.get("on") is False else "अगला सौदा जल्द")   # B638
+                body = [self.t("%s • खाली • %s" % (name, why), 14, col, True), self.t("चक्र %s • कुल %s$" % (d.get("cycles", 0), _f(d.get("pnl"))), 13, c["MUTED"])]
             body += self.ladder_lines(d)
             if view != "filter_bot":
                 body.append(self.avg_boxes(d, s, r.get("px"), view, st, r["coin"]))
@@ -451,7 +466,7 @@ class CryptoPanel:
         """B634 (owner 20 Dec): one box per average (as many as "अधिकतम औसत"): its price, $ amount, the new average price, the
         liquidation price and the real leverage after it fills; done ones get a tick. Worked out on the phone from the settings."""
         ft, c = self.ft, self.c
-        pr = self.ccfg(st, coin, view)   # B637: this coin's own numbers
+        pr = self.ccfg(st, coin, view, s)   # B637: this coin's own numbers; B638: this side's
         try:
             lev, base, am, mult, mx = float(pr["lev"]), float(pr["base"]), float(pr["avg"]), float(pr["mult"]), int(pr["max_avg"])
             steps = [float(x) for x in pr["steps"]] or [3.3]
@@ -462,8 +477,10 @@ class CryptoPanel:
             qty, n = float(d["qty"]), int(d.get("n") or 0)
             cost = float(d["avg"]) * qty
             last = float(d.get("last") or d["avg"])
+            mg = float(d.get("margin") or cost / lev)
         elif px:
             qty, cost, last, n = base * lev / float(px), base * lev, float(px), 0
+            mg = base
         else:
             return self.t("औसत के खाने: भाव आने पर", 12, c["MUTED"])
         sgn = -1 if s == "L" else 1
@@ -477,9 +494,10 @@ class CryptoPanel:
             m = am * mult ** i
             qty += m * lev / trig
             cost += m * lev
+            mg += m
             last = trig
             a = cost / qty
-            lq = (a * qty - w) / (0.995 * qty) if s == "L" else (w + a * qty) / (1.005 * qty)
+            lq = (a * qty - mg) / (0.995 * qty) if s == "L" else (mg + a * qty) / (1.005 * qty)   # B638: isolated margin, like Delta
             el = qty * trig / w if w else 0
             cells.append(self.box([self.t("#%d • %s पर • $%s" % (i + 1, _px(trig), _f(m, 1)), 12, c["WHITE"], True),
                                    self.t("नया औसत %s" % _px(a), 12, c["MUTED"]),
@@ -487,7 +505,7 @@ class CryptoPanel:
                                    self.t("असली लीवरेज %.1fx" % el, 12, c["MUTED"])], pad=4))
         for x in cells:
             x.col = {"xs": 6}
-        return ft.Column([self.t("औसत के खाने (%d) • हिसाब मौजूदा सेटिंग और वॉलेट $%s से" % (mx, _f(w, 0)), 12, c["GOLD"], True),
+        return ft.Column([self.t("औसत के खाने (%d) • हिसाब मौजूदा सेटिंग से • liq सिर्फ़ इस सौदे में लगे पैसे पर (Delta जैसा)" % mx, 12, c["GOLD"], True),
                           ft.ResponsiveRow(cells, spacing=4, run_spacing=4)], spacing=2)
 
     def dash_tiles(self, st, view):
@@ -525,7 +543,7 @@ class CryptoPanel:
                                      border_radius=12, padding=ft.padding.symmetric(horizontal=8, vertical=4))
                 lq = d.get("liq")
                 lp = d.get("liq_pct")
-                rows.append(ft.Container(content=ft.Row([badge, ft.Column([self.t("%s x%s%s" % (r["coin"], pr.get("lev", "—"), (" • " + tag) if tag else ""), 15, None, True),
+                rows.append(ft.Container(content=ft.Row([badge, ft.Column([self.t("%s x%s%s" % (r["coin"], d.get("lev") or self.ccfg(st, r["coin"], vw, s).get("lev", "—"), (" • " + tag) if tag else ""), 15, None, True),
                                                                             self.t("चालू • औसत %s/%s" % (d.get("n", 0), d.get("max", 0)), 12, c["MUTED"])], spacing=1, expand=True),
                                                           ft.Column([self.t("%s%s$" % ("+" if up >= 0 else "", _f(up)), 15, c["GREEN"] if up >= 0 else c["RED"], True),
                                                                      self.t("liq %s" % (_px(lq) if lq else "नहीं"), 12, c["RED"] if lp is not None and lp < 10 else c["MUTED"])],
@@ -558,9 +576,10 @@ class CryptoPanel:
         red = lp is not None and lp < 10
         return self.t("liquidation %s • %s%% दूर" % (_px(d.get("liq")), _f(lp, 1)), 13, c["RED"] if red else c["MUTED"], red)
 
-    def trade_line(self, x):
+    def trade_line(self, x, tag=False):
         c = self.c
-        return self.t("%s • %s %s • %s • %s$%s" % (time.strftime("%d %H:%M", time.gmtime((x.get("t") or 0) + 19800)), x.get("coin"), "L" if x.get("side") == "L" else "S",
+        who = (("ऑटो • " if x.get("track") == "filter_bot" else "हेज • ") if tag else "")   # B638
+        return self.t("%s • %s%s %s • %s • %s$%s" % (time.strftime("%d %H:%M", time.gmtime((x.get("t") or 0) + 19800)), who, x.get("coin"), "L" if x.get("side") == "L" else "S",
                                                  WHY.get(x.get("why"), x.get("why")), _f(x.get("pnl")), " (गैप)" if x.get("gap") else ""), 12,
                       c["GREEN"] if (x.get("pnl") or 0) >= 0 else c["RED"])
 
@@ -604,6 +623,16 @@ class CryptoPanel:
         total = self.box([ft.Row([self.t("कुल क्रिप्टो (paper)", 14, c["GOLD"], True), self.t("नेट %s$" % _f(tot), 18, g(tot), True)],
                                  alignment=ft.MainAxisAlignment.SPACE_BETWEEN), self.t("हेज %s$ + ऑटो बोट %s$" % (_f(hn), _f(fn)), 12, c["MUTED"])], pad=8)
         return ft.Column([hedge, fbox, total], spacing=6)
+
+    def hedge_pnl(self, st):
+        """B638 (owner 20 Dec): the hedge page's own net P&L box on top, like the auto bot page."""
+        ft, c = self.ft, self.c
+        m = st.get("mine") or {}
+        n = float(m.get("net") or 0)
+        return self.box([ft.Row([self.t("आपका हेज बोट • नेट", 14, c["GOLD"], True), self.t("%s$" % _f(n), 18, c["GREEN"] if n >= 0 else c["RED"], True)],
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                         self.t("फ़ंड $%s • खुले %s • TP %s • स्टॉप %s • liq %s • फ़ीस %s$ • funding %s$" % (_f(m.get("equity"), 0), m.get("open", 0), m.get("tp", 0),
+                                                                                          m.get("stops", 0), m.get("liq", 0), _f(m.get("fees")), _f(m.get("fund"))), 12, c["MUTED"])], pad=8)
 
     def pnl_box(self, st, view, chips=None):
         """B626: total profit/loss of the chosen track on top (closed + running). B628: bigger, track picker inside, per-coin lines moved to the coin rows."""
@@ -685,38 +714,59 @@ class CryptoPanel:
 
     # ---------- B637: one coin's own bot
     def coin_bot_box(self, r, view, st):
+        """B637: one coin's own bot. B638 (owner 20 Dec): the hedge bot has LONG and SHORT settings and run/stop of their own."""
         ft, c = self.ft, self.c
         coin = r["coin"]
         hedge = view == "mine"
         cf = self.ccfg(st, coin, view)
         if not cf:
             return self.t("इस कॉइन की अपनी सेटिंग सर्वर अपडेट के बाद दिखेगी", 12, c["MUTED"])
-        on = bool(cf.get("on", True))
         key = (view, coin)
-        sig = repr(sorted(cf.items()))
+        sig = repr(cf)
         form = self.forms.get(key)
+        fld = lambda lbl, val: ft.TextField(label=lbl, value=",".join(str(x) for x in val) if isinstance(val, list) else str(val), dense=True, text_size=13,
+                                            content_padding=ft.padding.only(left=6, right=6, top=10, bottom=6), border_color=c["BORDER"], color=c["WHITE"],
+                                            bgcolor=c["PANEL2"], col={"xs": 4})
+        grid = lambda ctrls: ft.ResponsiveRow(ctrls, spacing=4, run_spacing=16)   # B638: room for each floating caption (they ran into the row above)
         if form is None or form["sig"] != sig:   # built once; a 5 s repaint never touches what you are typing
-            fld = lambda lbl, val: ft.TextField(label=lbl, value=",".join(str(x) for x in val) if isinstance(val, list) else str(val), dense=True, text_size=13,
-                                                content_padding=ft.padding.symmetric(horizontal=6, vertical=6), border_color=c["BORDER"], color=c["WHITE"],
-                                                bgcolor=c["PANEL2"], col={"xs": 4})
-            fields = {k: fld(lbl, cf.get(k, "")) for k, lbl in (COIN_FIELDS if hedge else FB_FIELDS)}
-            extra = []
+            fields = {}
+            parts = []
             if hedge:
-                fields["steps"].col = {"xs": 8}
-                fields["track"] = ft.Dropdown(label="तरीका", value=cf.get("track"), dense=True, text_size=13, col={"xs": 8},
+                fields["track"] = ft.Dropdown(label="तरीका (दोनों तरफ़)", value=cf.get("track"), dense=True, text_size=13, col={"xs": 12},
                                               options=[ft.dropdown.Option(k, TRACK_NAMES[k]) for k in HEDGE])
-                fields["guard"] = ft.Checkbox(label="ट्रेंड गार्ड", value=bool(cf.get("guard")), scale=0.9, col={"xs": 4})
+                parts.append(ft.Container(content=grid([fields["track"]]), padding=ft.padding.only(top=8)))
+                for sd, name, col in (("L", "LONG", c["GREEN"]), ("S", "SHORT", c["RED"])):
+                    one = cf.get(sd) if isinstance(cf.get(sd), dict) else cf
+                    fs = {k: fld(lbl, one.get(k, "")) for k, lbl in COIN_FIELDS}
+                    fs["steps"].col = {"xs": 8}
+                    fs["guard"] = ft.Checkbox(label="ट्रेंड गार्ड", value=bool(one.get("guard")), scale=0.9, col={"xs": 4})
+                    fields[sd] = fs
+                    parts.append(ft.Container(content=ft.Column([self.t("%s की सेटिंग" % name, 13, col, True), grid(list(fs.values()))], spacing=10),
+                                              padding=ft.padding.only(top=6)))
+            else:
+                fields = {k: fld(lbl, cf.get(k, "")) for k, lbl in FB_FIELDS}
+                parts.append(ft.Container(content=grid(list(fields.values())), padding=ft.padding.only(top=8)))
             save = ft.ElevatedButton("%s की सेटिंग सहेजें" % coin, icon=ft.Icons.SAVE, bgcolor=c["GREEN"], color=c["BG"], height=36,
                                      on_click=lambda e, k=key: self.ask_coin_save(k))
-            ctl = ft.Column([ft.ResponsiveRow(list(fields.values()), spacing=4, run_spacing=6), save], spacing=4)
-            form = {"sig": sig, "fields": fields, "ctl": ctl}
+            form = {"sig": sig, "fields": fields, "ctl": ft.Column(parts + [save], spacing=6)}
             self.forms[key] = form
-        run = ft.ElevatedButton("■ %s रोकें" % coin if on else "▶ %s चालू करें" % coin, bgcolor=c["RED"] if on else c["GREEN"], color=c["BG"], height=36,
-                                on_click=lambda e, k=key, v=not on: self.ask_coin_run(k, v))
-        what = ("%s का अपना हेज बोट • %s" % (coin, TRACK_NAMES.get(cf.get("track"), "—"))) if hedge else "%s का ऑटो बोट" % coin
-        return self.box([ft.Row([self.t(what, 14, c["GOLD"], True), self.t("चालू" if on else "रुका", 14, c["GREEN"] if on else c["RED"], True)],
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True), run, form["ctl"],
-                         self.t("बदलाव अगले ऑर्डर से लागू। लीवरेज सिर्फ़ नई पोज़िशन पर, खुली पोज़िशन अपना रखेगी।", 11, c["MUTED"])], pad=6)
+        if hedge:
+            runs = []
+            for sd, name in (("L", "LONG"), ("S", "SHORT")):
+                on = bool((cf.get(sd) or {}).get("on", True)) if isinstance(cf.get(sd), dict) else bool(cf.get("on", True))
+                runs.append(ft.Container(content=ft.ElevatedButton("■ %s रोकें" % name if on else "▶ %s चालू" % name, bgcolor=c["RED"] if on else c["GREEN"],
+                                                                   color=c["BG"], height=36, on_click=lambda e, k=key, v=not on, sd=sd: self.ask_coin_run(k, v, sd)), expand=1))
+            run = ft.Row(runs, spacing=6)
+            what = "%s का अपना हेज बोट • %s" % (coin, TRACK_NAMES.get(cf.get("track"), "—"))
+            state = " / ".join("%s %s" % (n, "चालू" if (cf.get(sd) or {}).get("on", True) else "रुका") for sd, n in (("L", "LONG"), ("S", "SHORT")))
+            scol = c["GREEN"] if cf.get("on", True) else c["RED"]
+        else:
+            on = bool(cf.get("on", True))
+            run = ft.ElevatedButton("■ %s रोकें" % coin if on else "▶ %s चालू करें" % coin, bgcolor=c["RED"] if on else c["GREEN"], color=c["BG"], height=36,
+                                    on_click=lambda e, k=key, v=not on: self.ask_coin_run(k, v))
+            what, state, scol = "%s का ऑटो बोट" % coin, ("चालू" if on else "रुका"), (c["GREEN"] if on else c["RED"])
+        return self.box([ft.Row([self.t(what, 14, c["GOLD"], True), self.t(state, 13, scol, True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True),
+                         run, form["ctl"], self.t("बदलाव अगले ऑर्डर से लागू। लीवरेज सिर्फ़ नई पोज़िशन पर, खुली पोज़िशन अपना रखेगी।", 11, c["MUTED"])], pad=6)
 
     def confirm(self, text, fn):
         ft = self.ft
@@ -728,22 +778,39 @@ class CryptoPanel:
         dlg.actions = [ft.TextButton("नहीं", on_click=lambda _e: self.page.close(dlg)), ft.TextButton("हाँ", on_click=go)]
         self.page.open(dlg)
 
-    def ask_coin_run(self, key, value):
+    def ask_coin_run(self, key, value, side=None):
         view, coin = key
-        bot = "हेज बोट" if view == "mine" else "ऑटो बोट"
-        text = ("%s का %s चालू करें?" % (coin, bot)) if value else ("%s का %s रोकें? खुले सौदे चलते रहेंगे, नए नहीं खुलेंगे।" % (coin, bot))
-        self.confirm(text, lambda: self.page.run_task(self.save_coin, key, {"on": value}))
+        bot = ("हेज बोट का " + ("LONG" if side == "L" else "SHORT")) if side else ("हेज बोट" if view == "mine" else "ऑटो बोट")
+        text = ("%s का %s चालू करें?" % (coin, bot)) if value else ("%s का %s रोकें? खुला सौदा चलता रहेगा, नया नहीं खुलेगा।" % (coin, bot))
+        if side:   # B638: one side only
+            cur = dict(self.ccfg(self.state or {}, coin, view, side) or {})
+            cur["on"] = value
+            upd = {side: cur}
+        else:
+            upd = {"on": value}
+        self.confirm(text, lambda: self.page.run_task(self.save_coin, key, upd))
 
     def ask_coin_save(self, key):
         form = self.forms.get(key)
         if not form:
             return
-        upd = {}
-        for k, w in form["fields"].items():
-            v = w.value
-            if k == "steps":
-                v = [x.strip() for x in str(v).split(",") if x.strip()]
-            upd[k] = v
+        def read(fields):
+            out = {}
+            for k, w in fields.items():
+                v = w.value
+                if k == "steps":
+                    v = [x.strip() for x in str(v).split(",") if x.strip()]
+                out[k] = v
+            return out
+        f = form["fields"]
+        if "L" in f:   # B638: hedge - method + LONG + SHORT, each side keeps its own on/off
+            upd = {"track": f["track"].value}
+            for sd in ("L", "S"):
+                one = read(f[sd])
+                one["on"] = (self.ccfg(self.state or {}, key[1], key[0], sd) or {}).get("on", True)
+                upd[sd] = one
+        else:
+            upd = read(f)
         self.confirm("%s की सेटिंग बदलें? बदलाव अगले ऑर्डर से लागू होगा।" % key[1], lambda: self.page.run_task(self.save_coin, key, upd))
 
     async def save_coin(self, key, upd):
@@ -782,7 +849,7 @@ class CryptoPanel:
         ft, c = self.ft, self.c
         fld = lambda label, val, w=None: ft.TextField(label=label, value=str(val), dense=True, text_size=13, content_padding=ft.padding.symmetric(horizontal=6, vertical=6),
                                                      border_color=c["BORDER"], color=c["WHITE"], bgcolor=c["PANEL2"], col={"xs": 4})   # B631: 3 boxes per row (ResponsiveRow)
-        grid = lambda ctrls: ft.ResponsiveRow(ctrls, spacing=4, run_spacing=6)
+        grid = lambda ctrls: ft.Container(content=ft.ResponsiveRow(ctrls, spacing=4, run_spacing=16), padding=ft.padding.only(top=8))   # B638: captions no longer run into the row above
         mode = ft.Dropdown(label="तरीका", value=s.get("mode", "hedge"), dense=True, text_size=13, col={"xs": 6},
                            options=[ft.dropdown.Option("hedge", "हेज (दोनों)"), ft.dropdown.Option("long", "सिर्फ़ Buy"), ft.dropdown.Option("short", "सिर्फ़ Sell")])
         main = ft.Dropdown(label="★ ट्रैक", value=s.get("main_track", "anmol_stop"), dense=True, text_size=13, col={"xs": 6},
@@ -797,7 +864,7 @@ class CryptoPanel:
             pfs[pk] = {k: fld(lbl, ",".join(str(x) for x in pv.get(k)) if isinstance(pv.get(k), list) else pv.get(k)) for k, lbl in PRESET_FIELDS}
             pfs[pk]["steps"].col = {"xs": 8}
             pfs[pk]["guard"] = ft.Checkbox(label="ट्रेंड गार्ड", value=bool(pv.get("guard")), scale=0.9, col={"xs": 4})
-            blocks.append(self.box([self.t("preset: " + str(pv.get("name", pk)), 13, c["GOLD"], True), grid(list(pfs[pk].values()))]))
+            blocks.append(self.box([self.t("तुलना वाला preset: " + str(pv.get("name", pk)), 13, c["GOLD"], True), grid(list(pfs[pk].values()))]))
 
         async def save_async():
             new = dict((self.state or {}).get("settings") or {})   # B637: keep every coin's own settings

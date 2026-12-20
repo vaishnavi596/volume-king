@@ -122,18 +122,23 @@ COIN_KEYS = ("lev", "base", "avg", "mult", "max_avg", "steps", "tp_floor", "tp_t
 
 
 def clean_coin_cfg(p, settings, coin):
-    """B637: one coin's own hedge bot = a method (which of the 5 ladders is 'yours') + its own numbers + on/off."""
+    """B637: one coin's own hedge bot = a method (which of the 5 ladders is 'yours') + its own numbers + on/off.
+    B638 (owner 20 Dec): LONG and SHORT each have their own numbers and on/off (old single settings seed both)."""
     p = p if isinstance(p, dict) else {}
     track = p.get("track") if p.get("track") in HEDGE_TRACKS else settings["main_track"] if settings["main_track"] in HEDGE_TRACKS else HEDGE_TRACKS[0]
     preset, stop = track.split("_")
     base = dict(settings["presets"][preset])
     if stop == "guard":
         base["guard"] = True
-    out = clean_preset({k: p.get(k, base[k]) for k in COIN_KEYS}, base)
-    out.pop("name", None)
-    out["track"] = track
-    out["stop_pct"] = _num(p.get("stop_pct"), 0, 90, settings["stop_pct"] if stop == "stop" else 0.0)
-    out["on"] = bool(p.get("on", settings["coins"].get(coin, True)))
+    out = {"track": track}
+    for sd in ("L", "S"):
+        src = p.get(sd) if isinstance(p.get(sd), dict) else p
+        one = clean_preset({k: src.get(k, base[k]) for k in COIN_KEYS}, base)
+        one.pop("name", None)
+        one["stop_pct"] = _num(src.get("stop_pct"), 0, 90, settings["stop_pct"] if stop == "stop" else 0.0)
+        one["on"] = bool(src.get("on", settings["coins"].get(coin, True)))
+        out[sd] = one
+    out["on"] = out["L"]["on"] or out["S"]["on"]
     return out
 
 
@@ -346,7 +351,7 @@ def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, c
 def new_side(side, wallet):
     return {"side": side, "qty": 0.0, "cost": 0.0, "first": 0.0, "last": 0.0, "n": 0, "peak": 0.0, "armed": False, "half": False,
             "wallet": wallet, "fees": 0.0, "fund": 0.0, "pnl": 0.0, "cycles": 0, "tp": 0, "stops": 0, "liq": 0, "closed_at": 0.0,
-            "opened_at": 0.0, "dd": 0.0, "dep": wallet, "slip": 0.0}   # B627: dep = paper money put in (start + refills)
+            "opened_at": 0.0, "dd": 0.0, "dep": wallet, "slip": 0.0, "margin": 0.0}   # B638: margin = money locked in this position (isolated)   # B627: dep = paper money put in (start + refills)
 
 
 def side_avg(sd):
@@ -380,6 +385,7 @@ def _fill(sd, px, margin, lev, fee_pct, slip_pct=0.0):
     sd["wallet"] -= fee
     sd["pnl"] -= fee   # B626: entry fees count in the profit/loss too (exit fees already did)
     sd["last"] = px
+    sd["margin"] = sd.get("margin", 0.0) + margin   # B638: isolated margin grows with every entry / average
 
 
 def _close(sd, px, frac, fee_pct, reason, t, out, coin, track, gap, slip_pct=0.0):
@@ -399,8 +405,9 @@ def _close(sd, px, frac, fee_pct, reason, t, out, coin, track, gap, slip_pct=0.0
                 "qty": round(q, 6), "pnl": round(gross - fee, 4), "n": sd["n"], "gap": bool(gap)})
     sd["qty"] -= q
     sd["cost"] -= q * avgp
+    sd["margin"] = sd.get("margin", 0.0) * max(0.0, 1.0 - frac)
     if frac >= 0.999 or sd["qty"] <= 1e-12:
-        sd.update({"qty": 0.0, "cost": 0.0, "n": 0, "armed": False, "half": False, "peak": 0.0, "closed_at": t, "first": 0.0, "last": 0.0})
+        sd.update({"qty": 0.0, "cost": 0.0, "n": 0, "margin": 0.0, "armed": False, "half": False, "peak": 0.0, "closed_at": t, "first": 0.0, "last": 0.0})
         sd["cycles"] += 1
 
 
@@ -421,8 +428,8 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
     avgp = side_avg(sd)
     gain = (px / avgp - 1) * 100 * (1 if long_ else -1)
     sd["dd"] = min(sd["dd"], gain)
-    # liquidation (cross margin inside this side's own wallet)
-    if sd["wallet"] + side_upnl(sd, px) <= MAINT * sd["qty"] * px:
+    # B638 (owner 20 Dec "liq असली Delta जैसा"): isolated margin - only the money put into THIS position can be lost
+    if side_margin(sd, cfg["lev"]) + side_upnl(sd, px) <= MAINT * sd["qty"] * px:
         _close(sd, px, 1.0, fee, "liq", t, out, coin, track, gap, sl)
         sd["liq"] += 1
         sd["dep"] = sd.get("dep", cfg["wallet_side"]) + (cfg["wallet_side"] - sd["wallet"])   # B627: the refill counts as new money put in
@@ -461,17 +468,18 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
                 sd["n"] += 1
 
 
-def track_cfg(settings, track, coin=None):
+def track_cfg(settings, track, coin=None, side="L"):
     if track == FILTER_TRACK:   # B630: one entry, no averages; stop / target come from ATR (step_filter)
         fb = (settings.get("coin_fb") or {}).get(coin) or FB
         cfg = dict(settings["presets"]["anmol"], base=fb["base"], lev=fb["lev"], max_avg=0, guard=False, part_tp=0)
         cfg.update(stop_pct=0, fee_pct=settings["fee_pct"], wallet_side=settings["wallet_side"], filter=True)
         return cfg
     cc = (settings.get("coin_cfg") or {}).get(coin)
-    if cc and cc.get("track") == track:   # B637: the coin's own bot - its own numbers on its chosen ladder
-        cfg = {k: cc[k] for k in COIN_KEYS}
-        cfg["steps"] = list(cc["steps"])
-        cfg.update(stop_pct=cc["stop_pct"], fee_pct=settings["fee_pct"], wallet_side=settings["wallet_side"], mine=True)
+    if cc and cc.get("track") == track:   # B637: the coin's own bot - its own numbers on its chosen ladder; B638: per side
+        one = cc.get(side) if isinstance(cc.get(side), dict) else cc
+        cfg = {k: one[k] for k in COIN_KEYS}
+        cfg["steps"] = list(one["steps"])
+        cfg.update(stop_pct=one["stop_pct"], fee_pct=settings["fee_pct"], wallet_side=settings["wallet_side"], mine=True, on_coin=bool(one.get("on", True)))
         return cfg
     preset, stop = track.split("_")
     cfg = dict(settings["presets"][preset])
@@ -483,9 +491,17 @@ def track_cfg(settings, track, coin=None):
     return cfg
 
 
-def liq_price(sd, maint=MAINT):
-    """B627: price where this side's own wallet + running P&L falls to maintenance (paper cross margin inside the side wallet)."""
-    q, w, a = sd["qty"], sd["wallet"], side_avg(sd)
+def side_margin(sd, lev=15):
+    """B638: isolated margin of the open position; positions from before B638 get avg x qty / leverage."""
+    if not sd["qty"]:
+        return 0.0
+    m = sd.get("margin") or 0.0
+    return m if m > 0 else side_avg(sd) * sd["qty"] / max(1.0, float(lev or 15))
+
+
+def liq_price(sd, maint=MAINT, lev=15):
+    """B638: price where this position's own (isolated) margin + running P&L falls to maintenance - like Delta isolated margin."""
+    q, w, a = sd["qty"], side_margin(sd, lev), side_avg(sd)
     if not q:
         return None
     p = (a * q - w) / ((1 - maint) * q) if sd["side"] == "L" else (w + a * q) / ((1 + maint) * q)
@@ -651,6 +667,10 @@ class Engine:
         for sd in self.sides.values():   # B627: sides from before the "money put in" field: start money = the wallet size then
             sd.setdefault("dep", self.settings["wallet_side"] if st.get("ver", 1) >= 3 else (650.0 if st.get("ver", 1) >= 2 or sd.get("wallet", 0) > 550 else self.settings["wallet_side"]))
             sd.setdefault("slip", 0.0)
+        for k, sd in self.sides.items():   # B638: open positions from before B638 - margin = notional / their leverage
+            if sd.get("qty") and not sd.get("margin"):
+                tr, c = k.split("|")[0], k.split("|")[1]
+                sd["margin"] = side_avg(sd) * sd["qty"] / max(1.0, float(track_cfg(self.settings, tr, c, sd["side"])["lev"]))
 
     # -- logging
     def note(self, text):
@@ -777,10 +797,8 @@ class Engine:
                     step_filter({s: self.sides["%s|%s|%s" % (tr, coin, s)] for s in ("L", "S")}, px, t, fs, rg.get("adx"), rg.get("atr"),
                                 may, self.settings["fee_pct"], slip, out, coin, fb)
                 continue
-            cfg = track_cfg(self.settings, tr, coin)
-            if cfg.get("mine"):
-                cfg["on_coin"] = (self.settings.get("coin_cfg") or {}).get(coin, {}).get("on", True)
             for s in only:
+                cfg = track_cfg(self.settings, tr, coin, s)   # B638: LONG and SHORT have their own numbers
                 sd = self.sides["%s|%s|%s" % (tr, coin, s)]
                 ctx = ctx_for(self.settings, cfg, s, ln, t_ist, coin)
                 ctx["slip"] = slip
@@ -907,9 +925,9 @@ class Engine:
                    "strong": ln[2], "votes": self.votes.get(c, {}), "adx": (self.regime.get(c) or {}).get("adx"), "atr": (self.regime.get(c) or {}).get("atr"),
                    "on": self.settings["coins"].get(c, True), "sides": {}, "tracks": {}}
             for tr in TRACKS:   # B624: every track's ladders, so the phone can show the chosen track with its own average count
-                cfg = track_cfg(self.settings, tr, c)
                 row["tracks"][tr] = {}
                 for s in ("L", "S"):
+                    cfg = track_cfg(self.settings, tr, c, s)
                     sd = self.sides["%s|%s|%s" % (tr, c, s)]
                     avgp = side_avg(sd)
                     nxt = None
@@ -922,14 +940,15 @@ class Engine:
                     lv, mk = ladder_levels(cfg, s, sd["first"] or px or 0)
                     n25, _a25 = ladder_need(cfg, 25)
                     n35, _a35 = ladder_need(cfg, 35)
-                    lq = liq_price(sd)
+                    lq = liq_price(sd, lev=cfg["lev"])
                     row["tracks"][tr][s] = {"open": bool(sd["qty"]), "avg": round(avgp, 6) if sd["qty"] else None, "n": sd["n"], "max": cfg["max_avg"],
                                             "net": round(side_net(sd, px or 0), 2), "liq": round(lq, 6) if lq else None,
                                             "liq_pct": round(abs(lq / px - 1) * 100, 1) if lq and px else None,
                                             "levels": lv, "marks": mk, "need25": n25, "need35": n35, "fills25": _a25, "fills35": _a35,
                                             "upnl": round(side_upnl(sd, px or 0), 2), "next": round(nxt, 6) if nxt else None, "tp": round(tpx, 6) if tpx else None,
                                             "first": sd["first"] or None, "wallet": round(sd["wallet"], 2), "cycles": sd["cycles"], "pnl": round(sd["pnl"], 2),
-                                            "notional": round(sd["qty"] * (px or 0), 2), "qty": round(sd["qty"], 8), "last": round(sd["last"], 6) if sd["qty"] else None}   # B634: the phone works out the average boxes
+                                            "notional": round(sd["qty"] * (px or 0), 2), "qty": round(sd["qty"], 8), "margin": round(side_margin(sd, cfg["lev"]), 4),
+                                            "lev": cfg["lev"], "on": bool(cfg.get("on_coin", True)), "last": round(sd["last"], 6) if sd["qty"] else None}   # B634: the phone works out the average boxes
                     if tr == FILTER_TRACK:   # B630
                         row["tracks"][tr][s].update(stop=round(sd["fstop"], 6) if sd["qty"] and sd.get("fstop") else None, why=sd.get("fwhy") if sd["qty"] else None)
             row["sides"] = row["tracks"][main]
