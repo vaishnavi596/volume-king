@@ -3505,3 +3505,10 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Owner 20 Dec "हाँ, दोनों बनाओ".
 - New 6th crypto track filter_bot: 8 filters -> 4 groups T(T1,T4) C(M15,VOL) F(ADX,BTC) O(FUND,OI); entry when 3/4 groups agree and ADX >= 20; one trade per coin, $15 x10, no averages; stop 1.5x ATR (0.8-3 %), target 2x stop, trail after +1 %, exit when 3 groups flip; 15 min cooldown. Phone: 6th chip, coin detail shows groups, why, entry, stop, target.
 - Old/closed-market prices: own dark grey STALE #6F7D8A, one line, "बंद" when the market is closed (pool board, crypto); watchlist last-close price dark grey.
+
+## B631 (20 Dec 2026) page refresh on return, bold closed price, compact forms, separate crypto P&L
+- Owner 20 Dec "ठीक है, बना दे".
+- Lifecycle: Flet 0.25 sends resume/show/pause/hide/detach; old code matched only resumed/paused/hidden so a return never refreshed. Now both; background no longer pauses the phone paper bot. First server data repaints the open page once; Home connection strip ticks every 5 s.
+- Closed-market price bold (STALE grey).
+- Forms: crypto settings in a ResponsiveRow (3 per row, short captions); help-wrapped fields in wrap rows now two per row (150-230 px) app-wide.
+- Crypto P&L: separate boxes - hedge bots (5 tracks, each net), filter bot (net/open/TP/stop/win %), crypto total; tap selects that bot for the coin rows.

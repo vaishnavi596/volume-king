@@ -435,8 +435,9 @@ class PagePaintTests(unittest.TestCase):
         self.assertTrue(p.settings_built)
         self.assertTrue("काफ़ी" in joined or " कम" in joined)
         self.assertTrue(any(x.startswith("सीढ़ी: ") for x in texts))
-        self.assertTrue(any(x.startswith("कुल लाभ-हानि • 30% सुरक्षित") for x in texts))   # B626: follows the chosen track
-        self.assertTrue(any(x.startswith("बंद ") and "funding" in x for x in texts))
+        self.assertIn("हेज बोट (5 ट्रैक)", texts)   # B631: separate P&L boxes
+        self.assertIn("फ़िल्टर बोट (4 वर्ग)", texts)
+        self.assertIn("कुल क्रिप्टो (paper)", texts)
         self.assertTrue(any("35%:" in x and "चाहिए $" in x for x in texts))
         self.assertNotIn("selectable=True", (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8"))
 
@@ -538,3 +539,16 @@ class B630Tests(unittest.TestCase):
         src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
         self.assertIn('" • बंद"', src)
         self.assertIn("STALE if (prefs.get(\"source\")==\"Dhan\"", src)
+
+
+class B631Tests(unittest.TestCase):
+    def test_lifecycle_names_and_compact_forms(self):
+        src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('state in ("resumed","resume","show")', src)
+        self.assertIn('"pause","detach","hide"', src)
+        self.assertNotIn('paper_state_status.value="Paper bot paused on background', src)
+        self.assertIn("page.run_task(conn_tick)", src)
+        self.assertIn("request_view_refresh(current[0])\n", src.replace("\r", "") + "\n")
+        cp = (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8")
+        self.assertIn("ft.ResponsiveRow(ctrls", cp)
+        self.assertIn('("base", "शुरू $")', cp)

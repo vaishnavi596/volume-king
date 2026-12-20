@@ -44,7 +44,7 @@ class HelpQualityTests(unittest.TestCase):
         field=ft.TextField(label='Custom')
         row=v['decorate_help'](ft.Row([field],wrap=True))
         wrapper=row.controls[0]
-        self.assertEqual(wrapper.width,300);self.assertFalse(wrapper.expand)
+        self.assertTrue(150<=wrapper.width<=230);self.assertFalse(wrapper.expand)   # B631: two per row
         self.assertIs(wrapper.controls[0].controls[0].content,field)
     def test_ai_quality_is_attached_and_bad_input_blocks(self):
         _,v=start({'scanner_live':False})

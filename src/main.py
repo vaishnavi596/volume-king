@@ -987,7 +987,7 @@ def app_main(page:ft.Page):
         shown=("₹%g"%v) if v is not None else "—"
         if v is None or not live:   # B630 (owner 20 Dec photo): own dark grey, one line, "बंद" when the market is closed
             mk=bool((desk_cache.get("scanner") or {}).get("market_open"))
-            t_=txt(shown+((" • पुराना" if mk else " • बंद") if v is not None else ""),size,STALE)
+            t_=txt(shown+((" • पुराना" if mk else " • बंद") if v is not None else ""),size,STALE,True)   # B631: bold too
             t_.max_lines=1;t_.no_wrap=True
             return t_
         now=time.monotonic();last=px_seen.get(key)
@@ -1277,7 +1277,7 @@ def app_main(page:ft.Page):
             label=getattr(control,"_bk_original_label",None) or getattr(control,"label",None) or getattr(control,"tooltip",None) or "संकेत सहमति"
             width=getattr(control,"width",None);expand=getattr(control,"expand",None)
             if parent_wrap:
-                width=min(300,max(160,float(getattr(page,"width",None) or 420)-90));expand=False
+                width=min(230,max(150,(float(getattr(page,"width",None) or 420)-24)/2));expand=False   # B631 (owner 20 Dec "बहुत लंबा"): two fields per row, not one
             control.expand=False
             info=ft.IconButton(icon=ft.Icons.INFO_OUTLINE,icon_size=16,icon_color=MUTED,tooltip="जानकारी",on_click=lambda e,c=control,t=label:show_help(t,c))
             if isinstance(control,(ft.Checkbox,ft.Switch)):
@@ -15353,11 +15353,15 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception as exc:
             log_error("server_signals",exc)
             sig={"ok":False,"latest":None,"events":[]}
+        _first=not paper_hb_cache.get("at")
         paper_hb_cache.clear()
         paper_hb_cache.update(at=time.monotonic(),report=result,positions=positions,signals=sig,window_stats=(state.get("window_stats") if isinstance(state.get("window_stats"),dict) else {}),
                               arm=(state.get("arm") if isinstance(state.get("arm"),dict) else None),   # B552: free ARM machine caption (latest result only)
                               data_age=(state.get("data_age") if isinstance(state.get("data_age"),dict) else None),   # B569: F/O data age + entries held by old data
                               conn=(state.get("conn") if isinstance(state.get("conn"),dict) else None))   # B629: server <-> Dhan for the Home connection strip
+        if _first and state.get("ok"):   # B631 (owner 20 Dec): the first server data after opening repaints the open page once
+            try:request_view_refresh(current[0])
+            except Exception as exc:log_error("first_data_paint",exc)
     async def paper_server_open(side):
         sym=chain_symbol.value
         try:
@@ -15845,7 +15849,7 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception:pass
         # Only known background states pause tasks. Unknown events are ignored
         # rather than leaving the scanner disabled or recording a false crash.
-        if state=="resumed" or state.endswith(".resumed"):
+        if state in ("resumed","resume","show") or state.endswith(".resumed") or state.endswith(".resume") or state.endswith(".show"):   # B631 (owner 20 Dec): Flet 0.25 sends "resume"/"show" - the old names never matched, so a return never refreshed the page
             # Duplicate Android RESUMED callbacks must not restart the entire
             # 51-symbol candle scan or invalidate an in-flight provider generation.
             if app_active[0]:
@@ -15857,7 +15861,7 @@ console.log('BOT KING Lightweight Charts ready');
             # Android briefly enters inactive during overlays and focus changes.
             # Only a confirmed background/hidden state should suspend scanning.
             return
-        elif state in ("paused","detached","hidden") or any(state.endswith("."+v) for v in ("paused","detached","hidden")):
+        elif state in ("paused","detached","hidden","pause","detach","hide") or any(state.endswith("."+v) for v in ("paused","detached","hidden","pause","detach","hide")):
             app_active[0]=False
             lifecycle_background[0]=True
             try:page.run_task(desk_save_now,True)   # B617 fix 14: save every page's data the moment the app leaves the screen
@@ -15866,7 +15870,7 @@ console.log('BOT KING Lightweight Charts ready');
             return
         if not app_active[0]:
             protection_pending.clear()
-            if paper_bot_state[0]=="Running":paper_bot_state[0]="Paused";paper_state_status.value="Paper bot paused on background; press Start after returning"
+            # B631: going to the background only saves and rests; nothing is switched off that needs Start again
             runtime_status.value="App backgrounded • uninterrupted monitoring unavailable • refresh on resume"
         else:
             runtime_status.value="App resumed • checking selected data..."
@@ -15884,6 +15888,14 @@ console.log('BOT KING Lightweight Charts ready');
                 page.run_task(resume_interrupted_closed_watch_history)
         page.update()
     page.on_app_lifecycle_state_change=lifecycle_changed
+    async def conn_tick():
+        """B631: the Home connection strip's "N s पहले" moves every 5 s by itself (only that small strip is repainted)."""
+        while True:
+            await asyncio.sleep(5)
+            try:
+                if current[0]==0 and app_active[0] and not lifecycle_background[0] and not screen_hold():desk_hosts_refresh("conn")
+            except Exception as exc:log_error("conn_tick",exc)
+    page.run_task(conn_tick)
     try:   # B345: native helper (install + clean exit) exists only in APKs built with it; never add the control elsewhere
         if v3_native.native_ok(APP_VERSION):
             native["bridge"]=v3_native.bridge_class(ft)()
