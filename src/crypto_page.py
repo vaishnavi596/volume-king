@@ -135,15 +135,23 @@ class CryptoPanel:
 
     async def refresh(self):
         if not getattr(self.gw, "connected", False):
-            self.state = {"reason": "DISCONNECTED"}
+            new = {"reason": "DISCONNECTED"}
         else:
             try:
-                self.state = await asyncio.to_thread(self.gw.crypto_state) or {}
-                if self.state.get("coins"):
-                    self.cache["state"] = self.state   # the next Home paint starts from the last data at once
+                new = await asyncio.to_thread(self.gw.crypto_state) or {}
             except Exception as exc:
                 self.log_error("crypto_state", exc)
-                self.state = {"reason": type(exc).__name__}
+                new = {"reason": type(exc).__name__}
+        if new.get("coins"):
+            self.cache["state"] = new   # the next paint starts from the last data at once
+            self.cache["state_ok_at"] = time.monotonic()
+            self.state = new
+        elif (self.state or {}).get("coins") or (self.cache.get("state") or {}).get("coins"):
+            # B633 (owner 20 Dec "गायब हो रहा है"): one missed reply (server restart / RAM dip) keeps the last data with a yellow line
+            last = self.state if (self.state or {}).get("coins") else self.cache["state"]
+            self.state = dict(last, stale_reason=new.get("reason") or new.get("detail") or "NO_REPLY")
+        else:
+            self.state = new
         self.paint()
         try:
             self.control.update()
@@ -210,7 +218,12 @@ class CryptoPanel:
         folds = self.fold("closed", self.t("बंद सौदे (चुना ट्रैक) और फ़िल्टर जाँच", 14, c["GOLD"], True), [
             self.box(closed or [self.t("अभी कोई बंद सौदा नहीं", 13, c["MUTED"])], pad=8),
             self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 13), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 12, c["MUTED"])], pad=8)])
-        self.live.controls = [self.box([head, buttons], pad=8), self.split_pnl(st, view), self.box([self.t("कॉइन के लिए ट्रैक चुनें (★ = सेटिंग वाला)", 12, c["MUTED"]), chips], pad=8),
+        top = [head, buttons]
+        if st.get("stale_reason"):
+            ok = self.cache.get("state_ok_at")
+            ago = int(time.monotonic() - ok) if ok else None
+            top.insert(1, self.t("पिछला डेटा • सर्वर से जवाब नहीं%s • अपने-आप फिर कोशिश" % (" (%ss)" % ago if ago is not None else ""), 13, c["GOLD"], True))
+        self.live.controls = [self.box(top, pad=8), self.split_pnl(st, view), self.box([self.t("कॉइन के लिए ट्रैक चुनें (★ = सेटिंग वाला)", 12, c["MUTED"]), chips], pad=8),
                               coins, tracks, folds]
         if not self.settings_built and st.get("settings"):
             self.settings_host.content = self.settings_fold(st["settings"])
@@ -243,10 +256,31 @@ class CryptoPanel:
                       self.t("%s%%" % _f(ch), 13, g(ch or 0)),
                       self.t("%s %s%%%s" % ({"UP": "ऊपर", "DOWN": "नीचे", "RANGE": "दायरा"}.get(ln, ln), r.get("conf", ""), " ✱" if r.get("strong") else ""), 13, lc, True),
                       self.t("▾" if opened else "›", 16, c["GOLD"], True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
-        bot = ft.Row([self.t("L %s$" % _f(ul), 13, g(ul)), self.t("S %s$" % _f(us), 13, g(us)), self.t("नेट %s$" % _f(nl + ns), 13, g(nl + ns), True)],
-                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
-        return ft.Container(content=ft.Column([top, bot], spacing=2), padding=ft.padding.symmetric(horizontal=6, vertical=6), border_radius=8,
+        bot = ft.Row([self.t("नेट %s$" % _f(nl + ns), 13, g(nl + ns), True)], alignment=ft.MainAxisAlignment.END)
+        sl = [self.side_line(sides.get(x) or {}, x, r.get("px"), view) for x in ("L", "S")]
+        return ft.Container(content=ft.Column([top] + sl + [bot], spacing=2), padding=ft.padding.symmetric(horizontal=6, vertical=6), border_radius=8,
                             bgcolor=c["PANEL2"], on_click=lambda e, k=r["coin"]: self.toggle_coin(k))
+
+    def side_line(self, d, s, px, view):
+        """B633 (owner 20 Dec): each side says loss/profit in colour, averages done and how far the next average is."""
+        c = self.c
+        name = "LONG" if s == "L" else "SHORT"
+        if not d.get("open"):
+            return self.t("%s • खाली" % name, 12, c["MUTED"])
+        up = float(d.get("upnl") or 0)
+        word = "लाभ" if up >= 0 else "घाटा"
+        parts = ["%s %s%s$ (%s)" % (name, "+" if up >= 0 else "", _f(up), word)]
+        if view == "filter_bot":
+            parts.append(d.get("why") or "फ़िल्टर सौदा")
+        else:
+            parts.append("औसत किए %s/%s" % (d.get("n", 0), d.get("max", 0)))
+            try:
+                nx = float(d.get("next"))
+                parts.append("अगला औसत %.1f%% दूर" % abs((nx / float(px) - 1) * 100))
+            except (TypeError, ValueError, ZeroDivisionError):
+                if d.get("n", 0) >= d.get("max", 0) and d.get("max"):
+                    parts.append("सब औसत हो चुके")
+        return self.t(" • ".join(parts), 12, c["GREEN"] if up >= 0 else c["RED"], True)
 
     def coin_detail(self, r, view, st):
         ft, c = self.ft, self.c

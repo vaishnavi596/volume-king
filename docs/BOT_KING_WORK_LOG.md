@@ -3517,3 +3517,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Owner 20 Dec "क्रिप्टो का पेज आ रहा है, जा रहा है" then "हाँ, बनाओ".
 - flush_view_refresh returns for page 7 and refresh_after_resume does not select(7): the crypto panel repaints itself every 5 s; a full rebuild made it vanish and come back.
 - Slippage shown to 3 decimals (page + CT line); new CS report line = each coin's live half-spread % (the paper slippage per fill).
+
+## B633 (20 Dec 2026) crypto page keeps last data, per-side line on each coin
+- Owner 20 Dec "इसी तरह से गायब हो रहा है" then "हाँ, बनाओ".
+- One missed crypto_state reply (server restart / RAM dip -> PAPER_UNAVAILABLE) no longer blanks the page: last data stays with a gold "पिछला डेटा • सर्वर से जवाब नहीं (Ns)" line.
+- Each coin row: LONG / SHORT line each with P&L in colour (लाभ/घाटा), averages done n/max and how far the next average is (filter bot: its reason).

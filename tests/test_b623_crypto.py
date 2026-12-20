@@ -563,3 +563,39 @@ class B632Tests(unittest.TestCase):
                                  "tracks": {"anmol_stop": {"equity": 1, "start": 1, "net": 0, "fees": 0, "fund": 0, "slip": 0.0004, "open": 0, "tp": 0, "stops": 0, "liq": 0}}})
         self.assertIn("CS|BTC 0.0005%", lines)
         self.assertTrue(any("slip 0.000" in x for x in lines))
+
+
+class B633Tests(unittest.TestCase):
+    def test_missed_reply_keeps_last_data_and_side_lines(self):
+        import asyncio
+        cache = {}
+        ft, p, st = B629Tests()._panel(cache)
+
+        class GW:
+            connected = True
+            fail = False
+
+            def crypto_state(self):
+                if self.fail:
+                    return {"ok": False, "reason": "PAPER_UNAVAILABLE"}
+                return st
+        gw = GW()
+        p.gw = gw
+        p.control.update = lambda: None
+        asyncio.run(p.refresh())
+        self.assertTrue(p.state.get("coins"))
+        gw.fail = True
+        asyncio.run(p.refresh())
+        self.assertTrue(p.state.get("coins"))   # last data kept
+        self.assertEqual(p.state.get("stale_reason"), "PAPER_UNAVAILABLE")
+        texts = []
+
+        def walk(c):
+            if isinstance(c, ft.Text):
+                texts.append(c.value)
+            for ch in c._get_children():
+                walk(ch)
+        walk(p.control)
+        self.assertTrue(any(x.startswith("पिछला डेटा • सर्वर से जवाब नहीं") for x in texts))
+        self.assertTrue(any(x.startswith("LONG ") and "औसत किए" in x for x in texts))
+        self.assertTrue(any("घाटा" in x or "लाभ" in x for x in texts))
