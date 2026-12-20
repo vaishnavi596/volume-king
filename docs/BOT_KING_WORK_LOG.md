@@ -3487,3 +3487,4 @@ Owner list 19 Dec: gap fill + fee fix ("कल के साथ"), liq distance 
 4. Slippage: half the live bid/ask spread from Delta's ticker quotes (capped 0.5 %) on every paper fill; total per track.
 5. Max drawdown per track (fall of net from its best point) on the P&L box, track rows and CT line.
 6. Averaging trigger now "3.3 % below the last fill" (was 3.3 % of the new price), same as the card's ladder prices.
+B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rss 25 MB, free 363 MB, 1 pause / 6 min gap, err 0; CF T1 41%/157, T4 49%, M15 34%, ADX 50%, BTC 54%/97, VOL 16%/19, LEAN 40%). The earlier CF 0% was a first-hour sample, not a bug (score_shadow logic checked). Report showed old "net" (+5.99) beside equity 5999/6000: the old net left out running losses - B627's equity-based net fixes it. Page-7 freeze (dhan_three_minute in the freeze stack) not touched here: needs the exact FZ stack line.
