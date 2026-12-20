@@ -121,7 +121,10 @@ class CryptoPanel:
 
     # ---------- life cycle
     def start(self):
-        self.paint()
+        try:
+            self.paint()
+        except Exception as exc:   # B635
+            self.log_error("crypto_paint_first", exc)
         if not self.running:
             self.running = True
             self.page.run_task(self.loop)
@@ -129,6 +132,10 @@ class CryptoPanel:
 
     async def loop(self):
         try:
+            for _ in range(50):   # B635 (owner 20 Dec "डेटा आ रहा है" stuck): the app marks the page as shown only AFTER building it - wait up to 5 s
+                if self.visible():
+                    break
+                await asyncio.sleep(0.1)
             while self.visible():
                 await self.refresh()
                 for _ in range(5):   # B628: every 5 s while the tab is open
@@ -157,7 +164,12 @@ class CryptoPanel:
             self.state = dict(last, stale_reason=new.get("reason") or new.get("detail") or "NO_REPLY")
         else:
             self.state = new
-        self.paint()
+        try:
+            self.paint()
+        except Exception as exc:   # B635: a paint error shows its name instead of leaving the page stuck on "डेटा आ रहा है"
+            self.log_error("crypto_paint", exc)
+            self.live.controls = [self.box([self.t("क्रिप्टो पेज बनाने में गड़बड़: %s" % type(exc).__name__, 13, self.c["RED"], True),
+                                            self.t(str(exc)[:160], 12, self.c["MUTED"])])]
         try:
             self.control.update()
         except Exception:

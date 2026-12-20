@@ -634,3 +634,32 @@ class B634Tests(unittest.TestCase):
         src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
         self.assertIn("on_horizontal_drag_end=swipe_end", src)
         self.assertIn('TEXT_SCALES={"S":-1,"M":0,"L":2,"XL":4}', src)
+
+
+class B635Tests(unittest.TestCase):
+    def test_loop_waits_until_the_page_is_marked_shown(self):
+        import asyncio
+        cache = {}
+        ft, p, st = B629Tests()._panel(cache)
+        shown = {"v": False, "calls": 0}
+
+        class GW:
+            connected = True
+
+            def crypto_state(self):
+                shown["calls"] += 1
+                shown["v"] = False   # one refresh is enough for the test
+                return st
+        p.gw = GW()
+        p.state = {}
+        p.control.update = lambda: None
+        p.visible = lambda: shown["v"]
+
+        async def run():
+            t = asyncio.ensure_future(p.loop())
+            await asyncio.sleep(0.3)
+            shown["v"] = True   # the app marks the page shown a moment after building it
+            await asyncio.wait_for(t, 15)
+        asyncio.run(run())
+        self.assertEqual(shown["calls"], 1)
+        self.assertTrue(p.state.get("coins"))

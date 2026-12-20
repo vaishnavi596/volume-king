@@ -3529,3 +3529,6 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Crypto split into pages 7 dash (Anmol-style tiles: fund / P&L after fees / trend meter, running-bot rows with LONG/SHORT badge, best/worst line), 8 hedge (method chips, coin rows, tap = detail with average boxes: price, $ amount, new average, liquidation, real leverage, ticks for filled), 9 hedge settings (open by default, save asks once; changes apply from the next order, leverage only for new positions), 10 filter bot, 11 P&L (separate boxes + 6-method compare). Refresh signals never rebuild any crypto page.
 - Text size S/M/L/XL at the top of Settings (text_size offset -1/0/+2/+4; crypto pages too).
 - Engine: side state adds qty and last (for the phone's average boxes). No trading logic changed.
+
+## B635 (20 Dec 2026) crypto page stuck on "डेटा आ रहा है"
+- render_page builds the page BEFORE setting current[0]; the panel's poll loop checked visible() at once and ended, so no data ever came (more likely now with swipe + bigger build). Loop now waits up to 5 s to be marked shown. A paint error now shows its name on the page instead of leaving it stuck.
