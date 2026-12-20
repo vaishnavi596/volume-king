@@ -3540,3 +3540,7 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Options: index price in the live colour (blue + flash, grey "बंद" when closed); running deals show their current price the same way. English option status lines and the slider's "Signal agreement" -> Hindi.
 - Freeze: candle snapshot deepcopy moved off the screen thread (watchlist/home analysis).
 - Already in B631 (no change): resume refresh, bold closed-market price, compact crypto settings, separate P&L boxes.
+
+## B637 (20 Dec, owner: 3 crypto pages, every coin its own settings, "बिल्ड बना के ही दिखाइए")
+- Engine: settings.coin_cfg[coin] (method/track, lev, base, avg, mult, max_avg, steps, TP floor/target, stop %, half TP, cooldown, trend guard, on) and settings.coin_fb[coin] (on, base, lev, stop x ATR, target x stop). Missing -> seeded from the current preset of main_track (and stop_pct, coins on/off), so nothing resets. The coin's own numbers drive only its chosen ladder; the other 4 ladders keep the presets (comparison keeps running). state: row["mine"] + totals st["mine"]; trim_state("mine") = each coin's own bot + the auto bot.
+- Phone: pages 7 dashboard (tiles + running bots of both bots + folded P&L/5-method comparison + general settings), 8 hedge (coin rows; tap = that coin's own bot: run/stop, settings form built once, averaging boxes), 9 auto bot (coin rows; tap = its own settings + run/stop). NAV_ORDER (0,1,4,2,7,8,9). General settings save keeps every coin's settings.

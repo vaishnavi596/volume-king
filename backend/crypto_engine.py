@@ -108,7 +108,40 @@ def clean_settings(s):
     out["main_track"] = s.get("main_track") if s.get("main_track") in TRACKS else DEFAULTS["main_track"]
     out["ram_pause_mb"] = int(_num(s.get("ram_pause_mb"), 50, 600, DEFAULTS["ram_pause_mb"]))
     out["ram_resume_mb"] = int(_num(s.get("ram_resume_mb"), out["ram_pause_mb"] + 20, 900, max(DEFAULTS["ram_resume_mb"], out["ram_pause_mb"] + 20)))
+    # B637 (owner 20 Dec "सबका अलग अलग अपना सेटिंग"): every coin has its OWN hedge bot and auto bot settings + run/stop.
+    # Missing (first start after the update) -> seeded from today's preset of the chosen track, so nothing changes or resets.
+    cc = s.get("coin_cfg") if isinstance(s.get("coin_cfg"), dict) else {}
+    cf = s.get("coin_fb") if isinstance(s.get("coin_fb"), dict) else {}
+    out["coin_cfg"] = {c: clean_coin_cfg(cc.get(c), out, c) for c in COINS}
+    out["coin_fb"] = {c: clean_coin_fb(cf.get(c), out["coins"].get(c, True)) for c in COINS}
     return out
+
+
+HEDGE_TRACKS = [t for t in TRACKS if t != FILTER_TRACK]
+COIN_KEYS = ("lev", "base", "avg", "mult", "max_avg", "steps", "tp_floor", "tp_target", "part_tp", "cooldown", "guard")
+
+
+def clean_coin_cfg(p, settings, coin):
+    """B637: one coin's own hedge bot = a method (which of the 5 ladders is 'yours') + its own numbers + on/off."""
+    p = p if isinstance(p, dict) else {}
+    track = p.get("track") if p.get("track") in HEDGE_TRACKS else settings["main_track"] if settings["main_track"] in HEDGE_TRACKS else HEDGE_TRACKS[0]
+    preset, stop = track.split("_")
+    base = dict(settings["presets"][preset])
+    if stop == "guard":
+        base["guard"] = True
+    out = clean_preset({k: p.get(k, base[k]) for k in COIN_KEYS}, base)
+    out.pop("name", None)
+    out["track"] = track
+    out["stop_pct"] = _num(p.get("stop_pct"), 0, 90, settings["stop_pct"] if stop == "stop" else 0.0)
+    out["on"] = bool(p.get("on", settings["coins"].get(coin, True)))
+    return out
+
+
+def clean_coin_fb(p, on=True):
+    """B637: one coin's own auto (filter) bot numbers + on/off."""
+    p = p if isinstance(p, dict) else {}
+    return {"on": bool(p.get("on", on)), "base": _num(p.get("base"), 1, 10000, FB["base"]), "lev": int(_num(p.get("lev"), 1, 50, FB["lev"])),
+            "atr_mult": _num(p.get("atr_mult"), 0.5, 5, FB["atr_mult"]), "rr": _num(p.get("rr"), 0.5, 6, FB["rr"])}
 
 
 def clean_cmd(body):
@@ -266,7 +299,7 @@ def group_votes(v):
     return g, ("UP" if up >= 3 else ("DOWN" if dn >= 3 else None)), up, dn
 
 
-def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, coin):
+def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, coin, fb=None):
     """B630: one paper trade per coin. sides = {"L": sd, "S": sd}. sig = (signal, up, down)."""
     sgn = {"L": 1, "S": -1}
     for s, sd in sides.items():
@@ -300,11 +333,12 @@ def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, c
     sd = sides[s]
     if t - max(sides["L"].get("closed_at") or 0, sides["S"].get("closed_at") or 0) < FB["cooldown"]:
         return
-    dist = min(FB["stop_max"], max(FB["stop_min"], FB["atr_mult"] * (atr_pct or 1.0)))
-    _fill(sd, px, FB["base"], FB["lev"], fee, slip)
+    fb = dict(FB, **(fb or {}))   # B637: the coin's own base / lev / stop x ATR / target x stop
+    dist = min(FB["stop_max"], max(FB["stop_min"], fb["atr_mult"] * (atr_pct or 1.0)))
+    _fill(sd, px, fb["base"], fb["lev"], fee, slip)
     a = side_avg(sd)
     sd.update(first=a, opened_at=t, peak=a, armed=False, n=0, fdist=round(dist, 3),
-              fstop=a * (1 - sgn[s] * dist / 100), ftgt=a * (1 + sgn[s] * dist * FB["rr"] / 100),
+              fstop=a * (1 - sgn[s] * dist / 100), ftgt=a * (1 + sgn[s] * dist * fb["rr"] / 100),
               fwhy="%d/4 वर्ग %s" % (sig[1] if s == "L" else sig[2], "ऊपर" if s == "L" else "नीचे"))
 
 
@@ -427,10 +461,17 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
                 sd["n"] += 1
 
 
-def track_cfg(settings, track):
+def track_cfg(settings, track, coin=None):
     if track == FILTER_TRACK:   # B630: one entry, no averages; stop / target come from ATR (step_filter)
-        cfg = dict(settings["presets"]["anmol"], base=FB["base"], lev=FB["lev"], max_avg=0, guard=False, part_tp=0)
+        fb = (settings.get("coin_fb") or {}).get(coin) or FB
+        cfg = dict(settings["presets"]["anmol"], base=fb["base"], lev=fb["lev"], max_avg=0, guard=False, part_tp=0)
         cfg.update(stop_pct=0, fee_pct=settings["fee_pct"], wallet_side=settings["wallet_side"], filter=True)
+        return cfg
+    cc = (settings.get("coin_cfg") or {}).get(coin)
+    if cc and cc.get("track") == track:   # B637: the coin's own bot - its own numbers on its chosen ladder
+        cfg = {k: cc[k] for k in COIN_KEYS}
+        cfg["steps"] = list(cc["steps"])
+        cfg.update(stop_pct=cc["stop_pct"], fee_pct=settings["fee_pct"], wallet_side=settings["wallet_side"], mine=True)
         return cfg
     preset, stop = track.split("_")
     cfg = dict(settings["presets"][preset])
@@ -488,7 +529,8 @@ def ctx_for(settings, cfg, side, ln, t_ist, coin):
     """What this side may do now. ln = (lean, conf, strong)."""
     mode = settings["mode"]
     allowed = mode == "hedge" or (mode == "long" and side == "L") or (mode == "short" and side == "S")
-    may_open = settings["running"] and settings["coins"].get(coin, True) and allowed
+    on = cfg["on_coin"] if "on_coin" in cfg else settings["coins"].get(coin, True)
+    may_open = settings["running"] and on and allowed
     against = bool(ln and ln[2] and ((ln[0] == "UP" and side == "S") or (ln[0] == "DOWN" and side == "L")))
     withit = bool(ln and ln[2] and ((ln[0] == "UP" and side == "L") or (ln[0] == "DOWN" and side == "S")))
     ctx = {"may_open": may_open, "trend_against": cfg["guard"] and against, "double_base": cfg["guard"] and withit}
@@ -729,12 +771,15 @@ class Engine:
             if tr == FILTER_TRACK:   # B630: the filter bot moves on live prices only (no gap replay for it)
                 if not gap:
                     fs = self.fsig.get(coin) or (None, 0, 0)
-                    may = self.settings["running"] and self.settings["coins"].get(coin, True)
+                    fb = (self.settings.get("coin_fb") or {}).get(coin) or dict(FB, on=True)
+                    may = self.settings["running"] and fb.get("on", True)
                     rg = self.regime.get(coin) or {}
                     step_filter({s: self.sides["%s|%s|%s" % (tr, coin, s)] for s in ("L", "S")}, px, t, fs, rg.get("adx"), rg.get("atr"),
-                                may, self.settings["fee_pct"], slip, out, coin)
+                                may, self.settings["fee_pct"], slip, out, coin, fb)
                 continue
-            cfg = track_cfg(self.settings, tr)
+            cfg = track_cfg(self.settings, tr, coin)
+            if cfg.get("mine"):
+                cfg["on_coin"] = (self.settings.get("coin_cfg") or {}).get(coin, {}).get("on", True)
             for s in only:
                 sd = self.sides["%s|%s|%s" % (tr, coin, s)]
                 ctx = ctx_for(self.settings, cfg, s, ln, t_ist, coin)
@@ -862,7 +907,7 @@ class Engine:
                    "strong": ln[2], "votes": self.votes.get(c, {}), "adx": (self.regime.get(c) or {}).get("adx"), "atr": (self.regime.get(c) or {}).get("atr"),
                    "on": self.settings["coins"].get(c, True), "sides": {}, "tracks": {}}
             for tr in TRACKS:   # B624: every track's ladders, so the phone can show the chosen track with its own average count
-                cfg = track_cfg(self.settings, tr)
+                cfg = track_cfg(self.settings, tr, c)
                 row["tracks"][tr] = {}
                 for s in ("L", "S"):
                     sd = self.sides["%s|%s|%s" % (tr, c, s)]
@@ -888,14 +933,34 @@ class Engine:
                     if tr == FILTER_TRACK:   # B630
                         row["tracks"][tr][s].update(stop=round(sd["fstop"], 6) if sd["qty"] and sd.get("fstop") else None, why=sd.get("fwhy") if sd["qty"] else None)
             row["sides"] = row["tracks"][main]
+            mt = (self.settings.get("coin_cfg") or {}).get(c, {}).get("track", main)   # B637: the coin's own hedge bot
+            row["mine"] = dict(row["tracks"].get(mt) or {}, track=mt)
             fsg = self.fsig.get(c) or (None, 0, 0)
             row["groups"] = {"g": self.fgroups.get(c, {}), "sig": fsg[0], "up": fsg[1], "dn": fsg[2]}
             coins.append(row)
+        mine = {"equity": 0.0, "net": 0.0, "fees": 0.0, "fund": 0.0, "slip": 0.0, "open": 0, "tp": 0, "stops": 0, "liq": 0, "cycles": 0, "on": 0}
+        for c in COINS:   # B637: your own hedge bot = each coin's chosen ladder with its own settings
+            cc = (self.settings.get("coin_cfg") or {}).get(c, {})
+            mt = cc.get("track", main)
+            px = (self.tick.get(c) or {}).get("px") or 0
+            mine["on"] += 1 if cc.get("on", True) else 0
+            for s in ("L", "S"):
+                sd = self.sides["%s|%s|%s" % (mt, c, s)]
+                mine["equity"] += sd["wallet"] + side_upnl(sd, px)
+                mine["net"] += side_net(sd, px)
+                mine["fees"] += sd["fees"]
+                mine["fund"] += sd["fund"]
+                mine["slip"] += sd.get("slip", 0.0)
+                mine["open"] += 1 if sd["qty"] else 0
+                for k in ("tp", "stops", "liq", "cycles"):
+                    mine[k] += sd[k]
+        mine = {k: (round(v, 4 if k == "slip" else 2) if isinstance(v, float) else v) for k, v in mine.items()}
+        mine["start"] = self.settings["wallet_side"] * len(COINS) * 2
         acc = {f: {"n": v["n"], "pct": round(100.0 * v["hit"] / v["n"]) if v["n"] else None} for f, v in self.shadow.items()}
         st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,
               "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
-              "coins": coins, "tracks": tracks, "shadow": acc, "settings": self.settings, "events": list(self.events), "live_orders": False,
+              "coins": coins, "tracks": tracks, "mine": mine, "shadow": acc, "settings": self.settings, "events": list(self.events), "live_orders": False,
               "recent": list(self.recent)[-60:], "pause": self.pause_info}
         st["lines"] = report_lines(st)
         return st
@@ -976,7 +1041,7 @@ class Engine:
 def trim_state(st, track):
     """B636 (owner 20 Dec): keep one track's per-coin ladders (the one on the phone's screen); every track's totals, report lines and settings stay."""
     track = str(track or "")
-    if not isinstance(st, dict) or track not in TRACKS:
+    if not isinstance(st, dict) or (track not in TRACKS and track != "mine"):
         return st
     out = dict(st)
     rows = []
@@ -985,11 +1050,14 @@ def trim_state(st, track):
             continue
         r2 = dict(r)
         tr = r.get("tracks") or {}
-        r2["tracks"] = {track: tr.get(track)} if track in tr else {}
+        keep = [FILTER_TRACK] if track == "mine" else [track]   # B637: "mine" = each coin's own bot (row["mine"]) + the auto bot
+        r2["tracks"] = {k: tr.get(k) for k in keep if k in tr}
         r2["sides"] = {}
         rows.append(r2)
     out["coins"] = rows
-    out["recent"] = [x for x in (st.get("recent") or []) if isinstance(x, dict) and x.get("track") in (None, track)][-20:]
+    mine_tr = {r.get("coin"): (r.get("mine") or {}).get("track") for r in rows}
+    out["recent"] = [x for x in (st.get("recent") or []) if isinstance(x, dict) and (x.get("track") in (None, track) or
+                     (track == "mine" and x.get("track") in (FILTER_TRACK, mine_tr.get(x.get("coin")))))][-30:]
     out["trimmed"] = track
     return out
 

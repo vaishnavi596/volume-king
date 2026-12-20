@@ -3268,7 +3268,7 @@ def app_main(page:ft.Page):
     # B623 (owner 19 Dec "ओके ... बिल्ड करें"): one app, two segments. B624 (owner 19 Dec "हाँ, बनाओ"): crypto is its own 5th bottom tab
     # (page 7, Delta public data, PAPER ONLY, src/crypto_page.py, reads only the server's crypto service); NSE Home is back as it was.
     crypto_gen=[0];crypto_cache={}
-    CRYPTO_PAGES={7:"dash",8:"hedge",9:"hset",10:"filter",11:"pnl"}   # B634 (owner 20 Dec "हाँ, ढाँचा बनाओ"): crypto split into five swipe pages
+    CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter"}   # B637 (owner 20 Dec): 3 crypto pages - dashboard | hedge | auto bot. B634 (owner 20 Dec "हाँ, ढाँचा बनाओ"): crypto split into five swipe pages
     def crypto_section(kind="dash",pid=7):
         try:
             import crypto_page
@@ -13415,7 +13415,7 @@ console.log('BOT KING Lightweight Charts ready');
     pages.append(reports);icons.append(ft.Icons.ASSESSMENT);names.append("रिपोर्ट")   # B548: page 6 = Reports
     def crypto_tab():return [crypto_section()]
     pages.append(crypto_tab);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append("क्रिप्टो")   # B624: page 7 = crypto (Delta, paper)
-    for _pid,_kind,_name in ((8,"hedge","हेज बोट"),(9,"hset","हेज सेटिंग"),(10,"filter","फ़िल्टर बोट"),(11,"pnl","क्रिप्टो लाभ-हानि")):   # B634
+    for _pid,_kind,_name in ((8,"hedge","हेज बोट"),(9,"filter","ऑटो बोट")):   # B637: 3 crypto pages. B634
         pages.append(lambda k=_kind,p=_pid:[crypto_section(k,p)]);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append(_name)
     page_switch_at=[0.0]   # B618 fix 1: monotonic time of the last page switch / rebuild
     def remember_scroll(e):
@@ -13426,7 +13426,7 @@ console.log('BOT KING Lightweight Charts ready');
     body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=3,on_scroll=remember_scroll,on_scroll_interval=250)   # B601: cards 5 apart
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
-    if current[0] not in (0,1,2,4,7,8,9,10,11):current[0]=0   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
+    if current[0] not in (0,1,2,4,7,8,9):current[0]=0   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
     async def restore_scroll(i):
         await asyncio.sleep(.05)
         if current[0]==i:
@@ -13484,7 +13484,7 @@ console.log('BOT KING Lightweight Charts ready');
             drain_navigation()
     nav_items=[]
     navbar_buttons={}
-    NAV_ORDER=(0,1,4,2,7,8,9,10,11)   # B634: swipe order (the bottom bar is hidden); B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
+    NAV_ORDER=(0,1,4,2,7,8,9)   # B637: 4 share pages + 3 crypto pages. B634: swipe order (the bottom bar is hidden); B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
     for j in range(len(pages)):
         icon=ft.Icon(icons[j],color=MUTED,size=19)
         label=ft.Text(names[j],size=13,color=MUTED,max_lines=1,no_wrap=True,overflow=ft.TextOverflow.ELLIPSIS,text_align=ft.TextAlign.CENTER)

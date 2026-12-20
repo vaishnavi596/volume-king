@@ -374,7 +374,7 @@ class WiringTests(unittest.TestCase):
         main = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
         dash = main[main.index("    def dashboard():"):main.index("    search=ft.TextField(")]
         self.assertNotIn("segment_bar", dash)   # B624: crypto is its own tab now
-        self.assertIn("NAV_ORDER=(0,1,4,2,7,8,9,10,11)", main)
+        self.assertIn("NAV_ORDER=(0,1,4,2,7,8,9)", main)
         self.assertIn("lambda:current[0]==pid and crypto_gen[0]==gen", main)
         self.assertIn("market_board_card(),", dash)
         cl = (ROOT / "src" / "clone_v2_gateway.py").read_text(encoding="utf-8")
@@ -435,8 +435,8 @@ class PagePaintTests(unittest.TestCase):
         self.assertTrue(p.settings_built)
         self.assertTrue("काफ़ी" in joined or " कम" in joined)
         self.assertTrue(any(x.startswith("सीढ़ी: ") for x in texts))
-        self.assertIn("हेज बोट (5 ट्रैक)", texts)   # B631: separate P&L boxes
-        self.assertIn("फ़िल्टर बोट (4 वर्ग)", texts)
+        self.assertIn("आपका हेज बोट (हर कॉइन अपनी सेटिंग)", texts)   # B631/B637: separate P&L boxes
+        self.assertIn("ऑटो बोट (4 वर्ग फ़िल्टर)", texts)
         self.assertIn("कुल क्रिप्टो (paper)", texts)
         self.assertTrue(any("35%:" in x and "चाहिए $" in x for x in texts))
         self.assertNotIn("selectable=True", (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8"))
@@ -631,6 +631,8 @@ class B634Tests(unittest.TestCase):
         self.assertIn("preset: Anmol", found["hset"])
         self.assertIn("फ़िल्टर बोट वर्ग", found["filter"])
         self.assertIn("6 तरीकों की तुलना", found["pnl"])
+        self.assertIn("BTC का अपना हेज बोट", found["hedge"])   # B637: a tap opens the coin's own bot
+        self.assertIn("BTC का ऑटो बोट", found["filter"])
         src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
         self.assertIn("on_horizontal_drag_end=swipe_end", src)
         self.assertIn('TEXT_SCALES={"S":-1,"M":0,"L":2,"XL":4}', src)
@@ -707,3 +709,51 @@ class B636LinkAndLightTests(unittest.TestCase):
         src = open(os.path.join(ROOT, "src", "v3_doctor_summary.py"), encoding="utf-8").read()
         self.assertIn("सर्वर से जुड़ाव टूटा", src)
         self.assertIn("टोकन पिछली बार ठीक था", src)
+
+
+class B637CoinOwnBotTests(unittest.TestCase):
+    def test_old_settings_seed_every_coin_and_nothing_resets(self):
+        import crypto_engine as ce
+        old = ce.clean_settings({"main_track": "safe30_stop", "presets": {"safe30": {"lev": 12}}, "coins": {"SOL": False}})
+        self.assertEqual(old["coin_cfg"]["BTC"]["track"], "safe30_stop")
+        self.assertEqual(old["coin_cfg"]["BTC"]["lev"], 12)
+        self.assertEqual(old["coin_cfg"]["BTC"]["stop_pct"], 35.0)
+        self.assertFalse(old["coin_cfg"]["SOL"]["on"])
+        self.assertFalse(old["coin_fb"]["SOL"]["on"])
+
+    def test_each_coin_has_its_own_numbers(self):
+        import crypto_engine as ce
+        s = ce.clean_settings({"coin_cfg": {"SOL": {"lev": 5, "track": "anmol_stop", "max_avg": 4}}, "coin_fb": {"ETH": {"lev": 3}}})
+        self.assertEqual(ce.track_cfg(s, "anmol_stop", "SOL")["lev"], 5)
+        self.assertEqual(ce.track_cfg(s, "anmol_stop", "SOL")["max_avg"], 4)
+        self.assertEqual(ce.track_cfg(s, "anmol_stop", "BTC")["lev"], 15)
+        self.assertEqual(ce.track_cfg(s, "safe30_stop", "SOL")["lev"], 15)   # the comparison ladders keep the preset
+        self.assertEqual(ce.track_cfg(s, "filter_bot", "ETH")["lev"], 3)
+        self.assertEqual(ce.clean_settings({"coin_cfg": {"SOL": {"lev": 999}}})["coin_cfg"]["SOL"]["lev"], 15)
+
+    def test_stopped_coin_opens_nothing_but_compare_runs(self):
+        import crypto_engine as ce
+        s = ce.clean_settings({"coin_cfg": {"BTC": {"on": False}}})
+        cfg = ce.track_cfg(s, "anmol_stop", "BTC")
+        cfg["on_coin"] = False
+        from datetime import datetime
+        self.assertFalse(ce.ctx_for(s, cfg, "L", None, datetime(2026, 12, 21, 10, 0, tzinfo=ce.IST), "BTC")["may_open"])
+        cmp_cfg = ce.track_cfg(s, "anmol_nostop", "BTC")
+        self.assertTrue(ce.ctx_for(s, cmp_cfg, "L", None, datetime(2026, 12, 21, 10, 0, tzinfo=ce.IST), "BTC")["may_open"])
+
+    def test_state_has_mine_and_trim(self):
+        import json, tempfile
+        import crypto_engine as ce
+        st = ce.Engine(tempfile.mkdtemp()).state()
+        self.assertIn("mine", st)
+        self.assertEqual(st["coins"][0]["mine"]["track"], "anmol_stop")
+        small = ce.trim_state(st, "mine")
+        self.assertEqual(set(small["coins"][0]["tracks"]), {"filter_bot"})
+        self.assertIn("L", small["coins"][0]["mine"])
+
+    def test_three_crypto_pages(self):
+        main = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter"}', main)
+        src = (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8")
+        self.assertIn("def coin_bot_box", src)
+        self.assertIn('new = dict((self.state or {}).get("settings") or {})', src)   # the general save keeps every coin's settings
