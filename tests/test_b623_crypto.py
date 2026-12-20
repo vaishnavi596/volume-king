@@ -437,3 +437,58 @@ class PagePaintTests(unittest.TestCase):
         self.assertTrue(any(x.startswith("बंद ") and "funding" in x for x in texts))
         self.assertTrue(any("35%:" in x and "चाहिए $" in x for x in texts))
         self.assertNotIn("selectable=True", (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8"))
+
+
+class B629Tests(unittest.TestCase):
+    def _panel(self, cache):
+        import flet as ft
+        import crypto_page
+        with tempfile.TemporaryDirectory() as d:
+            mem = ce.mem_avail_mb
+            ce.mem_avail_mb = lambda: 400
+            try:
+                e = ce.Engine(base=d, now=lambda: 1766140000.0, fetch=EngineTests.fake.__get__(EngineTests()))
+                e.once()
+                st = json.loads(open(os.path.join(d, "state.json"), encoding="utf-8").read())
+            finally:
+                ce.mem_avail_mb = mem
+        st["age"] = 2
+        cache["state"] = st
+        cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER", "LIVE")}
+        return ft, crypto_page.CryptoPanel(ft, object(), object(), cols, lambda: False, cache=cache), st
+
+    def test_folds_survive_repaint_and_new_panel(self):
+        cache = {}
+        ft, p, st = self._panel(cache)
+        p.paint()
+        t1 = p.folds["tracks"]
+        p.paint()
+        self.assertIs(p.folds["tracks"], t1)   # same tile object: a 5 s repaint never closes it
+        t1.on_change(type("E", (), {"data": "true"})())
+        self.assertTrue(cache["fold_tracks"])
+        _ft, p2, _st = self._panel(cache)
+        p2.paint()
+        self.assertTrue(p2.folds["tracks"].initially_expanded)   # a new panel opens it again
+        self.assertIn("settings", p.folds)
+
+    def test_live_price_flash_and_stale_grey(self):
+        cache = {}
+        ft, p, st = self._panel(cache)
+        p.page = type("P", (), {"run_task": lambda self, fn: None})()
+        a = p.price_text("BTC", 100.0, 3)
+        self.assertTrue(a.value.startswith("● "))
+        self.assertEqual(a.color, "#000000")
+        p.c = dict(p.c, GREEN="#00ff00", RED="#ff0000", LIVE="#7fd1ff", MUTED="#999999")
+        self.assertEqual(p.price_text("BTC", 101.0, 3).color, "#00ff00")   # up: flashes green
+        self.assertEqual(p.price_text("BTC", 100.5, 3).color, "#ff0000")   # down: flashes red
+        old = p.price_text("BTC", 100.5, 60)
+        self.assertIn("पुराना", old.value)
+        self.assertEqual(old.color, "#999999")
+
+    def test_conn_strip_and_fonts_wired(self):
+        src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('desk_host("conn",conn_strip)', src)
+        self.assertIn("ft.FontWeight.W_500)   # B629", src)
+        self.assertIn('live_px("pool|"', src)
+        gw = (ROOT / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
+        self.assertIn('_st["conn"] = conn_status(time.time())', gw)

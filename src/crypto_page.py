@@ -41,8 +41,64 @@ class CryptoPanel:
         self.control = ft.Column([self.live, self.settings_host], spacing=6)
         self.running = False
         self.settings_built = False
+        self.folds = {}
+        self.px_seen = {}
+        self.flash_due = False
 
     # ---------- small helpers
+    def fold(self, name, title, controls):
+        """B629 (owner 20 Dec "खुलते ही बंद"): the page repaints every 5 s; a fold is made ONCE and only its title/contents change,
+        and its open/closed state is kept in the cache, so a repaint (or a new panel) never closes it."""
+        ft = self.ft
+        tile = self.folds.get(name)
+        if tile is None:
+            def remember(e, n=name):
+                self.cache["fold_" + n] = str(getattr(e, "data", "")).lower() == "true"
+            tile = ft.ExpansionTile(title=title, controls=controls, initially_expanded=bool(self.cache.get("fold_" + name)), maintain_state=True,
+                                    collapsed_text_color=self.c["GOLD"], text_color=self.c["GOLD"], tile_padding=0, on_change=remember)
+            self.folds[name] = tile
+        else:
+            tile.title = title
+            tile.controls = controls
+        return tile
+
+    def price_text(self, coin, px, age, size=15):
+        """B629 (owner 20 Dec): live price = bold light blue, flashes green (up) / red (down) ~1 s on change; old price = grey."""
+        c = self.c
+        if px is None:
+            return self.t("—", size, c["MUTED"])
+        if age is None or age > 20:
+            return self.t(_px(px) + " • पुराना", size - 1, c["MUTED"])
+        now = time.monotonic()
+        last = self.px_seen.get(coin)
+        if last is None:
+            self.px_seen[coin] = (px, 0.0, 0)
+        elif last[0] != px:
+            self.px_seen[coin] = (px, now, 1 if px > last[0] else -1)
+            self.flash_soon()
+        _v, at, d = self.px_seen[coin]
+        col = (c["GREEN"] if d > 0 else c["RED"]) if at and now - at < 1.2 else c.get("LIVE", "#7FD1FF")
+        return self.t("● " + _px(px), size, col, True)
+
+    def flash_soon(self):
+        if self.flash_due:
+            return
+        self.flash_due = True
+
+        async def unflash():
+            await asyncio.sleep(1.3)
+            self.flash_due = False
+            if self.visible():
+                self.paint()
+                try:
+                    self.control.update()
+                except Exception:
+                    pass
+        try:
+            self.page.run_task(unflash)
+        except Exception:
+            self.flash_due = False
+
     def t(self, text, size=13, color=None, bold=False):
         return self.ft.Text(str(text), size=size, color=color or self.c["WHITE"], weight=self.ft.FontWeight.BOLD if bold else None)   # B625: no own selection - the app's "select all" covers the whole page
 
@@ -145,15 +201,13 @@ class CryptoPanel:
                                    self.t("खुले %s • TP %s • स्टॉप %s • liq %s • फ़ीस %s$ • funding %s$ • गिरावट %s$" % (
                                        v.get("open", 0), v.get("tp", 0), v.get("stops", 0), v.get("liq", 0), _f(v.get("fees")), _f(v.get("fund")), _f(v.get("maxdd"))), 12, c["MUTED"])],
                                   spacing=1))
-        tracks = ft.ExpansionTile(title=self.t("%d ट्रैक की तुलना" % len(TRACK_NAMES), 14, c["GOLD"], True), controls=[self.box(rows, pad=8)],
-                                  collapsed_text_color=c["GOLD"], text_color=c["GOLD"], initially_expanded=False, tile_padding=0)
+        tracks = self.fold("tracks", self.t("%d ट्रैक की तुलना" % len(TRACK_NAMES), 14, c["GOLD"], True), [self.box(rows, pad=8)])
         closed = [self.trade_line(x) for x in list(reversed([y for y in (st.get("recent") or []) if y.get("track") in (None, view)]))[:15]]
         sh = st.get("shadow") or {}
         acc = " • ".join("%s %s%%/%s" % (k, v.get("pct") if v.get("pct") is not None else "—", v.get("n")) for k, v in sh.items()) or "अभी नमूना नहीं (60 मिनट बाद)"
-        folds = ft.ExpansionTile(title=self.t("बंद सौदे (चुना ट्रैक) और फ़िल्टर जाँच", 14, c["GOLD"], True), controls=[
+        folds = self.fold("closed", self.t("बंद सौदे (चुना ट्रैक) और फ़िल्टर जाँच", 14, c["GOLD"], True), [
             self.box(closed or [self.t("अभी कोई बंद सौदा नहीं", 13, c["MUTED"])], pad=8),
-            self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 13), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 12, c["MUTED"])], pad=8)],
-            collapsed_text_color=c["GOLD"], text_color=c["GOLD"], initially_expanded=False, tile_padding=0)
+            self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 13), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 12, c["MUTED"])], pad=8)])
         self.live.controls = [self.box([head, buttons], pad=8), self.pnl_box(st, view, chips), coins, tracks, folds]
         if not self.settings_built and st.get("settings"):
             self.settings_host.content = self.settings_fold(st["settings"])
@@ -180,7 +234,9 @@ class CryptoPanel:
         ul = float((sides.get("L") or {}).get("upnl") or 0)
         us = float((sides.get("S") or {}).get("upnl") or 0)
         g = lambda x: c["GREEN"] if x >= 0 else c["RED"]
-        top = ft.Row([self.t(r["coin"] + ("" if r.get("on", True) else " (बंद)"), 15, None, True), self.t(_px(r.get("px")), 15, None, True),
+        pa = r.get("px_age")
+        pa = None if pa is None else int(pa) + max(0, int((self.state or {}).get("age") or 0))
+        top = ft.Row([self.t(r["coin"] + ("" if r.get("on", True) else " (बंद)"), 15, None, True), self.price_text(r["coin"], r.get("px"), pa, 15),
                       self.t("%s%%" % _f(ch), 13, g(ch or 0)),
                       self.t("%s %s%%%s" % ({"UP": "ऊपर", "DOWN": "नीचे", "RANGE": "दायरा"}.get(ln, ln), r.get("conf", ""), " ✱" if r.get("strong") else ""), 13, lc, True),
                       self.t("▾" if opened else "›", 16, c["GOLD"], True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
@@ -365,6 +421,6 @@ class CryptoPanel:
                 self.log_error("crypto_settings", exc)
                 self.snack("सहेज नहीं सके: " + type(exc).__name__)
         save = ft.ElevatedButton("सेटिंग सहेजें", icon=ft.Icons.SAVE, bgcolor=c["GREEN"], color=c["BG"], height=30, on_click=lambda e: self.page.run_task(save_async))
-        return ft.ExpansionTile(title=self.t("क्रिप्टो सेटिंग (सब बदल सकते हैं)", 11, c["GOLD"], True), initially_expanded=False, tile_padding=0,
-                                controls=[self.box([ft.Row([mode, main], wrap=True, spacing=4), ft.Row([wallet, stop, fee], wrap=True, spacing=4),
+        return self.fold("settings", self.t("क्रिप्टो सेटिंग (सब बदल सकते हैं)", 14, c["GOLD"], True),
+                                [self.box([ft.Row([mode, main], wrap=True, spacing=4), ft.Row([wallet, stop, fee], wrap=True, spacing=4),
                                                     ft.Row(list(coins.values()), wrap=True, spacing=0)])] + blocks + [save])

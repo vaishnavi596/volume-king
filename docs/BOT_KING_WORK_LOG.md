@@ -3493,3 +3493,10 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Owner 20 Dec ("फॉन्ट छोटा... कार्ड क्लिक पर सब खुले... भाव लाइव नहीं" then "हाँ, $650 के साथ").
 - Engine: low free RAM -> LOW mode (prices + paper ladders keep running, only hourly history waits); prices every 5 s (10 s NSE hours/LOW); per-coin px_age, chg24; wallet per side 600 -> 650 once (engine ver 3, +50 wallet/dep).
 - Page: bigger text, one row per coin (price, 1h, direction, L/S P&L, net); tap opens detail (price age, 1h/24h, funding/OI, ADX, filter votes with right %, LONG/SHORT with "औसत किए", "एंट्री/औसत भाव", liq "नहीं (वॉलेट काफ़ी)"/"बहुत दूर", ladder, last 5 trades); track compare + closed + settings folded; refresh 5 s.
+
+## B629 (20 Dec 2026) folds stay open, bigger coloured text, live price flash, Home connection strip
+- Owner 20 Dec (4 asks, "हाँ, बदलने पर चमक").
+- Crypto page folds (tracks / closed / settings) are made once and remember open state (5 s repaint closed them).
+- Whole app: txt() one step bigger (12/14/15/19), plain text W_500, brighter WHITE/MUTED; raw ft.Text get W_500 + white via polish_tree.
+- Live price: bold light blue (LIVE), flashes green/red ~1 s on change, grey + "पुराना" when stale (crypto coins, Home pool board).
+- Home top strip: phone<->server (last read age) and server<->Dhan (token keeper verdict + live feed) + market open/closed; server /clone-v2/state adds "conn".

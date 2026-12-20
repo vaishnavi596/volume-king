@@ -1597,7 +1597,34 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _st["data_age"] = data_age_line(time.time())
         except Exception:
             pass
+        try:   # B629 (owner 20 Dec): Home connection strip - server <-> Dhan (token keeper verdict + live feed), market open or not
+            _st["conn"] = conn_status(time.time())
+        except Exception:
+            pass
         return paper_json(_st)
+
+    def conn_status(now):
+        out = {"token": None, "token_age": None, "feed": None, "feed_down": None, "market": None}
+        try:
+            path = os.environ.get("BOTKING_TOKEN_HEALTH_FILE", "/home/opc/botking-clone-v2-private/dhan-token-health.json")
+            with open(path, "r", encoding="utf-8") as fh:
+                kh = json.loads(fh.read(8193)[:8192])
+            ca = kh.get("checked_at")
+            if isinstance(ca, (int, float)):
+                out["token_age"] = int(max(0, now - ca))
+                out["token"] = bool(kh.get("profile_ok") is True and now - ca < 45 * 60)
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        try:
+            out["market"] = bool(dhan_ws.core_hours(now))
+            _f = ws_feed["obj"]
+            if _f is not None:
+                _ds = (getattr(_f, "st", None) or {}).get("down_since")
+                out["feed"] = _ds is None
+                out["feed_down"] = int(now - _ds) if _ds is not None else None
+        except Exception:
+            pass
+        return out
 
     def data_age_line(now):
         base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")

@@ -7,7 +7,7 @@ class CompactUiContract(unittest.TestCase):
         self.assertIn('"bot_position","compact_ui"}', SRC)   # an old saved value still loads harmlessly
 
     def test_four_text_sizes_and_no_switch(self):
-        self.assertIn("return 11 if size<=11 else 13 if size<=14 else 14 if size<=18 else 18", SRC)
+        self.assertIn("return 12 if size<=11 else 14 if size<=14 else 15 if size<=18 else 19", SRC)
         self.assertNotIn("max(12,round(size*0.88))", SRC)
         self.assertNotIn("Compact view (smaller text, tighter spacing)", SRC)
 
