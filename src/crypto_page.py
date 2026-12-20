@@ -45,6 +45,7 @@ class CryptoPanel:
         self.control = ft.Column([self.live, self.settings_host], spacing=6)
         self.running = False
         self.settings_built = False
+        self.failed = False
         self.kind = kind if kind in KINDS else "all"   # B634 (owner 20 Dec): one crypto page per swipe page - dash / hedge / hset / filter / pnl
         self.settings_host.visible = self.kind in ("all", "hset")
         self.folds = {}
@@ -119,6 +120,33 @@ class CryptoPanel:
         except Exception:
             pass
 
+    def set_live(self, new):
+        """B636 (owner 20 Dec page 11 freeze 2.2 s): same shape -> copy only the changed numbers onto the shown controls,
+        so a 5 s repaint sends a few values instead of the whole page."""
+        try:
+            import v3_tree_patch
+
+            class _W:
+                pass
+            a, b = _W(), _W()
+            a.controls, b.controls = list(self.live.controls or []), list(new)
+            if a.controls:
+                done, _n = v3_tree_patch.patch(a, b)
+                if done:
+                    return
+        except Exception as exc:
+            self.log_error("crypto_patch", exc)
+        self.live.controls = new
+
+    def cur_view(self, main=None):
+        main = main or (self.state or self.cache.get("state") or {}).get("main_track") or self.cache.get("main") or HEDGE[0]
+        view = self.cache.get("view") if self.cache.get("view") in TRACK_NAMES else main
+        if self.kind == "filter":
+            view = "filter_bot"
+        elif self.kind in ("hedge", "dash") and view == "filter_bot":
+            view = main if main in HEDGE else HEDGE[0]
+        return view
+
     # ---------- life cycle
     def start(self):
         try:
@@ -138,7 +166,8 @@ class CryptoPanel:
                 await asyncio.sleep(0.1)
             while self.visible():
                 await self.refresh()
-                for _ in range(5):   # B628: every 5 s while the tab is open
+                for _ in range(15 if self.failed else 5):   # B628: every 5 s while the tab is open; B636: 15 s after a failed call
+                    await asyncio.sleep(1)
                     await asyncio.sleep(1)
                     if not self.visible():
                         break
@@ -146,14 +175,31 @@ class CryptoPanel:
             self.running = False
 
     async def refresh(self):
-        if not getattr(self.gw, "connected", False):
+        now = time.monotonic()
+        busy = self.cache.get("busy_at")
+        if busy and now - busy < 15:
+            # B636 (owner 20 Dec URLError): the last call has not answered yet - do not stack a second one, repaint what we hold
+            new = self.cache.get("state") or {}
+            if not new.get("coins"):
+                return
+        elif not getattr(self.gw, "connected", False):
             new = {"reason": "DISCONNECTED"}
         else:
+            self.cache["busy_at"] = now
             try:
-                new = await asyncio.to_thread(self.gw.crypto_state) or {}
+                view = self.cur_view()
+                try:   # B636: only the track on screen (~8 KB instead of ~32 KB every 5 s)
+                    new = await asyncio.to_thread(self.gw.crypto_state, view) or {}
+                except TypeError:
+                    new = await asyncio.to_thread(self.gw.crypto_state) or {}
             except Exception as exc:
                 self.log_error("crypto_state", exc)
                 new = {"reason": type(exc).__name__}
+            finally:
+                self.cache.pop("busy_at", None)
+            self.failed = not new.get("coins")
+            if new.get("main_track"):
+                self.cache["main"] = new.get("main_track")
         if new.get("coins"):
             self.cache["state"] = new   # the next paint starts from the last data at once
             self.cache["state_ok_at"] = time.monotonic()
@@ -207,11 +253,7 @@ class CryptoPanel:
                                                                  style=ft.ButtonStyle(padding=ft.padding.symmetric(horizontal=2, vertical=0)),
                                                                  tooltip="क्रिप्टो रिपोर्ट कॉपी करें", on_click=lambda e: self.copy()), expand=1)], spacing=4)
         main = st.get("main_track")
-        view = self.cache.get("view") if self.cache.get("view") in TRACK_NAMES else main
-        if self.kind == "filter":
-            view = "filter_bot"
-        elif self.kind in ("hedge", "dash") and view == "filter_bot":
-            view = main if main in HEDGE else HEDGE[0]
+        view = self.cur_view(main)
         chips = ft.Row([ft.Container(content=self.t(("★ " if k == main else "") + TRACK_NAMES[k], 12, c["BG"] if k == view else c["WHITE"], k == view),
                                      bgcolor=c["GOLD"] if k == view else c["PANEL2"], border_radius=12, padding=ft.padding.symmetric(horizontal=8, vertical=5),
                                      on_click=lambda e, k=k: self.pick_view(k)) for k in TRACK_NAMES], wrap=True, spacing=4, run_spacing=4)
@@ -250,20 +292,21 @@ class CryptoPanel:
             top.insert(1, stale[0])
         k = self.kind
         if k == "dash":
-            self.live.controls = [self.box(top, pad=8), self.dash_tiles(st, view), self.bot_rows(st, view), self.best_worst(st)]
+            new = [self.box(top, pad=8), self.dash_tiles(st, view), self.bot_rows(st, view), self.best_worst(st)]
         elif k == "hedge":
             hchips = ft.Row([w for w in chips.controls if getattr(w, "_k", None) != "filter_bot"], wrap=True, spacing=4, run_spacing=4)
-            self.live.controls = [self.box([self.t("हेज बोट • तरीका चुनें, कॉइन टैप करें = औसत के खाने", 13, c["GOLD"], True), hchips] + stale, pad=8), coins, folds]
+            new = [self.box([self.t("हेज बोट • तरीका चुनें, कॉइन टैप करें = औसत के खाने", 13, c["GOLD"], True), hchips] + stale, pad=8), coins, folds]
         elif k == "hset":
-            self.live.controls = [self.box([self.t("हेज सेटिंग • बोट चलते हुए भी बदल सकते हैं", 14, c["GOLD"], True),
+            new = [self.box([self.t("हेज सेटिंग • बोट चलते हुए भी बदल सकते हैं", 14, c["GOLD"], True),
                                             self.t("बदलाव अगले ऑर्डर से लागू होगा। लीवरेज सिर्फ़ नई पोज़िशन पर लगेगा, खुली पोज़िशन अपना लीवरेज रखेगी।", 12, c["MUTED"])] + stale, pad=8)]
         elif k == "filter":
-            self.live.controls = [self.box(top, pad=8), self.split_pnl(st, "filter_bot").controls[1], coins, folds]
+            new = [self.box(top, pad=8), self.split_pnl(st, "filter_bot").controls[1], coins, folds]
         elif k == "pnl":
-            self.live.controls = [self.split_pnl(st, view), self.best_worst(st), self.box([self.t("6 तरीकों की तुलना", 14, c["GOLD"], True)] + rows, pad=8), folds]
+            new = [self.split_pnl(st, view), self.best_worst(st), self.box([self.t("6 तरीकों की तुलना", 14, c["GOLD"], True)] + rows, pad=8), folds]
         else:
-            self.live.controls = [self.box(top, pad=8), self.split_pnl(st, view), self.box([self.t("कॉइन के लिए ट्रैक चुनें (★ = सेटिंग वाला)", 12, c["MUTED"]), chips], pad=8),
+            new = [self.box(top, pad=8), self.split_pnl(st, view), self.box([self.t("कॉइन के लिए ट्रैक चुनें (★ = सेटिंग वाला)", 12, c["MUTED"]), chips], pad=8),
                                   coins, tracks, folds]
+        self.set_live(new)
         if not self.settings_built and st.get("settings"):
             self.settings_host.content = self.settings_fold(st["settings"])
             self.settings_built = True
@@ -562,6 +605,10 @@ class CryptoPanel:
     # ---------- actions
     def pick_view(self, k):
         self.cache["view"] = k
+        try:   # B636: the server now sends only the track on screen - fetch the new one at once
+            self.page.run_task(self.refresh)
+        except Exception:
+            pass
         self.paint()
         try:
             self.control.update()

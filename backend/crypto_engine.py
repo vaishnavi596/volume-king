@@ -973,6 +973,27 @@ class Engine:
         return 5 if self.mode == "FULL" else 10   # B628: prices every 5 s (10 s in NSE hours / low RAM)
 
 
+def trim_state(st, track):
+    """B636 (owner 20 Dec): keep one track's per-coin ladders (the one on the phone's screen); every track's totals, report lines and settings stay."""
+    track = str(track or "")
+    if not isinstance(st, dict) or track not in TRACKS:
+        return st
+    out = dict(st)
+    rows = []
+    for r in st.get("coins") or []:
+        if not isinstance(r, dict):
+            continue
+        r2 = dict(r)
+        tr = r.get("tracks") or {}
+        r2["tracks"] = {track: tr.get(track)} if track in tr else {}
+        r2["sides"] = {}
+        rows.append(r2)
+    out["coins"] = rows
+    out["recent"] = [x for x in (st.get("recent") or []) if isinstance(x, dict) and x.get("track") in (None, track)][-20:]
+    out["trimmed"] = track
+    return out
+
+
 def report_lines(st):
     """Coded lines for the one-button full report (CR / CX / CT / CF / CE)."""
     r = st.get("ram") or {}

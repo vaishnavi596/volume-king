@@ -97,7 +97,7 @@ class JointSessionRepairTests(unittest.TestCase):
         self.assertIn('len(option_retry_until)>32',body)
         self.assertIn('and dhan_feed.cooldown_remaining("/dhan/option-chain")==0',body)
         self.assertIn('and dhan_feed.cooldown_remaining("/dhan/option-expiries")==0',body)
-        self.assertIn('last saved context unverified',body)
+        self.assertIn('अभी पिछली चेन',body)
 
     def test_selected_equity_error_exposed_on_login_and_poll(self):
         main=segment('    async def refresh_watch_batch():','    index_refresh_busy=[False]')

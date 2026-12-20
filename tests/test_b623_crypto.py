@@ -663,3 +663,47 @@ class B635Tests(unittest.TestCase):
         asyncio.run(run())
         self.assertEqual(shown["calls"], 1)
         self.assertTrue(p.state.get("coins"))
+
+
+class B636LinkAndLightTests(unittest.TestCase):
+    def test_net_reason_names_the_cause(self):
+        import socket
+        from urllib.error import URLError
+        import clone_v2_gateway as g
+        self.assertEqual(g.net_reason(URLError(socket.timeout("timed out"))), "TIMEOUT")
+        self.assertEqual(g.net_reason(URLError(ConnectionRefusedError())), "REFUSED")
+        self.assertEqual(g.net_reason(URLError(socket.gaierror())), "DNS")
+        self.assertEqual(g.net_reason(socket.timeout()), "TIMEOUT")
+
+    def test_pu_line_counts_causes(self):
+        import time as _t
+        import v3_report_codes as rc
+        now = _t.time()
+        line = rc.pu_line([(now - 5, "crypto/state", "TIMEOUT"), (now - 4, "snapshot/boxes", "TIMEOUT"), (now - 3, "crypto/state", "REFUSED")], now)
+        self.assertIn("कारण TIMEOUT:2,REFUSED:1", line)
+
+    def test_trim_state_keeps_one_track(self):
+        import json, tempfile
+        import crypto_engine as ce
+        st = ce.Engine(tempfile.mkdtemp()).state()
+        small = ce.trim_state(st, "anmol_stop")
+        self.assertLess(len(json.dumps(small)), len(json.dumps(st)) / 2)
+        self.assertEqual(set(small["coins"][0]["tracks"]), {"anmol_stop"})
+        self.assertEqual(set(small["tracks"]), set(st["tracks"]))   # every track's totals stay
+        self.assertTrue(small["lines"])
+        self.assertIs(ce.trim_state(st, "nope"), st)
+
+    def test_phone_asks_only_for_track_and_backs_off(self):
+        src = open(os.path.join(ROOT, "src", "crypto_page.py"), encoding="utf-8").read()
+        self.assertIn("self.gw.crypto_state, view", src)
+        self.assertIn("15 if self.failed else 5", src)
+        self.assertIn('self.cache["busy_at"]', src)
+        self.assertIn("def set_live", src)
+        gw = open(os.path.join(ROOT, "src", "clone_v2_gateway.py"), encoding="utf-8").read()
+        self.assertIn('params={"track"', gw)
+
+    def test_doctor_says_link_broke_not_token(self):
+        import v3_doctor_summary as ds
+        src = open(os.path.join(ROOT, "src", "v3_doctor_summary.py"), encoding="utf-8").read()
+        self.assertIn("सर्वर से जुड़ाव टूटा", src)
+        self.assertIn("टोकन पिछली बार ठीक था", src)

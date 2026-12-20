@@ -130,7 +130,11 @@ def phone_findings(master, active, ctx):
     if (w.get("failed") or 0) > 0 or (w.get("submission_failed") or 0) > 0:
         out.append(_f("warn", "गणना", "%s गणनाएँ फेल" % ((w.get("failed") or 0) + (w.get("submission_failed") or 0)), "फ़ोन की विश्लेषण-कतार में गड़बड़ी", "ऐप दोबारा खोलें", None, "workers"))
     rh = (master or {}).get("renewal_health") or {}
-    if rh and rh.get("state") not in (None, "VALID"):
+    if rh and rh.get("link_down"):
+        # B636 (owner 20 Dec): the call itself failed - say the link broke, not "token UNVERIFIED"
+        out.append(_f("warn", "कनेक्शन", "सर्वर से जुड़ाव टूटा %s सेकंड, %s" % (rh.get("down_seconds") or 0, "टोकन पिछली बार ठीक था" if rh.get("token_last_ok") else "टोकन अभी जाँचा नहीं जा सका"),
+                      "फ़ोन का नेटवर्क या सर्वर धीमा", "नेटवर्क देखें; अपने-आप दोबारा जुड़ेगा", None, "renew_link"))
+    elif rh and rh.get("state") not in (None, "VALID"):
         # B332: the renewal metadata can be absent while the server's own token check passes (token on automatic renewal) - then it is a note, not an error
         srv_token_ok = any(isinstance(c, dict) and c.get("name") == "token" and c.get("ok") for c in (ctx.get("server_checks") or []))
         out.append(_f("warn" if srv_token_ok else "error", "टोकन", "टोकन-रिन्यूअल की स्थिति: %s" % rh.get("state"),

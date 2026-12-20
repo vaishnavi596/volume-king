@@ -991,6 +991,9 @@ def app_main(page:ft.Page):
             t_=txt(shown+((" • पुराना" if mk else " • बंद") if v is not None else ""),size,STALE,True)   # B631: bold too
             t_.max_lines=1;t_.no_wrap=True
             return t_
+        return txt("● "+shown,size,px_color(key,v,host),True)
+    def px_color(key,v,host="board"):
+        """B636: the live colour alone (light blue, ~1 s green/red flash on a change) - also for the Options page price and open deals."""
         now=time.monotonic();last=px_seen.get(key)
         if last is None:px_seen[key]=(v,0.0,0)
         elif last[0]!=v:
@@ -1005,8 +1008,7 @@ def app_main(page:ft.Page):
                 try:page.run_task(_unflash)
                 except Exception:px_flash_due[host]=False
         _v,at,d=px_seen[key]
-        col=(GREEN if d>0 else RED) if at and now-at<1.2 else LIVE
-        return txt("● "+shown,size,col,True)
+        return (GREEN if d>0 else RED) if at and now-at<1.2 else LIVE
     def polish_tree(root,scope="p"):
         """B601 (owner 16 Dec): dense fields, green main buttons, low fold headers and fold memory for every tree the app builds."""
         import re as _re
@@ -1738,7 +1740,7 @@ def app_main(page:ft.Page):
                 or data.get("_scanner_timeframe")!="1m"):
             return False
         from copy import deepcopy
-        raw=deepcopy(data.get("bars") or [])
+        raw=await asyncio.to_thread(deepcopy,data.get("bars") or [])   # B636: off the screen thread
         selected=tuple(name for name in filter_selected
                        if filter_modes.get(name,"Analysis")!="Chart")
         now=time.time()
@@ -2108,7 +2110,7 @@ def app_main(page:ft.Page):
                         break
                     frozen=(list(active_analysis_filters()),float(prefs.get("confidence",75)),
                             bool(dhan_feed.historical_only),deepcopy(scan_fetch_failure.get((generation,sym,"5m"))))
-                    snapshot=deepcopy(data)
+                    snapshot=await asyncio.to_thread(deepcopy,data)   # B636 (owner 20 Dec freeze): the copy of days of candles off the screen thread
                     began=time.monotonic()
                     stage="local_worker"
                     result=await local_analysis_pool.run(display_analysis,sym,snapshot,frozen=frozen)
@@ -2837,7 +2839,7 @@ def app_main(page:ft.Page):
             if not retry_owner_current():return
             from copy import deepcopy
             frozen=(list(active_analysis_filters()),float(prefs.get("confidence",75)),bool(dhan_feed.historical_only),scan_fetch_failure.get((generation,symbol,"5m")))
-            snapshot=deepcopy(data)
+            snapshot=await asyncio.to_thread(deepcopy,data)   # B636 (owner 20 Dec page 4 freeze): off the screen thread
             result=await local_analysis_pool.run(display_analysis,symbol,snapshot,frozen=frozen)
             if (not retry_owner_current() or frozen!=(list(active_analysis_filters()),float(prefs.get("confidence",75)),bool(dhan_feed.historical_only),scan_fetch_failure.get((generation,symbol,"5m")))):return
             if not result.get("timestamp"):raise ValueError("No completed candle analysis")
@@ -5265,7 +5267,7 @@ def app_main(page:ft.Page):
     option_add_symbol=ft.TextField(label="Add symbol",hint_text="e.g. HDFCBANK")
     option_expiry_choice=ft.Dropdown(label="Expiry",value=prefs.get("option_expiry_choice","Nearest"),options=[ft.dropdown.Option(x) for x in ["Nearest","Next","Manual"]])
     expiry=ft.TextField(label="तारीख",value=prefs.get("option_expiry",""),read_only=True)   # B620: short label, it shares a line now
-    option_expiry_note=txt("Calendar estimate only; holidays and listed contracts need broker/exchange verification.",11,GOLD)
+    option_expiry_note=txt("एक्सपायरी कैलेंडर से अनुमान • छुट्टी और असली सूची सर्वर की चेन से पक्की होगी",11,GOLD)   # B636 Hindi
     def monthly_expiry(year,month,weekday):
         import calendar
         last=calendar.monthrange(year,month)[1]
@@ -5304,8 +5306,8 @@ def app_main(page:ft.Page):
         save()
         if e is not None:
             dhan_option_metrics.clear()
-            option_feed_status[0]=("Dhan • "+str(chain_symbol.value)+" • loading broker-listed expiry automatically" if dhan_feed.connected
-                                   else "Dhan disconnected • auto-refresh resumes on Connect / Check")
+            option_feed_status[0]=("Dhan • "+str(chain_symbol.value)+" • एक्सपायरी अपने-आप आ रही है" if dhan_feed.connected
+                                   else "सर्वर से जुड़ा नहीं • जुड़ते ही अपने-आप ताज़ा")   # B636 Hindi
             option_refresh_pending[0]=True
             select(1)
             if prefs.get("source")=="Dhan" and (dhan_feed.connected or clone_v2_gateway.connected) and not option_feed_busy[0]:
@@ -5865,7 +5867,7 @@ def app_main(page:ft.Page):
             option_refresh_pending[0]=True
             return
         if not dhan_feed.connected and not (clone_v2_gateway.connected and current[0]==1 and app_active[0] and not lifecycle_background[0]):
-            option_feed_status[0]="Dhan disconnected • Connect / Check in Settings; option auto-refresh will resume."
+            option_feed_status[0]="सर्वर से जुड़ा नहीं • Settings में जोड़ें; जुड़ते ही चेन अपने-आप आएगी"   # B636 Hindi
             if current[0]==1:request_view_refresh(1)
             return
         try:srv_fresh=bool(server_table_fresh())
@@ -5894,7 +5896,7 @@ def app_main(page:ft.Page):
         wait=max(wait,dhan_feed.cooldown_remaining("/dhan/option-expiries"),
                  dhan_feed.cooldown_remaining("/dhan/option-chain"))
         if wait>0:
-            option_feed_status[0]=f"Dhan {chain_symbol.value} option cooldown • retry in {math.ceil(wait)}s • last saved context unverified"
+            option_feed_status[0]=f"{chain_symbol.value} चेन थोड़ी देर रुकी • {math.ceil(wait)} सेकंड में दोबारा • अभी पिछली चेन"   # B636 Hindi
             if current[0]==1:request_view_refresh(1)
             return
         if not dhan_feed.connected:
@@ -5907,7 +5909,7 @@ def app_main(page:ft.Page):
         choice=option_expiry_choice.value
         health_key="options:"+sym
         request_id=health.begin(health_key)
-        option_feed_status[0]="Loading broker-listed Dhan expiries..."
+        option_feed_status[0]="एक्सपायरी आ रही है…"   # B636 Hindi
         option_stage="broker-listed expiries"
         try:
             if sym not in DHAN_VERIFIED_SYMBOLS:
@@ -5938,12 +5940,12 @@ def app_main(page:ft.Page):
             expiry.read_only=choice!="Manual"
             prefs["option_expiry"]=chosen
             save()
-            option_expiry_note.value="Dhan broker-listed expiry • "+chosen+" • no calendar estimate"
+            option_expiry_note.value="Dhan की असली एक्सपायरी • "+chosen   # B636 Hindi
             # Preserve the latest verified underlying LTP: historical candles must
             # never overwrite a newer quote snapshot.
             previous=quotes.get(sym) or {}
             # No history request is needed for option metrics.
-            option_feed_status[0]="Loading Dhan read-only PCR and Dhan Max Pain..."
+            option_feed_status[0]="PCR और Max Pain आ रहे हैं…"   # B636 Hindi
             # Dhan expiry-list and option-chain share a three-second pacing gate.
             # Wait asynchronously so the UI stays responsive.
             if expiry_fetched:
@@ -5975,7 +5977,7 @@ def app_main(page:ft.Page):
                 refresh_directional_vote_components(sym,_tf)
             option_feed.clear()  # Do not show legacy Angel One contract rows.
             option_snapshots.pop(sym,None)  # Unverified metrics must not drive signals.
-            option_feed_status[0]="Dhan • expiry "+chosen+" • freshness unverified • signals and live orders OFF"
+            option_feed_status[0]="Dhan • एक्सपायरी "+chosen+" • असली ऑर्डर बंद"   # B636 Hindi
             # Repaint shared, existing contexts; avoid recomputing 51 symbols.
             if current[0] in (0,3):request_view_refresh(current[0])
             health.finish(health_key,request_id,"PARTIAL",source="Dhan",error="Option metrics unverified; signals disabled")
@@ -5997,7 +5999,7 @@ def app_main(page:ft.Page):
             health.finish(health_key,request_id,"UNAVAILABLE",error=detail)
             if (generation==provider_generation[0] and sym==chain_symbol.value
                     and choice==option_expiry_choice.value):
-                option_feed_status[0]="Dhan "+option_stage+" unavailable for "+sym+": "+detail
+                option_feed_status[0]="Dhan "+option_stage+" नहीं मिला • "+sym+": "+detail   # B636 Hindi
             # Keep last valid metrics for historical display, never for signals.
         finally:
             option_feed_busy[0]=False
@@ -6416,7 +6418,8 @@ def app_main(page:ft.Page):
                                     on_click=lambda e,dd=d:ticket_expiry_date(dd))
             header=ft.Column([
                 ft.Row([txt(_sym,15,GOLD,True),
-                        txt(format(_spot,",.2f") if _spot is not None else "—",15,WHITE,True),
+                        (txt(format(_spot,",.2f"),15,px_color("opt|"+_sym,_spot,"opt"),True) if _spot is not None and (desk_cache.get("scanner") or {}).get("market_open")
+                         else txt((format(_spot,",.2f")+" • बंद") if _spot is not None else "—",15,STALE,True)),   # B636 (owner 20 Dec): live price blue + flash, closed grey
                         (ft.Container(content=_t("Expiry",BG,True,9),bgcolor=GOLD,border_radius=4,padding=ft.padding.symmetric(horizontal=4,vertical=1)) if expiry.value==_today else ft.Container()),
                         txt(chain_tint.lean_text(_lean,_ce,_pe),10,GREEN if _lean=="BULL" else RED if _lean=="BEAR" else MUTED)],
                        spacing=8,wrap=True),
@@ -11670,7 +11673,7 @@ console.log('BOT KING Lightweight Charts ready');
         def changed(e):
             if save_control(control,key):
                 if isinstance(control,ft.Slider) and hasattr(control,"_bk_help_label"):
-                    control._bk_help_label.value=f"Signal agreement: {control.value:g}%"
+                    control._bk_help_label.value=f"संकेत सहमति: {control.value:g}%"   # B636: Hindi like the first paint
                 if key in ("bot_symbol","bot_custom","bot_type","bot_strike","bot_expiry","bot_lot_size","bot_lots","bot_expiry_mode","bot_premium","bot_segment","cash_quantity"):
                     manual_contract_confirmed.value=False;prefs["manual_contract_confirmed"]=False
                 ok=save();status.value="Saved automatically" if ok else "Save failed — device storage unavailable";status.color=GREEN if ok else RED
@@ -11767,11 +11770,16 @@ console.log('BOT KING Lightweight Charts ready');
     def rest_of(text,sym):
         t_=str(text or "");s_=str(sym or "")
         return t_[len(s_):].strip() if s_ and t_.startswith(s_) else t_
-    def desk_trade_row(o):
+    def desk_trade_row(o,live=False):
         """B473: one deal = bold name + CE/PE chip, then the old detail line in its profit/loss colour."""
         text,color=desk.order_line(o)
         sym=o.get("symbol","")
-        return ft.Column([trade_title(sym,16,"🤖" if o.get("bot") else "✋"),txt(rest_of(text,sym),12,DESK_COLORS.get(color,MUTED))],spacing=1)
+        title=trade_title(sym,16,"🤖" if o.get("bot") else "✋")
+        _l=o.get("ltp")
+        if live and type(_l) in (int,float) and _l>0:   # B636 (owner 20 Dec): a running deal's current price in the live colour, flashing on a change
+            _mk=bool((desk_cache.get("scanner") or {}).get("market_open"))
+            title=ft.Row([title,txt(("● ₹%g"%_l) if _mk else ("₹%g • बंद"%_l),14,px_color("ord|"+str(o.get("id")),float(_l),"orders") if _mk else STALE,True)],spacing=6,wrap=True)
+        return ft.Column([title,txt(rest_of(text,sym),12,DESK_COLORS.get(color,MUTED))],spacing=1)
     def desk_text(line):
         text,color=line
         return txt(text,12,DESK_COLORS.get(color,MUTED))
@@ -12344,7 +12352,7 @@ console.log('BOT KING Lightweight Charts ready');
             return ft.TextButton(label,on_click=lambda e,i=o.get("id"):page.run_task(paper_server_close,i),style=ft.ButtonStyle(color=RED))
         cap3=[txt("चल रहे / होल्ड • %d    ⏳ प्रतीक्षा • %d"%(len(sp["live"]),len(sp["waiting"])),13,GOLD,True)]
         for o in sp["live"]:
-            cap3.append(ft.Row([ft.Container(desk_trade_row(o),expand=True),end_btn(o,"बंद करें")],spacing=4))
+            cap3.append(ft.Row([ft.Container(desk_trade_row(o,True),expand=True),end_btn(o,"बंद करें")],spacing=4))
         for o in sp["waiting"]:
             cap3.append(ft.Row([ft.Container(desk_trade_row(o),expand=True),end_btn(o,"रद्द करें")],spacing=4))
         if len(cap3)==1:cap3.append(note("अभी कोई सौदा चल नहीं रहा, कोई प्रतीक्षा में नहीं"))
@@ -15126,8 +15134,17 @@ console.log('BOT KING Lightweight Charts ready');
                 log_error("renewal_metadata_poll",exc)
                 result={"state":"UNVERIFIED","reason":"RENEWAL_POLL_FAILED"}
             if generation==provider_generation[0] and clone_v2_gateway.connected:
+                # B636 (owner 20 Dec): a failed call is a broken phone->server link, not a bad token - keep when the token was last fine
+                now_m=time.monotonic();last_ok=renewal_health_cache.get("last_ok_at");down=renewal_health_cache.get("down_since")
+                if isinstance(result,dict) and result.get("reason") in ("ROUTE_OR_METADATA_UNAVAILABLE","RENEWAL_POLL_FAILED"):
+                    down=down or now_m
+                    result=dict(result,link_down=True,down_seconds=int(now_m-down),token_last_ok=bool(last_ok))
+                    at=now_m-150   # retry in ~30 s instead of 180 s
+                else:
+                    down=None;at=now_m
+                    if isinstance(result,dict) and result.get("state")=="VALID":last_ok=now_m
                 renewal_health_cache.clear()
-                renewal_health_cache.update(generation=generation,at=time.monotonic(),report=result)
+                renewal_health_cache.update(generation=generation,at=at,report=result,last_ok_at=last_ok,down_since=down)
     srv_paper_qty=ft.TextField(label="Server paper qty",value="1",width=130,keyboard_type=ft.KeyboardType.NUMBER)
     srv_paper_sl=ft.TextField(label="Stop-loss %",value="2",width=110,keyboard_type=ft.KeyboardType.NUMBER)
     srv_paper_tg=ft.TextField(label="Target %",value="4",width=110,keyboard_type=ft.KeyboardType.NUMBER)

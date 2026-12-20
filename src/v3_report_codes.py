@@ -66,7 +66,12 @@ def pu_line(events, now=None):
     paths = {}
     for e in ev:
         paths[e[1]] = paths.get(e[1], 0) + 1
-    return "PU|आज %d|%s-%s|%s|आख़िरी: %s" % (len(ev), _hm(ev[0][0]), _hm(ev[-1][0]), ",".join("%s:%d" % kv for kv in sorted(paths.items(), key=lambda kv: -kv[1])[:4]),
+    why = {}
+    for e in ev:
+        if len(e) > 2 and e[2]:
+            why[str(e[2])[:12]] = why.get(str(e[2])[:12], 0) + 1
+    return "PU|आज %d|%s-%s|%s|कारण %s|आख़िरी: %s" % (len(ev), _hm(ev[0][0]), _hm(ev[-1][0]), ",".join("%s:%d" % kv for kv in sorted(paths.items(), key=lambda kv: -kv[1])[:4]),
+                                         ",".join("%s:%d" % kv for kv in sorted(why.items(), key=lambda kv: -kv[1])[:3]) or "-",
                                          " ".join("%s %s%s" % (_hm(e[0]), e[1], ("(" + str(e[2])[:12] + ")") if len(e) > 2 and e[2] else "") for e in ev[-4:]))
 
 

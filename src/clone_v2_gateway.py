@@ -17,6 +17,20 @@ from urllib.request import Request
 from server_feed import FeedError, server_origin, checked_pairing_key, direct_https_opener
 from collections import deque
 PU_LOG = deque(maxlen=80)   # B595: (time, paper path, error kind) of each PAPER_UNAVAILABLE
+def net_reason(exc):
+    """B636 (owner 20 Dec): a short cause for a failed phone->server call - TIMEOUT / REFUSED / DNS / RESET / SSL / NO_NET or the error name."""
+    import socket,ssl
+    r=getattr(exc,"reason",exc)
+    if isinstance(r,str):
+        low=r.lower()
+        return "TIMEOUT" if "timed out" in low else ("DNS" if "name" in low and "resolv" in low else r[:12].upper().replace(" ","_"))
+    if isinstance(r,(socket.timeout,TimeoutError)):return "TIMEOUT"
+    if isinstance(r,socket.gaierror):return "DNS"
+    if isinstance(r,ConnectionRefusedError):return "REFUSED"
+    if isinstance(r,(ConnectionResetError,ConnectionAbortedError,BrokenPipeError)):return "RESET"
+    if isinstance(r,ssl.SSLError):return "SSL"
+    if isinstance(r,OSError) and getattr(r,"errno",None) in (101,113,65,51):return "NO_NET"
+    return type(r).__name__[:12]
 
 STATUS_PATH = "/clone-v2/status"
 EXPECTED_PROTOCOL = "botking-clone-v2"
@@ -146,7 +160,7 @@ class CloneV2Gateway:
             return {"ok":False,"reason":"HTTP_"+str(exc.code),"detail":str(detail)[:120]}
         except (OSError,URLError,ValueError,UnicodeError,RecursionError) as exc:
             try:   # B595 (owner 16 Dec): the coded report's PU line - when and on which call the phone could not reach the paper engine
-                PU_LOG.append((time.time(),str(path)[:20],type(exc).__name__))
+                PU_LOG.append((time.time(),str(path)[:20],net_reason(exc)))   # B636: the real cause, not just "URLError"
             except Exception:pass
             return {"ok":False,"reason":"PAPER_UNAVAILABLE"}
 
@@ -259,9 +273,9 @@ class CloneV2Gateway:
     def app_prefs_save(self, prefs):
         return self._paper_call("POST","app/prefs",body={"prefs":dict(prefs or {})},timeout=15)
 
-    def crypto_state(self):
-        """B623: crypto segment state (Delta public data, paper ladders) - read only."""
-        return self._paper_call("GET","crypto/state",limit=262144,timeout=12)
+    def crypto_state(self, track=None):
+        """B623: crypto segment state (Delta public data, paper ladders) - read only. B636: track= trims to the track on screen."""
+        return self._paper_call("GET","crypto/state",params={"track":str(track)[:20]} if track else None,limit=262144,timeout=12)
 
     def crypto_settings_save(self, settings):
         return self._paper_call("POST","crypto/settings",body={"settings":dict(settings or {})},timeout=15)

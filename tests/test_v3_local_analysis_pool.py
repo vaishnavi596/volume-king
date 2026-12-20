@@ -176,7 +176,7 @@ class LocalPoolTests(unittest.TestCase):
         worker="await local_analysis_pool.run(display_analysis,sym,snapshot,frozen=frozen)"
         self.assertIn(worker,body)
         self.assertIn("tuple(tuple(row) for row in bars)",body)
-        self.assertIn("snapshot=deepcopy(data)",body)
+        self.assertIn("snapshot=await asyncio.to_thread(deepcopy,data)",body)
         guard=body.split(worker,1)[1].split("publish_partial_ranking(results)",1)[0]
         for check in ("generation!=provider_generation[0]","policy()!=selected_policy","revision(capture())!=fingerprint[-1]","current[0]!=0"):
             self.assertIn(check,guard)

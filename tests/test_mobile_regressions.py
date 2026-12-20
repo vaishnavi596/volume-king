@@ -389,7 +389,7 @@ class MobileRegressionTests(unittest.TestCase):
         end = source.index("    def super_five_card():", start)
         refresh = source[start:end]
         self.assertIn('data=(shared_history(sym) if expected_source=="Dhan"', refresh)
-        self.assertIn("snapshot=deepcopy(data)", refresh)
+        self.assertIn("snapshot=await asyncio.to_thread(deepcopy,data)", refresh)
         self.assertIn("revision(capture())!=fingerprint[-1]", refresh)
         self.assertIn('valid_candle_history(bars)', refresh)
         self.assertIn('bars=data.get("bars") or []', refresh)

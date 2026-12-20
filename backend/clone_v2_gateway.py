@@ -1772,11 +1772,13 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     globals()['CryptoCmd'] = CryptoCmd
 
     @app.get("/clone-v2/crypto/state")
-    def crypto_state(x_botking_key: Optional[str] = Header(default=None)):
+    def crypto_state(track: Optional[str] = None, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         st = _crypto_mod()._read(os.path.join(_crypto_dir(), "state.json"))
         if not isinstance(st, dict):
             return paper_json({"ok": False, "reason": "CRYPTO_NOT_RUNNING"})
+        if track:   # B636 (owner 20 Dec URLError): the phone asks only for the track on screen (~8 KB instead of ~32 KB)
+            st = _crypto_mod().trim_state(st, track)
         st["ok"] = True
         st["age"] = int(time.time() - (st.get("at") or 0))
         return paper_json(st)

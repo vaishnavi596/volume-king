@@ -3532,3 +3532,11 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 
 ## B635 (20 Dec 2026) crypto page stuck on "डेटा आ रहा है"
 - render_page builds the page BEFORE setting current[0]; the panel's poll loop checked visible() at once and ended, so no data ever came (more likely now with swipe + bigger build). Loop now waits up to 5 s to be marked shown. A paint error now shows its name on the page instead of leaving it stuck.
+
+## B636 (20 Dec, owner "हाँ, सब एक साथ बनाओ")
+- URLError: PU line now names the cause (TIMEOUT / REFUSED / DNS / RESET / SSL / NO_NET) and counts causes (`कारण ...`).
+- Crypto: the phone asks `/clone-v2/crypto/state?track=<view>`; server `trim_state` keeps one track's ladders (~32 KB -> ~9 KB), totals and report lines stay. Panel waits 15 s after a failed call and never stacks a second call while one is pending; repaint copies only changed values (v3_tree_patch).
+- Doctor: a failed renewal call shows "सर्वर से जुड़ाव टूटा N सेकंड, टोकन पिछली बार ठीक था" instead of token UNVERIFIED; failed reads retried after ~30 s.
+- Options: index price in the live colour (blue + flash, grey "बंद" when closed); running deals show their current price the same way. English option status lines and the slider's "Signal agreement" -> Hindi.
+- Freeze: candle snapshot deepcopy moved off the screen thread (watchlist/home analysis).
+- Already in B631 (no change): resume refresh, bold closed-market price, compact crypto settings, separate P&L boxes.
