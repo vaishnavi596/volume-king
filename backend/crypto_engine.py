@@ -884,7 +884,7 @@ class Engine:
                                             "levels": lv, "marks": mk, "need25": n25, "need35": n35, "fills25": _a25, "fills35": _a35,
                                             "upnl": round(side_upnl(sd, px or 0), 2), "next": round(nxt, 6) if nxt else None, "tp": round(tpx, 6) if tpx else None,
                                             "first": sd["first"] or None, "wallet": round(sd["wallet"], 2), "cycles": sd["cycles"], "pnl": round(sd["pnl"], 2),
-                                            "notional": round(sd["qty"] * (px or 0), 2)}
+                                            "notional": round(sd["qty"] * (px or 0), 2), "qty": round(sd["qty"], 8), "last": round(sd["last"], 6) if sd["qty"] else None}   # B634: the phone works out the average boxes
                     if tr == FILTER_TRACK:   # B630
                         row["tracks"][tr][s].update(stop=round(sd["fstop"], 6) if sd["qty"] and sd.get("fstop") else None, why=sd.get("fwhy") if sd["qty"] else None)
             row["sides"] = row["tracks"][main]

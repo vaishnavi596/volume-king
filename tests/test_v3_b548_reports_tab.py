@@ -24,9 +24,9 @@ def texts(controls):
 class B548Tests(unittest.TestCase):
     def test_nav_is_home_options_watchlist_settings(self):   # B601 (owner 16 Dec)
         _, v = start({"scanner_live": False})
-        self.assertEqual(list(v["NAV_ORDER"]), [0, 1, 4, 2, 7])
+        self.assertEqual(list(v["NAV_ORDER"]), [0, 1, 4, 2, 7, 8, 9, 10, 11])
         visible = [v["NAV_ORDER"][k] for k, box in enumerate(v["navbar"].controls) if box.visible is not False]
-        self.assertEqual(visible, [0, 1, 4, 2, 7])
+        self.assertEqual(visible, [0, 1, 4, 2, 7, 8, 9, 10, 11])
 
     def test_old_report_folds_live_in_settings(self):   # B601: the old Reports tab folds sit in one closed Settings fold
         _, v = start({"scanner_live": False})
@@ -89,7 +89,7 @@ class B548Tests(unittest.TestCase):
         for last in (3, 5, 6):
             _, v = start({"scanner_live": False, "last_page": last, "light_layout": False})
             self.assertEqual(v["current"][0], 0)
-            self.assertEqual(list(v["NAV_ORDER"]), [0, 1, 4, 2, 7])
+            self.assertEqual(list(v["NAV_ORDER"]), [0, 1, 4, 2, 7, 8, 9, 10, 11])
 
 
 if __name__ == "__main__":

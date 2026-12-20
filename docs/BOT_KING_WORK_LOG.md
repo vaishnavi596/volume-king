@@ -3522,3 +3522,10 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Owner 20 Dec "इसी तरह से गायब हो रहा है" then "हाँ, बनाओ".
 - One missed crypto_state reply (server restart / RAM dip -> PAPER_UNAVAILABLE) no longer blanks the page: last data stays with a gold "पिछला डेटा • सर्वर से जवाब नहीं (Ns)" line.
 - Each coin row: LONG / SHORT line each with P&L in colour (लाभ/घाटा), averages done n/max and how far the next average is (filter bot: its reason).
+
+## B634 (20 Dec 2026) swipe pages, split crypto pages, average boxes, text size
+- Owner 20 Dec "हाँ, ढाँचा बनाओ" (filters / hedge safety wait for 22-23 Dec data).
+- Bottom bar hidden; swipe left/right on the page (GestureDetector) or the < > arrows; a strip under the header shows the page name + dots, tap = page list. NAV_ORDER 0,1,4,2,7,8,9,10,11.
+- Crypto split into pages 7 dash (Anmol-style tiles: fund / P&L after fees / trend meter, running-bot rows with LONG/SHORT badge, best/worst line), 8 hedge (method chips, coin rows, tap = detail with average boxes: price, $ amount, new average, liquidation, real leverage, ticks for filled), 9 hedge settings (open by default, save asks once; changes apply from the next order, leverage only for new positions), 10 filter bot, 11 P&L (separate boxes + 6-method compare). Refresh signals never rebuild any crypto page.
+- Text size S/M/L/XL at the top of Settings (text_size offset -1/0/+2/+4; crypto pages too).
+- Engine: side state adds qty and last (for the phone's average boxes). No trading logic changed.

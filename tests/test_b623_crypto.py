@@ -374,8 +374,8 @@ class WiringTests(unittest.TestCase):
         main = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
         dash = main[main.index("    def dashboard():"):main.index("    search=ft.TextField(")]
         self.assertNotIn("segment_bar", dash)   # B624: crypto is its own tab now
-        self.assertIn("NAV_ORDER=(0,1,4,2,7)", main)
-        self.assertIn("lambda:current[0]==7 and crypto_gen[0]==gen", main)
+        self.assertIn("NAV_ORDER=(0,1,4,2,7,8,9,10,11)", main)
+        self.assertIn("lambda:current[0]==pid and crypto_gen[0]==gen", main)
         self.assertIn("market_board_card(),", dash)
         cl = (ROOT / "src" / "clone_v2_gateway.py").read_text(encoding="utf-8")
         self.assertIn('"crypto/state","crypto/settings","crypto/cmd"', cl)
@@ -557,8 +557,8 @@ class B631Tests(unittest.TestCase):
 class B632Tests(unittest.TestCase):
     def test_crypto_page_not_rebuilt_and_spread_line(self):
         src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn("if target==7:return   # B632", src)
-        self.assertIn("if current[0]!=7:select(current[0])", src)
+        self.assertIn("if target in CRYPTO_PAGES:return   # B632/B634", src)
+        self.assertIn("if current[0] not in CRYPTO_PAGES:select(current[0])", src)
         lines = ce.report_lines({"coins": [{"coin": "BTC", "px": 1.0, "lean": "UP", "conf": 60, "spread": 0.0005}],
                                  "tracks": {"anmol_stop": {"equity": 1, "start": 1, "net": 0, "fees": 0, "fund": 0, "slip": 0.0004, "open": 0, "tp": 0, "stops": 0, "liq": 0}}})
         self.assertIn("CS|BTC 0.0005%", lines)
@@ -599,3 +599,38 @@ class B633Tests(unittest.TestCase):
         self.assertTrue(any(x.startswith("पिछला डेटा • सर्वर से जवाब नहीं") for x in texts))
         self.assertTrue(any(x.startswith("LONG ") and "औसत किए" in x for x in texts))
         self.assertTrue(any("घाटा" in x or "लाभ" in x for x in texts))
+
+
+class B634Tests(unittest.TestCase):
+    def test_every_crypto_page_kind_paints(self):
+        import flet as ft
+        import crypto_page
+        cache = {}
+        _ft, p0, st = B629Tests()._panel(cache)
+        cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER", "LIVE", "STALE")}
+        found = {}
+        for kind in ("dash", "hedge", "hset", "filter", "pnl"):
+            c2 = {"state": st, "open_coin": "BTC"}
+            p = crypto_page.CryptoPanel(ft, object(), object(), cols, lambda: False, cache=c2, kind=kind)
+            p.paint()
+            texts = []
+
+            def walk(c):
+                if isinstance(c, ft.Text):
+                    texts.append(c.value)
+                for ch in c._get_children():
+                    walk(ch)
+            walk(p.control)
+            found[kind] = " | ".join(texts)
+        self.assertIn("कुल फ़ंड", found["dash"])
+        self.assertIn("चलते बोट", found["dash"])
+        self.assertIn("सबसे अच्छा:", found["dash"])
+        self.assertIn("औसत के खाने (10)", found["hedge"])   # Anmol: 10 boxes
+        self.assertIn("नया औसत", found["hedge"])
+        self.assertIn("अगले ऑर्डर से लागू", found["hset"])
+        self.assertIn("preset: Anmol", found["hset"])
+        self.assertIn("फ़िल्टर बोट वर्ग", found["filter"])
+        self.assertIn("6 तरीकों की तुलना", found["pnl"])
+        src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("on_horizontal_drag_end=swipe_end", src)
+        self.assertIn('TEXT_SCALES={"S":-1,"M":0,"L":2,"XL":4}', src)

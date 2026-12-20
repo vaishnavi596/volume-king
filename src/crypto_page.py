@@ -13,6 +13,8 @@ WHY = {"tp": "TP", "half": "आधा TP", "stop": "स्टॉप", "liq": "li
 GROUP_NAMES = {"T": "T ट्रेंड", "C": "C रफ़्तार", "F": "F ताक़त", "O": "O पैसा"}
 PRESET_FIELDS = [("base", "शुरू $"), ("avg", "औसत $"), ("mult", "गुणा"), ("max_avg", "अधि. औसत"), ("lev", "लीवरेज"), ("cooldown", "रुकें s"),
                  ("tp_floor", "TP नीचे %"), ("tp_target", "TP लक्ष्य %"), ("part_tp", "आधा TP %"), ("steps", "गिरावट % (कॉमा)")]   # B631: short captions
+KINDS = ("all", "dash", "hedge", "hset", "filter", "pnl")
+KIND_TITLES = {"dash": "क्रिप्टो डैशबोर्ड", "hedge": "हेज बोट", "hset": "हेज सेटिंग", "filter": "फ़िल्टर बोट", "pnl": "क्रिप्टो लाभ-हानि"}
 HEDGE = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop"]
 
 
@@ -32,7 +34,7 @@ def _px(x):
 
 
 class CryptoPanel:
-    def __init__(self, ft, page, gw, colors, visible, log_error=None, cache=None):
+    def __init__(self, ft, page, gw, colors, visible, log_error=None, cache=None, kind="all"):
         self.ft, self.page, self.gw, self.c = ft, page, gw, colors
         self.visible = visible   # callable: is THIS panel still the one on screen
         self.log_error = log_error or (lambda *_a: None)
@@ -43,6 +45,8 @@ class CryptoPanel:
         self.control = ft.Column([self.live, self.settings_host], spacing=6)
         self.running = False
         self.settings_built = False
+        self.kind = kind if kind in KINDS else "all"   # B634 (owner 20 Dec): one crypto page per swipe page - dash / hedge / hset / filter / pnl
+        self.settings_host.visible = self.kind in ("all", "hset")
         self.folds = {}
         self.px_seen = {}
         self.flash_due = False
@@ -56,7 +60,7 @@ class CryptoPanel:
         if tile is None:
             def remember(e, n=name):
                 self.cache["fold_" + n] = str(getattr(e, "data", "")).lower() == "true"
-            tile = ft.ExpansionTile(title=title, controls=controls, initially_expanded=bool(self.cache.get("fold_" + name)), maintain_state=True,
+            tile = ft.ExpansionTile(title=title, controls=controls, initially_expanded=bool(self.cache.get("fold_" + name)) or (self.kind == "hset" and name == "settings"), maintain_state=True,
                                     collapsed_text_color=self.c["GOLD"], text_color=self.c["GOLD"], tile_padding=0, on_change=remember)
             self.folds[name] = tile
         else:
@@ -102,6 +106,7 @@ class CryptoPanel:
             self.flash_due = False
 
     def t(self, text, size=13, color=None, bold=False):
+        size = max(9, size + int(self.c.get("SCALE", 0) or 0))   # B634: the app's S/M/L/XL text size
         return self.ft.Text(str(text), size=size, color=color or self.c["WHITE"], weight=self.ft.FontWeight.BOLD if bold else None)   # B625: no own selection - the app's "select all" covers the whole page
 
     def box(self, controls, pad=6):
@@ -191,9 +196,15 @@ class CryptoPanel:
                                                                  tooltip="क्रिप्टो रिपोर्ट कॉपी करें", on_click=lambda e: self.copy()), expand=1)], spacing=4)
         main = st.get("main_track")
         view = self.cache.get("view") if self.cache.get("view") in TRACK_NAMES else main
+        if self.kind == "filter":
+            view = "filter_bot"
+        elif self.kind in ("hedge", "dash") and view == "filter_bot":
+            view = main if main in HEDGE else HEDGE[0]
         chips = ft.Row([ft.Container(content=self.t(("★ " if k == main else "") + TRACK_NAMES[k], 12, c["BG"] if k == view else c["WHITE"], k == view),
                                      bgcolor=c["GOLD"] if k == view else c["PANEL2"], border_radius=12, padding=ft.padding.symmetric(horizontal=8, vertical=5),
                                      on_click=lambda e, k=k: self.pick_view(k)) for k in TRACK_NAMES], wrap=True, spacing=4, run_spacing=4)
+        for w, kk in zip(chips.controls, TRACK_NAMES):
+            w._k = kk
         opened = self.cache.get("open_coin")
         crows = [self.t("कॉइन • टैप करें = पूरी जानकारी", 14, c["GOLD"], True)]
         for r in st.get("coins") or []:
@@ -219,12 +230,28 @@ class CryptoPanel:
             self.box(closed or [self.t("अभी कोई बंद सौदा नहीं", 13, c["MUTED"])], pad=8),
             self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 13), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 12, c["MUTED"])], pad=8)])
         top = [head, buttons]
+        stale = []
         if st.get("stale_reason"):
             ok = self.cache.get("state_ok_at")
             ago = int(time.monotonic() - ok) if ok else None
-            top.insert(1, self.t("पिछला डेटा • सर्वर से जवाब नहीं%s • अपने-आप फिर कोशिश" % (" (%ss)" % ago if ago is not None else ""), 13, c["GOLD"], True))
-        self.live.controls = [self.box(top, pad=8), self.split_pnl(st, view), self.box([self.t("कॉइन के लिए ट्रैक चुनें (★ = सेटिंग वाला)", 12, c["MUTED"]), chips], pad=8),
-                              coins, tracks, folds]
+            stale = [self.t("पिछला डेटा • सर्वर से जवाब नहीं%s • अपने-आप फिर कोशिश" % (" (%ss)" % ago if ago is not None else ""), 13, c["GOLD"], True)]
+            top.insert(1, stale[0])
+        k = self.kind
+        if k == "dash":
+            self.live.controls = [self.box(top, pad=8), self.dash_tiles(st, view), self.bot_rows(st, view), self.best_worst(st)]
+        elif k == "hedge":
+            hchips = ft.Row([w for w in chips.controls if getattr(w, "_k", None) != "filter_bot"], wrap=True, spacing=4, run_spacing=4)
+            self.live.controls = [self.box([self.t("हेज बोट • तरीका चुनें, कॉइन टैप करें = औसत के खाने", 13, c["GOLD"], True), hchips] + stale, pad=8), coins, folds]
+        elif k == "hset":
+            self.live.controls = [self.box([self.t("हेज सेटिंग • बोट चलते हुए भी बदल सकते हैं", 14, c["GOLD"], True),
+                                            self.t("बदलाव अगले ऑर्डर से लागू होगा। लीवरेज सिर्फ़ नई पोज़िशन पर लगेगा, खुली पोज़िशन अपना लीवरेज रखेगी।", 12, c["MUTED"])] + stale, pad=8)]
+        elif k == "filter":
+            self.live.controls = [self.box(top, pad=8), self.split_pnl(st, "filter_bot").controls[1], coins, folds]
+        elif k == "pnl":
+            self.live.controls = [self.split_pnl(st, view), self.best_worst(st), self.box([self.t("6 तरीकों की तुलना", 14, c["GOLD"], True)] + rows, pad=8), folds]
+        else:
+            self.live.controls = [self.box(top, pad=8), self.split_pnl(st, view), self.box([self.t("कॉइन के लिए ट्रैक चुनें (★ = सेटिंग वाला)", 12, c["MUTED"]), chips], pad=8),
+                                  coins, tracks, folds]
         if not self.settings_built and st.get("settings"):
             self.settings_host.content = self.settings_fold(st["settings"])
             self.settings_built = True
@@ -325,11 +352,111 @@ class CryptoPanel:
             else:
                 body = [self.t("%s • खाली (अगला सौदा जल्द)" % name, 14, col, True), self.t("चक्र %s • कुल %s$" % (d.get("cycles", 0), _f(d.get("pnl"))), 13, c["MUTED"])]
             body += self.ladder_lines(d)
+            if view != "filter_bot":
+                body.append(self.avg_boxes(d, s, r.get("px"), view, st))
             out.append(ft.Container(content=ft.Column(body, spacing=2), padding=6, border_radius=6, bgcolor=c["PANEL2"]))
         last = [y for y in (st.get("recent") or []) if y.get("coin") == r["coin"] and y.get("track") in (None, view)]
         out.append(self.t("आख़िरी 5 बंद सौदे", 13, c["GOLD"], True))
         out += [self.trade_line(x) for x in list(reversed(last))[:5]] or [self.t("अभी कोई नहीं", 12, c["MUTED"])]
         return ft.Container(content=ft.Column(out, spacing=4), padding=6, border_radius=8, border=self.ft.border.all(1, c["GOLD"]))
+
+    def avg_boxes(self, d, s, px, view, st):
+        """B634 (owner 20 Dec): one box per average (as many as "अधिकतम औसत"): its price, $ amount, the new average price, the
+        liquidation price and the real leverage after it fills; done ones get a tick. Worked out on the phone from the settings."""
+        ft, c = self.ft, self.c
+        pr = ((st.get("settings") or {}).get("presets") or {}).get(view.split("_")[0]) or {}
+        try:
+            lev, base, am, mult, mx = float(pr["lev"]), float(pr["base"]), float(pr["avg"]), float(pr["mult"]), int(pr["max_avg"])
+            steps = [float(x) for x in pr["steps"]] or [3.3]
+            w = float(d.get("wallet") or (st.get("settings") or {}).get("wallet_side") or 650)
+        except (KeyError, TypeError, ValueError):
+            return self.t("औसत के खाने: सेटिंग नहीं मिली", 12, c["MUTED"])
+        if d.get("open") and d.get("qty") and d.get("avg"):
+            qty, n = float(d["qty"]), int(d.get("n") or 0)
+            cost = float(d["avg"]) * qty
+            last = float(d.get("last") or d["avg"])
+        elif px:
+            qty, cost, last, n = base * lev / float(px), base * lev, float(px), 0
+        else:
+            return self.t("औसत के खाने: भाव आने पर", 12, c["MUTED"])
+        sgn = -1 if s == "L" else 1
+        lv = d.get("levels") or []
+        cells = []
+        for i in range(mx):
+            if i < n:
+                cells.append(self.box([self.t("#%d औसत ✅" % (i + 1), 12, c["GREEN"], True), self.t("लगा ~%s" % _px(lv[i] if i < len(lv) else None), 12, c["MUTED"])], pad=4))
+                continue
+            trig = last * (1 + sgn * steps[min(i, len(steps) - 1)] / 100)
+            m = am * mult ** i
+            qty += m * lev / trig
+            cost += m * lev
+            last = trig
+            a = cost / qty
+            lq = (a * qty - w) / (0.995 * qty) if s == "L" else (w + a * qty) / (1.005 * qty)
+            el = qty * trig / w if w else 0
+            cells.append(self.box([self.t("#%d • %s पर • $%s" % (i + 1, _px(trig), _f(m, 1)), 12, c["WHITE"], True),
+                                   self.t("नया औसत %s" % _px(a), 12, c["MUTED"]),
+                                   self.t("liq %s" % (_px(lq) if lq > 0 else "नहीं"), 12, c["RED"] if lq > 0 and abs(lq / trig - 1) < 0.1 else c["MUTED"]),
+                                   self.t("असली लीवरेज %.1fx" % el, 12, c["MUTED"])], pad=4))
+        for x in cells:
+            x.col = {"xs": 6}
+        return ft.Column([self.t("औसत के खाने (%d) • हिसाब मौजूदा सेटिंग और वॉलेट $%s से" % (mx, _f(w, 0)), 12, c["GOLD"], True),
+                          ft.ResponsiveRow(cells, spacing=4, run_spacing=4)], spacing=2)
+
+    def dash_tiles(self, st, view):
+        """B634: Anmol-style three tiles - fund, P&L after fees, trend meter."""
+        ft, c = self.ft, self.c
+        tv = (st.get("tracks") or {}).get(view) or {}
+        net = float(tv.get("net") or 0)
+        ups = sum(1 for r in st.get("coins") or [] if r.get("lean") == "UP")
+        dns = sum(1 for r in st.get("coins") or [] if r.get("lean") == "DOWN")
+        n = len(st.get("coins") or []) or 1
+        meter = ("%d%% ऊपर" % round(100 * ups / n)) if ups > dns else (("%d%% नीचे" % round(100 * dns / n)) if dns > ups else "दायरा")
+        tile = lambda a, b, col: ft.Container(content=ft.Column([self.t(a, 12, c["MUTED"]), self.t(b, 17, col, True)], spacing=2), expand=1, padding=8,
+                                              bgcolor=c["PANEL"], border_radius=10, border=ft.border.all(1, c["BORDER"]))
+        return ft.Column([self.t("तरीका: " + TRACK_NAMES.get(view, view), 13, c["GOLD"], True),
+                          ft.Row([tile("कुल फ़ंड", "$%s" % _f(tv.get("equity"), 0), c["WHITE"]),
+                                  tile("लाभ-हानि (फ़ीस बाद)", "%s$" % _f(net), c["GREEN"] if net >= 0 else c["RED"]),
+                                  tile("ट्रेंड मीटर", meter, c["GOLD"])], spacing=6)], spacing=4)
+
+    def bot_rows(self, st, view):
+        """B634: one row per running side - LONG / SHORT badge, coin x leverage, averages x/y, P&L, liquidation."""
+        ft, c = self.ft, self.c
+        pr = ((st.get("settings") or {}).get("presets") or {}).get(view.split("_")[0]) or {}
+        rows = [self.t("चलते बोट", 14, c["GOLD"], True)]
+        for r in st.get("coins") or []:
+            sides = (r.get("tracks") or {}).get(view) or {}
+            for s in ("L", "S"):
+                d = sides.get(s) or {}
+                if not d.get("open"):
+                    continue
+                up = float(d.get("upnl") or 0)
+                badge = ft.Container(content=self.t("LONG" if s == "L" else "SHORT", 12, c["BG"], True), bgcolor=c["GREEN"] if s == "L" else c["RED"],
+                                     border_radius=12, padding=ft.padding.symmetric(horizontal=8, vertical=4))
+                lq = d.get("liq")
+                lp = d.get("liq_pct")
+                rows.append(ft.Container(content=ft.Row([badge, ft.Column([self.t("%s x%s" % (r["coin"], pr.get("lev", "—")), 15, None, True),
+                                                                            self.t("चालू • औसत %s/%s" % (d.get("n", 0), d.get("max", 0)), 12, c["MUTED"])], spacing=1, expand=True),
+                                                          ft.Column([self.t("%s%s$" % ("+" if up >= 0 else "", _f(up)), 15, c["GREEN"] if up >= 0 else c["RED"], True),
+                                                                     self.t("liq %s" % (_px(lq) if lq else "नहीं"), 12, c["RED"] if lp is not None and lp < 10 else c["MUTED"])],
+                                                                    spacing=1, horizontal_alignment=ft.CrossAxisAlignment.END)], spacing=8),
+                                         padding=8, border_radius=10, bgcolor=c["PANEL2"], on_click=lambda e, k=r["coin"]: self.toggle_coin(k)))
+        if len(rows) == 1:
+            rows.append(self.t("अभी कोई सौदा खुला नहीं", 13, c["MUTED"]))
+        return self.box(rows, pad=8)
+
+    def best_worst(self, st):
+        c = self.c
+        tr = st.get("tracks") or {}
+        ks = [k for k in HEDGE if k in tr]
+        if not ks:
+            return self.t("", 12)
+        b = max(ks, key=lambda k: float(tr[k].get("net") or 0))
+        w = min(ks, key=lambda k: float(tr[k].get("net") or 0))
+        fb = tr.get("filter_bot") or {}
+        return self.box([self.t("सबसे अच्छा: %s %s$ • सबसे ख़राब: %s %s$" % (TRACK_NAMES[b], _f(tr[b].get("net")), TRACK_NAMES[w], _f(tr[w].get("net"))), 13, c["WHITE"], True),
+                         self.t("फ़िल्टर बोट: नेट %s$ • खुले %s" % (_f(fb.get("net")), fb.get("open", 0)), 12, c["MUTED"]),
+                         self.t("हर तरीका अपने अलग $%s प्रति तरफ़ वॉलेट से चलता है, इसलिए इनका जोड़ नहीं दिखाते" % _f((st.get("settings") or {}).get("wallet_side"), 0), 11, c["MUTED"])], pad=8)
 
     def liq_line(self, d):
         c = self.c
@@ -499,6 +626,14 @@ class CryptoPanel:
             except Exception as exc:
                 self.log_error("crypto_settings", exc)
                 self.snack("सहेज नहीं सके: " + type(exc).__name__)
-        save = ft.ElevatedButton("सेटिंग सहेजें", icon=ft.Icons.SAVE, bgcolor=c["GREEN"], color=c["BG"], height=30, on_click=lambda e: self.page.run_task(save_async))
+        def ask_save(e):   # B634 (owner 20 Dec): changing a running bot asks once
+            dlg = ft.AlertDialog(modal=True, title=ft.Text("पुष्टि करें"), content=ft.Text("चलते बोट की सेटिंग बदलें? बदलाव अगले ऑर्डर से लागू होगा।"))
+
+            def go(_e):
+                self.page.close(dlg)
+                self.page.run_task(save_async)
+            dlg.actions = [ft.TextButton("नहीं", on_click=lambda _e: self.page.close(dlg)), ft.TextButton("हाँ", on_click=go)]
+            self.page.open(dlg)
+        save = ft.ElevatedButton("सेटिंग सहेजें", icon=ft.Icons.SAVE, bgcolor=c["GREEN"], color=c["BG"], height=36, on_click=ask_save)
         return self.fold("settings", self.t("क्रिप्टो सेटिंग (सब बदल सकते हैं)", 14, c["GOLD"], True),
                                 [self.box([grid([mode, main]), grid([wallet, stop, fee]), grid(list(coins.values()))])] + blocks + [save])

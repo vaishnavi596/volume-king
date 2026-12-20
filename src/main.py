@@ -965,10 +965,11 @@ def app_main(page:ft.Page):
     def compact_ui():
         # B601 (owner 16 Dec): the dense layout is always on; the Settings switch is gone (an old saved compact_ui=False is ignored)
         return True
+    TEXT_SCALES={"S":-1,"M":0,"L":2,"XL":4}   # B634 (owner 20 Dec): the owner's own text size
     def text_size(size):
         # B601 (owner 16 Dec): one fixed scale for the whole app. B620 (owner 18 Dec "बहुत ज़्यादा गैप"): one step smaller - note 10, normal 12, heading 13, big number 16
         size=size or 13
-        return 12 if size<=11 else 14 if size<=14 else 15 if size<=18 else 19   # B629 (owner 20 Dec): one step bigger again everywhere (B622 was 11/13/14/18)
+        return (12 if size<=11 else 14 if size<=14 else 15 if size<=18 else 19)+TEXT_SCALES.get(prefs.get("text_scale","M"),0)   # B629 (owner 20 Dec): one step bigger again everywhere (B622 was 11/13/14/18)
     def txt(s,size=14,color=WHITE,bold=False):
         shown=text_size(size)
         return ft.Text(str(s),size=shown,color=color,weight=ft.FontWeight.BOLD if bold else ft.FontWeight.W_500)   # B629: plain text half-bold, not thin
@@ -3265,12 +3266,13 @@ def app_main(page:ft.Page):
     # B623 (owner 19 Dec "ओके ... बिल्ड करें"): one app, two segments. B624 (owner 19 Dec "हाँ, बनाओ"): crypto is its own 5th bottom tab
     # (page 7, Delta public data, PAPER ONLY, src/crypto_page.py, reads only the server's crypto service); NSE Home is back as it was.
     crypto_gen=[0];crypto_cache={}
-    def crypto_section():
+    CRYPTO_PAGES={7:"dash",8:"hedge",9:"hset",10:"filter",11:"pnl"}   # B634 (owner 20 Dec "हाँ, ढाँचा बनाओ"): crypto split into five swipe pages
+    def crypto_section(kind="dash",pid=7):
         try:
             import crypto_page
             crypto_gen[0]+=1;gen=crypto_gen[0]
-            panel=crypto_page.CryptoPanel(ft,page,clone_v2_gateway,{"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER,"LIVE":LIVE,"STALE":STALE},
-                                          lambda:current[0]==7 and crypto_gen[0]==gen,log_error,crypto_cache)
+            panel=crypto_page.CryptoPanel(ft,page,clone_v2_gateway,{"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER,"LIVE":LIVE,"STALE":STALE,"SCALE":TEXT_SCALES.get(prefs.get("text_scale","M"),0)},
+                                          lambda:current[0]==pid and crypto_gen[0]==gen,log_error,crypto_cache,kind)
             return panel.start()
         except Exception as exc:
             log_error("crypto_section",exc)
@@ -9593,6 +9595,14 @@ def app_main(page:ft.Page):
         if not angel_feed.connected and str(connection_status.value).startswith("Angel One connected"):
             connection_status.value="Broker disconnected or session expired; reconnect.";connection_status.color=GOLD
         content=[]   # B601: no big heading, no stale note. B620: the broker-off note sits beside the language picker
+        def _set_scale(v):
+            prefs["text_scale"]=v;save()
+            page_keep.clear()
+            try:select(current[0])
+            except Exception as exc:log_error("text_scale",exc)
+        _ts=prefs.get("text_scale","M")
+        content.append(card(ft.Row([txt("अक्षर का साइज़",13,ORANGE,True)]+[ft.Container(content=txt(v,13,BG if v==_ts else WHITE,True),bgcolor=GOLD if v==_ts else PANEL2,border_radius=10,
+                                    padding=ft.padding.symmetric(horizontal=12,vertical=6),on_click=lambda e,v=v:_set_scale(v)) for v in ("S","M","L","XL")],spacing=6,wrap=True)))   # B634
         if BUILD_ROLE!="clone":content.append(server_control_card())   # B316: server card (2 buttons) right under the Doctor
         content.append(update_tile())
         content.append(capital_card())       # B282
@@ -13397,6 +13407,8 @@ console.log('BOT KING Lightweight Charts ready');
     pages.append(reports);icons.append(ft.Icons.ASSESSMENT);names.append("रिपोर्ट")   # B548: page 6 = Reports
     def crypto_tab():return [crypto_section()]
     pages.append(crypto_tab);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append("क्रिप्टो")   # B624: page 7 = crypto (Delta, paper)
+    for _pid,_kind,_name in ((8,"hedge","हेज बोट"),(9,"hset","हेज सेटिंग"),(10,"filter","फ़िल्टर बोट"),(11,"pnl","क्रिप्टो लाभ-हानि")):   # B634
+        pages.append(lambda k=_kind,p=_pid:[crypto_section(k,p)]);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append(_name)
     page_switch_at=[0.0]   # B618 fix 1: monotonic time of the last page switch / rebuild
     def remember_scroll(e):
         if time.monotonic()-page_switch_at[0]<0.6:return   # B618 fix 1: the swap itself fires a scroll to 0 - it must not overwrite the page's saved place
@@ -13406,7 +13418,7 @@ console.log('BOT KING Lightweight Charts ready');
     body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=3,on_scroll=remember_scroll,on_scroll_interval=250)   # B601: cards 5 apart
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
-    if current[0] not in (0,1,2,4,7):current[0]=0   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
+    if current[0] not in (0,1,2,4,7,8,9,10,11):current[0]=0   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
     async def restore_scroll(i):
         await asyncio.sleep(.05)
         if current[0]==i:
@@ -13464,7 +13476,7 @@ console.log('BOT KING Lightweight Charts ready');
             drain_navigation()
     nav_items=[]
     navbar_buttons={}
-    NAV_ORDER=(0,1,4,2,7)   # B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
+    NAV_ORDER=(0,1,4,2,7,8,9,10,11)   # B634: swipe order (the bottom bar is hidden); B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
     for j in range(len(pages)):
         icon=ft.Icon(icons[j],color=MUTED,size=19)
         label=ft.Text(names[j],size=13,color=MUTED,max_lines=1,no_wrap=True,overflow=ft.TextOverflow.ELLIPSIS,text_align=ft.TextAlign.CENTER)
@@ -13533,7 +13545,7 @@ console.log('BOT KING Lightweight Charts ready');
         target=refresh_target[0];refresh_pending[0]=False;refresh_target[0]=None
         # Navigation can invalidate the queued target before this task wakes.
         if target is None or target!=current[0] or not app_active[0] or lifecycle_background[0]:return
-        if target==7:return   # B632 (owner 20 Dec "क्रिप्टो का पेज आ रहा है, जा रहा है"): the crypto page repaints its own numbers every 5 s - a "refresh" never rebuilds it
+        if target in CRYPTO_PAGES:return   # B632/B634 (owner 20 Dec "क्रिप्टो का पेज आ रहा है, जा रहा है"): the crypto page repaints its own numbers every 5 s - a "refresh" never rebuilds it
         if target==4 and current[0]==4 and watch_list.page is not None:
             # Quotes and filters are repainted by watch_visible_tick in-place.
             return
@@ -13575,6 +13587,8 @@ console.log('BOT KING Lightweight Charts ready');
         body.controls[:]=list(kept)
         for j,(icon,label) in enumerate(nav_items):
             icon.color=GOLD if i==j else MUTED;label.color=GOLD if i==j else MUTED
+        try:strip_paint(i)   # B634
+        except NameError:pass
         page.update()
         page.run_task(restore_scroll,i)
         if (i==1 and prefs.get("source")=="Dhan" and not option_feed_busy[0]
@@ -13671,6 +13685,8 @@ console.log('BOT KING Lightweight Charts ready');
                 page.run_task(load_chart)
         for j,(icon,label) in enumerate(nav_items):
             icon.color=GOLD if i==j else MUTED;label.color=GOLD if i==j else MUTED
+        try:strip_paint(i)   # B634
+        except NameError:pass
         for root in page.controls:localize_tree(root,prefs.get("language","English"))
         page.update()
         if changed:page.run_task(restore_scroll,i)   # B618 fix 1: back to the place the owner left (a same-page refresh keeps its offset)
@@ -13712,12 +13728,43 @@ console.log('BOT KING Lightweight Charts ready');
     sel_copy_fab=ft.Container(content=ft.ElevatedButton("कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,on_click=copy_selected),
                               right=10,bottom=10,visible=False)   # B622c: shows only while text is selected, on every page
     sel_copy["fab"]=sel_copy_fab
+    # B634 (owner 20 Dec "नीचे के स्विच हट जाएँगे, दाहिने-बाएँ से पेज"): swipe left/right between pages; a thin strip shows the name + dots
+    strip_name=ft.Text("",size=14,color=GOLD,weight=ft.FontWeight.BOLD,no_wrap=True)
+    strip_dots=ft.Text("",size=12,color=MUTED,no_wrap=True)
+    def nav_step(d):
+        try:
+            k=NAV_ORDER.index(current[0]) if current[0] in NAV_ORDER else 0
+            navigate_to(NAV_ORDER[(k+d)%len(NAV_ORDER)])
+        except Exception as exc:log_error("nav_step",exc)
+    def strip_paint(i):
+        strip_name.value=names[i] if 0<=i<len(names) else ""
+        strip_dots.value=" ".join("●" if j==i else "○" for j in NAV_ORDER)
+    def page_menu(e=None):
+        def go(j):
+            page.close(sheet);navigate_to(j)
+        sheet=ft.BottomSheet(content=ft.Container(content=ft.Column([txt("पेज चुनें",14,ORANGE,True)]+[ft.TextButton(names[j],on_click=lambda _e,j=j:go(j)) for j in NAV_ORDER],tight=True,spacing=0),padding=10))
+        page.open(sheet)
+    swipe_x=[0.0]
+    def swipe_update(e):
+        try:swipe_x[0]+=float(getattr(e,"primary_delta",0) or getattr(e,"delta_x",0) or 0)
+        except Exception:pass
+    def swipe_end(e):
+        v=float(getattr(e,"primary_velocity",0) or getattr(e,"velocity_x",0) or 0)
+        dx=swipe_x[0];swipe_x[0]=0.0
+        if v<-250 or dx<-90:nav_step(1)
+        elif v>250 or dx>90:nav_step(-1)
+    page_strip=ft.Container(content=ft.Row([ft.IconButton(icon=ft.Icons.CHEVRON_LEFT,icon_color=GOLD,icon_size=20,on_click=lambda e:nav_step(-1),style=ft.ButtonStyle(padding=0)),
+                                            ft.Container(content=ft.Column([strip_name,strip_dots],spacing=0,horizontal_alignment=ft.CrossAxisAlignment.CENTER),expand=True,on_click=page_menu),
+                                            ft.IconButton(icon=ft.Icons.CHEVRON_RIGHT,icon_color=GOLD,icon_size=20,on_click=lambda e:nav_step(1),style=ft.ButtonStyle(padding=0))],spacing=0),
+                            bgcolor=PANEL,padding=ft.padding.symmetric(horizontal=2,vertical=0),border=ft.border.only(bottom=ft.border.BorderSide(1,BORDER)),
+                            height=40,left=0,right=0,top=HEADER_H)
+    navbar_box=ft.Container(content=navbar,bgcolor=PANEL,padding=ft.padding.symmetric(vertical=3),border=ft.border.only(top=ft.border.BorderSide(1,BORDER)),visible=False)   # B634: hidden, kept for the old nav code
     app_shell=ft.Column([
         ft.Stack([
-            ft.Container(content=body,left=0,right=0,top=0,bottom=0,
-                         padding=ft.padding.only(left=3,right=3,top=HEADER_H+2,bottom=2)),   # B601: dense, 95% of the screen used   # B306 note: flet Column has no padding; first-label clip fixed by body spacer below
-            header,sel_copy_fab],expand=True),
-        ft.Container(content=navbar,bgcolor=PANEL,padding=ft.padding.symmetric(vertical=3),border=ft.border.only(top=ft.border.BorderSide(1,BORDER)))
+            ft.GestureDetector(content=ft.Container(content=body,padding=ft.padding.only(left=3,right=3,top=HEADER_H+42,bottom=2)),
+                               on_horizontal_drag_update=swipe_update,on_horizontal_drag_end=swipe_end,left=0,right=0,top=0,bottom=0),   # B601: dense, 95% of the screen used
+            header,page_strip,sel_copy_fab],expand=True),
+        navbar_box
     ],expand=True,spacing=0)
     # Whole app text is selectable (long-press, drag, copy) for diagnostics and reports.
     desk_disk_stat={}   # B617 fix 14: phone copy save / restore counts for the DS report line
@@ -15831,7 +15878,7 @@ console.log('BOT KING Lightweight Charts ready');
                             chart_snapshots[(chart_sym,chart_tf,generation)]=chart_data
             if generation==provider_generation[0] and app_active[0]:
                 runtime_status.value="App resumed • selected data checked • no automatic broker order"
-                if current[0]!=7:select(current[0])   # B632: the crypto page refreshes itself; a full rebuild made it blink
+                if current[0] not in CRYPTO_PAGES:select(current[0])   # B632/B634: the crypto page refreshes itself; a full rebuild made it blink
         except Exception as exc:
             if generation==provider_generation[0] and app_active[0] and not lifecycle_background[0]:
                 log_error("resume",exc)
