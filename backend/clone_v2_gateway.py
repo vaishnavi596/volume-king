@@ -1508,8 +1508,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         book = paper.orders(day)
         try:   # B347: every order says whether the auto-bot or the owner's hand placed it (phone shows them apart)
-            with app.state.auto_bot.lock:
-                _ids = {t.get("id") for t in app.state.auto_bot.state.get("taken", [])}
+            _ids = set(app.state.auto_bot.taken_ids())   # B644: never waits > 2 s for the bot's lock (phone TIMEOUTs 10:49-12:09)
             for _o in (book.get("orders") or []):
                 if isinstance(_o, dict):
                     _o["bot"] = _o.get("id") in _ids
@@ -1546,8 +1545,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except ImportError:
             import server_cards as _sc
         try:
-            with app.state.auto_bot.lock:
-                _bot_ids = [t.get("id") for t in app.state.auto_bot.state.get("taken", [])]
+            _bot_ids = app.state.auto_bot.taken_ids()   # B644
         except Exception:
             _bot_ids = []
         payload = _sc.build(paper.orders(), time.time(), paper.price_age(), _bot_ids)
@@ -2474,10 +2472,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             try:   # B387: the owner's hand-placed trades get the same automatic protection as the bot's (never an exit)
                 bot_ids = set()
                 _ab = getattr(app.state, "auto_bot", None)
+                _known = True
                 if _ab is not None:
-                    with _ab.lock:
-                        bot_ids = {t.get("id") for t in _ab.state.get("taken", [])}
-                ch = advisor.auto_protect_changes(pos, item) if (pos["id"] not in bot_ids and os.environ.get("BOTKING_MANUAL_AUTOPROTECT", "1") != "0") else {}
+                    _l = _ab.taken_ids(strict=True)   # B644: never blocks the advice call > 2 s; a busy bot = skip this protect round
+                    _known = _l is not None
+                    bot_ids = set(_l or [])
+                ch = advisor.auto_protect_changes(pos, item) if (_known and pos["id"] not in bot_ids and os.environ.get("BOTKING_MANUAL_AUTOPROTECT", "1") != "0") else {}
                 if ch:
                     paper.edit_levels(pos["id"], ch)
                     what = " • ".join(("स्टॉप %s → %s" % (pos.get("stop"), ch["stop"])) if k == "stop" else ("टारगेट %s → %s" % (pos.get("target"), ch["target"])) for k in ch)
@@ -2490,10 +2490,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 if pos.get("kind") == "OPTION" and pos.get("status") == "OPEN" and pos.get("guard") is not False:
                     _ab2 = getattr(app.state, "auto_bot", None)
                     _bot_ids2 = set()
+                    _known2 = True
                     if _ab2 is not None:
-                        with _ab2.lock:
-                            _bot_ids2 = {t.get("id") for t in _ab2.state.get("taken", [])}
-                    if pos["id"] not in _bot_ids2:
+                        _l2 = _ab2.taken_ids(strict=True)   # B644: busy bot = skip this guard round (counted again next round)
+                        _known2 = _l2 is not None
+                        _bot_ids2 = set(_l2 or [])
+                    if _known2 and pos["id"] not in _bot_ids2:
                         _gs = advice_state.setdefault("guard", {})
                         _g = _gs.setdefault(pos["id"], {"n": 0, "t": 0})
                         _ev = mflow.flow(auto_flow(name), now)
@@ -2684,8 +2686,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _ab = getattr(app.state, "auto_bot", None)
             if _ab is not None:
                 out.extend(_ab.guard_lines(now))
-                with _ab.lock:
-                    bot_ids = {t.get("id") for t in _ab.state.get("taken", [])}
+                bot_ids = set(_ab.taken_ids())   # B644 (display only)
             else:
                 bot_ids = set()
             with paper.lock:

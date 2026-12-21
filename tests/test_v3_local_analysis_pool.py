@@ -287,7 +287,7 @@ class LocalPoolTests(unittest.TestCase):
         source=(Path(__file__).resolve().parents[1]/"src"/"main.py").read_text(encoding="utf-8")
         rank=next(n for n in ast.walk(ast.parse(source)) if isinstance(n,ast.AsyncFunctionDef) and n.name=="rank_one")
         body=ast.get_source_segment(source,rank)
-        self.assertIn("captured=deepcopy(data)",body)
+        self.assertIn("captured=await asyncio.to_thread(deepcopy,data)",body)   # B644: copy off the screen thread
         self.assertIn("sym in all_watch_symbols()",body)
         self.assertIn("(shared_history(sym) or cycle_data.get(sym))==captured",body)
         final=body.split("engine_snapshot=await local_analysis_pool.run(",1)[1]

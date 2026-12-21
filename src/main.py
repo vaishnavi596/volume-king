@@ -10493,7 +10493,7 @@ console.log('BOT KING Lightweight Charts ready');
                 from copy import deepcopy
                 generation=provider_generation[0]
                 frozen=(list(active_analysis_filters()),float(prefs.get("confidence",75)),bool(dhan_feed.historical_only),scan_fetch_failure.get((generation,sym,"5m")))
-                snapshot=deepcopy(data)
+                snapshot=await asyncio.to_thread(deepcopy,data)   # B644 (owner 21 Dec FZ page 0 at copy.py _deepcopy_list): candle copy off the screen thread
                 result=await local_analysis_pool.run(display_analysis,sym,snapshot,frozen=frozen)
                 if (generation!=provider_generation[0] or not shared_symbol_current(sym)
                         or not dhan_feed.connected or shared_history(sym)!=snapshot
@@ -13265,6 +13265,10 @@ console.log('BOT KING Lightweight Charts ready');
         async def run():
             try:
                 _fc=await desk_keep("paper_cards")
+                _oc=desk_cache.get("cards")
+                if isinstance(_fc,dict) and isinstance(_oc,dict):   # B644: a reply without the board/picks (bot busy) keeps the last ones
+                    for _k in ("board","picks"):
+                        if not isinstance(_fc.get(_k),dict) and isinstance(_oc.get(_k),dict):_fc[_k]=_oc[_k]
                 desk_cache["cards"]=_fc or desk_cache.get("cards")   # B304: server-built dashboard blocks + B327 pool board: fetched FIRST so Home fills before the slower tables
                 if _fc and desk_cache.get("from_disk"):
                     desk_cache["from_disk"]=None   # B607: fresh data is in, the saved copy's label goes
@@ -14577,8 +14581,8 @@ console.log('BOT KING Lightweight Charts ready');
                                 # while the serialized full scan was still running.
                                 data=shared_history(sym) or data
                             frozen=(list(active_analysis_filters()),float(prefs.get("confidence",75)),bool(dhan_feed.historical_only),scan_fetch_failure.get((generation,sym,"5m")))
-                            captured=deepcopy(data)
-                            data=deepcopy(captured)
+                            captured=await asyncio.to_thread(deepcopy,data)   # B644: off the screen thread
+                            data=await asyncio.to_thread(deepcopy,captured)
                             snapshot=dict(data,bars=[tuple(row) for row in (data.get("bars") or [])])
                             if not input_current():return sym,None
                             result=await local_analysis_pool.run(display_analysis,sym,snapshot,frozen=frozen)

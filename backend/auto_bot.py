@@ -17,6 +17,8 @@ import json
 import os
 import threading
 import time
+
+READ_WAIT_S = float(os.environ.get("BOTKING_BOT_READ_WAIT_S", "2.0"))   # B644: a phone read waits at most this long for the bot's lock
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -987,6 +989,7 @@ class AutoBot:
         open_ids()->set of open/pending paper position ids, today_net()->float."""
         self.path, self.deps, self.clock = path, deps, clock
         self.lock = threading.Lock()
+        self._rc = {}   # B644: last good answer of each phone read (board, picks, cfg, status, ids) - used while step() holds the lock
         self._rechk = False   # B570: True while fresh_recheck() re-runs one held name (no shadow records, no tape row)
         self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True}
         self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": [], "pool": {}}
@@ -1480,12 +1483,16 @@ class AutoBot:
         """B327: the live pool board for the phone (3 fixed indices + the chosen shares): price, lean, open-trade marker, next change time.
         Built on the server from the same box / scanner rows the bot decides on, so the phone does no analysis of its own."""
         now = self.clock()
-        with self.lock:
+        if not self.lock.acquire(timeout=READ_WAIT_S):   # B644: step() can hold the lock > 10 s with 39 names - the phone gets the last board
+            return self._rc.get("board")
+        try:
             pc = self._pool_cfg()
             pool = dict(self.state.get("pool") or {})
             extras = list(pool.get("extras") or []) if pc.get("enabled") else []
             opened = {t["name"] for t in self._open_mine()}
             status = dict(self.state.get("status") or {})
+        finally:
+            self.lock.release()
         ranks = pool.get("ranks") or {}
         rows = []
         for n in list(NAMES) + extras:
@@ -1557,10 +1564,12 @@ class AutoBot:
             if nxt < now:
                 nxt = int(now) + 30 if datetime.fromtimestamp(now, IST).hour * 60 + datetime.fromtimestamp(now, IST).minute < 15 * 60 + 30 else None
         ist = lambda ts: datetime.fromtimestamp(ts, IST).strftime("%H:%M") if ts else ""
-        return {"at": int(now), "enabled": bool(pc.get("enabled")), "trade_stocks": bool(pc.get("trade_stocks")), "rows": rows,
+        out_ = {"at": int(now), "enabled": bool(pc.get("enabled")), "trade_stocks": bool(pc.get("trade_stocks")), "rows": rows,
                 "open_n": len(opened), "next_change": ist(nxt), "picked": ist(pool.get("picked")),
                 "batches": [list(b) for b in (pool.get("batches") or [])], "bi": _cy.get("bi"),   # B442: the other shares in their batches (phone watchlist)
                 "next_batch": list(pool.get("next") or []), "cycle_at": ist(_cy.get("at"))}
+        self._rc["board"] = out_
+        return out_
 
     def _active_rules(self):
         """Owner rules + (B322) inheritance: one saved rule drives every pool name; best-ranked first."""
@@ -1619,8 +1628,12 @@ class AutoBot:
 
     # ---- owner config ----
     def get_config(self):
-        with self.lock:
+        if not self.lock.acquire(timeout=READ_WAIT_S):   # B644: cfg is only replaced whole (set_config), so an unlocked copy is safe
             return json.loads(json.dumps(self.cfg))
+        try:
+            return json.loads(json.dumps(self.cfg))
+        finally:
+            self.lock.release()
 
     def set_config(self, enabled, max_day, max_open, rules, carry=None):
         if not isinstance(enabled, bool):
@@ -1641,10 +1654,30 @@ class AutoBot:
             return json.loads(json.dumps(self.cfg))
 
     def status(self):
-        with self.lock:
-            return {"enabled": self.cfg["enabled"], "day": self.state["day"], "trades_today": len(self.state["taken"]),
-                    "max_day": self.cfg["max_day"], "max_open": self.cfg["max_open"], "names": dict(self.state["status"]),
+        if not self.lock.acquire(timeout=READ_WAIT_S):   # B644: the last status while step() runs
+            if self._rc.get("status") is not None:
+                return self._rc["status"]
+            self.lock.acquire()
+        try:
+            out_ = {"enabled": self.cfg["enabled"], "day": self.state["day"], "trades_today": len(self.state["taken"]),
+                    "max_day": self.cfg["max_day"], "max_open": self.cfg["max_open"], "names": json.loads(json.dumps(self.state["status"], default=str)),
                     "log": list(self.state["log"]), "paper_only": True}
+            self._rc["status"] = out_
+            return out_
+        finally:
+            self.lock.release()
+
+    def taken_ids(self, strict=False):
+        """B644: ids of the bot's trades for the phone's book/cards (marks bot vs hand); the last list while step() holds the lock.
+        strict=True (protect / guard actions): None when the lock is busy, so nothing is done on an old list."""
+        if not self.lock.acquire(timeout=READ_WAIT_S):
+            return None if strict else list(self._rc.get("ids") or [])
+        try:
+            out_ = [t.get("id") for t in self.state.get("taken", [])]
+            self._rc["ids"] = out_
+            return out_
+        finally:
+            self.lock.release()
 
     # ---- B320: trade journal (for the after-market review: path, peak, trough, every decision and why it did / did not act) ----
     def _jfind(self, pid):
@@ -2944,12 +2977,18 @@ class AutoBot:
             self.state["picks"] = {"at": int(now), "rows": rows}
 
     def picks_payload(self):
-        with self.lock:
+        if not self.lock.acquire(timeout=READ_WAIT_S):   # B644
+            return self._rc.get("picks")
+        try:
             pk = dict(self.state.get("picks") or {})
             opened = {t["name"] for t in self._open_mine()}
+        finally:
+            self.lock.release()
         rows = [dict(r, open=r["n"] in opened) for r in pk.get("rows") or []]
-        return {"at": pk.get("at"), "rows": rows, "now_n": sum(1 for r in rows if r["st"] == "NOW"),
+        out_ = {"at": pk.get("at"), "rows": rows, "now_n": sum(1 for r in rows if r["st"] == "NOW"),
                 "wait_n": sum(1 for r in rows if r["st"] == "WAIT"), "no_n": sum(1 for r in rows if r["st"] == "NO")}
+        self._rc["picks"] = out_
+        return out_
 
     def take_pick(self, name, mode=None):
         """One tap on the board: the bot opens this row's trade with ITS sizing / stop / target and then manages and exits it like its own trades (paper only)."""
@@ -4061,7 +4100,10 @@ SHADOW_DATA_S = 60      # C1: box data older than this at entry
 SHADOW_DAY_AGAINST = -0.3   # C3: the name already moved this much (%) against the trade since the open
 SHADOW_RR_MIN = 1.0     # C6: target distance / stop distance below this
 SHADOW_CODES = (("C1", "पुराना-डेटा"), ("C2", "स्टॉप-बाद"), ("C3", "दिन-उल्टा"), ("C4", "बीच-ज़ोन"), ("C5", "बॉक्स-असहमत"), ("C6", "अनुपात"),
-                ("C7", "डेल्टा-उल्टा"))   # B608: the D (delta) box leaned against the trade at entry
+                ("C7", "डेल्टा-उल्टा"),   # B608: the D (delta) box leaned against the trade at entry
+                ("C8", "20मि-दोबारा"), ("C9", "T-उल्टा"))   # B645 (owner 21 Dec "हाँ, शैडो में जोड़ो"): shadow only, decide 24 Dec
+SHADOW_REENTRY_S = 1200   # C8: same name + same side within 20 min after a TARGET or STOP exit
+SHADOW_BE_PCT = 2.5       # BE: stop moved to the entry price once the premium was this % up
 
 
 def shadow_flags(j, prev=None):
@@ -4081,6 +4123,10 @@ def shadow_flags(j, prev=None):
     d = 1 if j.get("side") == "CE" else -1
     f["C5"] = (not all(v == d for v in five)) if len(five) == 5 else None
     f["C7"] = (bx["D"] == -d) if bx.get("D") in (1, -1, 0) else None
+    f["C8"] = (bool(prev) and prev.get("side") == j.get("side") and bool(pe.get("t"))
+               and any(k in str(pe.get("reason") or "").upper() for k in ("TARGET", "STOP"))
+               and 0 <= j.get("t", 0) - pe["t"] <= SHADOW_REENTRY_S)
+    f["C9"] = (bx["T"] == -d) if bx.get("T") in (1, -1, 0) else None
     try:
         e, sp, tg = float(j["entry"]), float(j["stop"]), float(j["target"])
         f["C6"] = ((tg - e) / (e - sp) < SHADOW_RR_MIN) if e > sp and tg > e else None
@@ -4119,6 +4165,10 @@ def loss_c_lines(js):
         unk = sum(1 for _j, fl in flags if fl.get(c) is None)
         bp = sum(j["exit"]["pnl"] for j in blk)
         sp.append("%s रोकता n%d %+d→नेट %+d%s" % (c, len(blk), bp, net - bp, (" ?%d" % unk) if unk else ""))
+    # B645 BE: a loser whose premium had been >= +2.5% would have closed near 0 with the stop moved to the entry (approx.: path order not checked)
+    _be = [j for j in done if j["exit"]["pnl"] < 0 and j.get("entry") and j.get("peak") and 100.0 * (j["peak"] / j["entry"] - 1) >= SHADOW_BE_PCT]
+    _bs = -sum(j["exit"]["pnl"] for j in _be)
+    sp.append("BE%g बचाता n%d %+d→नेट %+d" % (SHADOW_BE_PCT, len(_be), _bs, net + _bs))
     out.append("SH|नेट %+d|" % net + "|".join(sp))
     return out
 
