@@ -10493,7 +10493,7 @@ console.log('BOT KING Lightweight Charts ready');
                 from copy import deepcopy
                 generation=provider_generation[0]
                 frozen=(list(active_analysis_filters()),float(prefs.get("confidence",75)),bool(dhan_feed.historical_only),scan_fetch_failure.get((generation,sym,"5m")))
-                snapshot=await asyncio.to_thread(deepcopy,data)   # B644 (owner 21 Dec FZ page 0 at copy.py _deepcopy_list): candle copy off the screen thread
+                snapshot=deepcopy(data)
                 result=await local_analysis_pool.run(display_analysis,sym,snapshot,frozen=frozen)
                 if (generation!=provider_generation[0] or not shared_symbol_current(sym)
                         or not dhan_feed.connected or shared_history(sym)!=snapshot
@@ -14581,8 +14581,8 @@ console.log('BOT KING Lightweight Charts ready');
                                 # while the serialized full scan was still running.
                                 data=shared_history(sym) or data
                             frozen=(list(active_analysis_filters()),float(prefs.get("confidence",75)),bool(dhan_feed.historical_only),scan_fetch_failure.get((generation,sym,"5m")))
-                            captured=await asyncio.to_thread(deepcopy,data)   # B644: off the screen thread
-                            data=await asyncio.to_thread(deepcopy,captured)
+                            captured=deepcopy(data)
+                            data=deepcopy(captured)
                             snapshot=dict(data,bars=[tuple(row) for row in (data.get("bars") or [])])
                             if not input_current():return sym,None
                             result=await local_analysis_pool.run(display_analysis,sym,snapshot,frozen=frozen)

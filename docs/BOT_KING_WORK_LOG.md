@@ -3581,7 +3581,7 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - 12:08 report: PU 49 phone TIMEOUTs 10:49-12:09 (cards, book, auto/config, advice) with low server load.
 - Cause: the auto-bot's step() holds its lock for the whole 39-name pass (quote / plan calls inside); the phone's book, cards, board, picks, auto/config and status reads waited on that lock past the phone's 10 s limit.
 - Fix: those reads wait at most 2 s (BOTKING_BOT_READ_WAIT_S) and then answer the last good copy; the manual-trade protect/guard steps skip one round instead of using an old list (taken_ids(strict=True)). The phone keeps the last board/picks when a reply comes without them.
-- Home freeze (FZ page 0 at copy.py _deepcopy_list): the candle copies in refresh_shared_analysis and rank_one moved off the screen thread.
+- Home freeze: moving the candle copies off the screen thread broke two CI harness tests (ranking never finished), so it was taken back (B644b); the freeze stays open.
 
 ## B645 (21 Dec 2026) - three shadow rules (owner: "हाँ, शैडो में जोड़ो"), count only, decide 24 Dec
 - C8 20मि-दोबारा: same name + side within 20 min after a TARGET or STOP exit. C9 T-उल्टा: T box against the trade. BE2.5: a loser that had been +2.5% would close near 0 with the stop moved to entry.
