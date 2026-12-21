@@ -242,6 +242,7 @@ HALF_BEFORE = os.environ.get("BOTKING_HALF_BEFORE", "14:00")   # B536: before th
 EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
 EXP_BE_PCT = float(os.environ.get("BOTKING_EXP_BE_PCT", "0") or 0)   # B534: simple-mode trades: stop to the entry price at +3% (0 = off). B571 (owner 14 Dec "17 अभी हटाओ नियम"): OFF - real trades keep only +-5%; BOTKING_EXP_BE_PCT=3 brings it back
+PG_EVERY_S = 1200   # B650: one PG shadow trade per name+side per 20 min
 LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minutes)
 TWIN_BE_PCT = float(os.environ.get("BOTKING_TWIN_BE_PCT", "3") or 0)   # B571: the AP twin of every real trade now records the OLD rule (stop to entry at +3%) so the two can still be compared
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
@@ -3597,6 +3598,21 @@ class AutoBot:
         _gate = self._entry_gate(wait_px if wait_px is not None else premium, plan.get("lot_size"), lots, minute) if B484 else None
         if _gate:
             st["why"] = _gate
+            try:   # B650 (owner 21 Dec "हाँ, जोड़ो"): PG shadow - a trade the premium gate stopped is counted at the MARKET premium of the same
+                # contract (+-SIMPLE_PCT, same costs), at most once per name+side per 20 min. "w" = the gate saw the WAIT price, not the market one.
+                _pk = "%s|%s" % (name, side)
+                _pgl = self.state.setdefault("pg_last", {})
+                if now - float(_pgl.get(_pk) or 0) >= PG_EVERY_S and self.deps.get("contract") and self.deps.get("px_raw"):
+                    _gc = self.deps["contract"](name, expiry, strike, side)
+                    if isinstance(_gc, dict) and _gc.get("seg") is not None and _gc.get("sid") is not None:
+                        _pgl[_pk] = int(now)
+                        _gid = "pg-%s-%s-%d" % (name, side, int(now))
+                        self.deps["watch_raw"]("twin:%s" % _gid, _gc["seg"], _gc["sid"], 8 * 3600)
+                        self._twin_add({"id": _gid, "kind": "PG", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
+                                        "qty": (plan.get("lot_size") or 1), "seg": str(_gc["seg"]), "sid": str(_gc["sid"]),
+                                        "pgw": 1 if wait_px is not None else 0, "pgp": round(float(premium or 0), 2), "pgx": wait_px})
+            except Exception:
+                pass
             return
         partial = 50.0 if lots >= 2 else None
         if partial is None:                   # one lot cannot be split: take the near profit as the target
@@ -4112,7 +4128,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB"):
+    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))

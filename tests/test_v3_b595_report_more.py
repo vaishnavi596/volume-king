@@ -74,8 +74,8 @@ class ServerSide(unittest.TestCase):
             self.assertEqual(tb[0], 1)
         with tempfile.TemporaryDirectory() as d:
             tab = sr._days_update(d, "2026-12-16", {"AS": [27, 16, 3499], "VS": [27, 21, 12416]}, {"ramMin": 21, "bank": 1, "TB": [9, 3, -469]})
-        self.assertIn("|VS|LF|LI|SB|TB|", tab[0])   # B646: LF column
-        self.assertIn("27/21/+12416|-|-|-|9/3/-469|21|1", tab[-1])
+        self.assertIn("|VS|LF|LI|SB|PG|TB|", tab[0])   # B646: LF column
+        self.assertIn("27/21/+12416|-|-|-|-|9/3/-469|21|1", tab[-1])
 
     def test_bk1_five_lines(self):
         day = ["BK1 d=1216-%s tr=1/1" % h for h in ("0900", "0930", "1000", "1030", "1100", "1130", "1200", "1230", "1300", "1330", "1400", "1430", "1500", "1530", "2100")]

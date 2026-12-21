@@ -19,4 +19,4 @@ def test_k_and_h_lines_list_lf():
     lines = ab.compact_lines([], twins, [], 0)
     assert any(l.startswith("K|LF|n1|w1|+325") for l in lines)
     rep = (ROOT / "backend" / "server_report.py").read_text(encoding="utf-8")
-    assert '"H|दिन|AS|CI|CS|TR|WV|PB|AP|VS|LF|LI|SB|TB|ramMin|bankKB"' in rep
+    assert '"H|दिन|AS|CI|CS|TR|WV|PB|AP|VS|LF|LI|SB|PG|TB|ramMin|bankKB"' in rep

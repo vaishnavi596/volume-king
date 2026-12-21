@@ -3605,3 +3605,7 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Bot trades, pool board and pick board: NIFTY, BANKNIFTY, SENSEX + BSE only (BOTKING_ACTIVE_STOCKS, default "BSE"; "ALL" brings the 36 shares back).
 - Runner option chains: only these 4 (FINNIFTY chain off too). The other shares keep WebSocket prices, candles and boxes (records only).
 - Also carries B648 (429 reason in the DH line, chain after-reply wait 1 s).
+
+## B650 (21 Dec 2026) - PG shadow track (owner: "हाँ, जोड़ो"), normal update 15:45
+- Found: the premium gate (B484: before 14:00 premium >= ₹80, after 14:00 >= ₹30) checks the WAIT price when there is one, so a ₹86 option with a ₹78 wait price is skipped as "too cheap" (R code prem). Today prem was 217 decisions, 65% right after 15 min.
+- PG: every trade the premium gate stops is counted at the MARKET premium of the same contract (+-5%, same costs), once per name+side per 20 min; pgw=1 marks the ones where the wait price caused it. Report: K|PG and the PG column of the H table. Real bot unchanged.
