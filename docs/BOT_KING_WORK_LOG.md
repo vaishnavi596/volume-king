@@ -3586,3 +3586,7 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 ## B645 (21 Dec 2026) - three shadow rules (owner: "हाँ, शैडो में जोड़ो"), count only, decide 24 Dec
 - C8 20मि-दोबारा: same name + side within 20 min after a TARGET or STOP exit. C9 T-उल्टा: T box against the trade. BE2.5: a loser that had been +2.5% would close near 0 with the stop moved to entry.
 - Shown in the SH line (C8/C9 रोकता ..., BE2.5 बचाता ...) and L line. No rule change.
+
+## B646 (21 Dec 2026) [live-ok] - LF "कम सौदे" shadow track (owner: "इसे शैडो में चलाओ")
+- Paper twin of the real bot's trades on the same contract, taken only when the real entry is 09:45-10:59 IST and is the first trade of that name+side today; stop -5% (SIMPLE_PCT), target +10% (2x), same costs and early cut, no stop-to-entry. Records only, compare after 5 days.
+- Report: K|LF line (today) and the LF column of the H day table (n/wins/total).

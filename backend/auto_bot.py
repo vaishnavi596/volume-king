@@ -232,6 +232,7 @@ HALF_BEFORE = os.environ.get("BOTKING_HALF_BEFORE", "14:00")   # B536: before th
 EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
 EXP_BE_PCT = float(os.environ.get("BOTKING_EXP_BE_PCT", "0") or 0)   # B534: simple-mode trades: stop to the entry price at +3% (0 = off). B571 (owner 14 Dec "17 अभी हटाओ नियम"): OFF - real trades keep only +-5%; BOTKING_EXP_BE_PCT=3 brings it back
+LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minutes)
 TWIN_BE_PCT = float(os.environ.get("BOTKING_TWIN_BE_PCT", "3") or 0)   # B571: the AP twin of every real trade now records the OLD rule (stop to entry at +3%) so the two can still be compared
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
 LOCK_SHARE = 0.5         # ... but only while the money is NOT with us (FAVOUR = let it run, as before)
@@ -2144,7 +2145,8 @@ class AutoBot:
                 if isinstance(px, (int, float)) and px > 0:
                     w["entry"], w["t0"] = round(float(px), 2), int(now)
                     _sp = w.get("spct") or SIMPLE_PCT   # B585: the VS twin carries its own distance (the name's usual move)
-                    w["stop"], w["target"] = round(px * (1.0 - _sp / 100.0), 2), round(px * (1.0 + _sp / 100.0), 2)
+                    _tp = w.get("tpct") or _sp   # B646: the LF twin's target is 2x its stop
+                    w["stop"], w["target"] = round(px * (1.0 - _sp / 100.0), 2), round(px * (1.0 + _tp / 100.0), 2)
                 elif now - w["t"] > 180:
                     w["exit"] = {"t": int(now), "px": None, "reason": "NO_TICK", "pnl": None}
                 continue
@@ -3657,6 +3659,19 @@ class AutoBot:
                                     "qty": pos.get("qty"), "seg": str(_pc["seg"]), "sid": str(_pc["sid"])})
         except Exception:
             pass
+        try:   # B646 (owner 21 Dec "इसे शैडो में चलाओ"): LF "कम सौदे" twin - same contract, only entries 09:45-10:59, the first trade of a name+side
+            # today, stop -SIMPLE_PCT% and target +2x that (5% / 10%), same costs and early cut, no stop-to-entry. Records only; decide after 5 days.
+            _lm = datetime.fromtimestamp(now, IST)
+            _lm = _lm.hour * 60 + _lm.minute
+            _lfirst = sum(1 for t_ in self.state["taken"] if t_.get("name") == name and t_.get("side") == side) <= 1
+            if (simple and LF_FROM <= _lm < LF_TO and _lfirst and self.deps.get("contract") and self.deps.get("px_raw")):
+                _lc = self.deps["contract"](name, expiry, strike, side)
+                if isinstance(_lc, dict) and _lc.get("seg") is not None and _lc.get("sid") is not None:
+                    self.deps["watch_raw"]("twin:%s-LF" % pos["id"], _lc["seg"], _lc["sid"], 8 * 3600)
+                    self._twin_add({"id": "%s-LF" % pos["id"], "kind": "LF", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
+                                    "qty": pos.get("qty"), "seg": str(_lc["seg"]), "sid": str(_lc["sid"]), "spct": SIMPLE_PCT, "tpct": 2 * SIMPLE_PCT})
+        except Exception:
+            pass
         _mc = {}
         try:   # B585 (owner 15 Dec): market context of this entry (records only) + VS twin = same contract, stop/target from the name's usual 15-minute move
             _gb5 = self.deps.get("day_bars")
@@ -4050,7 +4065,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS"):
+    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))

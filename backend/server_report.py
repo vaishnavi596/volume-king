@@ -100,12 +100,12 @@ def _days_update(base, day_iso, ks, extra):
         os.replace(str(tmp), str(path))
     except OSError:
         pass
-    out = ["H|दिन|AS|CI|CS|TR|WV|PB|AP|VS|TB|ramMin|bankKB"]   # B595 (owner 16 Dec): VS (name-move stop) and TB (move already run) history too
+    out = ["H|दिन|AS|CI|CS|TR|WV|PB|AP|VS|LF|TB|ramMin|bankKB"]   # B646: LF = कम सौदे track   # B595 (owner 16 Dec): VS (name-move stop) and TB (move already run) history too
     for k in sorted(d)[-5:]:
         v = d[k] or {}
         kk = v.get("K") or {}
         tb = v.get("TB")
-        out.append("H|%s|" % k[5:] + "|".join(("%d/%d/%+d" % tuple(kk[x])) if x in kk else "-" for x in ("AS", "CI", "CS", "TR", "WV", "PB", "AP", "VS"))
+        out.append("H|%s|" % k[5:] + "|".join(("%d/%d/%+d" % tuple(kk[x])) if x in kk else "-" for x in ("AS", "CI", "CS", "TR", "WV", "PB", "AP", "VS", "LF"))
                    + "|%s|%s|%s" % (("%d/%d/%+d" % tuple(tb)) if isinstance(tb, (list, tuple)) and len(tb) == 3 else "-", v.get("ramMin", "-"), v.get("bank", "-")))
     _hx = []   # B598 (owner 16 Dec): each box's 15-min hit % per day (M measured, not voting) - for the 21 Dec filter decision
     for k in sorted(d)[-5:]:
@@ -700,7 +700,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     try:   # B575: BK2 compact block right under the first lines
         if kind == "health" and _bk2:
             _key = [l for l in _bk2 if l.startswith("कुंजी:")]
-            _bk2 = [l for l in _bk2 if not l.startswith("कुंजी:")] + [(_key[0] if _key else "कुंजी:") + " • Z नियम (cut कटौती be BE pf फ़ॉलबैक ent शुरू half आधे-लॉट bench बाहर) • M NIFTY o/h/l/c, T रुझान R दायरा • P बोट नेट/ख़र्च • N नाम|कुल|टॉप-3 कोड|T लिया • G गेट-गिनती • S RAM(minAv न्यूनतम खाली, swapMax, gw/rn प्रोसेस, restart) • D बैंक/बैकअप/डिस्क • H 5 दिन AS/CI/CS/TR/WV/PB/AP/VS n/जीते/कुल, TB = चल-निकली वाले बोट-सौदे • M BN/SX इंडेक्स, VIX भाव|बदलाव • R/N ऊपर के 8, बाकी एक लाइन • DA एंट्री पर 5 मिनट से पुराना डेटा: n पुराने/कुल|नाम@समय बॉक्स-उम्र(s) • Q4 429 वाले मिनट (बार)|उन मिनटों के फ़ैसले|ताज़ा-डेटा रुके उनमें/दिन भर|उनमें सही दिशा वाले/जाँचे|सौदे|बोट-त्रुटि"]
+            _bk2 = [l for l in _bk2 if not l.startswith("कुंजी:")] + [(_key[0] if _key else "कुंजी:") + " • Z नियम (cut कटौती be BE pf फ़ॉलबैक ent शुरू half आधे-लॉट bench बाहर) • M NIFTY o/h/l/c, T रुझान R दायरा • P बोट नेट/ख़र्च • N नाम|कुल|टॉप-3 कोड|T लिया • G गेट-गिनती • S RAM(minAv न्यूनतम खाली, swapMax, gw/rn प्रोसेस, restart) • D बैंक/बैकअप/डिस्क • H 5 दिन AS/CI/CS/TR/WV/PB/AP/VS/LF n/जीते/कुल (LF = कम सौदे: 9:45-11:00, नाम-दिशा में दिन का पहला, स्टॉप 5% टारगेट 10%), TB = चल-निकली वाले बोट-सौदे • M BN/SX इंडेक्स, VIX भाव|बदलाव • R/N ऊपर के 8, बाकी एक लाइन • DA एंट्री पर 5 मिनट से पुराना डेटा: n पुराने/कुल|नाम@समय बॉक्स-उम्र(s) • Q4 429 वाले मिनट (बार)|उन मिनटों के फ़ैसले|ताज़ा-डेटा रुके उनमें/दिन भर|उनमें सही दिशा वाले/जाँचे|सौदे|बोट-त्रुटि"]
             _at = next((i for i, l in enumerate(lines) if l.startswith("डेटा की उम्र")), 3)
             lines[_at:_at] = _bk2
     except Exception:
