@@ -3590,3 +3590,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 ## B646 (21 Dec 2026) [live-ok] - LF "कम सौदे" shadow track (owner: "इसे शैडो में चलाओ")
 - Paper twin of the real bot's trades on the same contract, taken only when the real entry is 09:45-10:59 IST and is the first trade of that name+side today; stop -5% (SIMPLE_PCT), target +10% (2x), same costs and early cut, no stop-to-entry. Records only, compare after 5 days.
 - Report: K|LF line (today) and the LF column of the H day table (n/wins/total).
+
+## B647 (21 Dec 2026) [live-ok] - two more shadow tracks (owner: "हाँ, लागू कर दें")
+- LI "कम सौदे-उल्टा": the LF trade (09:45-11:00, first of a name+side, stop 5% target 10%) in the other direction (same strike, other option type).
+- SB "सबसे मज़बूत बॉक्स": at each real entry, the single voting box with the highest leading % picks CE/PE (others ignored); same strike, +-5%.
+- Real bot unchanged. Report: K|LI, K|SB and the LI/SB columns of the H table. Compare with AS/CS/CI/WV/LF after 5 days.

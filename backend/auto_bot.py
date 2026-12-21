@@ -469,6 +469,18 @@ def shadow_extra(bars, idx_bars=None, chain=None, vix=None):
     return out
 
 
+def strongest_box(row):
+    """B647: (box, +1 CE / -1 PE, %) of the single voting box with the highest leading-side %; None when no box leans."""
+    best = None
+    for k in BOXES:
+        c = (row or {}).get(k)
+        if isinstance(c, dict) and type(c.get("b")) in (int, float) and type(c.get("s")) in (int, float) and c["b"] != c["s"]:
+            p, d = (float(c["b"]), 1) if c["b"] > c["s"] else (float(c["s"]), -1)
+            if best is None or p > best[2]:
+                best = (k, d, p)
+    return best
+
+
 def box_leans(row):
     """B508: the lean of every box (+1 bullish / -1 bearish / 0 equal) - stored on the tape so each box's own 15-minute hit rate can be measured (N is measured too although it no longer votes).
     B598 (owner 16 Dec "रिपोर्ट सुधार बनाओ"): the M cell keeps its lean in h30 / h60 (no top-level b/s), so its 30-minute part is measured here as M
@@ -3670,6 +3682,25 @@ class AutoBot:
                     self.deps["watch_raw"]("twin:%s-LF" % pos["id"], _lc["seg"], _lc["sid"], 8 * 3600)
                     self._twin_add({"id": "%s-LF" % pos["id"], "kind": "LF", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
                                     "qty": pos.get("qty"), "seg": str(_lc["seg"]), "sid": str(_lc["sid"]), "spct": SIMPLE_PCT, "tpct": 2 * SIMPLE_PCT})
+                # B647 (owner 21 Dec "हाँ, लागू कर दें"): LI = the same LF trade in the OTHER direction (same strike, other option type)
+                _ls = "PE" if side == "CE" else "CE"
+                _li = self.deps["contract"](name, expiry, strike, _ls)
+                if isinstance(_li, dict) and _li.get("seg") is not None and _li.get("sid") is not None:
+                    self.deps["watch_raw"]("twin:%s-LI" % pos["id"], _li["seg"], _li["sid"], 8 * 3600)
+                    self._twin_add({"id": "%s-LI" % pos["id"], "kind": "LI", "name": name, "side": _ls, "real_side": side, "strike": strike, "t": int(now),
+                                    "qty": pos.get("qty"), "seg": str(_li["seg"]), "sid": str(_li["sid"]), "spct": SIMPLE_PCT, "tpct": 2 * SIMPLE_PCT})
+        except Exception:
+            pass
+        try:   # B647 (owner 21 Dec "हाँ, लागू कर दें"): SB "सबसे मज़बूत बॉक्स" twin - at the real entry, the one box with the highest % alone picks
+            # the direction (the other boxes are ignored); same strike, +-SIMPLE_PCT, same costs. Records only.
+            _sb = strongest_box(box_row)
+            if simple and _sb and self.deps.get("contract") and self.deps.get("px_raw"):
+                _ss = "CE" if _sb[1] > 0 else "PE"
+                _sc = self.deps["contract"](name, expiry, strike, _ss)
+                if isinstance(_sc, dict) and _sc.get("seg") is not None and _sc.get("sid") is not None:
+                    self.deps["watch_raw"]("twin:%s-SB" % pos["id"], _sc["seg"], _sc["sid"], 8 * 3600)
+                    self._twin_add({"id": "%s-SB" % pos["id"], "kind": "SB", "name": name, "side": _ss, "real_side": side, "strike": strike, "t": int(now),
+                                    "qty": pos.get("qty"), "seg": str(_sc["seg"]), "sid": str(_sc["sid"]), "sb": "%s%d" % (_sb[0], round(_sb[2]))})
         except Exception:
             pass
         _mc = {}
@@ -4065,7 +4096,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF"):
+    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))
