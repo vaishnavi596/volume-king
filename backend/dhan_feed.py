@@ -72,7 +72,8 @@ def _count_seed(day):
             return {}
         out = {"n": {k: int(v) for k, v in (d.get("n") or {}).items()}, "e": {k: int(v) for k, v in (d.get("e") or {}).items()},
                "first429": str(d.get("first429") or ""), "last429": str(d.get("last429") or ""), "peak": {},
-               "em": {str(k): int(v) for k, v in (d.get("em") or {}).items()}}   # B595: 429s per minute
+               "em": {str(k): int(v) for k, v in (d.get("em") or {}).items()},   # B595: 429s per minute
+               "ec": {str(k): int(v) for k, v in (d.get("ec") or {}).items()}}   # B648
         pm = d.get("peak_min")
         if isinstance(pm, (list, tuple)) and len(pm) == 2:
             out["peak"] = {str(pm[0]): int(pm[1])}
@@ -81,8 +82,12 @@ def _count_seed(day):
         return {}
 
 
-def count(lane, is429=False, now=None):
-    """Add one call (or one 429) to today's count; never raises."""
+_HIST_SENDS = []   # B648: send times of the last history (candle) calls, to see if a chain 429 comes with a candle burst
+_CHAIN_LAST_SEND = [0.0]
+
+
+def count(lane, is429=False, now=None, why=None):
+    """Add one call (or one 429) to today's count; never raises. why = (Dhan error code, gap bucket, candle-burst bucket) for a 429 (B648)."""
     try:
         now = now or time.time()
         ist = time.gmtime(now + 19800)
@@ -90,7 +95,7 @@ def count(lane, is429=False, now=None):
         hm = time.strftime("%H:%M", ist)
         with _COUNT_LOCK:
             if _COUNT["day"] != day:
-                _COUNT.update(day=day, n={}, e={}, first429="", last429="", peak={}, em={})
+                _COUNT.update(day=day, n={}, e={}, first429="", last429="", peak={}, em={}, ec={})
                 if not _COUNT.get("seeded"):   # B592: a gateway restart (update) went back to 0 - carry today's saved counts on
                     _COUNT["seeded"] = 1
                     _COUNT.update(_count_seed(day))
@@ -100,6 +105,11 @@ def count(lane, is429=False, now=None):
                 _COUNT["last429"] = hm
                 _em = _COUNT.setdefault("em", {})   # B595: which minutes had 429s (the report matches them with the bot's waits)
                 _em[hm] = _em.get(hm, 0) + 1
+                if why:   # B648 (owner 21 Dec, 429 not gone after B643): Dhan's own error code + what was around the refused call
+                    for _wk in why:
+                        if _wk:
+                            _ec = _COUNT.setdefault("ec", {})
+                            _ec[str(_wk)[:24]] = _ec.get(str(_wk)[:24], 0) + 1
             else:
                 _COUNT["n"][lane] = _COUNT["n"].get(lane, 0) + 1
                 if lane in ("q", "c", "ch"):   # B603: the same call by who asked (runner / phone / srv / hand / bot / plan)
@@ -263,6 +273,7 @@ class DhanFeed:
                       else max(self._retry_after, DhanFeed._history_retry_after) if _is_hist else self._retry_after)
             if time.monotonic() < _until and not _urg:
                 raise DhanCooldownError(_until - time.monotonic())
+        _gap_send = None   # B648
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         request = urllib.request.Request(
             self.ROOT + endpoint,
@@ -300,6 +311,13 @@ class DhanFeed:
                         type(self)._history_next_allowed = (
                             time.monotonic() + self.HISTORY_MIN_INTERVAL_SECONDS)
                 count("q" if is_quote else "c" if is_history else "ch" if is_chain else "x")   # B586 S5
+                _tsend = time.monotonic()
+                if is_history:   # B648
+                    _HIST_SENDS.append(_tsend)
+                    del _HIST_SENDS[:-20]
+                _gap_send = (_tsend - _CHAIN_LAST_SEND[0]) if is_chain else None
+                if is_chain:
+                    _CHAIN_LAST_SEND[0] = _tsend
                 with self._opener(request, timeout=12) as response:
                     raw = response.read(2_000_001)
                 if is_quote:   # B596: the next quote call also waits a little past this answer
@@ -311,7 +329,23 @@ class DhanFeed:
             if exc.code in (401, 403):
                 raise DhanFeedError("Dhan token expired or data access not entitled") from None
             if exc.code == 429:
-                count("q" if endpoint in ("/marketfeed/ltp", "/marketfeed/quote") else "ch" if is_chain else "c", is429=True)   # B586 S5
+                _why = None
+                try:   # B648: Dhan's error code (e.g. DH-904) and, for a chain, the gap since the previous chain send and candle calls in the last 1 s
+                    _b = json.loads(exc.read(400).decode("utf-8", "replace") or "{}")
+                    _code = str(_b.get("errorCode") or _b.get("error_code") or _b.get("status") or "?")[:12]
+                except Exception:
+                    _code = "?"
+                try:
+                    if is_chain:
+                        _g = _gap_send
+                        _gb = "gap?" if _g is None else ("gap<3.5" if _g < 3.5 else "gap<5" if _g < 5 else "gap<8" if _g < 8 else "gap8+")
+                        _nh = sum(1 for x in _HIST_SENDS if time.monotonic() - x <= 1.0)
+                        _why = ("code:" + _code, _gb, "c1s:%d" % min(_nh, 5))
+                    else:
+                        _why = ("code:" + _code,)
+                except Exception:
+                    _why = ("code:" + _code,)
+                count("q" if endpoint in ("/marketfeed/ltp", "/marketfeed/quote") else "ch" if is_chain else "c", is429=True, why=_why)   # B586 S5
             if exc.code == 429 and _urg:
                 raise DhanRateLimitError("Dhan rate limit reached") from None   # B352: an urgent call never lengthens the shared cooldown
             if exc.code == 429:
@@ -405,7 +439,7 @@ class DhanFeed:
         return self._post("/charts/historical", payload)
 
     OPTION_WAIT_MAX_SECONDS = 3.5
-    OPTION_AFTER_REPLY_SECONDS = float(os.environ.get("BOTKING_CHAIN_AFTER_REPLY_S", "3.0"))   # B643
+    OPTION_AFTER_REPLY_SECONDS = float(os.environ.get("BOTKING_CHAIN_AFTER_REPLY_S", "1.0"))   # B643: 3.0; B648: 1.0 - the 3 s wait did not lower the 429 share (3.7% -> 4.5%) and slowed the chains
     _option_inflight = 0
     _option_reply_ok_at = 0.0
     _option_last_start = 0.0

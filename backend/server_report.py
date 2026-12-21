@@ -715,7 +715,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
 _SECRET_WORD = re.compile(r"(?i)passw|secret|api[_-]?key|access[_-]?token|x-botking-key|client[_-]?id|\bpin\s*[:=]|ocid1\.")
 _SECRET_RUN = re.compile(r"eyJ[A-Za-z0-9_\-.]{10,}|\b[A-Fa-f0-9]{32,}\b|[A-Za-z0-9+/_\-]{40,}")
 CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपडेट (नतीजा|sha|लगा|जाँच) और सर्वर (gw गेटवे rn रनर tm अपडेट-टाइमर|up चालू-समय|load|av खाली RAM 5-मिनट नमूना@समय|avR रिपोर्ट बनते समय|swap|disk भरा) • "
-            "DH आज की असली Dhan कॉल q भाव/c कैंडल/ch चेन (कॉल/429)|ws टिक से जवाब|पीक सबसे भारी मिनट|429 पहला-आख़िरी|qकौन भाव-कॉल किसने: mq रनर-बैच pp खुले-सौदे pf फ़्यूचर ho हाथ-ऑर्डर fu फ़्यूचर-भाव|cm चेन मेमोरी से|@लिखा • "
+            "DH आज की असली Dhan कॉल q भाव/c कैंडल/ch चेन (कॉल/429), 429क्यों = Dhan का कोड, चेन के पिछले भेजने से अंतर (gap s), उस पल 1 s में कैंडल कॉल (c1s)|ws टिक से जवाब|पीक सबसे भारी मिनट|429 पहला-आख़िरी|qकौन भाव-कॉल किसने: mq रनर-बैच pp खुले-सौदे pf फ़्यूचर ho हाथ-ऑर्डर fu फ़्यूचर-भाव|cm चेन मेमोरी से|@लिखा • "
             "DL दैनिक घाटा-सीमा|आज नेट|बचा (रुका = सीमा छू गई, नए सौदे बंद) • G में refused = इंजन ने सौदा मना किया, error = बोट-चक्र त्रुटि • RF ताज़ा-डेटा इंतज़ार के बाद अगला रोक (नाम:बार) • TG रुझान-रोक: new = नाम की अपनी 30 मि चाल से रुके, old = पुराना NIFTY नियम रोकता पर अब गए (बार|सही%/जाँचे|T लिए) • G trend_nf = नाम के मिनट कम, NIFTY से रोका • "
             "UP आज के इंस्टॉल hh:mm sha कैसे (force = फ़ोन/डॉक्टर का अभी-अपडेट + कौन, live-ok = ज़रूरी, timer = सामान्य; ✗ फेल = इंस्टॉल नहीं लगा, सब फ़ाइलें वापस: gw/rn हालत, http जाँच-कोड, avMB खाली RAM) • RS रीस्टार्ट gw/rn@समय कारण (upd इंस्टॉल, doc डॉक्टर, rss गेटवे की RAM-सीमा, term/stop systemd रोका, err:X क्रैश, oom कर्नेल ने RAM के लिए मारा, ? पता नहीं) • "
             "S|ram docMin = डॉक्टर की 1-मिनट जाँच में दिन की सबसे कम खाली RAM, oom +N आज कर्नेल के RAM-किल, cgMax हर सेवा की असली RAM (बच्चों सहित) MB • CH सर्वर की इंडेक्स चेन उम्र NF/BN/SX|बाज़ार max = आज बाज़ार में सबसे पुरानी (s@समय, 5-मिनट नमूना) • HX हर बॉक्स 15 मि बाद सही%/नमूने 5 दिन (M सिर्फ़ नाप, वोट नहीं) • TK Dhan टोकन ok|बचे घंटे|जाँच|नया = आख़िरी नया टोकन कब, ok/फेल|रुका = कीपर रुका • "
@@ -932,7 +932,8 @@ def _dh_line(base, now):
         _by += "|काम " + " ".join("%s:%s" % (jb, "/".join("%s%s" % (ln, _jb[jb][ln]) for ln in ("q", "c", "ch") if ln in _jb[jb])) for jb in sorted(_jb))
     return "DH|q %s/%s|c %s/%s|ch %s/%s|ws %s|पीक %s@%s|429 %s-%s%s|@%s" % (
         n.get("q", 0), e.get("q", 0), n.get("c", 0), e.get("c", 0), n.get("ch", 0), e.get("ch", 0), n.get("wq", 0),
-        pm[1], pm[0], d.get("first429") or "-", d.get("last429") or "-", _by, _hm(d.get("at", now)))
+        pm[1], pm[0], d.get("first429") or "-", d.get("last429") or "-", _by, _hm(d.get("at", now))) + (
+        ("|429क्यों " + " ".join("%s:%s" % (k, v) for k, v in sorted((d.get("ec") or {}).items(), key=lambda kv: -kv[1])[:8])) if d.get("ec") else "")   # B648
 
 
 def _up_rows(base, day0):
