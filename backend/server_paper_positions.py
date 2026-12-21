@@ -392,15 +392,18 @@ class PaperEngine:
         pos["reason"] = reason
         pos["closed_at"] = self.clock()
 
-    def _trigger_pending(self, px_of):
-        """B303: fill waiting entries whose premium reached the owner's price (fill at the better of price/limit); lapse old ones."""
+    def _trigger_pending(self, px_of, lows=None):
+        """B303: fill waiting entries whose premium reached the owner's price (fill at the better of price/limit); lapse old ones.
+        B651: lows = the lowest live tick per symbol since the previous check (taken after the order was placed) - a quick dip to the limit fills it at the limit."""
         for p in self.pending_positions():
             if self.clock() > (p.get("pending_expires_at") or 0):
                 self._cancel(p, "EXPIRED")
                 self._level_dirty = True
                 continue
             px = px_of(p)
-            if px is None or px > p["limit"]:
+            lo = (lows or {}).get(p["symbol"])
+            by_lo = (px is None or px > p["limit"]) and isinstance(lo, (int, float)) and 0 < lo <= p["limit"]
+            if not by_lo and (px is None or px > p["limit"]):
                 continue
             try:
                 self._check_daily_loss()
@@ -408,14 +411,16 @@ class PaperEngine:
                 self._cancel(p, "DAILY_LOSS")
                 self._level_dirty = True
                 continue
-            fill = min(float(px), p["limit"])
+            fill = p["limit"] if by_lo else min(float(px), p["limit"])
             now = self.clock()
             p["status"] = "OPEN"
             p["entry"] = fill
             p["fills"] = [{"price": fill, "qty": p["qty"], "lots": p["lots"], "t": now}]
             p["triggered_at"] = now
-            p["fill_wait_s"] = round(now - (p.get("opened_at") or now), 1); p["fill_px"] = float(px)   # B420: how long a waiting order really waited (0-3 s = the wait price was already reached when placed)
+            p["fill_wait_s"] = round(now - (p.get("opened_at") or now), 1); p["fill_px"] = float(lo if by_lo else px)   # B420: how long a waiting order really waited (0-3 s = the wait price was already reached when placed)
             p["window"] = entry_window(now)
+            if by_lo:
+                p["fill_by"] = "low"
             self._level_dirty = True
 
     def _close(self, pos, price, reason):
@@ -443,6 +448,14 @@ class PaperEngine:
             pos = next((p for p in self.positions if p["id"] == pos_id), None)
             if pos is not None:
                 pos["tag"] = str(tag)[:20]
+                self._save()
+
+    def set_sig(self, pos_id, px):
+        """B651: the signal premium of a waiting order placed SIG_OFF_RS under it; display only (Home: "₹98 पर ऑर्डर (संकेत ₹100)")."""
+        with self.lock:
+            pos = next((p for p in self.positions if p["id"] == pos_id), None)
+            if pos is not None and self._num(px):
+                pos["sig_px"] = round(float(px), 2)
                 self._save()
 
     def edit_levels(self, pos_id, changes):
@@ -521,15 +534,15 @@ class PaperEngine:
                     return dict(p)
             raise KeyError("open position not found")
 
-    def observe(self, prices):
-        """Feed last prices; closes positions that crossed stop or target."""
+    def observe(self, prices, lows=None):
+        """Feed last prices; closes positions that crossed stop or target. B651: lows = lowest ticks since the last check, for waiting orders only."""
         closed = []
         with self.lock:
             for sym, px in (prices or {}).items():
                 if self._num(px):
                     self.last_price[sym] = float(px)
                     self.price_at[sym] = self.clock()
-            self._trigger_pending(lambda q: self.last_price.get(q["symbol"]))
+            self._trigger_pending(lambda q: self.last_price.get(q["symbol"]), lows)
             window = self._square_off_window()
             square_all = window and self.get_settings()["square_off"]
             for p in self.open_positions():
@@ -778,7 +791,7 @@ class PaperEngine:
                 row = {"id": p["id"], "symbol": p["symbol"], "side": p["side"], "qty": p.get("qty"), "mode": p.get("mode", "PAPER"),
                        "entry": p.get("entry"), "stop": p.get("stop"), "target": p.get("target"), "status": p.get("status"),
                        "opened_at": p.get("opened_at"), "entry_source": p.get("entry_source"),
-                       "limit": p.get("limit"), "fill_wait_s": p.get("fill_wait_s"), "tag": p.get("tag")}   # B498: "🔄उल्टा" / "सीधा" label from the bot
+                       "limit": p.get("limit"), "fill_wait_s": p.get("fill_wait_s"), "tag": p.get("tag"), "sig_px": p.get("sig_px")}   # B498: "🔄उल्टा" / "सीधा" label from the bot
                 if p.get("status") in ("CLOSED", "CANCELLED"):
                     row.update(reason=p.get("reason"), exit=p.get("exit"), pnl=p.get("pnl"), closed_at=p.get("closed_at"),
                                costs=p.get("costs"), net_pnl=p.get("net_pnl"))

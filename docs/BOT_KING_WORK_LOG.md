@@ -3609,3 +3609,13 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 ## B650 (21 Dec 2026) - PG shadow track (owner: "हाँ, जोड़ो"), normal update 15:45
 - Found: the premium gate (B484: before 14:00 premium >= ₹80, after 14:00 >= ₹30) checks the WAIT price when there is one, so a ₹86 option with a ₹78 wait price is skipped as "too cheap" (R code prem). Today prem was 217 decisions, 65% right after 15 min.
 - PG: every trade the premium gate stops is counted at the MARKET premium of the same contract (+-5%, same costs), once per name+side per 20 min; pgw=1 marks the ones where the wait price caused it. Report: K|PG and the PG column of the H table. Real bot unchanged.
+
+## B651 (21 Dec 2026) - signal −₹2 order (owner 15:25: "100 का संकेत है तो 98 लगा के वेट करना है, छूट जाए तो डेटा में रिकॉर्ड"), normal update 15:45 + OTA
+- Bot: every entry is a waiting order ₹2 under the signal premium (BOTKING_SIG_OFF_RS=2), placed at once with stop/target re-based on 98 (±5% simple levels). The advisor's deep pull-back wait (WAIT plan) is gone: WAIT -> ordered at −₹2. Board taps ("ऑटो-बॉट से लें") do the same from the live premium.
+- Never chased or moved up (no B383 ladder, no B402 money-chase for these orders); cancelled after 10 min (BOTKING_SIG_WAIT_S=600) or at once when the money turns against it.
+- Premium floor (₹80 / ₹30) is checked on the signal premium, not the order price.
+- Fill on every tick: the WS feed keeps the lowest tick since the last 1 s check (take_low); paper fills a waiting order at its limit when that low (only ticks after the order was placed) reached it (fill_by=low).
+- Missed record: an MS twin of each order = the same contract bought at the signal moment, same levels/costs; dropped when the order fills, so K|MS = the trades the −₹2 order missed and what they would have made. fstat sig_place / sig_fill / sig_miss.
+- Home: waiting order line "₹98 पर ऑर्डर (संकेत ₹100)" (paper field sig_px); board card "ऑर्डर ₹98"; pick dialog one box "ऑर्डर ₹98 (संकेत ₹100, −₹2)"; ticket order price auto-filled = price − ₹2.
+- Correction to B650: in the live simple mode the bot always bought at the market premium (WAIT plans were turned into NOW), so the ₹80/₹30 floor was already on the market price for bot trades; the wait price was only on board/ticket orders (the owner's 78.14 order).
+- Old tests run with BOTKING_SIG_LIMIT=0 (conftest + CI env); test_v3_b651_signal_minus2.py switches it on.

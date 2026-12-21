@@ -165,6 +165,10 @@ def _set_px(row, ltp, now):
     if ltp and ltp > 0 and ltp == ltp:
         row["ltp"] = round(float(ltp), 2)
         row["t"] = now
+        if row.get("lo") is None or row["ltp"] < row["lo"]:   # B651: the lowest tick since the last take_low (a waiting order fills on a dip between two 1 s checks)
+            row["lo"] = row["ltp"]
+        if row.get("lo_t") is None:
+            row["lo_t"] = now
 
 
 class FeedDisconnect(Exception):
@@ -320,6 +324,15 @@ class LiveFeed:
     def row(self, seg, sid):
         r = self.store.get((seg, str(sid)))
         return dict(r) if r else None
+
+    def take_low(self, seg, sid):
+        """B651: (lowest tick, since when) of one instrument since the previous call; the window restarts at the last price."""
+        r = self.store.get((seg, str(sid)))
+        if not r or r.get("lo") is None:
+            return None
+        out = (r["lo"], r.get("lo_t"))
+        r["lo"], r["lo_t"] = r.get("ltp"), self.clock()
+        return out
 
     def status(self):
         s = dict(self.st)

@@ -5386,7 +5386,8 @@ def app_main(page:ft.Page):
     tk_note=txt("",12,MUTED)
     tk_stat_profit=txt("टारगेट पर मुनाफ़ा —",14,GREEN,True)   # B318: the two numbers that matter, always at the bottom
     tk_stat_loss=txt("सबसे बुरा नुकसान —",14,RED,True)
-    tk_limit=ft.TextField(label="प्रतीक्षा-भाव ₹ (खाली = अभी खरीदें)",expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
+    SIG_OFF=2.0   # B651 (owner 21 Dec 15:25): every BUY is an order ₹2 under the signal price (signal 100 -> order 98); the advisor's deep pull-back price is gone
+    tk_limit=ft.TextField(label="ऑर्डर-भाव ₹ (भाव − ₹2, अपने-आप • खाली = अभी खरीदें)",expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
     tk_partial_on=ft.Switch(label="टारगेट के आधे रास्ते पर आधे लॉट का मुनाफ़ा बुक करें",value=True,scale=0.9)
     tk_partial_pct=ft.TextField(label="कितने % रास्ते पर",value="50",width=120,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
     def tk_ref():
@@ -5543,12 +5544,14 @@ def app_main(page:ft.Page):
                 wait=(aw if aw is not None else lv["wait"]) if (plan!="NOW" and (aw is not None or lv["wait"]<entry)) else None
                 a1,a2,sl,tg,n0,n1,n2=lv["avg1"],lv["avg2"],lv["sl"],lv["tg"],lv["lots0"],lv["lots1"],lv["lots2"]
                 kind="model";basis=lv["basis"]+(" • सलाह 'अभी लें' है, इसलिए प्रतीक्षा-भाव खाली" if plan=="NOW" else (" • प्रतीक्षा-भाव = सलाह का पुलबैक-भाव" if aw is not None else ""))
+                wait=None;basis=lv["basis"]   # B651: no deep pull-back price (the ₹2 order price is set below)
                 if wait is not None:
                     a1=min(a1,wait);a2=min(a2,a1);sl=min(sl,a2)
             else:
                 fb=ticket_study.auto_levels(_fv(tk_ref()) or entry,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta") or 0.5,with_wait=True)
                 if not fb:return False
                 wait=fb.get("wait");a1,a2,sl,tg=fb["avg1"],fb["avg2"],fb["sl"],fb["tg"];n0=None;n1,n2=fb["lots1"],fb["lots2"];kind="pct";basis=fb["basis"]   # B309: waiting price is filled in the fallback too
+            wait=(round(entry-SIG_OFF,2) if entry-SIG_OFF>0 else None)   # B651: price − ₹2
             tk_limit.value=format(wait,".2f") if wait is not None else ""
             try:_L=max(1,int(float(tk_lots.value or 1)))
             except (TypeError,ValueError):_L=1
@@ -5762,7 +5765,7 @@ def app_main(page:ft.Page):
             txt(head,15,GOLD,True),tk_cap_entry,txt(_wtxt,12,{"good":GREEN,"warn":GOLD,"bad":RED}[_tl]),exp_chips,ft.Column([option_strike,option_side],horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             ft.Column([
                 # B305 order: waiting price -> lots -> average 1, 2 -> target (+ half-profit) -> stop-loss LAST (it depends on the averages)
-                ft.Row([tk_limit],spacing=10),txt("प्रतीक्षा-भाव डालें तो अभी BUY नहीं होगा: भाव उस तक आते ही सर्वर खुद BUY करेगा (SL, टारगेट, औसत सब पहले से सेव)।",11,MUTED),tk_cap_wait,
+                ft.Row([tk_limit],spacing=10),txt("ऑर्डर भाव से ₹2 नीचे लगता है: भाव उस तक आते ही सर्वर BUY करेगा (SL, टारगेट साथ में) • 10 मिनट में न भरे तो रद्द",11,MUTED),tk_cap_wait,
                 ft.Row([tk_lots,tk_unit],spacing=10),tk_cap_lots,
                 txt("औसत (वही CE/PE, नीचे के भाव पर और लॉट) • खाली छोड़ें तो औसत नहीं",12,MUTED),
                 ft.ExpansionTile(title=txt("▸ औसत 1/2 (वैकल्पिक)",12,GOLD,True),initially_expanded=bool(str(tk_lv1_price.value).strip()),   # B318: collapsed unless filled
@@ -11821,8 +11824,8 @@ console.log('BOT KING Lightweight Charts ready');
             ticket_pick(float(r["strike"]),r["side"],float(r["prem"]))
             tk_lots.value="1"   # B426: 1 lot unless the owner changes it
             _sl=float(r["stop"]);_tg=float(r["target"]);_w=None
-            if mode=="wait" and r.get("wait"):
-                _w=float(r["wait"])
+            if float(r["prem"])-SIG_OFF>0:   # B651: the board's order is always ₹2 under its price
+                _w=round(float(r["prem"])-SIG_OFF,2)
                 if 0<_w<float(r["prem"]):
                     _k=_w/float(r["prem"]);_sl=round(_sl*_k,2);_tg=round(_tg*_k,2)
                 else:_w=None
@@ -11856,7 +11859,7 @@ console.log('BOT KING Lightweight Charts ready');
         _paint_after=[None];sel=["now"]   # B435: the chosen box also decides what 'ऑटो-बॉट से लें' does
         try:   # B359: 'buy now' and 'wait' side by side, each with its own SL / target / risk:reward
             prem=float(r["prem"]);stop=float(r["stop"]);tgt=float(r["target"])
-            wait=float(r["wait"]) if r.get("wait") else None
+            wait=round(prem-SIG_OFF,2) if prem-SIG_OFF>0 else None   # B651: one box - the order ₹2 under the signal price
             boxes={}
             def _paint():   # B431: the chosen box turns yellow (border + tint), the other stays white-grey
                 for _k,_c in boxes.items():
@@ -11880,22 +11883,22 @@ console.log('BOT KING Lightweight Charts ready');
                     txt("जोखिम:लाभ "+rr,10,MUTED)],spacing=1,tight=True))
                 boxes[key]=c
                 return c
-            wait_star=r.get("st")=="WAIT" and wait is not None
-            cols=[_col("now","अभी लें",prem,stop,tgt,not wait_star)]
+            cols=[]
             if wait is not None and wait<prem:
-                k=wait/prem   # same % distances as the board's levels, re-based on the waiting price
-                cols.append(_col("wait","रुककर लें (-%.1f%%)"%(100*(1-k)),wait,round(stop*k,2),round(tgt*k,2),wait_star))
-                if wait_star:sel[0]="wait"
+                k=wait/prem   # same % distances as the board's levels, re-based on the order price
+                cols.append(_col("wait","ऑर्डर ₹%s (संकेत ₹%s, −₹2)"%(format(wait,",.2f"),format(prem,",.2f")),wait,round(stop*k,2),round(tgt*k,2),True))
+                sel[0]="wait"
+            else:cols.append(_col("now","अभी लें",prem,stop,tgt,True))
             lines.append(txt("किसी डिब्बे को दबाइए: चुना हुआ पीला हो जाता है",9,MUTED))
             lines.append(ft.Column([c for c in cols],spacing=6,tight=True))   # B426: stacked, so the 'रुककर लें' box is never pushed out of the narrow dialog
             lines.append(ft.Row([ft.ElevatedButton("चुने हुए से टिकट खोलें",on_click=lambda e:(close(),pick_open_ticket(r,sel[0])),expand=True,height=38)],spacing=6))
             _paint_after[0]=_paint
-            lines.append(txt("रुककर लेने वाले SL/टार्गेट अनुमान हैं (उसी % दूरी पर)",9,MUTED))
+            lines.append(txt("भाव ₹2 नीचे आते ही भरेगा • 10 मिनट में न भरे तो रद्द और 'छूटा' में दर्ज",9,MUTED))
         except (TypeError,ValueError,KeyError):
             lines.append(txt("लेने लायक %s%% • %s लॉट • स्टॉप ₹%s • टारगेट ₹%s"%(r.get("pct"),r.get("lots"),r.get("stop"),r.get("target")),12,GOLD))
             lines.append(ft.Row([ft.ElevatedButton("अभी लें (टिकट)",on_click=to_ticket,expand=True,height=36)]))
-        if r.get("st")=="WAIT" and r.get("why"):lines.append(txt("क्यों रुकें: "+str(r.get("why")),10,MUTED))
-        lines.append(txt("टिकट: आप खुद देखकर लेते हैं (प्रतीक्षा-भाव भी लगा सकते हैं) • ऑटो-बॉट: 'अभी लें' वाले भाव पर तुरंत लेता है, प्रतीक्षा नहीं करता; फिर स्टॉप संभालता है और खुद निकलता है (पेपर)",10,MUTED))
+        if r.get("st")=="WAIT" and r.get("why"):lines.append(txt("सलाहकार: "+str(r.get("why")),10,MUTED))
+        lines.append(txt("टिकट और ऑटो-बॉट दोनों भाव से ₹2 नीचे ऑर्डर लगाते हैं, SL और टारगेट साथ में • बॉट सौदा खुद संभालता है (पेपर)",10,MUTED))
         dlg=ft.AlertDialog(title=txt("🎯 "+str(r["n"]),15,GOLD,True),content=ft.Column(lines,spacing=4,tight=True),
                            actions=[ft.TextButton("ऑटो-बॉट से लें",on_click=to_bot),ft.TextButton("बंद",on_click=close)])
         try:
@@ -11937,7 +11940,7 @@ console.log('BOT KING Lightweight Charts ready');
             extra=[]
             if r.get("strike") and (good or wt):
                 extra=[ctxt([("%s लॉट"%r.get("lots"),GOLD),(" • ",MUTED),("SL ₹%s"%r.get("stop"),RED),(" • ",MUTED),("टारगेट ₹%s"%r.get("target"),GREEN),
-                             ((" • प्रतीक्षा ₹%s"%r["wait"]) if (wt and r.get("wait")) else "",GOLD)],10,True)]   # B641: SL red, target green
+                             ((" • ऑर्डर ₹%s"%format(float(r["prem"])-SIG_OFF,".2f")) if float(r.get("prem") or 0)>SIG_OFF else "",GOLD)],10,True)]   # B651: order ₹2 under the price   # B641: SL red, target green
             if wt and r.get("why"):   # B364: a waiting name says WHY it waits (advisor text: stretched price / weak risk:reward / better premium nearby)
                 _wy=txt("क्यों रुकें: "+str(r["why"]),9,GOLD);_wy.max_lines=2;_wy.overflow=ft.TextOverflow.ELLIPSIS;extra.append(_wy)   # B622d: whole reason, up to 2 lines
             if r.get("strike") and not (good or wt) and r.get("why"):   # B358: a refused name says WHY right under its row
@@ -12942,8 +12945,9 @@ console.log('BOT KING Lightweight Charts ready');
             for o_ in w_[:12]:
                 lim_=o_.get("limit");px_=o_.get("ltp")
                 who_="🤖 " if o_.get("bot") else "✋ "
-                t_="%s%s %s×%s • ₹%s या नीचे%s"%(who_,o_.get("symbol",""),o_.get("side",""),o_.get("qty",""),("%g"%lim_) if isinstance(lim_,(int,float)) else "—",
-                    (" • अभी ₹%g"%px_) if isinstance(px_,(int,float)) else "")
+                sg_=o_.get("sig_px")
+                t_="%s%s %s×%s • ₹%s%s%s"%(who_,o_.get("symbol",""),o_.get("side",""),o_.get("qty",""),("%g"%lim_) if isinstance(lim_,(int,float)) else "—",
+                    (" पर ऑर्डर (संकेत ₹%g)"%sg_) if isinstance(sg_,(int,float)) else " या नीचे",(" • अभी ₹%g"%px_) if isinstance(px_,(int,float)) else "")   # B651
                 if isinstance(o_.get("to_limit_pct"),(int,float)):t_+=" • %.1f%% गिरना बाक़ी"%max(0,o_["to_limit_pct"])
                 def _wc(e,oid=o_.get("id"),sym=o_.get("symbol","")):
                     def yes(ev):
@@ -13246,7 +13250,7 @@ console.log('BOT KING Lightweight Charts ready');
             if gen!=tk_adv["gen"]:return
             try:
                 if tk_autofill("advice",tk_adv.get("res")):
-                    tk_recalc(None);tk_note.value="अपने-आप भरा (सलाह के अनुसार): प्रतीक्षा-भाव, औसत 1/2, SL, टार्गेट • "+str(tk.get("auto_basis",""))+" • सब बदल सकते हैं"
+                    tk_recalc(None);tk_note.value="अपने-आप भरा (सलाह के अनुसार): ऑर्डर-भाव (−₹2), औसत 1/2, SL, टार्गेट • "+str(tk.get("auto_basis",""))+" • सब बदल सकते हैं"
                     for c in (tk_limit,tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots,tk_sl_price,tk_sl_pct,tk_tg_price,tk_tg_pct,tk_lots,tk_note):
                         if c.page is not None:c.update()
             except Exception as exc:

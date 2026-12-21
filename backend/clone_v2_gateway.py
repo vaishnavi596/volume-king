@@ -2823,7 +2823,27 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 tick_bars_feed(f, now)
         except Exception:
             pass
-        return paper.observe(prices) if prices else []
+        lows = pending_lows(opt_inst)
+        return paper.observe(prices, lows) if (prices or lows) else []
+
+    def pending_lows(opt_inst):
+        """B651 (owner 21 Dec): the lowest live tick of each WAITING option since the previous 1 s check, only ticks after the order was placed,
+        so a dip to the order price between two checks still fills it."""
+        out = {}
+        try:
+            for p in paper.pending_positions():
+                sym = p.get("symbol")
+                if sym not in opt_inst:
+                    continue
+                seg, sid = opt_inst[sym]
+                for f in (ws_feed.get("obj"), ws_feed.get("opt")):
+                    tl = getattr(f, "take_low", None) if f is not None else None
+                    got = tl(str(seg), str(sid)) if tl else None
+                    if got and got[0] and got[1] is not None and got[1] >= float(p.get("opened_at") or 0) - 0.5:
+                        out[sym] = min(out.get(sym, got[0]), got[0])
+        except Exception:
+            pass
+        return out
 
     tick_bars = {"obj": None}
 
@@ -3590,7 +3610,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "tag": auto_tag, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "edit_levels": lambda pid, ch: paper.edit_levels(pid, ch), "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
+                    "edit_stop": auto_edit_stop, "edit_levels": lambda pid, ch: paper.edit_levels(pid, ch), "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "sig_px": paper.set_sig, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
                     "fresh": auto_fresh, "want_fresh": auto_want, "px_src": auto_px_src, "delta": auto_delta,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
 

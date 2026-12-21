@@ -243,6 +243,9 @@ EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry 
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
 EXP_BE_PCT = float(os.environ.get("BOTKING_EXP_BE_PCT", "0") or 0)   # B534: simple-mode trades: stop to the entry price at +3% (0 = off). B571 (owner 14 Dec "17 अभी हटाओ नियम"): OFF - real trades keep only +-5%; BOTKING_EXP_BE_PCT=3 brings it back
 PG_EVERY_S = 1200   # B650: one PG shadow trade per name+side per 20 min
+SIG_LIMIT = os.environ.get("BOTKING_SIG_LIMIT", "1") != "0"   # B651 (owner 21 Dec 15:25): every entry is a waiting order SIG_OFF_RS under the signal's premium (signal 100 -> order 98), placed at once with its stop and target; the advisor's deep pull-back price is no longer used. BOTKING_SIG_LIMIT=0 = old behaviour
+SIG_OFF_RS = float(os.environ.get("BOTKING_SIG_OFF_RS", "2") or 2)   # B651: rupees under the signal premium
+SIG_WAIT_S = int(float(os.environ.get("BOTKING_SIG_WAIT_S", "600") or 600))   # B651: an unfilled order is cancelled after this long (or earlier when the money turns against it) and recorded as missed (K|MS)
 LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minutes)
 TWIN_BE_PCT = float(os.environ.get("BOTKING_TWIN_BE_PCT", "3") or 0)   # B571: the AP twin of every real trade now records the OLD rule (stop to entry at +3%) so the two can still be compared
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
@@ -1964,6 +1967,32 @@ class AutoBot:
         self.state.setdefault("twins", []).append(w)
         del self.state["twins"][:-400]
 
+    def _ms_add(self, pos, name, expiry, strike, side, sig_px, now):
+        try:
+            if self.deps.get("sig_px"):
+                self.deps["sig_px"](pos["id"], sig_px)   # Home shows the signal premium beside the order price
+        except Exception:
+            pass
+        self._ms_twin(pos, name, expiry, strike, side, sig_px, now)
+
+    def _ms_twin(self, pos, name, expiry, strike, side, sig_px, now):
+        """B651: the MISSED twin of a signal order - the same contract bought at the signal moment (first live tick), same +-SIMPLE_PCT levels and costs.
+        Dropped when the real order fills; what is left in K|MS is the trades the -Rs2 order missed and what they would have made."""
+        try:
+            if not (self.deps.get("contract") and self.deps.get("watch_raw")):
+                return
+            _c = self.deps["contract"](name, expiry, strike, side)
+            if isinstance(_c, dict) and _c.get("seg") is not None and _c.get("sid") is not None:
+                self.deps["watch_raw"]("twin:ms-%s" % pos["id"], _c["seg"], _c["sid"], 8 * 3600)
+                self._twin_add({"id": "ms-%s" % pos["id"], "kind": "MS", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
+                                "qty": pos.get("qty"), "seg": str(_c["seg"]), "sid": str(_c["sid"]), "sigp": round(float(sig_px), 2)})
+        except Exception:
+            pass
+
+    def _ms_drop(self, pos_id):
+        tw = self.state.get("twins") or []
+        tw[:] = [w for w in tw if w.get("id") != "ms-%s" % pos_id]
+
     def _shadow_instant(self, name, bd, now):
         """B519 (owner 11 Dec): the moment the boxes / filters / categories / confidence all agree (BEFORE the 3-minute stability wait and the confirmation cycles) open two paper
         shadows - INVERTED and STRAIGHT - at the first live tick, to see what waiting costs. Paper records only; capped so the 945 MB server keeps its memory."""
@@ -2332,15 +2361,22 @@ class AutoBot:
                     t["filled"] = True
                     t["t"] = int(now)
                     self._log("%s: प्रतीक्षा-ऑर्डर भरा @%.2f" % (t["name"], p.get("entry") or 0))
+                    if t.get("sig"):   # B651: filled -> it is a real trade, not a missed one
+                        self._fstat("sig_fill")
+                        self._ms_drop(t["id"])
                     continue
                 if self._wait_flow(t, now, cancel):   # B402: the money decides: against us -> drop the order, strongly with us -> take it now
                     continue
-                self._wait_ladder(t, now)
-                if cancel and now - t["t"] > WAIT_PENDING_S and not t.get("closed_by_bot"):
+                if not t.get("sig"):   # B651: a signal order never moves up and is never taken above its price
+                    self._wait_ladder(t, now)
+                _ws = SIG_WAIT_S if t.get("sig") else WAIT_PENDING_S
+                if cancel and now - t["t"] > _ws and not t.get("closed_by_bot"):
                     if cancel(t["id"], "BOT_WAIT_EXPIRED"):
                         t["closed_by_bot"] = True
                         self.state["last_trade"][t["name"]] = now
-                        self._log("%s: प्रतीक्षा-ऑर्डर %d मिनट में नहीं भरा → रद्द" % (t["name"], WAIT_PENDING_S // 60))
+                        if t.get("sig"):
+                            self._fstat("sig_miss")
+                        self._log("%s: प्रतीक्षा-ऑर्डर %d मिनट में नहीं भरा → रद्द%s" % (t["name"], _ws // 60, " • छूटा (K|MS में दर्ज)" if t.get("sig") else ""))
             except Exception:
                 pass
 
@@ -2375,9 +2411,11 @@ class AutoBot:
                 self._fstat("wait_cancel")
                 t["closed_by_bot"] = True
                 self.state["last_trade"][t["name"]] = now
+                if t.get("sig"):
+                    self._fstat("sig_miss")
                 self._log("%s: पैसा उलटा चला → प्रतीक्षा-ऑर्डर रद्द" % t["name"])
                 return True
-        if fv["s"] >= 3 and not t.get("fchase"):
+        if fv["s"] >= 3 and not t.get("fchase") and not t.get("sig"):   # B651: a signal order is never chased
             q_fn, rp = self.deps.get("pending"), self.deps.get("reprice")
             q = q_fn(t["id"]) if q_fn else None
             ref = t.get("ref")
@@ -2967,7 +3005,7 @@ class AutoBot:
             target = min(target, round(prem * 1.15, 2))
         wait = None
         try:
-            w0 = (plan.get("wait") or [{}])[0].get("premium")
+            w0 = None if SIG_LIMIT else (plan.get("wait") or [{}])[0].get("premium")   # B651: the board shows no deep pull-back price
             if isinstance(w0, (int, float)) and 0 < w0 < prem:
                 wait = round(w0, 2)
         except (IndexError, AttributeError, TypeError):
@@ -3047,7 +3085,8 @@ class AutoBot:
             # B435 (owner 07 Dec): a WAIT row (or the owner's 'रुककर लें') is a WAITING order at the board's pull-back price, not an instant buy;
             # 'now' buys at once. No mode = follow the board's own advice.
             stop_px, target_px, wait_px = row["stop"], row["target"], None
-            _want_wait = (mode == "wait") or (mode is None and row.get("st") == "WAIT")
+            _sig_tap = False
+            _want_wait = False if SIG_LIMIT else ((mode == "wait") or (mode is None and row.get("st") == "WAIT"))   # B651: no deep pull-back price; the tap is ordered SIG_OFF_RS under the live premium
             try:
                 _w, _pr = float(row.get("wait") or 0), float(row.get("prem") or 0)
             except (TypeError, ValueError):
@@ -3069,6 +3108,8 @@ class AutoBot:
                 _live = round(_lv, 2)
                 if wait_px is not None:
                     wait_px = round(_live * (_w / _pr), 2)   # the board's dip, measured from the live premium
+                elif SIG_LIMIT and self.deps.get("cancel_pending") and _live - SIG_OFF_RS > 0:
+                    wait_px, _sig_tap = round(_live - SIG_OFF_RS, 2), True   # B651: live 100 -> order 98
                 _base = wait_px if wait_px is not None else _live
                 stop_px, target_px = round(_base * (1.0 - SIMPLE_PCT / 100.0), 2), round(_base * (1.0 + SIMPLE_PCT / 100.0), 2)
             if wait_px is not None:
@@ -3086,7 +3127,11 @@ class AutoBot:
                     pass
             self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": row["side"], "strike": row["strike"],
                                         "exit_by": None, "morning": False, "picked": True,
-                                        **({"wait": True, "filled": False, "ref": round(_pr, 2)} if wait_px is not None else {})})
+                                        **({"wait": True, "filled": False, "ref": round(_live if _sig_tap else _pr, 2)} if wait_px is not None else {}),
+                                        **({"sig": 1} if _sig_tap else {})})
+            if _sig_tap:
+                self._fstat("sig_place")
+                self._ms_add(pos, name, row["exp"], row["strike"], row["side"], _live, now)
             self.state["last_trade"][name] = now
             _epx = wait_px if wait_px is not None else (_live or row["prem"])
             try:
@@ -3098,7 +3143,7 @@ class AutoBot:
             self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [बोर्ड से चुना, सलाहकार %s%%]" % (
                 name, row["strike"], row["side"], lots, _epx, stop_px, target_px, row.get("pct")))
             self._save()
-        return {"ok": True, "name": name, "strike": row["strike"], "side": row["side"], "lots": lots, "stop": stop_px, "target": target_px, "wait": wait_px}
+        return {"ok": True, "name": name, "strike": row["strike"], "side": row["side"], "lots": lots, "stop": stop_px, "target": target_px, "wait": wait_px, **({"sig": _live} if _sig_tap else {})}
 
     # ---- one cycle ----
     def step(self):
@@ -3499,7 +3544,10 @@ class AutoBot:
             self._fstat("entry_now")
         if (inv or simple) and plan.get("plan") != "NOW":   # B493 (owner 10 Dec): the advisor's wait/skip advice was written for the signal's own side - the inverted order is always taken at once at the live premium
             plan = dict(plan, plan="NOW")
+        if SIG_LIMIT and plan.get("plan") == "WAIT":   # B651: the advisor's deep pull-back wait is gone - the signal is ordered SIG_OFF_RS under its premium below
+            plan = dict(plan, plan="NOW")
         wait_px = None
+        sig_lim = False
         if plan.get("plan") == "WAIT":   # B365: a pullback order at the advisor's own waiting premium instead of skipping the name
             try:
                 w0 = float(((plan.get("wait") or [{}])[0]).get("premium"))
@@ -3519,7 +3567,15 @@ class AutoBot:
         premium_ref = premium                 # B383: the live premium when a waiting order is placed (the ladder measures the dip from it)
         strength = (bp + fp) / 2.0
         stop, target, factor, label, notes = context_levels(premium, ({} if simple else plan), strength, plan.get("agree_pct") or 0)
-        if wait_px is not None:
+        if SIG_LIMIT and wait_px is None and self.deps.get("cancel_pending") and premium and premium - SIG_OFF_RS > 0:
+            wait_px, sig_lim = round(float(premium) - SIG_OFF_RS, 2), True   # B651: signal 100 -> order 98
+        if sig_lim:
+            _k = wait_px / premium
+            stop, target = round(stop * _k, 2), round(target * _k, 2)
+            notes.append("संकेत ₹%.2f → ऑर्डर ₹%.2f (−₹%g), %d मिनट तक; न भरे तो 'छूटा' (K|MS)" % (premium, wait_px, SIG_OFF_RS, SIG_WAIT_S // 60))
+            label = label + " −₹%g" % SIG_OFF_RS
+            premium = wait_px
+        elif wait_px is not None:
             _k = wait_px / premium
             stop, target = round(stop * _k, 2), round(target * _k, 2)
             notes.append("प्रतीक्षा-ऑर्डर: भाव %.2f तक गिरे तभी (अभी %.2f)" % (wait_px, premium))
@@ -3595,7 +3651,7 @@ class AutoBot:
                     _ps_now = {"score": _ps.get("score"), "label": _ps.get("label")}
             except Exception:
                 pass
-        _gate = self._entry_gate(wait_px if wait_px is not None else premium, plan.get("lot_size"), lots, minute) if B484 else None
+        _gate = self._entry_gate(premium_ref if sig_lim else (wait_px if wait_px is not None else premium), plan.get("lot_size"), lots, minute) if B484 else None   # B651: the floor is checked on the signal's (market) premium
         if _gate:
             st["why"] = _gate
             try:   # B650 (owner 21 Dec "हाँ, जोड़ो"): PG shadow - a trade the premium gate stopped is counted at the MARKET premium of the same
@@ -3610,7 +3666,7 @@ class AutoBot:
                         self.deps["watch_raw"]("twin:%s" % _gid, _gc["seg"], _gc["sid"], 8 * 3600)
                         self._twin_add({"id": _gid, "kind": "PG", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
                                         "qty": (plan.get("lot_size") or 1), "seg": str(_gc["seg"]), "sid": str(_gc["sid"]),
-                                        "pgw": 1 if wait_px is not None else 0, "pgp": round(float(premium or 0), 2), "pgx": wait_px})
+                                        "pgw": 1 if (wait_px is not None and not sig_lim) else 0, "pgp": round(float(premium_ref or 0), 2), "pgx": wait_px})
             except Exception:
                 pass
             return
@@ -3680,10 +3736,14 @@ class AutoBot:
         self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike,
                                     "exit_by": _hhmm(morn.get("exit"), None) if in_morning else None, "morning": in_morning,
                                     **({"exp": True} if simple else {}),   # B507: persisted flag (B503 put it only on the throw-away local list, so the 15:15 close never saw it)
-                                    **({"wait": True, "filled": False, "ref": round(premium_ref, 2)} if wait_px is not None else {})})
+                                    **({"wait": True, "filled": False, "ref": round(premium_ref, 2)} if wait_px is not None else {}),
+                                    **({"sig": 1} if sig_lim else {})})
         self.state["last_trade"][name] = now
         self.state["seen"].pop(name, None)
-        mine_open.append({"id": pos["id"], "name": name, **({"exp": True} if simple else {}), **({"wait": True, "filled": False} if wait_px is not None else {})})
+        if sig_lim:
+            self._fstat("sig_place")
+            self._ms_add(pos, name, expiry, strike, side, premium_ref, now)
+        mine_open.append({"id": pos["id"], "name": name, **({"exp": True} if simple else {}), **({"wait": True, "filled": False} if wait_px is not None else {}), **({"sig": 1} if sig_lim else {})})
         try:   # B519 (owner 11 Dec): paper "twin" of every inverted experiment trade = the STRAIGHT trade (signal's own side), same +-5% levels, early cut and costs; the entry is the first live tick of that contract. Records only.
             if simple and self.deps.get("contract") and self.deps.get("px_raw"):   # B533: a straight real trade gets the INVERTED twin (kind I)
                 _ts = gside if inv else ("PE" if gside == "CE" else "CE")
@@ -3784,7 +3844,7 @@ class AutoBot:
                 self._jfind(pos["id"])["morning"] = True
         except Exception:
             pass
-        st["why"] = ("प्रतीक्षा-ऑर्डर लगा @%.2f" % wait_px) if wait_px is not None else "सौदा लिया"
+        st["why"] = (("ऑर्डर ₹%.2f पर लगा (संकेत ₹%.2f)" % (wait_px, premium_ref)) if sig_lim else ("प्रतीक्षा-ऑर्डर लगा @%.2f" % wait_px)) if wait_px is not None else "सौदा लिया"
         self._log("%s %g %s %dलॉट @%.2f स्टॉप %.2f टारगेट %.2f [%s: बॉक्स %.0f%%, फ़िल्टर %.0f%%, सलाहकार %s%%]%s" % (
             name, strike, side, lots, premium, stop, target, label, bp, fp, plan.get("agree_pct"), (" | " + "; ".join(n for n in notes if n)) if any(notes) else ""))
 
@@ -4128,7 +4188,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG"):
+    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))
