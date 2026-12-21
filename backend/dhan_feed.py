@@ -405,6 +405,11 @@ class DhanFeed:
         return self._post("/charts/historical", payload)
 
     OPTION_WAIT_MAX_SECONDS = 3.5
+    OPTION_AFTER_REPLY_SECONDS = float(os.environ.get("BOTKING_CHAIN_AFTER_REPLY_S", "3.0"))   # B643
+    OPTION_INFLIGHT_WAIT_MAX_SECONDS = 9.0
+    _option_inflight = 0
+    _option_reply_ok_at = 0.0
+    _option_last_start = 0.0
 
     def _option_slot(self):
         """B553: reserve the next 1-per-3 s option slot and wait for it (outside the lock) when it is <= 3.5 s away.
@@ -417,6 +422,29 @@ class DhanFeed:
             type(self)._option_next_allowed = max(now, self._option_next_allowed) + self.OPTION_CHAIN_INTERVAL_SECONDS
         if wait > 0:
             time.sleep(wait)
+        # B643 (owner 21 Dec "429 अभी ठीक करो": 51 chain 429s 09:19-11:19 at a 3.5 s send-to-send gap). Dhan counts a call when it
+        # ARRIVES, and a slow answer or network jitter could put two arrivals < 3 s apart although we SENT them 3.5 s apart. Now the next
+        # chain/expiry call also waits until the previous one has answered and OPTION_AFTER_REPLY_SECONDS more have passed.
+        deadline = time.monotonic() + self.OPTION_INFLIGHT_WAIT_MAX_SECONDS
+        while True:
+            with self._rate_lock:
+                now = time.monotonic()
+                w = DhanFeed._option_reply_ok_at - now
+                if DhanFeed._option_inflight <= 0 and w <= 0:
+                    DhanFeed._option_inflight = 1
+                    DhanFeed._option_last_start = now
+                    return
+                if DhanFeed._option_inflight > 0 and now - DhanFeed._option_last_start > 30:
+                    DhanFeed._option_inflight = 0   # a lost release (should not happen) never blocks the lane for good
+                    continue
+            if now >= deadline:
+                raise DhanLocalPacingError(max(w, 0.5))
+            time.sleep(min(max(w, 0.05), 0.5, max(deadline - now, 0.05)))
+
+    def _option_done(self):
+        with self._rate_lock:
+            DhanFeed._option_inflight = 0
+            DhanFeed._option_reply_ok_at = max(DhanFeed._option_reply_ok_at, time.monotonic() + self.OPTION_AFTER_REPLY_SECONDS)
 
     def option_expiries(self, underlying_segment, underlying_security_id):
         """Read-only broker-listed expiry dates, not guessed calendar expiries."""
@@ -426,10 +454,13 @@ class DhanFeed:
         if (type(underlying_security_id) is not int or underlying_security_id <= 0):
             raise DhanFeedError("Verified underlying security ID required")
         self._option_slot()
-        response = self._post("/optionchain/expirylist", {
-            "UnderlyingScrip": underlying_security_id,
-            "UnderlyingSeg": underlying_segment,
-        })
+        try:
+            response = self._post("/optionchain/expirylist", {
+                "UnderlyingScrip": underlying_security_id,
+                "UnderlyingSeg": underlying_segment,
+            })
+        finally:
+            self._option_done()
         dates = response.get("data")
         if response.get("status") != "success" or not isinstance(dates,list):
             raise DhanFeedError("Dhan expiry list unavailable")
@@ -467,8 +498,11 @@ class DhanFeed:
         # Dhan option-chain quota is stricter than LTP. Reject rapid requests
         # across instances rather than blocking the server worker or sleeping.
         self._option_slot()
-        return self._post("/optionchain", {
-            "UnderlyingScrip": int(underlying_security_id),
-            "UnderlyingSeg": underlying_segment,
-            "Expiry": expiry_date.isoformat(),
-        })
+        try:
+            return self._post("/optionchain", {
+                "UnderlyingScrip": int(underlying_security_id),
+                "UnderlyingSeg": underlying_segment,
+                "Expiry": expiry_date.isoformat(),
+            })
+        finally:
+            self._option_done()
