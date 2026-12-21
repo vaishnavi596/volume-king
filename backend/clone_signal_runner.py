@@ -68,6 +68,8 @@ NEWS_ON = os.environ.get("BOTKING_NEWS", "0") == "1"   # B542 (owner 12 Dec): ne
 # B604 (owner 17 Dec): 51 -> 36: the top 30 by option turnover/range/trade result + the 6 current NIFTY 50 members that were missing
 # (BSE, ETERNAL, JIOFIN, INDIGO, MAXHEALTH, TATACONSUM). 21 names dropped (no chain, thin options, or poor results). 3 indices + 36 = 39.
 STOCK_ROSTER = ('ADANIENT', 'ADANIPORTS', 'APOLLOHOSP', 'AXISBANK', 'BAJAJ-AUTO', 'BAJAJFINSV', 'BAJFINANCE', 'BEL', 'BHARTIARTL', 'BSE', 'DIVISLAB', 'DRREDDY', 'EICHERMOT', 'ETERNAL', 'HCLTECH', 'HDFCBANK', 'HDFCLIFE', 'HINDALCO', 'ICICIBANK', 'INDIGO', 'INDUSINDBK', 'INFY', 'JIOFIN', 'KOTAKBANK', 'LT', 'M&M', 'MARUTI', 'MAXHEALTH', 'RELIANCE', 'SBIN', 'SHRIRAMFIN', 'TATACONSUM', 'TCS', 'TECHM', 'TITAN', 'TMPV')
+_CS = os.environ.get("BOTKING_ACTIVE_STOCKS", "BSE").strip()
+CHAIN_STOCKS = () if _CS.upper() == "ALL" else tuple(x.strip() for x in _CS.split(",") if x.strip())   # B649: shares that still get option chains ("ALL" = every roster share)
 STOCK_STATE = {"fut": {}, "news": {}, "cursor": 0}
 NEWS_NAMES = {   # B295: Google News needs the company name, not the exchange ticker
     "ADANIENT": "Adani Enterprises", "ADANIPORTS": "Adani Ports", "APOLLOHOSP": "Apollo Hospitals", "AXISBANK": "Axis Bank", "BAJAJ-AUTO": "Bajaj Auto", "BAJAJFINSV": "Bajaj Finserv", "BAJFINANCE": "Bajaj Finance",
@@ -1367,7 +1369,9 @@ def share_news_row(opener, name, window, now):
 def oi_names():
     """B268: indices come back every few shares so their chains stay fresh; shares fill in between."""
     names = []
-    shares = list(STOCK_ROSTER)
+    shares = [x for x in STOCK_ROSTER if not CHAIN_STOCKS or x in CHAIN_STOCKS]   # B649 (owner 21 Dec "3 इंडेक्स + BSE"): chains only for these
+    if not shares:
+        return list(SYMBOLS)
     for i in range(0, len(shares), 9):
         names.extend(SYMBOLS)
         names.extend(shares[i:i + 9])
@@ -1551,7 +1555,7 @@ def oi_loop(key):
     """B264/B268: option-chain OI leans and the full chain summaries in their own thread, one name every ~OI_CALL_GAP_S s
     (Dhan allows one chain call per ~3 s), so the minute cycle is never delayed. Phones read the result, not Dhan."""
     stats = BOX_STATE.setdefault("oi_stats", {"ok": 0, "fail": 0, "none": 0, "last": ""})
-    names = oi_names() + ["FINNIFTY"]   # B312: the phone's FINNIFTY chain comes from the server too (option-only underlying)
+    names = oi_names() + ([] if CHAIN_STOCKS else ["FINNIFTY"])   # B649: no FINNIFTY chain while only the 4 names are on. B312: the phone's FINNIFTY chain comes from the server too (option-only underlying)
     n = len(names)
     while True:
         now = time.time()

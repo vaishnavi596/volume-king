@@ -18,6 +18,16 @@ import os
 import threading
 import time
 
+# B649 (owner 21 Dec "3 इंडेक्स + BSE"): the bot trades (and the pool / pick board shows) only the 3 indices + these shares;
+# "ALL" brings the whole roster back. The other shares keep their WebSocket prices and boxes (records only), no chain, no trade.
+_AS = os.environ.get("BOTKING_ACTIVE_STOCKS", "BSE").strip()
+ACTIVE_STOCKS = () if _AS.upper() == "ALL" else tuple(x.strip() for x in _AS.split(",") if x.strip())
+
+
+def stock_ok(name):
+    return name in NAMES or not ACTIVE_STOCKS or name in ACTIVE_STOCKS
+
+
 READ_WAIT_S = float(os.environ.get("BOTKING_BOT_READ_WAIT_S", "2.0"))   # B644: a phone read waits at most this long for the bot's lock
 from datetime import datetime, timedelta, timezone
 
@@ -1358,7 +1368,13 @@ class AutoBot:
     def _pool_step(self, now, minute, mine_open):
         pc = self._pool_cfg()
         uni = self.deps.get("universe")
+        if uni and ACTIVE_STOCKS:   # B649: the pool picks only from the active shares
+            _uni0 = uni
+            uni = lambda: [n for n in _uni0() if stock_ok(n)]
         _p0 = self.state.get("pool") or {}
+        if _p0.get("extras") and any(not stock_ok(n) for n in _p0["extras"]):   # B649: a share that is off leaves the board at once
+            _p0["extras"] = [n for n in _p0["extras"] if stock_ok(n)]
+            self._save()
         if uni and _p0.get("extras"):   # B604: a share that left the roster leaves the board at once, also after hours (POWERGRID stayed on it at 22:05)
             try:
                 _u = set(uni())
@@ -1589,7 +1605,7 @@ class AutoBot:
         rules = list(self.cfg["rules"])
         pc = self._pool_cfg()
         if not pc.get("enabled") or not rules:
-            return rules
+            return [r for r in rules if stock_ok(r["name"])]   # B649
         base = rules[0]
         have = {r["name"] for r in rules}
         out = list(rules) + [dict(base, name=n) for n in NAMES if n not in have]
@@ -1599,7 +1615,7 @@ class AutoBot:
             for n in pool.get("extras") or []:
                 out.append(dict(base, name=n, lots=1))
             out.sort(key=lambda r: -ranks.get(r["name"], 100.0 if r["name"] in NAMES else 0.0))
-        return out
+        return [r for r in out if stock_ok(r["name"])]   # B649
 
     def _max_open(self):
         if self._pool_cfg().get("enabled"):   # pool mode: the app value counts from 3 up; the old 1-2 (legacy default) means POOL_MAX_OPEN
@@ -2896,7 +2912,7 @@ class AutoBot:
         with self.lock:
             pool = dict(self.state.get("pool") or {})
             extras = list(pool.get("extras") or []) if self._pool_cfg().get("enabled") else []
-        return list(NAMES) + extras
+        return list(NAMES) + [n for n in extras if stock_ok(n)]   # B649
 
     def _pick_row(self, name):
         row = {"n": name, "idx": name in NAMES, "st": "NO", "d": 0, "pct": None, "why": ""}

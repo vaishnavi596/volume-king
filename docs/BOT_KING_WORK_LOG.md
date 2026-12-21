@@ -3600,3 +3600,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - 14:17 report: chain 429 share 3.7% before B643 (70/1916) and 4.5% after (62/1387) - the reply+3 s wait did not help, so spacing is not the cause. It also slowed the chain lap a little: after-reply wait 3.0 -> 1.0 s.
 - The very old chains at 13:12-14:17 (T2 max 1343 s, market max 1970 s) came with 5 restarts (3 installs 13:12/13:24 + phone restart_all 13:45/14:12); the 14:17 BK1 shows the chain lane working again (so=5 s). RAM 58 MB at 14:17:42 = the report build itself (same moment), not a leak.
 - New: every 429 records Dhan's error code, the gap since the previous chain send (gap<3.5/<5/<8/8+) and candle calls in the 1 s before (c1s:N). Report: DH line "|429क्यों ..." so the real limit can be seen.
+
+## B649 (21 Dec 2026) [live-ok] - only 3 indices + BSE (owner: "3 इंडेक्स + BSE")
+- Bot trades, pool board and pick board: NIFTY, BANKNIFTY, SENSEX + BSE only (BOTKING_ACTIVE_STOCKS, default "BSE"; "ALL" brings the 36 shares back).
+- Runner option chains: only these 4 (FINNIFTY chain off too). The other shares keep WebSocket prices, candles and boxes (records only).
+- Also carries B648 (429 reason in the DH line, chain after-reply wait 1 s).

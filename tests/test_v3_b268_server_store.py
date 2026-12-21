@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "src"))
 import clone_signal_runner as runner  # noqa: E402
+runner.CHAIN_STOCKS = ()   # B649: whole-roster chain order
 from dhan_feed import DhanFeed  # noqa: E402
 
 GATEWAY = (ROOT / "backend" / "clone_v2_gateway.py").read_text()

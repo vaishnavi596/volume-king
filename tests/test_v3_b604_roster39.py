@@ -73,6 +73,7 @@ class PoolBoardDropsRemovedName(unittest.TestCase):
         import sys
         sys.path.insert(0, str(ROOT / "backend"))
         import auto_bot as ab
+        ab.ACTIVE_STOCKS = ()   # B649: whole-roster behaviour
         uni = ["S%d" % i for i in range(36)]
 
         class Fake:
