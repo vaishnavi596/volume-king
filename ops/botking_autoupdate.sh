@@ -320,6 +320,26 @@ fi
 # B586 S1 (owner 15 Dec, "पूरा S1-S8"): restarts in market hours left the bot blind for minutes, so Mon-Fri 09:00-15:45 IST only an URGENT
 # commit (message contains [live-ok]) or the phone's update_now (--force) is installed; every other green commit waits for the close
 # and is installed on its own at 15:45. The status shows WAITING_FOR_MARKET_CLOSE meanwhile.
+# B640 (owner 21 Dec): the [live-ok] mark was read only on the API's 200 path, so a 304 (ETag) or 403 (hourly limit -> Atom
+# fallback) left B639 waiting for the close. In market, if the mark is not yet known for this SHA, read the commit's message from
+# the limit-free Atom feeds (branch, then ci-green). A SHA checked once without the mark is not fetched again (NOLIVEF).
+NOLIVEF="$PRIV/autoupdate-noliveok.sha"
+liveok_feed(){ for F in "$BRANCH" ci-green; do
+    curl -fsSL -m 25 "https://github.com/$REPO/commits/$F.atom" 2>/dev/null | python3 -c '
+import sys, re, html
+sha = sys.argv[1]; t = sys.stdin.read()
+for e in t.split("<entry>")[1:]:
+    if "Commit/" + sha in e:
+        txt = html.unescape(html.unescape(" ".join(re.findall(r"<(?:title|content)[^>]*>(.*?)</(?:title|content)>", e, re.S))))
+        sys.exit(0 if "[live-ok]" in txt else 2)
+sys.exit(1)' "$SHA"
+    RC=$?; [ "$RC" = 0 ] && return 0; [ "$RC" = 2 ] && return 2
+  done; return 1; }
+if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ] && [ "$(cat "$NOLIVEF" 2>/dev/null)" != "$SHA" ]; then
+  liveok_feed; RC=$?
+  if [ "$RC" = 0 ]; then echo "$SHA" > "$LIVEOKF"; echo "live-ok mark read from Atom feed for ${SHA:0:7}"
+  elif [ "$RC" = 2 ]; then echo "$SHA" > "$NOLIVEF"; fi
+fi
 if [ "$ARG" != "--force" ] && [ "$MARKET" = 1 ] && [ "$(cat "$LIVEOKF" 2>/dev/null)" != "$SHA" ]; then status "$SHA" "WAITING_FOR_MARKET_CLOSE"; exit 0; fi
 if [ "$ARG" != "--force" ] && [ -f "$FAILF" ] && [ "$(cut -d' ' -f1 "$FAILF")" = "$SHA" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$FAILF") )) -lt 600 ]; then status "$SHA" "FAILED_RETRY_IN_10_MIN"; exit 0; fi
 # B592 (owner 16 Dec): every install is logged with HOW it came (force = phone/doctor update_now, live-ok = urgent commit, timer = normal)

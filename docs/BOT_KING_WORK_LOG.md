@@ -3553,3 +3553,9 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 ## B639 (21 Dec 2026, owner "सलाह मानें" on the 9-point 21 Dec list) [live-ok]
 - wv_engine.HOLD_UNTIL {"D": "2026-12-24"}: the D box weight is 0 (CE and PE) until 24 Dec, then comes back by itself; shadow counting goes on. Applied in the bot's daily weights and in the WV report line (D:0/0(रुका<12-24)).
 - Rest of the list stays shadow / later as advised: SO already a WV input; ADX 20-25, C1-C7, Time Machine, Risk R:R, Exit 2R, NSE news = shadow or later. No other rule changed.
+
+## B640 (21 Dec 2026) - updater reads [live-ok] from the Atom feed; server RAM on Home
+- Cause: B639 [live-ok] waited for the close because the updater read the mark only on the GitHub API 200 path; a 304 (ETag) or a 403 hourly limit (Atom fallback) gave the SHA only.
+- Fix: in market, when the mark is not yet known for the SHA, the updater reads the commit's title/message from the branch and ci-green Atom feeds (no rate limit). A SHA checked once without the mark is not fetched again.
+- Home connection strip now ends with "RAM खाली X/Y MB • gw N • swap N" (green >=300, gold 150-299, red <150) from the server's paper state (conn.ram). Shows once the server part is installed at 15:45.
+- Normal commit (no [live-ok]): server part at 15:45, app part by OTA. Test tests/test_v3_b640_liveok_feed_and_home_ram.py.

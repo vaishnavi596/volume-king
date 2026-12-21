@@ -1624,6 +1624,22 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 out["feed_down"] = int(now - _ds) if _ds is not None else None
         except Exception:
             pass
+        try:   # B640 (owner 21 Dec): the Home connection strip also shows the server's free RAM (like the crypto page line)
+            mi = {}
+            with open("/proc/meminfo") as fh:
+                for ln in fh:
+                    k, v = ln.split(":", 1)
+                    if k in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+                        mi[k] = int(v.split()[0]) // 1024
+            rss = None
+            with open("/proc/self/status") as fh:
+                for ln in fh:
+                    if ln.startswith("VmRSS:"):
+                        rss = int(ln.split()[1]) // 1024
+            out["ram"] = {"avail": mi.get("MemAvailable"), "total": mi.get("MemTotal"), "gw": rss,
+                          "swap": (mi.get("SwapTotal", 0) - mi.get("SwapFree", 0)) if "SwapTotal" in mi else None}
+        except Exception:
+            pass
         return out
 
     def data_age_line(now):

@@ -12708,8 +12708,13 @@ console.log('BOT KING Lightweight Charts ready');
         else:dtxt,dok="Dhan जुड़ा • टोकन ठीक"+(" • फ़ीड लाइव" if feed else ""),True
         dot=lambda ok:txt("●",13,GREEN if ok else (RED if ok is False else MUTED),True)
         stxt="सर्वर जुड़ा • %ss पहले"%age if srv_ok else ("सर्वर नहीं जुड़ा" if not getattr(clone_v2_gateway,"connected",False) else "सर्वर जवाब नहीं • %s"%("%ss"%age if age is not None else "—"))
+        rm=cn.get("ram") if isinstance(cn.get("ram"),dict) else {}
+        av=rm.get("avail")   # B640 (owner 21 Dec): server free RAM on Home (green >=300 MB, gold 150-299, red <150)
+        rtxt="RAM खाली %s/%s MB"%(av,rm.get("total") or "—")+(" • gw %s"%rm.get("gw") if rm.get("gw") else "")+(" • swap %s"%rm.get("swap") if rm.get("swap") else "") if isinstance(av,int) and srv_ok else ""
+        rcol=GREEN if isinstance(av,int) and av>=300 else (GOLD if isinstance(av,int) and av>=150 else RED)
         return ft.Container(content=ft.Row([dot(srv_ok),txt(stxt,11,WHITE,True),dot(dok if srv_ok else None),txt(dtxt,11,WHITE,True),
-                                            txt("बाज़ार "+("खुला" if mk else "बंद") if mk is not None else "",11,GREEN if mk else MUTED,True)],spacing=4,wrap=True,run_spacing=0),
+                                            txt("बाज़ार "+("खुला" if mk else "बंद") if mk is not None else "",11,GREEN if mk else MUTED,True),
+                                            txt(rtxt,11,rcol,True)],spacing=4,wrap=True,run_spacing=0),
                             padding=ft.padding.symmetric(horizontal=6,vertical=2),bgcolor=PANEL2,border_radius=8)
     def doctor_home_strip():
         def build():
