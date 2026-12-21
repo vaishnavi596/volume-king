@@ -102,6 +102,21 @@ def weights_from(counts):
     return out
 
 
+# B639 (owner 21 Dec "सलाह मानें"): an input with too few judged days does not vote until this IST date (its shadow count goes on).
+HOLD_UNTIL = {"D": os.environ.get("BOTKING_WV_HOLD_D", "2026-12-24")}
+
+
+def apply_holds(weights, day):
+    """CE/PE weight 0 for every held input before its date; the entry is marked hold=<date> for the WV report line."""
+    out = dict(weights or {})
+    for k, until in HOLD_UNTIL.items():
+        if until and str(day) < until:
+            e = dict(out.get(k) or {})
+            e["CE"], e["PE"], e["hold"] = 0.0, 0.0, until
+            out[k] = e
+    return out
+
+
 def flat_if_empty(weights):
     """No judged history at all (new server / archives missing): every input weighs 1, so the bot never stops on a data gap."""
     if any((e or {}).get("CE") or (e or {}).get("PE") for e in (weights or {}).values()):
@@ -176,5 +191,5 @@ def wv_line(weights):
     parts = ["बराबर-भार(इतिहास नहीं)"] if flat else []
     for k in INPUTS:
         e = (weights or {}).get(k) or {}
-        parts.append("%s:%g/%g" % (k, e.get("CE", 0), e.get("PE", 0)))
+        parts.append("%s:%g/%g%s" % (k, e.get("CE", 0), e.get("PE", 0), ("(रुका<%s)" % e["hold"][5:]) if e.get("hold") else ""))
     return "WV|" + " ".join(parts)

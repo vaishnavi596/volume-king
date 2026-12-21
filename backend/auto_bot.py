@@ -1677,7 +1677,7 @@ class AutoBot:
         c = getattr(self, "_wv_cache", None)
         if c and c[0] == day:
             return c[1]
-        w = wv_engine.flat_if_empty(wv_engine.weights_from(wv_engine.tally(wv_engine.archive_rows(self._tape_path(), day))))[0]
+        w = wv_engine.apply_holds(wv_engine.flat_if_empty(wv_engine.weights_from(wv_engine.tally(wv_engine.archive_rows(self._tape_path(), day))))[0], day)   # B639: D held until 24 Dec
         self._wv_cache = (day, w)
         return w
 
@@ -4204,7 +4204,7 @@ def wv_report_lines(journal, tape, day_start, tape_path=None, now=None):
     now = now or time.time()
     try:
         day = datetime.fromtimestamp(now, IST).date().isoformat()
-        w = wv_engine.weights_from(wv_engine.tally(wv_engine.archive_rows(tape_path, day)))
+        w = wv_engine.apply_holds(wv_engine.weights_from(wv_engine.tally(wv_engine.archive_rows(tape_path, day))), day)   # B639
         out.append(wv_engine.wv_line(w) + "|%s से %s" % ("चालू" if wv_engine.on(now) else "बंद", wv_engine.WV_FROM))
     except Exception as exc:
         out.append("WV|पढ़ नहीं सके (%s)" % type(exc).__name__)
