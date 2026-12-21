@@ -3574,5 +3574,5 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 ## B643 (21 Dec 2026) [live-ok] - Dhan option-chain 429s (owner: "429 अभी ठीक करो")
 - 11:19 report: ch 1347/51 (all runner), 429 09:19-11:19, chain up to 162 s old.
 - Cause: the chain lane spaced calls 3.5 s apart by SEND time only. Dhan counts a call when it arrives; with a slow answer or jitter two calls could arrive < 3 s apart.
-- Fix (backend/dhan_feed.py): the next chain/expiry call also waits until the previous one has answered plus 3.0 s (BOTKING_CHAIN_AFTER_REPLY_S), one call in flight at a time, max 9 s wait (then the usual local pacing refusal). Throughput stays about one call per 3.5-4 s.
+- Fix (backend/dhan_feed.py): one chain/expiry call in flight at a time, and the next waits until 3.0 s after the last answer (BOTKING_CHAIN_AFTER_REPLY_S); the wait loop is bounded by count (40 x 0.25 s), never by the clock (a frozen-clock test hung the first CI run). Throughput stays about one call per 3.5-4 s.
 - Test tests/test_v3_b643_chain_after_reply.py.

@@ -406,7 +406,6 @@ class DhanFeed:
 
     OPTION_WAIT_MAX_SECONDS = 3.5
     OPTION_AFTER_REPLY_SECONDS = float(os.environ.get("BOTKING_CHAIN_AFTER_REPLY_S", "3.0"))   # B643
-    OPTION_INFLIGHT_WAIT_MAX_SECONDS = 9.0
     _option_inflight = 0
     _option_reply_ok_at = 0.0
     _option_last_start = 0.0
@@ -423,23 +422,23 @@ class DhanFeed:
         if wait > 0:
             time.sleep(wait)
         # B643 (owner 21 Dec "429 अभी ठीक करो": 51 chain 429s 09:19-11:19 at a 3.5 s send-to-send gap). Dhan counts a call when it
-        # ARRIVES, and a slow answer or network jitter could put two arrivals < 3 s apart although we SENT them 3.5 s apart. Now the next
-        # chain/expiry call also waits until the previous one has answered and OPTION_AFTER_REPLY_SECONDS more have passed.
-        deadline = time.monotonic() + self.OPTION_INFLIGHT_WAIT_MAX_SECONDS
-        while True:
+        # ARRIVES, and a slow answer or network jitter could put two arrivals < 3 s apart although we SENT them 3.5 s apart. Now one
+        # chain/expiry call is in flight at a time, and the next also waits until OPTION_AFTER_REPLY_SECONDS after the last answer.
+        t_ready = now + max(wait, 0)
+        for _i in range(40):   # bounded by count, not by the clock (max ~10 s while another call is still out)
             with self._rate_lock:
-                now = time.monotonic()
-                w = DhanFeed._option_reply_ok_at - now
-                if DhanFeed._option_inflight <= 0 and w <= 0:
+                if DhanFeed._option_inflight <= 0 or time.monotonic() - DhanFeed._option_last_start > 30:
+                    if _i:
+                        t_ready = time.monotonic()
+                    extra = DhanFeed._option_reply_ok_at - t_ready
                     DhanFeed._option_inflight = 1
-                    DhanFeed._option_last_start = now
-                    return
-                if DhanFeed._option_inflight > 0 and now - DhanFeed._option_last_start > 30:
-                    DhanFeed._option_inflight = 0   # a lost release (should not happen) never blocks the lane for good
-                    continue
-            if now >= deadline:
-                raise DhanLocalPacingError(max(w, 0.5))
-            time.sleep(min(max(w, 0.05), 0.5, max(deadline - now, 0.05)))
+                    DhanFeed._option_last_start = time.monotonic()
+                    break
+            time.sleep(0.25)
+        else:
+            raise DhanLocalPacingError(1.0)
+        if extra > 0:
+            time.sleep(min(extra, self.OPTION_AFTER_REPLY_SECONDS))
 
     def _option_done(self):
         with self._rate_lock:
