@@ -3559,3 +3559,10 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Fix: in market, when the mark is not yet known for the SHA, the updater reads the commit's title/message from the branch and ci-green Atom feeds (no rate limit). A SHA checked once without the mark is not fetched again.
 - Home connection strip now ends with "RAM खाली X/Y MB • gw N • swap N" (green >=300, gold 150-299, red <150) from the server's paper state (conn.ram). Shows once the server part is installed at 15:45.
 - Normal commit (no [live-ok]): server part at 15:45, app part by OTA. Test tests/test_v3_b640_liveok_feed_and_home_ram.py.
+
+## B641 (21 Dec 2026) - Home colours and P&L (owner: "वाइट कहीं होना ही नहीं चाहिए")
+- "आज का हिसाब" total was inside the one-line card heading and got cut ("कुल लाभ-हानि -"); it is now its own big bold line (22) in profit green / loss red / zero orange.
+- Detail line and CE/PE line: every number in its own colour (loss red, profit green, जीते green, हारे red).
+- Pool board box line: letter orange, ▲CE% green, ▼PE% red; name in its direction colour; reason line orange.
+- Picks card: names coloured by status, SL red / target green / wait orange, counts line coloured; refused reason red.
+- Connection strip, waiting-order line, deal names (trade_title) no longer white. App only (OTA). Test tests/test_v3_b641_home_colours.py.
