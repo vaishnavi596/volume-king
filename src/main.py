@@ -12305,6 +12305,12 @@ console.log('BOT KING Lightweight Charts ready');
         except asyncio.CancelledError:raise
         except Exception as exc:
             log_error("desk_"+kind,exc);return None
+    async def desk_keep(kind,*args):
+        """B642 (owner 21 Dec "पूरा पेज आ रहा है और जा रहा है"): a failed read (timeout / HTTP error) comes back as {"ok":False}, which is
+        truthy, so "fetch or old" replaced the good book/cards with an empty answer and Home jumped to "+₹0, कोई सौदा नहीं" until the
+        next good read. Only a good answer replaces the cached one now; on a failed read the last good data stays and only numbers move."""
+        r_=await desk_fetch(kind,*args)
+        return None if (isinstance(r_,dict) and r_.get("ok") is False) else r_
     def closed_tile(title,controls):
         """B366 (owner 03 Dec): settled (closed/cancelled) trades are folded away by default - only live / waiting trades fill the page. One tap opens the list; the choice is kept across repaints."""
         def keep(e):
@@ -13258,29 +13264,29 @@ console.log('BOT KING Lightweight Charts ready');
         desk_refresh_busy[0]=True
         async def run():
             try:
-                _fc=await desk_fetch("paper_cards")
+                _fc=await desk_keep("paper_cards")
                 desk_cache["cards"]=_fc or desk_cache.get("cards")   # B304: server-built dashboard blocks + B327 pool board: fetched FIRST so Home fills before the slower tables
                 if _fc and desk_cache.get("from_disk"):
                     desk_cache["from_disk"]=None   # B607: fresh data is in, the saved copy's label goes
-                    desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
+                    desk_cache["book"]=await desk_keep("paper_book") or desk_cache.get("book")
                     if not desk_cache.get("typing"):desk_hosts_refresh("disk_age","orders","positions","open_live_*")
                 if not desk_cache.get("typing"):desk_hosts_refresh("board")   # B327: the board paints as soon as its own data is in
                 if time.time()-desk_cache.get("mhist_at",0)>300:   # B492: nightly per-share move history for the watchlist card (changes once a day); fetched early and the page repainted when it first arrives
                     _had=isinstance(desk_cache.get("mhist"),dict)
-                    desk_cache["mhist"]=await desk_fetch("server_movehist") or desk_cache.get("mhist");desk_cache["mhist_at"]=time.time()
+                    desk_cache["mhist"]=await desk_keep("server_movehist") or desk_cache.get("mhist");desk_cache["mhist_at"]=time.time()
                     if not _had and isinstance(desk_cache.get("mhist"),dict) and current[0]==4 and watch_list.page is not None:
                         try:fill_watch()
                         except Exception as exc:log_error("mhist_repaint",exc)
-                desk_cache["scanner"]=await desk_fetch("server_scanner") or desk_cache.get("scanner")
-                desk_cache["advice"]=await desk_fetch("paper_advice") or desk_cache.get("advice")
-                desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
+                desk_cache["scanner"]=await desk_keep("server_scanner") or desk_cache.get("scanner")
+                desk_cache["advice"]=await desk_keep("paper_advice") or desk_cache.get("advice")
+                desk_cache["book"]=await desk_keep("paper_book") or desk_cache.get("book")
                 if time.time()-desk_cache.get("study_at",0)>300:   # B305: nightly move study for the ticket hints (changes once a day)
-                    desk_cache["study"]=await desk_fetch("paper_study") or desk_cache.get("study");desk_cache["study_at"]=time.time()
+                    desk_cache["study"]=await desk_keep("paper_study") or desk_cache.get("study");desk_cache["study_at"]=time.time()
                 if time.time()-desk_cache.get("review_at",0)>60:   # B312: सौदा-जाँच
-                    desk_cache["review"]=await desk_fetch("server_review") or desk_cache.get("review");desk_cache["review_at"]=time.time()
-                desk_cache["oilock"]=await desk_fetch("server_oi_lock") or desk_cache.get("oilock")
-                desk_cache["f18"]=await desk_fetch("server_filter18") or desk_cache.get("f18")
-                desk_cache["shadow"]=await desk_fetch("server_shadow") or desk_cache.get("shadow")
+                    desk_cache["review"]=await desk_keep("server_review") or desk_cache.get("review");desk_cache["review_at"]=time.time()
+                desk_cache["oilock"]=await desk_keep("server_oi_lock") or desk_cache.get("oilock")
+                desk_cache["f18"]=await desk_keep("server_filter18") or desk_cache.get("f18")
+                desk_cache["shadow"]=await desk_keep("server_shadow") or desk_cache.get("shadow")
                 if time.time()-float(desk_cache.get("beat_at",0))>300:     # B300: tiny status slip for the server report (no keys/PINs/URLs)
                     desk_cache["beat_at"]=time.time()
                     try:
@@ -13348,7 +13354,7 @@ console.log('BOT KING Lightweight Charts ready');
                 parts=["BOT KING V3 • पूरी रिपोर्ट (कोड) • "+stamp+" • ऐप "+str(APP_VERSION),str(code.get("text")).strip()]
                 r=doctor_cache.get("result") or {}
                 _dr=[f for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]
-                if not desk_cache.get("shadow") and clone_v2_gateway.connected:desk_cache["shadow"]=await desk_fetch("server_shadow") or desk_cache.get("shadow")
+                if not desk_cache.get("shadow") and clone_v2_gateway.connected:desk_cache["shadow"]=await desk_keep("server_shadow") or desk_cache.get("shadow")
                 try:   # B595 (owner 16 Dec): DR top-3 errors, PU, AF, OT, SH in codes
                     import v3_report_codes as _rc, clone_v2_gateway as _cgw
                     _ph=_rc.dr_lines(doctor_cache.get("at"),_dr,diagnostics,{k:v for k,v in err_tally.items() if k!="_day"})
@@ -13405,7 +13411,7 @@ console.log('BOT KING Lightweight Charts ready');
             doc=["%s • %s • %s"%(f.get("level"),f.get("area"),f.get("what")) for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]
             parts.append("== डॉक्टर ("+str(doctor_cache.get("at") or "—")+") ==\n"+("\n".join(doc) or "कोई गड़बड़ी नहीं"))
             parts.append("== ट्रैक / ऑटो-बोट ==\n"+("\n".join(str(x) for x in (doctor_cache.get("server_lines") or [])) or "—"))
-            if not desk_cache.get("shadow") and clone_v2_gateway.connected:desk_cache["shadow"]=await desk_fetch("server_shadow") or desk_cache.get("shadow")
+            if not desk_cache.get("shadow") and clone_v2_gateway.connected:desk_cache["shadow"]=await desk_keep("server_shadow") or desk_cache.get("shadow")
             parts.append("== शैडो जाँच ==\n"+("\n".join(str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "आज का कोई नमूना नहीं (बाज़ार बंद / संकेत नहीं)"))
             text="\n\n".join(parts)
             page.set_clipboard(text)
@@ -15308,7 +15314,7 @@ console.log('BOT KING Lightweight Charts ready');
                 ap_note("d",(_dnow-desk_cache["d_ok"]) if ev is not None and desk_cache.get("d_ok") else None,ev is not None)
                 if ev is not None:desk_cache["d_ok"]=_dnow
                 ev=ev or {}
-                adv=await desk_fetch("paper_advice") or desk_cache.get("advice")
+                adv=await desk_keep("paper_advice") or desk_cache.get("advice")
                 desk_cache["advice"]=adv
                 first=not desk_cache["seen"]
                 alerts=desk.new_alerts(desk_cache["seen"],(ev or {}).get("events"),(adv or {}).get("changes"))
@@ -15334,8 +15340,8 @@ console.log('BOT KING Lightweight Charts ready');
                 if not any(o.get("status") in ("OPEN","PENDING") for o in ((desk_cache.get("book") or {}).get("orders") or [])):
                     continue
                 old_sig=(repr(desk_cache.get("book")),repr(desk_cache.get("cards")))
-                desk_cache["book"]=await desk_fetch("paper_book") or desk_cache.get("book")
-                desk_cache["cards"]=await desk_fetch("paper_cards") or desk_cache.get("cards")
+                desk_cache["book"]=await desk_keep("paper_book") or desk_cache.get("book")
+                desk_cache["cards"]=await desk_keep("paper_cards") or desk_cache.get("cards")
                 if old_sig==(repr(desk_cache.get("book")),repr(desk_cache.get("cards"))):continue   # B312: nothing moved -> no repaint (fewer page updates, no stuck pages)
                 desk_hosts_refresh("orders","positions","open_live_*")
             except asyncio.CancelledError:raise
@@ -15380,7 +15386,7 @@ console.log('BOT KING Lightweight Charts ready');
             # B326 (owner 02 Dec): after a full restart the first fetch used to wait 20-300 s -> empty Scanner/Options until a manual symbol switch.
             await asyncio.sleep(20 if (got_once and (server_boxes_cache.get("table") or {}).get("market_open")) else (300 if got_once else 3))
             if not desk_now_ok():continue
-            table=await desk_fetch("server_scanner")
+            table=await desk_keep("server_scanner")   # B642: a failed read keeps the last good table
             if table:
                 desk_cache["scanner"]=table
                 try:server_scan_apply(table)
@@ -15392,7 +15398,7 @@ console.log('BOT KING Lightweight Charts ready');
                         if current[0]==1 and not option_feed_busy[0] and app_active[0] and prefs.get("source")=="Dhan":page.run_task(refresh_selected_options)
                     except Exception as exc:log_error("first_chain_kick",exc)
             try:   # B295: the OI lock card refreshes on the same cadence (20 s open / 5 min closed)
-                lock=await desk_fetch("server_oi_lock")
+                lock=await desk_keep("server_oi_lock")
                 if lock:
                     desk_cache["oilock"]=lock;desk_hosts_refresh("oilock")
             except Exception as exc:log_error("oi_lock_poll",exc)

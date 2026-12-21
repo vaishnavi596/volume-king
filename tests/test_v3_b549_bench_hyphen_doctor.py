@@ -111,7 +111,7 @@ class CopyReportDedup(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
         body = src.split("    async def copy_full_report():", 1)[1].split("    def reports():", 1)[0]
         self.assertIn("seen_lines", body)
-        self.assertIn('desk_fetch("server_shadow")', body)
+        self.assertIn('desk_keep("server_shadow")', body)
 
     def test_compact_watch_card(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()

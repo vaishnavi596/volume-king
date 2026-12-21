@@ -42,7 +42,7 @@ class Study(unittest.TestCase):
         a, b, c, d = (m.index(x) for x in ("tk_cap_wait,\n", "ft.Row([tk_lots,tk_unit]", "ft.Row([tk_tg_price,tk_tg_pct]", "ft.Row([tk_sl_price,tk_sl_pct]"))
         self.assertTrue(a < b < c < d)                                   # waiting price -> lots -> target -> stop-loss LAST
         self.assertLess(m.index("ft.Row([tk_lv2_price,tk_lv2_lots]"), c)  # averages before the target
-        self.assertIn('desk_fetch("paper_study")', m); self.assertIn("ticket_study.scenario_rows", m)
+        self.assertIn('desk_keep("paper_study")', m); self.assertIn("ticket_study.scenario_rows", m)
         g = (ROOT / "backend/clone_v2_gateway.py").read_text()
         self.assertIn("/clone-v2/paper/study", g)
 

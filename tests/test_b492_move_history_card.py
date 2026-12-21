@@ -16,7 +16,7 @@ def test_card_shows_history_first_in_details():
     m = (R / "src" / "main.py").read_text(encoding="utf-8")
     assert "def move_hist_block(sym)" in m
     assert "[move_hist_block(sym),five_cell" in m
-    assert 'desk_fetch("server_movehist")' in m
+    assert 'desk_keep("server_movehist")' in m
 
 
 def test_digest_has_30_minute_swing_and_rebuilds_old_days():
@@ -52,6 +52,6 @@ def test_watch_rows_never_stretch_in_unbounded_height():
 def test_card_has_loading_text_early_fetch_and_whole_day_fallback():
     m = (R / "src" / "main.py").read_text(encoding="utf-8")
     assert "लोड हो रहा" in m and "mhist_repaint" in m
-    assert m.index('desk_fetch("server_movehist")') < m.index('desk_fetch("server_scanner")')
+    assert m.index('desk_keep("server_movehist")') < m.index('desk_keep("server_scanner")')
     gw = (R / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
     assert 'r.get("up"), r.get("dn")])' in gw

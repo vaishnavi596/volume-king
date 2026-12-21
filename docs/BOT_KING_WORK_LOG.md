@@ -3566,3 +3566,7 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Pool board box line: letter orange, ▲CE% green, ▼PE% red; name in its direction colour; reason line orange.
 - Picks card: names coloured by status, SL red / target green / wait orange, counts line coloured; refused reason red.
 - Connection strip, waiting-order line, deal names (trade_title) no longer white. App only (OTA). Test tests/test_v3_b641_home_colours.py.
+
+## B642 (21 Dec 2026) - Home page swapped whole layouts (owner: "पूरा पेज आ रहा है और जा रहा है")
+- Cause: a failed server read (phone TIMEOUT / HTTP error) returns {"ok": False}, which is truthy, so `desk_fetch(...) or desk_cache.get(...)` replaced the good book/cards/board with an empty answer. Home then showed "+₹0, कोई सौदा नहीं", "पूल बोर्ड आ रहा है", "बोर्ड 9:15 के बाद" until the next good read (today had 14 phone timeouts).
+- Fix: desk_keep() - only a good answer replaces the cached one (book, cards, scanner, advice, oi lock, f18, shadow, study, review, move history). App only (OTA). Test tests/test_v3_b642_home_keeps_good_data.py.
