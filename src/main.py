@@ -12596,8 +12596,9 @@ console.log('BOT KING Lightweight Charts ready');
             r=doctor_cache.get("result")
             if not r:page.open(ft.SnackBar(content=ft.Text("पहले पूरी जाँच चलाएँ")));return
             try:
-                page.set_clipboard(r["text_full" if full else "text_short"])
-                page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट कॉपी हुई" if full else "गड़बड़ियों की छोटी रिपोर्ट कॉपी हुई")))
+                _k="text_full" if full=="raw" else (("text_main" if r.get("text_main") else "text_full") if full else "text_short")   # B660: the full copy has no raw JSON; raw has its own button
+                page.set_clipboard(r[_k])
+                page.open(ft.SnackBar(content=ft.Text("कच्चा डेटा कॉपी हुआ" if full=="raw" else ("रिपोर्ट कॉपी हुई (सार + गड़बड़ियाँ)" if full else "गड़बड़ियों की छोटी रिपोर्ट कॉपी हुई"))))
             except Exception as exc:log_error("doctor_copy",exc)
         return run
     sc_state={"busy":False,"action":None,"last_action":None,"watch":0,"synced":0.0,"btns":{}}
@@ -12800,7 +12801,8 @@ console.log('BOT KING Lightweight Charts ready');
             del order_latency[:-20]
             if order_latency:rows.append(txt("ऑर्डर की रफ़्तार (टैप → सर्वर-जवाब):\n"+"\n".join("%s • %.1f सेकंड • %s%s"%(k,d,datetime.fromtimestamp(t,timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M:%S"),"" if ok else " • नहीं हुआ") for k,d,t,ok in order_latency[-5:]),10,MUTED))
             rows.append(ft.Row([ft.ElevatedButton("पूरी जाँच",on_click=lambda e:page.run_task(doctor_scan),bgcolor=GOLD,color=BG,disabled=doctor_cache["busy"]),
-                ft.OutlinedButton("कॉपी • गड़बड़ियाँ",on_click=doctor_copy(False)),ft.OutlinedButton("कॉपी • पूरी",on_click=doctor_copy(True))],wrap=True,spacing=6))
+                ft.OutlinedButton("कॉपी • गड़बड़ियाँ",on_click=doctor_copy(False)),ft.OutlinedButton("कॉपी • पूरी",on_click=doctor_copy(True)),
+                ft.TextButton("कच्चा डेटा",on_click=doctor_copy("raw"),tooltip="सर्वर/फ़ोन का कच्चा JSON (सिर्फ़ जाँच के लिए)",style=ft.ButtonStyle(padding=2,visual_density=ft.VisualDensity.COMPACT))],wrap=True,spacing=6))   # B660
             if r:
                 rows.append(note("अंतिम जाँच "+str(doctor_cache.get("at"))+(" • बाज़ार खुला" if r["market_open"] else " • बाज़ार बंद: सिर्फ़ लाइव-वाली बातें गड़बड़ी नहीं गिनीं")))
                 for f in r["errors"]+r["warnings"]:

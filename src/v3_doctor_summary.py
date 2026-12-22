@@ -220,7 +220,7 @@ def build(master=None, active=None, server_checks=None, ctx=None, now_text=""):
     healthy = pok + sok
     summary = "❌ गड़बड़ी %d • ⚠ सावधानी %d • ✅ ठीक %d" % (len(errors), len(warns), len(healthy))
     return {"summary": summary, "errors": errors, "warnings": warns, "healthy": healthy, "counts": (len(errors), len(warns), len(healthy)),
-            "market_open": bool(ctx.get("market_open")), "text_short": short_text(summary, errors, warns, now_text), "text_full": full_text(summary, errors, warns, healthy, master, active, server_checks, now_text, errs)}
+            "market_open": bool(ctx.get("market_open")), "text_short": short_text(summary, errors, warns, now_text), "text_main": main_text(summary, errors, warns, healthy, now_text, errs), "text_full": full_text(summary, errors, warns, healthy, master, active, server_checks, now_text, errs)}
 
 
 def _line(f):
@@ -241,11 +241,18 @@ def short_text(summary, errors, warns, now_text=""):
     return "\n".join(lines)[:2000]
 
 
-def full_text(summary, errors, warns, healthy, master, active, server_checks, now_text="", recent_errors=None):
-    import json
+def main_text(summary, errors, warns, healthy, now_text="", recent_errors=None):
+    """B660 (owner 22 Dec "ओके"): what the copy button gives - the summary, errors / cautions, the healthy list and recent app errors, no raw JSON
+    (the raw server / phone data was ~84,000 characters and filled 4G AI's limit). The raw part has its own small button."""
     lines = [short_text(summary, errors, warns, now_text), "", "ठीक चल रहे:"] + ["✅ " + h for h in healthy]
     if recent_errors:
-        lines += ["", "--- हाल की त्रुटियाँ (ऐप) ---"] + recent_errors
+        lines += ["", "--- हाल की त्रुटियाँ (ऐप) ---"] + list(recent_errors)
+    return "\n".join(lines)
+
+
+def full_text(summary, errors, warns, healthy, master, active, server_checks, now_text="", recent_errors=None):
+    import json
+    lines = [main_text(summary, errors, warns, healthy, now_text, recent_errors)]
     lines += ["", "--- सर्वर जाँच (कच्चा) ---", json.dumps(server_checks or [], ensure_ascii=False)]
     lines += ["", "--- फ़ोन रिपोर्ट (कच्चा) ---", json.dumps(master or {}, ensure_ascii=False)[:60000]]
     lines += ["", "--- ऐक्टिव रिपोर्ट (कच्चा) ---", json.dumps(active or {}, ensure_ascii=False)[:30000]]
