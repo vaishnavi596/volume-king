@@ -71,6 +71,7 @@ FRESH_GATE = os.environ.get("BOTKING_FRESH_GATE", "1") != "0"
 FRESH_F_S = 60
 FRESH_O_S = 120
 FRESH_MAX_WAITS = 3
+HARD_STALE_S = int(float(os.environ.get("BOTKING_HARD_STALE_S", "300") or 0))   # B655 (owner 22 Dec 11:12): no NEW entry while this name's futures box F or chain box O is older than 5 minutes (22 Dec BSE PE 10:34 entered on O 1322 s old, -1254); missing F/O is not a block; 0 = off
 # B570 (owner 14 Dec "अभी लगाओ"): after the bot asked for fresh data it looks at that one name again FRESH_RECHECK_S seconds later (the data comes
 # in 3-10 s) instead of waiting for the next 20 s cycle; and when the asked-for box brought nothing new (its time did not move) it does not wait
 # again but goes on with what it has. BOTKING_FRESH_RECHECK_S=0 = old behaviour.
@@ -3520,6 +3521,21 @@ class AutoBot:
                 return
             for _k in ("fw", "fw_at", "fa0", "oa0"):
                 seen.pop(_k, None)
+        if HARD_STALE_S > 0 and self.deps.get("fresh"):   # B655: a hard floor, also with the weighted vote (which skips the wait above) and after the waits ran out
+            try:
+                _fa2, _oa2 = self.deps["fresh"](name)
+            except Exception:
+                _fa2 = _oa2 = None
+            _old2 = ["%s %d से." % (lab, a) for lab, a in (("F", _fa2), ("O", _oa2)) if isinstance(a, (int, float)) and a > HARD_STALE_S]
+            if _old2:
+                try:
+                    if self.deps.get("want_fresh"):
+                        self.deps["want_fresh"](name)
+                except Exception:
+                    pass
+                st["why"] = "डेटा पुराना (%s, सीमा %d से.) — सौदा नहीं, ताज़ा डेटा मँगाया" % (", ".join(_old2), HARD_STALE_S)
+                self._fstat("stale_block", name)
+                return
         st["_pf"] = int(now)   # B587 33f: this name got past the fresh-data gate this turn
         side = "CE" if bd > 0 else "PE"
         gside = side   # B493: the side the signal/gates judged

@@ -161,7 +161,7 @@ class Gate(unittest.TestCase):
     def test_outage_does_not_block_forever(self):
         t = [ts(10, 0)]
         bot, opened, _ = make(lambda: t[0])
-        bot.deps["fresh"] = lambda n: (500.0, 500.0)
+        bot.deps["fresh"] = lambda n: (200.0, 200.0)   # B655: older than 300 s is now a hard block (owner 22 Dec); 200 s still trades after the waits
         bot.set_config(True, 4, 2, [self.rule()])
         for _ in range(2 + ab.FRESH_MAX_WAITS):
             bot.step(); t[0] += 20
