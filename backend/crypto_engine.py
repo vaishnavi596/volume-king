@@ -706,6 +706,10 @@ class Engine:
         have = {b[0] for b in self.m1[coin]}
         new = [r for r in rows if r[0] not in have]
         self.m1[coin].extend(new)
+        if new and have and new[0][0] < max(have):   # B661: older minutes fetched later go to their own place, not to the end
+            rows_ = sorted(self.m1[coin], key=lambda b: b[0])
+            self.m1[coin].clear()
+            self.m1[coin].extend(rows_)
         return new
 
     def poll_tickers(self):
@@ -854,8 +858,8 @@ class Engine:
 
     def funding(self, t):
         """Funding at 05:30 / 13:30 / 21:30 IST (8-hourly): longs pay a positive rate, shorts receive it."""
-        slot = int((t - 1800) // 28800)
-        if slot == int((self.fund_at - 1800) // 28800):
+        slot = int(t // 28800)   # B661: 00:00 / 08:00 / 16:00 UTC (was half an hour late)
+        if slot == int(self.fund_at // 28800):
             return
         self.fund_at = t
         for key, sd in self.sides.items():
@@ -868,8 +872,9 @@ class Engine:
             sd["fund"] -= pay
             sd["pnl"] -= pay
 
-    def replay_gap(self, since):
-        """After a RAM pause: walk the missed 1-minute candles through the ladders (marked gap)."""
+    def replay_gap(self, since, boot=False):
+        """After a RAM pause: walk the missed 1-minute candles through the ladders (marked gap).
+        boot = after a restart: load_history already put these minutes in memory, so they are taken from there (B661: "nothing new" = nothing was replayed)."""
         mins = 0
         for c in COINS:
             try:
@@ -877,6 +882,8 @@ class Engine:
             except Exception as exc:
                 self.note("gap %s %s" % (c, type(exc).__name__))
                 continue
+            if boot:   # whole minutes after the last save, not the minute still running
+                new = sorted((b for b in self.m1[c] if since <= b[0] <= self.now() - 60), key=lambda b: b[0])
             for b in new:
                 # B627: each side walks its own WORST path first (long: open-low-high-close, short: open-high-low-close), so a candle that
                 # touched both its TP and its stop counts the stop; the path is cut into <= 0.05 % steps so every average / TP / stop /
@@ -1078,7 +1085,7 @@ class Engine:
                 self.last_h1 = t
                 if self.boot_gap_from and t - self.boot_gap_from > 120:
                     try:
-                        self.note("off-gap replay %d min" % self.replay_gap(self.boot_gap_from))
+                        self.note("off-gap replay %d min" % self.replay_gap(self.boot_gap_from, boot=True))
                     except Exception as exc:
                         self.note("off-gap fail " + type(exc).__name__)
                 self.boot_gap_from = 0

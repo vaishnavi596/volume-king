@@ -32,7 +32,7 @@ class OptionPaper(unittest.TestCase):
         e.open_option("X", INST, 65, 1, 100, 50, 120, levels=[{"price": 70, "lots": 1}], target_avg=100, expires_at=9e9)
         e.observe({"X": 69}); e.observe({"X": 49})
         c = e.positions[-1]
-        self.assertEqual((c["reason"], c["exit"], c["pnl"]), ("STOP_LOSS", 50.0, -4550.0))
+        self.assertEqual((c["reason"], c["exit"], c["pnl"]), ("STOP_LOSS", 49.0, -4680.0))
 
     def test_new_stop_after_average_trigger(self):
         e = eng()
@@ -42,7 +42,7 @@ class OptionPaper(unittest.TestCase):
         self.assertEqual(len(e.open_positions()), 1)       # old SL 50 no longer applies
         e.observe({"X": 39})
         c = e.positions[-1]
-        self.assertEqual((c["reason"], c["exit"], c["pnl"]), ("STOP_LOSS", 40.0, round((40 - 100) * 65 + (40 - 70) * 65, 2)))
+        self.assertEqual((c["reason"], c["exit"], c["pnl"]), ("STOP_LOSS", 39.0, round((39 - 100) * 65 + (39 - 70) * 65, 2)))
         with self.assertRaises(ValueError):
             eng().open_option("Y", INST, 65, 1, 100, 50, 120, levels=[{"price": 70, "lots": 1}], stop_avg=75)
 
@@ -51,7 +51,7 @@ class OptionPaper(unittest.TestCase):
         e.open_option("X", INST, 65, 1, 100, 50, 120, levels=[{"price": 70, "lots": 1}], expires_at=9e9)
         e.observe({"X": 40})
         c = e.positions[-1]
-        self.assertEqual((c["reason"], c["pnl"]), ("STOP_LOSS", -3250.0))
+        self.assertEqual((c["reason"], c["pnl"]), ("STOP_LOSS", -3900.0))
 
     def test_levels_expire(self):
         t = [1000.0]; e = PaperEngine(None, clock=lambda: t[0])

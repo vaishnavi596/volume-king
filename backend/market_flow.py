@@ -7,7 +7,9 @@ window as MONEY (open interest x premium) for calls and puts. Later lines give t
 report whether the verdict is worth acting on before it is allowed to touch a trade."""
 import json
 import os
+import re
 import time
+from array import array
 from pathlib import Path
 
 EVERY_S = 60
@@ -115,9 +117,16 @@ def append(path, rows, now):
             fh.write(json.dumps(r, separators=(",", ":")) + "\n")
     if int(now) % 3600 < EVERY_S:
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-            if len(lines) > KEEP_LINES:
-                path.write_text("\n".join(lines[-KEEP_LINES:]) + "\n", encoding="utf-8")
+            with open(path, "rb") as fh:   # B661: line by line (the whole file twice in memory was ~50 MB every hour)
+                n = sum(1 for _ in fh)
+            if n > KEEP_LINES:
+                tmp = path.with_name(path.name + ".trim")
+                with open(path, "rb") as fh, open(tmp, "wb") as out:
+                    for i, ln in enumerate(fh):
+                        if i >= n - KEEP_LINES:
+                            out.write(ln)
+                os.chmod(tmp, path.stat().st_mode & 0o777)
+                os.replace(tmp, path)
         except OSError:
             pass
 
@@ -394,24 +403,61 @@ def outcomes(data, horizon=1800):
     return stat
 
 
+_NAME_RE = re.compile(rb'"n": ?"([^"]+)"')
+
+
+def by_name(path):
+    """B661: (name, rows) one name at a time. The whole 24 MB recorder file as dicts took +200 MB on the 945 MB server each time a report was built;
+    now only the line positions of the file and the rows of ONE name are in memory."""
+    pos = {}
+    try:
+        with open(path, "rb") as fh:
+            at = 0
+            for ln in fh:
+                m = _NAME_RE.search(ln)
+                if m:
+                    pos.setdefault(m.group(1), array("Q")).append(at)
+                at += len(ln)
+            for key, offs in pos.items():
+                rows, name = [], key.decode("utf-8", "replace")
+                for o in offs:
+                    fh.seek(o)
+                    try:
+                        r = json.loads(fh.readline())
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict) and r.get("n") == name:
+                        rows.append(r)
+                if rows:
+                    yield name, rows
+    except OSError:
+        return
+
+
 def report_lines(path):
-    data = load(path)
-    if not data:
+    n_names = n_rows = 0
+    tot_ = {hz: {"BULL": [0, 0, 0], "BEAR": [0, 0, 0]} for hz in HORIZONS}
+    now_rows = []
+    for name, rows in by_name(path):
+        n_names += 1
+        n_rows += len(rows)
+        for hz in HORIZONS:
+            st = outcomes({name: rows}, hz)
+            for k in st:
+                tot_[hz][k] = [a + b for a, b in zip(tot_[hz][k], st[k])]
+        f = flow(rows, now=rows[-1]["t"])
+        if f and abs(f["net"]) >= 2:
+            now_rows.append("%s %s" % (name, "ऊपर" if f["net"] > 0 else "नीचे"))
+    if not n_names:
         return ["पैसा-कहाँ रिकॉर्ड: अभी कोई डेटा नहीं"]
-    n_rows = sum(len(v) for v in data.values())
-    lines = ["पैसा-कहाँ रिकॉर्ड (सिर्फ़ गिनती, सौदे पर असर नहीं): %d नाम • %d लाइनें" % (len(data), n_rows)]
+    lines = ["पैसा-कहाँ रिकॉर्ड (सिर्फ़ गिनती, सौदे पर असर नहीं): %d नाम • %d लाइनें" % (n_names, n_rows)]
     for hz in HORIZONS:
-        st = outcomes(data, hz)
+        st = tot_[hz]
         for k, lab in (("BULL", "ऊपर"), ("BEAR", "नीचे")):
             r, w, f = st[k]
             tot = r + w
             lines.append("  %d मिनट बाद • पैसा %s कहे: सही %d • ग़लत %d • सपाट %d%s" % (
                 hz // 60, lab, r, w, f, (" • सही %d%%" % round(100 * r / tot)) if tot else ""))
-    now_rows = []
-    for name, rows in data.items():
-        f = flow(rows, now=rows[-1]["t"])
-        if f and abs(f["net"]) >= 2:
-            now_rows.append("%s %s" % (name, "ऊपर" if f["net"] > 0 else "नीचे"))
     if now_rows:
         lines.append("  अभी पैसा: " + " • ".join(sorted(now_rows)[:14]))
     return lines

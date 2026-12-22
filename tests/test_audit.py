@@ -123,7 +123,7 @@ class AuditTests(unittest.TestCase):
             (datetime(2026,11,24,11,0,tzinfo=ist),False),
             (datetime(2026,11,8,14,20,tzinfo=ist),False),
             (datetime(2026,11,28,11,0,tzinfo=ist),False),
-            (datetime(2027,1,4,11,0,tzinfo=ist),False),
+            (datetime(2028,1,3,11,0,tzinfo=ist),False),
             (datetime(2026,11,25,8,30,tzinfo=ist),False),
             (datetime(2026,11,25,11,0,tzinfo=ist),True),
         )

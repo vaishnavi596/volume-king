@@ -3262,7 +3262,7 @@ def app_main(page:ft.Page):
                                 (" • "+str(row_.get("hit_rate"))+"%" if row_.get("hit_rate") is not None else "")+" • "+("20" if "@" not in str(sym_) else str(sym_).split("@")[1])+" min • not a vote"))
         events=[e for e in sig.get("events",[]) if isinstance(e,dict)][-8:] if not prefs.get("light_layout",True) else []   # B548: old flip list retired
         if events:
-            ctr.append(txt("Changes while you were away",14,GOLD,True))
+            ctr.append(txt("आपके पीछे हुए बदलाव",14,GOLD,True))
             for e in reversed(events):
                 try:when=datetime.fromtimestamp(int(e.get("t")),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")
                 except Exception:when="?"
@@ -3270,7 +3270,7 @@ def app_main(page:ft.Page):
                 ctr.append(note(when+" IST • "+str(e.get("symbol"))+" "+str(e.get("frame"))+" • "+str(e.get("from") or "—")+" → "+str(e.get("to"))+_fresh))
         closed=[x for x in paper_hb_cache.get("positions",[]) if x.get("status")=="CLOSED"][-3:]
         for x in reversed(closed):
-            ctr.append(note("Server paper closed "+str(x.get("symbol"))+" • "+str(x.get("reason"))+" • P&L ₹"+format(x.get("pnl",0),",.2f")))
+            ctr.append(note("पेपर सौदा बंद • "+str(x.get("symbol"))+" • "+desk.close_reason(x.get("reason"))+" • नेट ₹"+format(x["net_pnl"] if isinstance(x.get("net_pnl"),(int,float)) else (x.get("pnl") or 0),",.2f")))
         return section("SERVER • आपके पीछे",ft.Column(ctr,spacing=4))
     # B623 (owner 19 Dec "ओके ... बिल्ड करें"): one app, two segments. B624 (owner 19 Dec "हाँ, बनाओ"): crypto is its own 5th bottom tab
     # (page 7, Delta public data, PAPER ONLY, src/crypto_page.py, reads only the server's crypto service); NSE Home is back as it was.
@@ -11918,8 +11918,8 @@ console.log('BOT KING Lightweight Charts ready');
         return ctl
     def picks_card_build(b):
         if not b:
-            return card(ft.Column([txt("🎯 11 में से अभी लेने लायक",13,GOLD,True),txt("बोर्ड बाज़ार खुलने (9:15) के बाद, हर मिनट सर्वर से बनेगा",10,MUTED)],spacing=2))
-        head=[txt("🎯 11 में से अभी लेने लायक: %s"%b.get("now_n",0),13,GOLD,True),
+            return card(ft.Column([txt("🎯 अभी लेने लायक",13,GOLD,True),txt("बोर्ड बाज़ार खुलने (9:15) के बाद, हर मिनट सर्वर से बनेगा",10,MUTED)],spacing=2))
+        head=[txt("🎯 %d में से अभी लेने लायक: %s"%(len(b.get("rows") or []),b.get("now_n",0)),13,GOLD,True),
               ctxt([("✅%s लें  "%b.get("now_n",0),GREEN),("⏳%s रुकें  "%b.get("wait_n",0),GOLD),("❌%s नहीं"%b.get("no_n",0),RED)],11,True)]
         rows=[ft.Row(head,spacing=10,wrap=True,run_spacing=2)]
         for r in b["rows"][:12]:
@@ -11974,8 +11974,8 @@ console.log('BOT KING Lightweight Charts ready');
         parts=[]
         for i,k in enumerate(("T","C","F","O")):
             e=row.get(k) or {}
-            if i:parts.append((" • ",MUTED))
-            if type(e.get("b")) in (int,float) and type(e.get("s")) in (int,float):parts+=[(k+" ",GOLD),("▲%d "%round(e["b"]),GREEN),("▼%d"%round(e["s"]),RED)]
+            if i:parts.append(("  ",MUTED))   # B661: narrower, so the O box no longer falls onto a second line
+            if type(e.get("b")) in (int,float) and type(e.get("s")) in (int,float):parts+=[(k+" ",GOLD),("▲%d"%round(e["b"]),GREEN),("▼%d"%round(e["s"]),RED)]
             else:parts.append((k+" —",GOLD))
         return ctxt(parts,10,True)
     def pool_board_view(b):
@@ -12388,8 +12388,8 @@ console.log('BOT KING Lightweight Charts ready');
         body=_age+(_srv if _srv else head+cap2+cap3)+[note("पिछले दिन/हफ़्ता/महीना की रिपोर्ट"),bar]
         if rep.get("days"):
             for d in rep["days"][:6 if period=="day" else 4]:
-                body.append(txt(desk.report_line(d),12,GREEN if (d.get("pnl") or 0)>0 else RED if (d.get("pnl") or 0)<0 else GOLD))
-            body.append(txt("कुल लाभ-हानि (दिखे हुए): %+.2f"%(rep.get("total_pnl") or 0),13,WHITE,True))
+                body.append(txt(desk.report_line(d),12,GREEN if desk.day_net(d)>0 else RED if desk.day_net(d)<0 else GOLD))
+            body.append(txt(desk.total_line(rep),13,WHITE,True))
         elif rep:
             body.append(note("इस अवधि में कोई बंद ट्रेड नहीं"+(" • असली ऑर्डर बंद हैं" if desk_cache["mode"]=="LIVE" else "")))
         else:
@@ -13333,7 +13333,7 @@ console.log('BOT KING Lightweight Charts ready');
         period=desk_cache["period"]
         out=[]
         for d in (rep_.get("days") or [])[:6 if period=="day" else 4]:out.append(desk.report_line(d))
-        if rep_.get("days"):out.append("कुल लाभ-हानि (दिखे हुए): %+.2f"%(rep_.get("total_pnl") or 0))
+        if rep_.get("days"):out.append(desk.total_line(rep_))   # B661: after costs
         return out
     def desk_period_body():
         period=desk_cache["period"]
@@ -13345,7 +13345,7 @@ console.log('BOT KING Lightweight Charts ready');
         rep_=desk_cache.get("report") or {}
         body=[bar]
         for line,d in zip(desk_period_lines(),(rep_.get("days") or [])+[{}]):
-            pnl=d.get("pnl") or 0
+            pnl=desk.day_net(d)
             body.append(txt(line,12,GREEN if pnl>0 else RED if pnl<0 else GOLD if d else WHITE,not d))
         if not rep_:body.append(note("रिपोर्ट आ रही है…"))
         elif not rep_.get("days"):body.append(note("इस अवधि में कोई बंद सौदा नहीं"))

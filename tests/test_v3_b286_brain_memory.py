@@ -120,7 +120,7 @@ class Memory(unittest.TestCase):
         m.sync([dict(x) for x in eng.positions], None, c.t + 30)
         r = m.db.execute("SELECT status,reason,r_final FROM trades").fetchone()
         self.assertEqual(r[0:2], ("CLOSED", "STOP_LOSS"))
-        self.assertAlmostEqual(r[2], -1.0)
+        self.assertAlmostEqual(r[2], -1.1)   # B661: booked at the real price 989, not at the stop 990
 
     def test_entry_snapshot_uses_advisor_agreement(self):
         ctx = {"price": 100.0, "vwap": 99.0, "atr5": 1.0, "day_high": 101.0, "day_low": 98.0, "tone": "GOOD", "profile": None,

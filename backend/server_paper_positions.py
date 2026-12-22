@@ -101,6 +101,9 @@ class PaperEngine:
     def _save(self):
         if not self.path:
             return
+        for p in self.positions:   # B661: the last seen price of an open trade survives a restart (used only if its contract expires unseen)
+            if p.get("status") == "OPEN" and self._num(self.last_price.get(p.get("symbol"))):
+                p["mark"] = self.last_price[p["symbol"]]
         tmp = self.path + ".tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as fh:
@@ -559,7 +562,11 @@ class PaperEngine:
                 if p.get("averaged") and p.get("stop_if_averaged"):
                     stp = p["stop_if_averaged"]
                 if stp is not None and ((px <= stp) if buy else (px >= stp)):
-                    self._close(p, stp, "STOP_LOSS")
+                    # B661 (owner 22 Dec "हाँ"): a price that jumped past the stop is booked at the real price, not at the stop
+                    fill = stp if not self.STOP_FILL_LIVE else (min(stp, px) if buy else max(stp, px))
+                    if fill != stp:
+                        p["stop_slip"] = round(abs(fill - stp) * p["qty"], 2)   # rupees beyond the stop, for a fair comparison with the shadow tracks
+                    self._close(p, fill, "STOP_LOSS")
                     closed.append(dict(p))
                     continue
                 if p.get("levels"):
@@ -584,6 +591,50 @@ class PaperEngine:
                 self._level_dirty = False
         return closed
 
+    STOP_FILL_LIVE = True
+    EXPIRY_CLOSE_MIN = 15 * 60 + 16   # one minute after the bot's own 15:15 square-off
+
+    @staticmethod
+    def _expiry_of(p):
+        """The contract's expiry date from its label ("SENSEX 83300 PE 24Dec26"); None for a share or an unreadable label."""
+        from datetime import datetime
+        if p.get("kind") != "OPTION":
+            return None
+        try:
+            return datetime.strptime(str(p.get("symbol")).split()[-1], "%d%b%y").date()
+        except (ValueError, IndexError):
+            return None
+
+    def expire_due(self):
+        """B661: an option trade ends on its expiry day at 15:16 IST at the last price (carrying to other days stays as it is).
+        If the server was off then, it is closed at the last price seen. Returns the closed positions."""
+        from datetime import datetime, timezone, timedelta
+        t = datetime.fromtimestamp(self.clock(), timezone(timedelta(hours=5, minutes=30)))
+        late = t.hour * 60 + t.minute >= self.EXPIRY_CLOSE_MIN
+        closed = []
+        with self.lock:
+            for p in self.open_positions() + self.pending_positions():
+                day = self._expiry_of(p)
+                if day is None or not (t.date() > day or (t.date() == day and late)):
+                    continue
+                if p.get("status") == "PENDING":
+                    self._cancel(p, "EXPIRED")
+                    closed.append(dict(p))
+                    continue
+                px = self.last_price.get(p["symbol"])
+                if not self._num(px):
+                    if t.date() == day and t.hour * 60 + t.minute < 15 * 60 + 35:
+                        continue   # just restarted: the live price comes within seconds
+                    px = p.get("mark") if self._num(p.get("mark")) else p["entry"]
+                    p["expiry_px"] = "old"
+                self._close(p, px, "EXPIRY")
+                closed.append(dict(p))
+            if closed or (self.clock() - self._mark_at >= 300 and any(self._expiry_of(p) and self.last_price.get(p["symbol"]) != p.get("mark") for p in self.open_positions())):
+                self._mark_at = self.clock()
+                self._save()
+        return closed
+
+    _mark_at = 0.0
     _level_dirty = False
     TARGET_LOCK_PCT = 70.0   # B474: at the first target the stop jumps to lock this share of the gain
 
@@ -762,8 +813,9 @@ class PaperEngine:
             d["costs"] = round(d["costs"] + float(p.get("costs") or 0), 2)
             d["net"] = round(d["net"] + (p["net_pnl"] if self._fin(p.get("net_pnl")) else pnl), 2)   # B583
             d["trades"] += 1
-            d["wins"] += pnl > 0
-            d["losses"] += pnl < 0
+            _n = p["net_pnl"] if self._fin(p.get("net_pnl")) else pnl   # B661: won / lost after costs, like Home and the net total
+            d["wins"] += _n > 0
+            d["losses"] += _n < 0
             d["stop"] += p.get("reason") == "STOP_LOSS"
             d["target"] += p.get("reason") == "TARGET"
             d["pnl"] = round(d["pnl"] + pnl, 2)

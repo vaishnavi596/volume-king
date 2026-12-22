@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"src"))
 from v3_equity_session_calendar import (
-    IST,EQUITY_HOLIDAYS_2026,ist_clock,regular_equity_day,
+    IST,EQUITY_HOLIDAYS_2026,EQUITY_HOLIDAYS_2027,known_trading_holiday,ist_clock,regular_equity_day,
     regular_equity_hours,equity_refresh_window,equity_session_closed_detail
 )
 
@@ -53,11 +53,26 @@ class V3EquityHolidayCalendar(unittest.TestCase):
         with self.assertRaises(ValueError):
             regular_equity_hours(datetime(2026,11,25,11,0))
 
-    def test_unverified_2027_future_year_cannot_claim_live_or_refresh(self):
-        # An official 2027 NSE/BSE equity calendar has not been confirmed.
+    def test_2027_list_from_nse_circular_faop78112(self):
+        want={"2027-01-26":1,"2027-03-10":2,"2027-03-22":0,"2027-03-26":4,"2027-04-14":2,
+              "2027-04-15":3,"2027-04-19":0,"2027-05-17":0,"2027-06-16":2,"2027-10-29":4}
+        self.assertEqual(set(want),set(EQUITY_HOLIDAYS_2027))
+        for stamp,weekday in want.items():
+            with self.subTest(day=stamp):
+                date=datetime.fromisoformat(stamp).date()
+                self.assertEqual(date.weekday(),weekday)   # the weekday printed in the circular
+                day=dt(date.year,date.month,date.day)
+                self.assertFalse(regular_equity_hours(day))
+                self.assertTrue(known_trading_holiday(day))
+        for value in (dt(2027,1,1,11,30),dt(2027,1,4,9,15),dt(2027,12,31,14,0)):
+            self.assertTrue(regular_equity_hours(value))
+            self.assertFalse(known_trading_holiday(value))
+        self.assertIn("special Muhurat session not enabled",equity_session_closed_detail(dt(2027,10,29,18,30)))
+
+    def test_unverified_future_year_cannot_claim_live_or_refresh(self):
+        # An official 2028 NSE/BSE equity calendar has not been confirmed.
         # Weekday alone cannot authorize LIVE analysis or automatic Dhan polls.
-        for value in (dt(2027,1,4,9,15),dt(2027,1,4,11,30),
-                      dt(2027,12,31,14,0),dt(2028,1,3,12,0)):
+        for value in (dt(2028,1,3,9,15),dt(2028,1,3,12,0)):
             with self.subTest(day=value.date().isoformat()):
                 self.assertFalse(regular_equity_day(value))
                 self.assertFalse(regular_equity_hours(value))
@@ -70,7 +85,7 @@ class V3EquityHolidayCalendar(unittest.TestCase):
             (dt(2026,11,8,14,20),"special Muhurat session not enabled"),
             (dt(2026,11,28,11,0),"weekend"),
             (dt(2026,11,25,8,0),"outside regular market hours"),
-            (dt(2027,1,4,11,0),"official holiday calendar unavailable"),
+            (dt(2028,1,3,11,0),"official holiday calendar unavailable"),
         )
         for instant,reason in cases:
             with self.subTest(at=instant.isoformat()):

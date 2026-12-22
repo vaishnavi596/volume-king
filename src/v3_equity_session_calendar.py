@@ -4,6 +4,9 @@
 (12 Dec 2025) including 15-Jan-2026 subsequently published holiday.
 This static calendar is NOT an exchange-live status service. Unscheduled
 closures and special Muhurat timings must be separately authenticated.
+B661: 2027 schedule transcribed from NSE circular NSE/FAOP/78112 (No. 179/2026,
+22 Dec 2026): 10 weekday holidays; 29-Oct-2027 (Diwali Laxmi Pujan) has only a
+Muhurat session whose hours NSE has not announced yet, so it stays closed here.
 No network, broker calls or orders.
 """
 from datetime import datetime, timedelta, timezone
@@ -17,6 +20,14 @@ EQUITY_HOLIDAYS_2026=frozenset((
     "2026-10-20", "2026-11-10", "2026-11-24",
     "2026-12-25",
 ))
+EQUITY_HOLIDAYS_2027=frozenset((
+    "2027-01-26", "2027-03-10", "2027-03-22",
+    "2027-03-26", "2027-04-14", "2027-04-15",
+    "2027-04-19", "2027-05-17", "2027-06-16",
+    "2027-10-29",
+))
+EQUITY_HOLIDAYS={2026:EQUITY_HOLIDAYS_2026,2027:EQUITY_HOLIDAYS_2027}
+MUHURAT_DAYS=frozenset(("2026-11-08","2027-10-29"))
 # 08-Nov-2026 Muhurat is a separate special weekend session; regular
 # hours do not infer its session window or classify it as ordinary LIVE.
 
@@ -34,15 +45,21 @@ def regular_equity_day(now=None):
     clock=ist_clock(now)
     if clock.weekday()>=5:
         return False
-    # 2027+ cannot claim regular LIVE eligibility from weekday-only dates
+    # A year without a list cannot claim regular LIVE eligibility from weekday-only dates
     # until a separately verified, versioned NSE/BSE calendar is installed.
     # Fail closed: cached HIST analysis remains available, automatic polling
     # and LIVE eligibility are disabled for an unverified future year.
-    if clock.year>=2027:
+    if clock.year>=2026 and clock.year not in EQUITY_HOLIDAYS:
         return False
-    if clock.year==2026 and clock.date().isoformat() in EQUITY_HOLIDAYS_2026:
+    if clock.date().isoformat() in EQUITY_HOLIDAYS.get(clock.year,()):
         return False
     return True
+
+def known_trading_holiday(now=None):
+    """True only for a weekday that a verified list names as closed. Unlike regular_equity_day
+    an unlisted year is NOT called a holiday (the server's own clock checks use this)."""
+    clock=ist_clock(now)
+    return clock.date().isoformat() in EQUITY_HOLIDAYS.get(clock.year,())
 
 def equity_session_closed_detail(now=None):
     """User-facing OFF reason, never a claim that live quotes are verified.
@@ -51,11 +68,11 @@ def equity_session_closed_detail(now=None):
     its date alone cannot activate an ordinary NSE/BSE equity LIVE vote.
     """
     clock=ist_clock(now)
-    if clock.year>=2027:
+    if clock.year>=2026 and clock.year not in EQUITY_HOLIDAYS:
         return " • official holiday calendar unavailable"
-    if clock.year==2026 and clock.date().isoformat()=="2026-11-08":
+    if clock.date().isoformat() in MUHURAT_DAYS:
         return " • special Muhurat session not enabled"
-    if clock.year==2026 and clock.date().isoformat() in EQUITY_HOLIDAYS_2026:
+    if clock.date().isoformat() in EQUITY_HOLIDAYS.get(clock.year,()):
         return " • NSE/BSE trading holiday"
     if clock.weekday()>=5:
         return " • weekend"

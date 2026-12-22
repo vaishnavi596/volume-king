@@ -568,13 +568,13 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         lines.append("Dhan टोकन: समाप्ति %s • बचे %s घंटे" % (exp or "?", "%.1f" % left if left is not None else "?"))
         check("token", left is not None and left > 2, "hours_left=%s" % left)
 
-    try:   # B297: the static NSE holiday list only covers 2026; from 2027 the app fails closed (no LIVE analysis) until the official list is added
+    try:   # B297 / B661: each year needs its own NSE list; without it the app fails closed (no LIVE analysis) - warn from December of the year before
         import v3_equity_session_calendar as _cal
         t_ = datetime.fromtimestamp(now, IST)
-        have = hasattr(_cal, "EQUITY_HOLIDAYS_2027")
-        if (t_.year, t_.month) >= (2026, 12) and not have:
-            lines.append("छुट्टी सूची: 2027 की NSE सूची अभी नहीं जुड़ी • 1 जनवरी 2027 से लाइव विश्लेषण बंद रहेगा")
-            check("holiday_calendar", False, "2027 list missing")
+        _yr = t_.year if not hasattr(_cal, "EQUITY_HOLIDAYS_%d" % t_.year) else t_.year + 1
+        if (_yr == t_.year or t_.month == 12) and not hasattr(_cal, "EQUITY_HOLIDAYS_%d" % _yr):
+            lines.append("छुट्टी सूची: %d की NSE सूची अभी नहीं जुड़ी • 1 जनवरी %d से लाइव विश्लेषण बंद रहेगा" % (_yr, _yr))
+            check("holiday_calendar", False, "%d list missing" % _yr)
     except Exception:
         pass
     if paper_heartbeat:

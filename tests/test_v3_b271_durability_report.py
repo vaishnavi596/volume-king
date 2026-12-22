@@ -71,7 +71,7 @@ class Report(unittest.TestCase):
         t = [1_800_000_000.0]
         e = PaperEngine(clock=lambda: t[0])
         e.open("SBIN", "BUY", 10, 100.0, 95.0, 110.0)
-        e.open("ITC", "SELL", 5, 100.0, 105.0, 90.0)
+        e.open("ITC", "SELL", 6, 100.0, 105.0, 90.0)   # B661: a win is counted after the Rs 50 costs
         t[0] += 60
         e.observe({"SBIN": 94, "ITC": 89})
         rep = e.report(5)

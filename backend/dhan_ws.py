@@ -264,17 +264,27 @@ class WS:
 
 
 # ---------------- the feed ----------------
+try:
+    from v3_equity_session_calendar import known_trading_holiday   # B661
+except ImportError:
+    known_trading_holiday = None
+
+
+def _holiday(ist):
+    return bool(known_trading_holiday is not None and known_trading_holiday(ist))
+
+
 def market_hours(now):
     ist = datetime.fromtimestamp(now, IST)
     hm = ist.hour * 60 + ist.minute
-    return ist.weekday() < 5 and 9 * 60 <= hm <= 15 * 60 + 35
+    return not _holiday(ist) and ist.weekday() < 5 and 9 * 60 <= hm <= 15 * 60 + 35
 
 
 def core_hours(now):
     """09:15-15:30 IST on a weekday: the part of the day when a 10 s silence means the feed is broken."""
     ist = datetime.fromtimestamp(now, IST)
     hm = ist.hour * 60 + ist.minute
-    return ist.weekday() < 5 and 9 * 60 + 15 <= hm < 15 * 60 + 30
+    return not _holiday(ist) and ist.weekday() < 5 and 9 * 60 + 15 <= hm < 15 * 60 + 30
 
 
 def silence_limit(now):

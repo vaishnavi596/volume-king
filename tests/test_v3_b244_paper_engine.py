@@ -18,7 +18,7 @@ class PaperEngineTests(unittest.TestCase):
         self.assertEqual(e.observe({"TCS": 99}), [])
         closed = e.observe({"TCS": 94})
         self.assertEqual(closed[0]["reason"], "STOP_LOSS")
-        self.assertEqual(closed[0]["pnl"], -50.0)
+        self.assertEqual(closed[0]["pnl"], -60.0)   # B661: the price jumped past the stop (95 -> 94): booked at 94
         self.assertEqual(e.heartbeat()["open_count"], 0)
 
     def test_target_and_sell_side(self):

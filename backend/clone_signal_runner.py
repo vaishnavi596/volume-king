@@ -141,8 +141,16 @@ QUOTE_CLOSED_EVERY_S = 300
 CYCLE_DELAY_S = 3           # B263: run the signal cycle 3 s after each minute closes (was 8 s)
 
 
+try:
+    from v3_equity_session_calendar import known_trading_holiday   # B661
+except ImportError:
+    known_trading_holiday = None
+
+
 def in_session(now):
     ist = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
+    if known_trading_holiday is not None and known_trading_holiday(ist):
+        return False
     return ist.weekday() < 5 and (9, 14) <= (ist.hour, ist.minute) < (15, 32)
 
 

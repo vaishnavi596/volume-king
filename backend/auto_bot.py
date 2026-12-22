@@ -2351,7 +2351,7 @@ class AutoBot:
             if tgt_pct > 0 and mfe >= 0.5 * tgt_pct:
                 return ("GAVE_BACK", "दिशा सही थी पर मुनाफ़ा बचा नहीं: शिखर %+.1f%% (टारगेट %+.0f%% का आधा पार) फिर पलटा — बुकिंग/ट्रेल जल्दी चाहिए?" % (mfe, tgt_pct))
             if rs == "STOP_LOSS":
-                return ("WRONG_DIR", "शुरू से उलटा गया: शिखर सिर्फ़ %+.1f%%, स्टॉप (-%.0f%%) लगा — दिशा ग़लत" % (mfe, self._pct(e, st) if st else 0))
+                return ("WRONG_DIR", "शुरू से उलटा गया: शिखर सिर्फ़ %+.1f%%, स्टॉप (-%.0f%%) लगा — दिशा ग़लत" % (mfe, 100.0 * (e - st) / e if st and e else 0))
             return ("LOSS", "नुकसान: शिखर %+.1f%%, नीचे %+.1f%%, निकास %s" % (mfe, mae, rs))
         except Exception:
             return None
@@ -2376,7 +2376,7 @@ class AutoBot:
         _wn = [n for n in ((j.get("why") or {}).get("notes") or []) if "प्रीमियम-ताक़त" in str(n) or "चाल-अध्ययन" in str(n) or "अपेक्षित कमाई" in str(n)]
         if _wn:
             out.append("  एंट्री के समय: " + " | ".join(_wn))
-        reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़",
+        reason = {"STOP_LOSS": "स्टॉप लगा", "TARGET": "टारगेट लगा", "MANUAL": "हाथ से बंद", "SQUARE_OFF": "15:15 का स्क्वायर-ऑफ़", "EXPIRY": "एक्सपायरी पर बंद",
                   "BOT_TIME_STOP": "बोट: समय-स्टॉप", "BOT_EARLY_CUT": "बोट: 3 मिनट बाद -3%", "BOT_EARLY_CUT5": "बोट: 5 मिनट में -3%", "BOT_RED_CHECK": "बोट: शुरू में लाल", "BOT_NO_PROGRESS": "बोट: 15 मिनट चाल नहीं", "BOT_TRAIL": "बोट: ट्रेल", "BOT_MORNING_EXIT": "बोट: सुबह-खिड़की निकास", "BOT_SQUARE_OFF": "बोट: 15:15 स्क्वायर-ऑफ़", "BOT_STALE_EXIT": "बोट: पिछले दिन का सौदा निकाला"}.get(ex["reason"], str(ex["reason"]))
         if ex["reason"] == "STOP_LOSS" and isinstance(ex.get("pnl"), (int, float)) and ex["pnl"] >= 0:   # B540 (owner 12 Dec, TITAN): a stop raised above the entry and hit = profit kept, not a stop-loss
             reason = "ऊपर उठा स्टॉप लगा (मुनाफ़ा बचा)"
@@ -2688,6 +2688,9 @@ class AutoBot:
                     continue
                 first = (p.get("fills") or [{"price": p["entry"]}])[0]["price"]
                 if PLAIN_EXITS and (t.get("exp") or t.get("picked")):   # B652: plain trade - only its stop / target (paper engine) and the 15:15 square-off end it
+                    if TAP_RULES and t.get("picked") and not t.get("plain") and not p.get("tag") and self.deps.get("tag"):   # B661: a board trade from before this build / after a restart
+                        self.deps["tag"](t["id"], "सीधा")
+                        t["plain"] = 1
                     t["peak"] = max(t.get("peak", px), px)
                     continue
                 fv = self._flow(t, now)
@@ -3067,6 +3070,8 @@ class AutoBot:
         lots = max(1, int(round((min(tier, 3) if LOTS_SCALE_UP else 1) * factor * vfactor)))
         if lots < 2:
             target = min(target, round(prem * 1.15, 2))
+        if TAP_RULES:   # B661: the board shows the levels a tap really places (-7% / +5%), not the advisor's own
+            stop, target = round(prem * (1.0 - SIMPLE_STOP_PCT / 100.0), 2), round(prem * (1.0 + SIMPLE_PCT / 100.0), 2)
         wait = None
         try:
             w0 = None if (NO_DEEP_WAIT or SIG_LIMIT) else (plan.get("wait") or [{}])[0].get("premium")   # B651/B658: the board never shows the advisor's deep pull-back price
@@ -3196,6 +3201,12 @@ class AutoBot:
             if _sig_tap:
                 self._fstat("sig_place")
                 self._ms_add(pos, name, row["exp"], row["strike"], row["side"], _live, now)
+            if PLAIN_EXITS and TAP_RULES and self.deps.get("tag"):   # B661 (owner 22 Dec "हाँ"): a board trade ends at its own +5% / -7% too (untagged = stop lifted, target doubled)
+                try:
+                    self.deps["tag"](pos["id"], "सीधा")
+                    self.state["taken"][-1]["plain"] = 1
+                except Exception:
+                    pass
             self.state["last_trade"][name] = now
             _epx = wait_px if wait_px is not None else (_live or row["prem"])
             try:
@@ -3754,7 +3765,8 @@ class AutoBot:
         partial = None if (simple and PLAIN_EXITS) else (50.0 if lots >= 2 else None)   # B652: no half booking in the plain mode
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
-            notes.append("1 लॉट: टारगेट +15%")
+            if not simple:
+                notes.append("1 लॉट: टारगेट +15%")
         if simple and premium:   # B502 (owner 10 Dec): both straight and inverted trades use the same near levels (default +-5% of the entry premium) so the two are compared on equal terms
             stop, target = round(premium * (1.0 - SIMPLE_STOP_PCT / 100.0), 2), round(premium * (1.0 + SIMPLE_PCT / 100.0), 2)
             notes.append("सरल प्रयोग: स्टॉप -%g%% / टारगेट +%g%%%s" % (SIMPLE_STOP_PCT, SIMPLE_PCT, " • बीच में निकास नहीं" if PLAIN_EXITS else ""))
@@ -4376,7 +4388,8 @@ DA_OLD_S = 300
 
 SHADOW_DATA_S = 60      # C1: box data older than this at entry
 SHADOW_DAY_AGAINST = -0.3   # C3: the name already moved this much (%) against the trade since the open
-SHADOW_RR_MIN = 1.0     # C6: target distance / stop distance below this
+# C6: target distance / stop distance below this. B661: never above the plain rule's own ratio (5/7 = 0.71), else C6 "blocked" every trade; 0.02 = rounding room
+SHADOW_RR_MIN = 1.0 if SIMPLE_PCT >= SIMPLE_STOP_PCT else round(SIMPLE_PCT / SIMPLE_STOP_PCT - 0.02, 3)
 SHADOW_CODES = (("C1", "पुराना-डेटा"), ("C2", "स्टॉप-बाद"), ("C3", "दिन-उल्टा"), ("C4", "बीच-ज़ोन"), ("C5", "बॉक्स-असहमत"), ("C6", "अनुपात"),
                 ("C7", "डेल्टा-उल्टा"),   # B608: the D (delta) box leaned against the trade at entry
                 ("C8", "20मि-दोबारा"), ("C9", "T-उल्टा"))   # B645 (owner 21 Dec "हाँ, शैडो में जोड़ो"): shadow only, decide 24 Dec
@@ -4447,7 +4460,7 @@ def loss_c_lines(js):
     _be = [j for j in done if j["exit"]["pnl"] < 0 and j.get("entry") and j.get("peak") and 100.0 * (j["peak"] / j["entry"] - 1) >= SHADOW_BE_PCT]
     _bs = -sum(j["exit"]["pnl"] for j in _be)
     sp.append("BE%g बचाता n%d %+d→नेट %+d" % (SHADOW_BE_PCT, len(_be), _bs, net + _bs))
-    out.append("SH|नेट %+d|" % net + "|".join(sp))
+    out.append("SH|नेट %+d|" % net + "|".join(sp) + "|(सिर्फ़ बोट+बोर्ड के सौदे, दिन का कुल HS में)")
     return out
 
 
@@ -4609,7 +4622,7 @@ def compact_extra(journal, tape, day_start, fstat=None, cost_per_order=25.0, vix
     if js:
         net = sum(j["exit"]["pnl"] for j in done)
         cost = 2 * cost_per_order * len(done)
-        out.append("P|bot n%d|net%+d|cost~%d|gross~%+d|(बोट के सौदे, हाथ से बंद भी; आपके हाथ से खोले नहीं)" % (len(done), net, cost, net + cost))
+        out.append("P|bot n%d|net%+d|cost~%d|gross~%+d|(सिर्फ़ बोट + बोर्ड के सौदे; दिन का कुल नहीं, वह HS में)" % (len(done), net, cost, net + cost))
     dec = [r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)]
     per = {}
     for r in dec:
@@ -4807,7 +4820,7 @@ def pool_summary(cfg, state):
         return ["पूल: बंद"]
     ex = pool.get("extras") or []
     out = ["पूल (3 पक्के + %d चुने) • %s • चुने: %s" % (
-        int(pc.get("extras", POOL_EXTRAS)), "11 नामों पर सौदा चालू (चुने स्टॉक 1 लॉट)" if pc.get("trade_stocks") else "शैडो (चुने नामों पर सिर्फ़ निगरानी, सौदा सिर्फ़ NIFTY/BANKNIFTY/SENSEX)", ", ".join(ex) or "अभी नहीं")]
+        int(pc.get("extras", POOL_EXTRAS)), "चुने नामों पर भी सौदा चालू (स्टॉक 1 लॉट)" if pc.get("trade_stocks") else "शैडो (चुने नामों पर सिर्फ़ निगरानी, सौदा सिर्फ़ NIFTY/BANKNIFTY/SENSEX)", ", ".join(ex) or "अभी नहीं")]
     if pool.get("no_vote"):   # B549
         out.append("  वोट नहीं बनता (पूल में नहीं): " + ", ".join(pool["no_vote"]))
     _bn = [n for n in sorted(BENCH) if datetime.fromtimestamp(time.time(), IST).date().isoformat() < BENCH_UNTIL]

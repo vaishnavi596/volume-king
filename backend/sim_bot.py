@@ -533,6 +533,7 @@ class World:
             v = self.premium(label)
             if v:
                 prices[label] = v * (1 - half_spread(self.labels[label][0]))   # B462: stops / targets / exits trade at the bid
+        self.paper.STOP_FILL_LIVE = False   # B661: the sim walks only 4 points a minute - the candle's low is not the fill price
         self.paper.observe(prices)
 
     def run_day(self, day):

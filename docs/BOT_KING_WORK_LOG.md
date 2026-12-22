@@ -3673,3 +3673,15 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Hedge range switch: chips 5-35 % on each coin's LONG and SHORT; a tap sets stop_pct = X and steps = [X / (max_avg + 0.5)] (running trades: filled averages stay, the rest use the new step; the phone warns when the trade is already past the new stop). Chips green / red from an isolated-margin simulation at the side's leverage; capital line = start + all averages ($ and ~Rs at 88). coin_cfg side "range" is a display tag (0 when stop / steps are typed by hand).
 - Warnings on the hedge coin row: yellow "बड़ी चाल" on a <=10 % range when price used >=60 % of it, a strong trend is against the side, or the 24 h move > half the range; red when the range is unsafe at that leverage.
 - Daily loss limit per coin: coin_cfg[c].day_loss (default $40, hedge both sides) and coin_fb[c].day_loss (default $8); today's closed P&L per coin and bot (IST day) in engine.json "day"; when hit, no new entries that day (open trades keep running). Row "day" shown on the coin rows.
+
+## B661 (22 Dec night, owner "हाँ, 12 सुधार बनाओ" - the 12 points of the full review, paper only)
+- Calendar: 2027 NSE list (10 weekday holidays, circular NSE/FAOP/78112 of 22 Dec 2026). 29 Oct 2027 stays closed; its Muhurat hours are not announced. A year without a list still fails closed; the report warns from December of the year before. The calendar is now installed beside the gateway too: gateway, runner and live feed treat a listed holiday as closed (an unlisted year is NOT called a holiday there).
+- Board trades get the "सीधा" tag, so they end at +5 % / -7 % (untagged: stop lifted to 70 % of the gain, target doubled). A board trade already open without a tag gets it once. The board shows the same -7 % / +5 % levels a tap places.
+- Paper engine: a stop hit by a jump is booked at the real price (stop_slip = rupees beyond the stop). The shadow twins still book exactly at their stop: when comparing them with real trades, add stop_slip back. The simulator keeps the old rule.
+- Expiry: an option trade ends on its expiry day at 15:16 (reason EXPIRY). Server off then: closed later at the last price seen (expiry_px "old"). Carrying to other days is unchanged.
+- market_flow.report_lines works name by name: peak 220 -> 21 MB on the real 24 MB file, same text; the hourly trim is streamed too.
+- Period lines / total on the phone are net, gross in brackets; won / lost is counted after costs in report() and on Home.
+- C6 (shadow): limit = plain ratio - 0.02 (0.694 for 5/7), so it flags only trades worse than the plain rule. C4, C8 and the chase block are unchanged (Saturday).
+- Crypto: minutes missed by a service restart are replayed (they were already loaded, so nothing looked new); older minutes go to their own place; funding at 05:30 / 13:30 / 21:30 IST.
+- Texts: board heading counts its real names, the pool box line is narrower, "स्टॉप (-7%)" (was -8 %), P / SH lines say they hold only bot + board trades.
+- Tests changed on purpose: stop price after a jump (b244, b249, b286), win after costs (b271), 2028 instead of 2027 as the unlisted year (calendar, audit).

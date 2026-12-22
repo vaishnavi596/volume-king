@@ -2,7 +2,7 @@
 the paper order book; the phone just paints them. Changing a caption, a colour or the order of lines is then a server update, not a new app.
 Allowed button actions are fixed here and in the phone: 'close' (end an open trade) and 'cancel' (drop a waiting entry)."""
 
-REASON_HI = {"STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET": "टारगेट लगा", "MANUAL": "आपने बंद किया", "SQUARE_OFF": "दिन के अंत में बंद",
+REASON_HI = {"STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET": "टारगेट लगा", "MANUAL": "आपने बंद किया", "SQUARE_OFF": "दिन के अंत में बंद", "EXPIRY": "एक्सपायरी पर बंद",
              "EXPIRED": "प्रतीक्षा का समय निकला", "MANUAL_CANCEL": "आपने रद्द किया", "DAILY_LOSS": "रोज़ की हानि-सीमा"}
 
 

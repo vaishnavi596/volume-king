@@ -128,10 +128,21 @@ def load_equity_registry(path):
         return {}
 
 
+try:   # B661: the server knows the NSE holidays too (the installer puts the calendar beside this file)
+    from v3_equity_session_calendar import known_trading_holiday
+except ImportError:
+    known_trading_holiday = None
+
+
 def regular_session_now():
-    """True during NSE regular hours (IST weekdays 09:15-15:35)."""
+    """True during NSE regular hours (IST weekdays 09:15-15:35, never on a listed NSE holiday)."""
     ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-    return ist.weekday() < 5 and (9, 15) <= (ist.hour, ist.minute) < (15, 35)
+    if ist.weekday() >= 5 or not (9, 15) <= (ist.hour, ist.minute) < (15, 35):
+        return False
+    try:
+        return not (known_trading_holiday is not None and known_trading_holiday(ist))
+    except (TypeError, ValueError):
+        return True
 
 
 def option_levels_expiry(now=None):
@@ -3310,6 +3321,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def paper_poll_loop():
         while True:
+            try:   # B661: an expired contract gets no more prices, so its expiry is checked by the clock
+                paper.expire_due()
+            except Exception:
+                pass
             try:   # B390: while an option trade is open or waiting its premium is polled every 2 s (was 5 s) - stop/target/fill checks react 2.5x faster; the quote gate allows ~0.95 req/s, so 0.5/s here + the 0.33/s price lane still fits
                 _hot = bool(paper.open_instruments())
             except Exception:

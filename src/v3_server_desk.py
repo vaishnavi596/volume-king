@@ -29,12 +29,17 @@ def super_five_rows(scanner, now):
     return rows
 
 
+def close_reason(r):
+    return {"STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET": "टारगेट लगा", "EXPIRY": "एक्सपायरी पर बंद", "SQUARE_OFF": "15:15 पर बंद", "BOT_SQUARE_OFF": "15:15 पर बंद",
+            "MANUAL": "आपने बंद किया"}.get(r, "बंद")
+
+
 def order_line(o):
     """One order -> (text, colour). Colour: green profit, red loss, yellow near the stop-loss / waiting."""
     sym, side, qty = o.get("symbol"), o.get("side"), o.get("qty")
     if o.get("status") == "CLOSED":
         pnl = o.get("pnl") or 0
-        why = {"STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET": "टारगेट लगा"}.get(o.get("reason"), "बंद")
+        why = {"STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET": "टारगेट लगा", "EXPIRY": "एक्सपायरी पर बंद"}.get(o.get("reason"), "बंद")
         return "%s %s×%s • %s • निकास %s • %+.2f" % (sym, side, qty, why, o.get("exit"), pnl), "green" if pnl > 0 else "red" if pnl < 0 else "yellow"
     if o.get("status") == "PENDING":   # B303: waiting (limit) entry
         px, lim = o.get("ltp"), o.get("limit")
@@ -95,8 +100,25 @@ def order_tag(o, i, n):
 
 
 def report_line(d):
-    return "%s: %s ट्रेड • जीते %s • हारे %s • स्टॉप %s • टारगेट %s • कुल %+.2f" % (
-        d.get("day"), d.get("trades"), d.get("wins"), d.get("losses"), d.get("stop"), d.get("target"), d.get("pnl") or 0)
+    net, gross = day_net(d), d.get("pnl") or 0
+    tail = " (खर्च से पहले %+.2f)" % gross if abs(net - gross) >= 0.01 else ""
+    return "%s: %s ट्रेड • जीते %s • हारे %s • स्टॉप %s • टारगेट %s • नेट %+.2f%s" % (
+        d.get("day"), d.get("trades"), d.get("wins"), d.get("losses"), d.get("stop"), d.get("target"), net, tail)
+
+
+def day_net(d):
+    """B661: one day / week / month row after costs; an older server without the net figure falls back to the gross one."""
+    v = (d or {}).get("net")
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else ((d or {}).get("pnl") or 0)
+
+
+def total_line(rep):
+    """B661: the total of the days the server sent, after costs."""
+    v = (rep or {}).get("total_net")
+    gross = (rep or {}).get("total_pnl") or 0
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return "कुल लाभ-हानि (दिखे हुए, खर्च से पहले): %+.2f" % gross
+    return "कुल नेट (दिखे हुए): %+.2f%s" % (v, " (खर्च से पहले %+.2f)" % gross if abs(v - gross) >= 0.01 else "")
 
 
 def advice_line(item):
@@ -165,10 +187,12 @@ def dashboard_split(orders):
         v = o.get("net_pnl")
         realized += v if isinstance(v, (int, float)) else (o.get("pnl") or 0)
     floating = sum((o.get("floating_pnl") or 0) for o in live)
-    wins = sum(1 for o in closed if (o.get("pnl") or 0) > 0)
+    def _net(o):   # B661: won / lost after costs, like the total above it
+        return o["net_pnl"] if isinstance(o.get("net_pnl"), (int, float)) else (o.get("pnl") or 0)
+    wins = sum(1 for o in closed if _net(o) > 0)
     return {"closed": closed, "cancelled": cancelled, "live": live, "waiting": waiting,
             "realized": round(realized, 2), "floating": round(floating, 2), "total": round(realized + floating, 2),
-            "wins": wins, "losses": sum(1 for o in closed if (o.get("pnl") or 0) < 0)}
+            "wins": wins, "losses": sum(1 for o in closed if _net(o) < 0)}
 
 
 def pnl_head(sp):
