@@ -477,8 +477,10 @@ def fut_snapshot(key, symbol, today_iso, futures, idx_bars):
     lean = m_lean(lean_bars, 30)
     if not lean:
         return None
-    spot_by_t = {int(b[0]): float(b[4]) for b in idx_bars}
-    basis = [(int(b[0]), float(b[4]) - spot_by_t[int(b[0])]) for b in bars if int(b[0]) in spot_by_t]
+    _ois = resp.get("oi")
+    FUT_TAIL[symbol] = {"day": today_iso, "expiry": row[3], "bars": [list(b[:6]) for b in bars[-FUT_TAIL_KEEP:]],   # B662: the live futures price extends
+                        "oi": list(_ois[-FUT_TAIL_KEEP:]) if isinstance(_ois, list) and len(_ois) == len(bars) else None,   # this tail every few seconds
+                        "prev": index_prev_tail(key, symbol, today_iso) if F_PREV and len(bars) < F_NEED else None}
     out = {"expiry": row[3], "bullish": lean["bullish"], "bearish": lean["bearish"], "lean": lean["lean"],
            "strength": lean["strength"]}
     if pv:
@@ -493,11 +495,19 @@ def fut_snapshot(key, symbol, today_iso, futures, idx_bars):
         elif tilt != 0:
             out["bullish"] = round(50 + tilt / 2)
         out["bearish"] = 100 - out["bullish"]
+    return basis_step(out, bars, idx_bars, lean["bullish"])
+
+
+def basis_step(out, bars, idx_bars, lean_bullish):
+    """The index F's last step (B252), in its own function since B662 so that the live F of an index uses the same maths: when the futures
+    premium over the spot moved against the lean in the last 30 common minutes, the tilt is halved."""
+    spot_by_t = {int(b[0]): float(b[4]) for b in idx_bars or ()}
+    basis = [(int(b[0]), float(b[4]) - spot_by_t[int(b[0])]) for b in bars if int(b[0]) in spot_by_t]
     if len(basis) >= 31:
         change = basis[-1][1] - basis[-31][1]
         out["basis"] = round(basis[-1][1], 2)
         out["basis_change_30m"] = round(change, 2)
-        if (change > 0) != (lean["bullish"] > 50) and change != 0:
+        if (change > 0) != (lean_bullish > 50) and change != 0:
             out["bullish"] = round((out["bullish"] + 50) / 2)       # premium trend disagrees: halve the tilt
             out["bearish"] = 100 - out["bullish"]
             out["basis_agrees"] = False
@@ -549,6 +559,8 @@ def oi_snapshot(key, symbol, today_iso, expiry_cache, gap_s=0, chain_sink=None):
     share, reason = window_oi_change(metrics)
     if chain_sink is not None:   # B268: the whole chain summary is kept on the server (phones read it, not Dhan)
         chain_sink["metrics"] = {k: metrics.get(k) for k in ("ce_oi", "pe_oi", "pcr", "max_pain", "strike_count", "atm_window", "atm_window_status", "source", "freshness", "signal_eligible") if k in metrics}   # B317: the phone rejects a chain without source/freshness/signal_eligible
+        if type(metrics.get("fetched_at")) in (int, float):
+            chain_sink["at"] = metrics["fetched_at"]   # B662: when Dhan answered (a copy from the gateway's memory is not "now")
     row = {"expiry": exp[1], "pcr": metrics.get("pcr"), "max_pain": metrics.get("max_pain"), "reason": reason}
     if share:
         row.update(bullish=share[0], bearish=share[1])
@@ -1181,7 +1193,7 @@ def with_prev(day_bars, prev_bars, need=F_NEED):
 LIVE_F_MAX_GAP_S = 600   # the candle tail must end within 10 min of the live sample, else live bars would leave a hole
 
 
-def fut_row(day_bars, day_oi, expiry, now, day, prev=None):
+def fut_row(day_bars, day_oi, expiry, now, day, prev=None, name=None):
     """The F row (futures lean + build-up) from one day's futures bars. Same maths as before B553, shared by the candle and live paths.
     B590: `prev` (previous session's last bars) fills the lean window while today has fewer than 30 bars."""
     lean_bars, pv = with_prev(day_bars, prev)
@@ -1190,6 +1202,8 @@ def fut_row(day_bars, day_oi, expiry, now, day, prev=None):
         return None
     row = {"expiry": expiry, "bullish": lean["bullish"], "bearish": lean["bearish"],
            "lean": lean["lean"], "strength": lean["strength"], "t": int(now), "day": day}
+    if name in SYMBOLS:
+        row["lb"] = lean["bullish"]   # B662: the lean before the build-up step (basis_step compares the premium trend with it)
     if pv:
         row["pv"] = pv   # B590: how many of the 30 lean bars came from the previous session
     bu = futures_buildup(day_bars, day_oi) if futures_buildup and day_oi else None
@@ -1202,6 +1216,8 @@ def fut_row(day_bars, day_oi, expiry, now, day, prev=None):
         elif tilt != 0:
             row["bullish"] = round(50 + tilt / 2)
         row["bearish"] = 100 - row["bullish"]
+    if name in SYMBOLS:   # B662: an index: same last step as fut_snapshot, against the spot candles the runner already holds
+        basis_step(row, day_bars, (BOX_STATE.get("bars") or {}).get(name), row.pop("lb"))
     return row
 
 
@@ -1220,7 +1236,7 @@ def fut_refresh_name(key, name, futures, lo, today_iso, now):
         if day_bars:
             FUT_TAIL[name] = {"day": last_day, "expiry": futures[name][3], "bars": [list(b[:6]) for b in day_bars[-FUT_TAIL_KEEP:]],
                               "oi": (list(day_oi[-FUT_TAIL_KEEP:]) if day_oi else None), "prev": prev}
-        row = fut_row(day_bars, day_oi, futures[name][3], now, last_day, prev=prev)
+        row = fut_row(day_bars, day_oi, futures[name][3], now, last_day, prev=prev, name=name)
         if not row:
             return False
         row["src"] = "c"
@@ -1264,7 +1280,7 @@ def fut_live_update(name, live, now):
         del bars[:-FUT_TAIL_KEEP]
         if ois is not None:
             del ois[:-FUT_TAIL_KEEP]
-    row = fut_row(bars, ois if ois and len(ois) == len(bars) else None, tail.get("expiry"), lt, tail["day"], prev=tail.get("prev"))
+    row = fut_row(bars, ois if ois and len(ois) == len(bars) else None, tail.get("expiry"), lt, tail["day"], prev=tail.get("prev"), name=name)
     if not row:
         return False
     row["src"] = "live"
@@ -1575,6 +1591,295 @@ def chain_watchdog():
         chain_stall_note(time.time())
 
 
+def chain_turn(key, name, now, stats, gap_s=0):
+    """One chain call for one name: stores the chain, its O lean and the small study files. Returns "ok" / "none" (no direction) / "429" (Dhan's own
+    refusal) / "wait" (our own pacing or cooldown, Dhan was not asked) / "fail". B662: the time stored is the time Dhan ANSWERED, not "now"."""
+    try:
+        today_iso = datetime.fromtimestamp(now, IST).date().isoformat()
+        sink = {}
+        snap = oi_snapshot(key, name, today_iso, OI_EXPIRY_CACHE, gap_s=gap_s, chain_sink=sink)
+        _at = sink.get("at")
+        got = float(_at) if type(_at) in (int, float) and -5 <= time.time() - _at <= 120 else now
+        if sink.get("metrics") is not None and snap:
+            _was = (BOX_STATE["chains"].get(name) or {}).get("t")
+            BOX_STATE["chains"][name] = {"t": int(got), "expiry": snap.get("expiry"), "metrics": sink["metrics"]}
+            chain_stall_note(time.time(), True)
+            CHAIN_PACE.got(name, got, _was)
+            prev_oi_verify(name, snap.get("expiry"), sink["metrics"], today_iso)
+            if F18 is not None and name in ("NIFTY", "BANKNIFTY", "SENSEX"):
+                try:
+                    F18.update(name, snap, sink["metrics"], BOX_STATE["bars"].get(name), (QUOTE_PREV.get(name) or (None,))[0], now, _read_vix())
+                except Exception as exc:
+                    stats["last"] = ("f18 %s: %s" % (name, type(exc).__name__))[:80]
+            if OI_TIMELINE is not None:
+                try:
+                    import oi_lock as _olx
+                    _ch = _olx.side_change(sink["metrics"])
+                    OI_TIMELINE.record(name, (QUOTE_PREV.get(name) or (None,))[0], _ch["ce"], _ch["pe"], now, (snap or {}).get("bullish"))
+                    OI_TIMELINE.tick(now)
+                except Exception as exc:
+                    stats["last"] = ("oi_timeline %s: %s" % (name, type(exc).__name__))[:80]
+            if OI_LOCK is not None:
+                try:
+                    OI_LOCK.update(name, snap, sink["metrics"], (QUOTE_PREV.get(name) or (None,))[0], now)
+                except Exception as exc:
+                    stats["last"] = ("oi_lock %s: %s" % (name, type(exc).__name__))[:80]
+        if oi_result_apply(BOX_STATE, name, snap, sink.get("metrics") is not None, got):
+            stats["ok"] += 1
+            return "ok"
+        stats["none"] += 1
+        stats["last"] = ("%s: %s" % (name, (snap or {}).get("reason") or "no chain"))[:80]
+        BOX_STATE.setdefault("oi_why", {})[name] = oi_why_code((snap or {}).get("reason") or "no chain")   # B557
+        return "none"
+    except urllib.error.HTTPError as exc:
+        return chain_refused(name, exc, stats)
+    except Exception as exc:
+        stats["fail"] += 1
+        stats["last"] = "%s: %s" % (name, type(exc).__name__)
+        BOX_STATE.setdefault("oi_why", {})[name] = type(exc).__name__[:8]   # B557
+        return "fail"
+
+
+def chain_refused(name, exc, stats):
+    stats["fail"] += 1
+    try:
+        _body = " ".join(exc.read(300).decode("utf-8", "replace").split())[:100]   # B309: the gateway's reason incl. Dhan's code
+    except Exception:
+        _body = ""
+    stats["last"] = ("%s: HTTP %s %s" % (name, exc.code, _body)).strip()[:140]
+    BOX_STATE.setdefault("oi_why", {})[name] = str(exc.code)   # B557
+    if exc.code != 429:
+        return "fail"
+    try:
+        stage = exc.headers.get("X-BotKing-429-Stage") if exc.headers else None
+    except Exception:
+        stage = None
+    return "429" if stage in (None, "PROVIDER_QUOTA") else "wait"
+
+
+# ---- B662 (owner 23 Dec "429 लौटे नहीं, 4 + 35 का हिसाब अलग अलग रहे"): the chain lane ----
+# Market hours: only the 4 traded names, evenly spaced. 33 s per name (7.3 calls a minute) is the pace that ran the whole of 22 Dec without one 429;
+# 21 Dec had 429s at ~11 calls a minute. After a full day without a 429 the next day goes one step faster (30, then 26 s, never below).
+# One 429 puts it back to 33 s and it never speeds up by itself again. The other 35 shares get NO chain call in market hours: their live O comes from
+# their own connection (gateway, live-oi35.json) and needs only yesterday's closing OI, read here once in the evening (18:30) or, if missed, at 08:15.
+PACE_ON = bool(CHAIN_STOCKS) and os.environ.get("BOTKING_CHAIN_PACE", "1") != "0"
+PACE_STEPS = (33.0, 30.0, 26.0)
+PACE_FILE = OUT_FILE.parent / "chain-pace.json"
+PREV_OI_PATH = OUT_FILE.parent / "prev-oi.json"
+PREV_CHECK_FILE = OUT_FILE.parent / "prev-oi-check.json"
+SLOW_NAMES = tuple(x for x in STOCK_ROSTER if x not in CHAIN_STOCKS) if CHAIN_STOCKS else ()
+SLOW_PASS_GAP_S = 12.0
+SLOW_PASS_TRIES = 3
+
+
+class ChainPace:
+    """The fast names' spacing + today's counts; kept in chain-pace.json so a restart or an update carries the day on."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.att = {}   # name -> last attempt (memory only)
+        self.s = {"day": None, "step": PACE_STEPS[0], "hold": False, "hist": []}
+        self.saved = 0.0
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(d, dict) and d.get("step") in PACE_STEPS:
+                self.s = d
+        except (OSError, ValueError):
+            pass
+
+    @staticmethod
+    def clean_day(d, names=4):
+        """A full market day (first call by 09:20, last after 15:25, at least 85% of the planned calls) without a single 429."""
+        try:
+            return d["e"] == 0 and d["first"] <= "09:20" and d["last"] >= "15:25" and d["n"] >= 0.85 * 378 * 60 * names / d["step"]
+        except (KeyError, TypeError):
+            return False
+
+    def roll(self, now, names=4):
+        day = datetime.fromtimestamp(now, IST).date().isoformat()
+        s = self.s
+        if s.get("day") == day:
+            return
+        if s.get("day") and s.get("n"):
+            s.setdefault("hist", []).append({k: s.get(k) for k in ("day", "step", "n", "e", "first", "last")})
+            del s["hist"][:-10]
+            if self.clean_day(s, names) and not s.get("hold"):
+                s["step"] = PACE_STEPS[min(PACE_STEPS.index(s["step"]) + 1, len(PACE_STEPS) - 1)]
+        s.update(day=day, n=0, e=0, first=None, last=None, g={}, hit=[])
+
+    def gap(self, now, names):
+        self.roll(now, len(names))
+        try:
+            step = float(os.environ.get("BOTKING_CHAIN_STEP_S") or self.s["step"])
+        except ValueError:
+            step = self.s["step"]
+        return max(step, PACE_STEPS[-1]) / max(1, len(names))
+
+    def pick(self, names):
+        return min(names, key=lambda n: (self.att.get(n, 0), names.index(n)))
+
+    def note(self, name, now, result):
+        self.att[name] = now
+        s = self.s
+        hm = datetime.fromtimestamp(now, IST).strftime("%H:%M")
+        if in_session(now):
+            s["n"] = (s.get("n") or 0) + 1
+            s["first"] = s.get("first") or hm
+            s["last"] = hm
+        if result == "429":
+            s["e"] = (s.get("e") or 0) + 1
+            s["step"], s["hold"] = PACE_STEPS[0], True
+            s.setdefault("hit", []).append([hm, name])
+            del s["hit"][:-12]
+        if result == "429" or now - self.saved >= 60:
+            self.save(now)
+
+    def got(self, name, t, was):
+        """Real seconds between two answers of Dhan for the same name today: [count, sum, longest]."""
+        if type(was) in (int, float) and 0 < t - was < 3600 and in_session(t) and in_session(was):
+            g = self.s.setdefault("g", {}).setdefault(name, [0, 0, 0])
+            g[0] += 1
+            g[1] += int(t - was)
+            g[2] = max(g[2], int(t - was))
+
+    def save(self, now):
+        self.saved = now
+        try:
+            atomic_write(self.path, json.dumps(self.s, separators=(",", ":")))
+        except Exception:
+            pass
+
+
+CHAIN_PACE = ChainPace(PACE_FILE)
+
+
+def fast_chain_time(now):
+    """09:10-15:45 of a trading day (and the 09:14-15:32 session itself): the paced lane; every other hour is the quiet one."""
+    return in_session(now) or not data_quiet(now)
+
+
+def next_trading_day(now):
+    d = datetime.fromtimestamp(now, IST)
+    for k in range(1, 12):
+        n = d + timedelta(days=k)
+        if regular_equity_day is not None and regular_equity_day(n):
+            return n.date().isoformat()
+    return None
+
+
+def prev_oi_load():
+    try:
+        d = json.loads(PREV_OI_PATH.read_text(encoding="utf-8"))
+        return d["names"] if isinstance(d.get("names"), dict) else {}
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return {}
+
+
+SLOW_PASS = {"key": None, "tries": {}, "e429": 0}
+
+
+def slow_pass_job(now):
+    """(which, for_day, name) of the next closing-OI read, or None. which: "e" = 18:30 to midnight of a trading day (for the next trading day),
+    "m" = 08:15-08:58 of a trading day (for today, what the evening missed). Never while the market or its refresh window is open."""
+    if not SLOW_NAMES or regular_equity_day is None or fast_chain_time(now):
+        return None
+    d = datetime.fromtimestamp(now, IST)
+    if not regular_equity_day(d):
+        return None
+    hm = d.hour * 60 + d.minute
+    if hm >= 18 * 60 + 30:
+        which, day = "e", next_trading_day(now)
+    elif 8 * 60 + 15 <= hm < 8 * 60 + 58:
+        which, day = "m", d.date().isoformat()
+    else:
+        return None
+    if day is None:
+        return None
+    if SLOW_PASS["key"] != (which, day):
+        SLOW_PASS.update(key=(which, day), tries={}, e429=0)
+    if SLOW_PASS["e429"] >= 4:   # Dhan keeps refusing: leave it for the next window
+        return None
+    have = prev_oi_load()
+    todo = [n for n in list(SLOW_NAMES) + sorted(set(oi_names())) if (have.get(n) or {}).get("for") != day and SLOW_PASS["tries"].get(n, 0) < SLOW_PASS_TRIES]
+    if not todo:
+        return None
+    return which, day, min(todo, key=lambda n: SLOW_PASS["tries"].get(n, 0))
+
+
+def slow_pass_turn(key, job, now, stats):
+    """One share's full chain while the market is closed: its closing OI goes to prev-oi.json (tomorrow's "yesterday"), the chain itself to the store
+    the phone reads. The 4 fast names are saved too, only to compare our saved OI with Dhan's previous_oi the next morning."""
+    which, day, name = job
+    SLOW_PASS["tries"][name] = SLOW_PASS["tries"].get(name, 0) + 1
+    try:
+        sink = {}
+        snap = oi_snapshot(key, name, day, OI_EXPIRY_CACHE, gap_s=SLOW_PASS_GAP_S, chain_sink=sink)
+        oi = market_flow.closing_oi(sink.get("metrics")) if market_flow and snap else None
+        if not oi:
+            stats["none"] += 1
+            stats["last"] = "%s: closing OI missing" % name
+            return "none"
+        have = prev_oi_load()
+        have[name] = {"for": day, "exp": snap.get("expiry"), "oi": oi, "t": int(now), "src": which}
+        atomic_write(PREV_OI_PATH, json.dumps({"v": 1, "at": int(now), "names": have}, separators=(",", ":")))
+        rows = ((sink["metrics"] or {}).get("atm_window") or {}).get("rows") or []
+        if name in SLOW_NAMES and sum((r["ce"].get("oi") or 0) + (r["pe"].get("oi") or 0) for r in rows) > 0:
+            t = int(now) if which == "e" else int(last_close_end(now) or now)   # a morning read shows the last close, so it carries that time
+            BOX_STATE["chains"][name] = {"t": t, "expiry": snap.get("expiry"), "metrics": sink["metrics"]}
+            if which == "e":
+                oi_result_apply(BOX_STATE, name, snap, True, now)
+            chains_save()
+        stats["ok"] += 1
+        return "ok"
+    except urllib.error.HTTPError as exc:
+        r = chain_refused(name, exc, stats)
+        if r == "429":
+            SLOW_PASS["e429"] += 1
+        return r
+    except Exception as exc:
+        stats["fail"] += 1
+        stats["last"] = "%s: %s" % (name, type(exc).__name__)
+        return "fail"
+
+
+def prev_oi_verify(name, expiry, metrics, today_iso):
+    """Once a day per fast name: our saved closing OI against Dhan's previous_oi in today's first chain (report line PV). Never raises."""
+    try:
+        chk = BOX_STATE.setdefault("pv_chk", {"day": None, "v": {}})
+        if chk["day"] != today_iso:
+            chk.update(day=today_iso, v={})
+        if name in chk["v"] or not in_session(time.time()):
+            return
+        e = prev_oi_load().get(name) or {}
+        if e.get("for") != today_iso:
+            chk["v"][name] = None
+        elif str(e.get("exp")) != str(expiry):
+            chk["v"][name] = "exp"
+        else:
+            chk["v"][name] = list(market_flow.prev_oi_check(e, metrics))
+        atomic_write(PREV_CHECK_FILE, json.dumps(chk, separators=(",", ":")))
+    except Exception:
+        pass
+
+
+def fast_chain_lap(key, now, stats):
+    """One paced call for the fast name that has waited longest; returns how many seconds to sleep before the next one."""
+    fast = sorted(set(oi_names()), key=lambda n: (SYMBOLS + STOCK_ROSTER).index(n))
+    gap = CHAIN_PACE.gap(now, fast)
+    name = CHAIN_PACE.pick(fast)
+    r = chain_turn(key, name, now, stats, gap_s=gap)
+    CHAIN_PACE.note(name, now, r)
+    BOX_STATE["pace_n"] = BOX_STATE.get("pace_n", 0) + 1
+    if BOX_STATE["pace_n"] % 2 == 0:
+        stock_state_save()
+        chains_save()
+    gap = CHAIN_PACE.gap(now, fast)
+    left = now + gap - time.time()
+    if left <= 0:   # the turn needed an expiry list first (two calls), or Dhan was very slow: a full gap again, never two calls close together
+        left = gap
+    return max(1.0, 12.0 if r == "429" else 0.0, left)
+
+
 def oi_loop(key):
     """B264/B268: option-chain OI leans and the full chain summaries in their own thread, one name every ~OI_CALL_GAP_S s
     (Dhan allows one chain call per ~3 s), so the minute cycle is never delayed. Phones read the result, not Dhan."""
@@ -1587,6 +1892,15 @@ def oi_loop(key):
         if _w:
             time.sleep(min(_w, 30))
             continue
+        if PACE_ON:   # B662: the 4 fast names evenly paced in market hours; the 35 slow shares once, only while the market is closed
+            if fast_chain_time(now):
+                time.sleep(fast_chain_lap(key, now, stats))
+                continue
+            _job = slow_pass_job(now)
+            if _job:
+                _r = slow_pass_turn(key, _job, now, stats)
+                time.sleep(60.0 if _r == "429" else SLOW_PASS_GAP_S)
+                continue
         fx = oi_focus(now, names)
         _ord = [x for x in (BOX_STATE.get("order_names") or []) if x in names]
         if _ord:   # B317 order mode: the open order's chain every turn (about every 3-4 s), the round robin only in between
@@ -1638,58 +1952,16 @@ def oi_loop(key):
                 time.sleep(60 if BOX_STATE["oi_quiet"] >= n else 1)   # a whole lap with nothing to fetch: look again in a minute
                 continue
             BOX_STATE["oi_quiet"] = 0
-        try:
-            today_iso = datetime.fromtimestamp(now, IST).date().isoformat()
-            sink = {}
-            snap = oi_snapshot(key, name, today_iso, OI_EXPIRY_CACHE, gap_s=OI_CALL_GAP_S, chain_sink=sink)
-            if sink.get("metrics") is not None and snap:
-                BOX_STATE["chains"][name] = {"t": int(now), "expiry": snap.get("expiry"), "metrics": sink["metrics"]}
-                chain_stall_note(time.time(), True)
-                if F18 is not None and name in ("NIFTY", "BANKNIFTY", "SENSEX"):
-                    try:
-                        F18.update(name, snap, sink["metrics"], BOX_STATE["bars"].get(name), (QUOTE_PREV.get(name) or (None,))[0], now, _read_vix())
-                    except Exception as exc:
-                        stats["last"] = ("f18 %s: %s" % (name, type(exc).__name__))[:80]
-                if OI_TIMELINE is not None:
-                    try:
-                        import oi_lock as _olx
-                        _ch = _olx.side_change(sink["metrics"])
-                        OI_TIMELINE.record(name, (QUOTE_PREV.get(name) or (None,))[0], _ch["ce"], _ch["pe"], now, (snap or {}).get("bullish"))
-                        OI_TIMELINE.tick(now)
-                    except Exception as exc:
-                        stats["last"] = ("oi_timeline %s: %s" % (name, type(exc).__name__))[:80]
-                if OI_LOCK is not None:
-                    try:
-                        OI_LOCK.update(name, snap, sink["metrics"], (QUOTE_PREV.get(name) or (None,))[0], now)
-                    except Exception as exc:
-                        stats["last"] = ("oi_lock %s: %s" % (name, type(exc).__name__))[:80]
-            if oi_result_apply(BOX_STATE, name, snap, sink.get("metrics") is not None, now):
-                stats["ok"] += 1
-            else:
-                stats["none"] += 1
-                stats["last"] = ("%s: %s" % (name, (snap or {}).get("reason") or "no chain"))[:80]
-                BOX_STATE.setdefault("oi_why", {})[name] = oi_why_code((snap or {}).get("reason") or "no chain")   # B557
-        except urllib.error.HTTPError as exc:
-            stats["fail"] += 1
-            try:
-                _body = " ".join(exc.read(300).decode("utf-8", "replace").split())[:100]   # B309: the gateway's reason incl. Dhan's code
-            except Exception:
-                _body = ""
-            stats["last"] = ("%s: HTTP %s %s" % (name, exc.code, _body)).strip()[:140]
-            BOX_STATE.setdefault("oi_why", {})[name] = str(exc.code)   # B557
-            if exc.code == 429:   # shared Dhan limit (phones, index lane): retry the same name after a longer pause
-                if not picked_focus:
-                    BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] - 1) % n
-                time.sleep(OI_BACKOFF_S if not picked_focus else 8)   # B368: a refused turn for the chain a phone is VIEWING retries in 8 s (the gateway refuses locally during its own cooldown, no extra Dhan hit) - 31 s per refusal kept the viewed chain 260 s old
-        except Exception as exc:
-            stats["fail"] += 1
-            stats["last"] = "%s: %s" % (name, type(exc).__name__)
-            BOX_STATE.setdefault("oi_why", {})[name] = type(exc).__name__[:8]   # B557
+        _res = chain_turn(key, name, now, stats, gap_s=OI_CALL_GAP_S)
+        if _res in ("429", "wait"):   # shared Dhan limit (phones, index lane): retry the same name after a longer pause
+            if not picked_focus:
+                BOX_STATE["oi_cursor"] = (BOX_STATE["oi_cursor"] - 1) % n
+            time.sleep(OI_BACKOFF_S if not picked_focus else 8)   # B368: a refused turn for the chain a phone is VIEWING retries in 8 s (the gateway refuses locally during its own cooldown, no extra Dhan hit) - 31 s per refusal kept the viewed chain 260 s old
         if BOX_STATE["oi_cursor"] % 8 == 0:
             stock_state_save()
             chains_save()
         _mo = bool((BOX_STATE.get("last_out") or {}).get("market_open")) or in_session(time.time())   # B556: the fast gap from 09:14, even when the minute cycle's copy is stale
-        time.sleep(OI_CALL_GAP_S if (_ord or _mo or len(BOX_STATE["oi"]) < OI_STEADY_COUNT) else OI_STEADY_GAP_S)   # B317: order mode keeps the fast gap; B442: market hours too (shortlist + batch chains every ~90 s)
+        time.sleep(OI_STEADY_GAP_S if PACE_ON else OI_CALL_GAP_S if (_ord or _mo or len(BOX_STATE["oi"]) < OI_STEADY_COUNT) else OI_STEADY_GAP_S)   # B317: order mode keeps the fast gap; B442: market hours too (shortlist + batch chains every ~90 s)
 
 
 def candles_save():
@@ -2241,6 +2513,54 @@ def _copy(d):
     return {}
 
 
+def chain_for_record(name, now):
+    """B662: the money recorder gets a chain only while it is current; before, a share's chain of an earlier hour or day was written as this minute's."""
+    c = BOX_STATE["chains"].get(name)
+    return c if isinstance(c, dict) and type(c.get("t")) in (int, float) and now - c["t"] <= 600 else None
+
+
+GRP_FILE = OUT_FILE.parent / "grp-ages.json"
+
+
+def group_ages(now, rows):
+    """B662: once a minute in the session, the real age (s) of the data of both groups: [HH:MM, oldest chain / O / F of the 4, middle O age + names with O,
+    middle F age + names with F of the 35]. The report's GP line shows now, the usual and the worst of the day. Never raises."""
+    try:
+        if not in_session(now) or now - BOX_STATE.get("grp_t", 0) < 60:
+            return
+        BOX_STATE["grp_t"] = now
+        day = datetime.fromtimestamp(now, IST).date().isoformat()
+        g = BOX_STATE.get("grp")
+        if g is None:
+            try:
+                g = json.loads(GRP_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                g = {}
+        if g.get("day") != day:
+            g = {"day": day, "s": []}
+        BOX_STATE["grp"] = g
+        fast = [n for n in rows if n not in SLOW_NAMES and (n in SYMBOLS or n in CHAIN_STOCKS)]
+
+        def box_age(n, b):
+            t = (rows[n].get(b) or {}).get("t") if isinstance(rows[n].get(b), dict) else None
+            return int(max(0, now - t)) if type(t) in (int, float) and t >= session_start(now) else None
+
+        def worst(v):
+            return None if not v or None in v else max(v)
+
+        def mid(v):
+            v = sorted(x for x in v if x is not None)
+            return [v[len(v) // 2] if v else None, len(v)]
+        ch = [(BOX_STATE["chains"].get(n) or {}).get("t") for n in fast]
+        g["s"].append([datetime.fromtimestamp(now, IST).strftime("%H:%M"), worst([int(now - t) if t else None for t in ch]),
+                       worst([box_age(n, "O") for n in fast]), worst([box_age(n, "F") for n in fast])]
+                      + mid([box_age(n, "O") for n in rows if n in SLOW_NAMES]) + mid([box_age(n, "F") for n in rows if n in SLOW_NAMES]))
+        del g["s"][:-400]
+        atomic_write(GRP_FILE, json.dumps(g, separators=(",", ":")))
+    except Exception:
+        pass
+
+
 def box_publish(now):
     """Assemble the one-call table from the rows, share leans and the last cycle's index leans."""
     if box_table is None:
@@ -2253,7 +2573,9 @@ def box_publish(now):
             _lvf = market_flow.read_live(str(OUT_FILE.parent / market_flow.LIVE_FILE_NAME), now)
             BOX_STATE["live_n"] = len(_lvf)
             for _n, _s in _lvf.items():
-                if _n in STOCK_ROSTER:
+                if _n in SLOW_NAMES and now - ((STOCK_STATE["fut"].get(_n) or {}).get("t") or 0) < 55:
+                    continue   # B662: a slow share's F once a minute
+                if _n in STOCK_ROSTER or _n in SYMBOLS:   # B662: the indices' F from the live future too (was the 5-minute candle turn only)
                     fut_live_update(_n, _s, now)
         except Exception:
             pass
@@ -2283,7 +2605,19 @@ def box_publish(now):
                 _c = oi.get(_n)
                 if isinstance(_c, dict) and type(_c.get("t")) in (int, float) and abs(_e["t"] - _c["t"]) <= 60 and _c.get("expiry") == _e.get("exp"):
                     _cmp.add(_day, _n, _c["t"], _c.get("bullish"), _sh[0])
-            BOX_STATE["lo_stat"] = {"on": _lo_on, "n": len(live_o), "rd": len(_rd), "cmp_n": _cmp.n, "cmp_same": _cmp.same}
+            if SLOW_NAMES:   # B662: the slow shares' live O (their own file, once a minute); a fast name is never taken from it
+                _w35 = market_flow.read_json(str(OUT_FILE.parent / market_flow.LIVE_OI35_FILE))
+                for _n, _e in market_flow.live_oi_rows(_w35, now, market_flow.LIVE_OI35_MAX_AGE_S).items():
+                    if _n not in SLOW_NAMES or _n in live_o:
+                        continue
+                    _sh, _why = window_oi_change(market_flow.live_o_metrics(_e))
+                    if _sh:
+                        live_o[_n] = {"bullish": _sh[0], "bearish": _sh[1], "expiry": _e.get("exp"), "t": _e["t"]}
+                    else:
+                        BOX_STATE.setdefault("oi_why", {})[_n] = oi_why_code(_why)
+                for _n, _c in (_w35.get("why") or {}).items():
+                    BOX_STATE.setdefault("oi_why", {})[_n] = str(_c)
+            BOX_STATE["lo_stat"] = {"on": _lo_on, "n": sum(1 for _n in live_o if _n not in SLOW_NAMES), "n35": sum(1 for _n in live_o if _n in SLOW_NAMES), "rd": len(_rd), "cmp_n": _cmp.n, "cmp_same": _cmp.same}
             if not _lo_on:
                 live_o = {}
         except Exception as exc:
@@ -2325,7 +2659,7 @@ def box_publish(now):
                 return futs.get(n)
             FLOW_REC.tick(now, list(SYMBOLS) + list(STOCK_ROSTER),
                           lambda n: float((BOX_STATE["bars"].get(n) or [[0, 0, 0, 0, 0]])[-1][4] or 0),
-                          _fut_of, lambda n: BOX_STATE["chains"].get(n), lambda n: (BOX_STATE["rows"].get(n) or {}).get("O"))
+                          _fut_of, lambda n: chain_for_record(n, now), lambda n: (BOX_STATE["rows"].get(n) or {}).get("O"))
         except Exception:
             pass
     if (not market_open) and market_flow is not None and now - ARCHIVE_STATE["t"] > 600:   # B461: keep every finished day's recorder rows for the simulator
@@ -2344,6 +2678,7 @@ def box_publish(now):
     text = json.dumps(table, separators=(",", ":"))
     if len(text.encode("utf-8")) < 250000:
         atomic_write(BOX_FILE, text + "\n")
+    group_ages(now, rows)   # B662
     return {"rows": len(rows), "with_T": sum(1 for r in rows.values() if r.get("T"))}
 
 

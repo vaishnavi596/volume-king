@@ -68,7 +68,8 @@ def ages(base, now):
     for k, src in (("cy", "cy_t"), ("sf", "sr_ok_t"), ("so", "oi_ok_t")):
         out[k] = int(now - dg[src]) if type(dg.get(src)) in (int, float) else None
     out["e"] = ",".join(str(dg[k]) for k in ("cy_err", "sr_err") if dg.get(k)) or None
-    out["feed"] = feed_stats(ws, b, now)   # B572
+    out["feed"] = dict(feed_stats(ws, b, now), opt35=ws.get("opt35") if isinstance(ws.get("opt35"), dict) else None,   # B572, B662
+                       pace=_json(base / "chain-pace.json") or {}, pv=_json(base / "prev-oi-check.json") or {})
     ox = dg.get("ox") if isinstance(dg.get("ox"), list) else []   # B557: names with no O lean today and why
     out["ox"] = ",".join("%s:%s" % (str(x[0])[:10], str(x[1])[:6]) for x in ox if isinstance(x, (list, tuple)) and len(x) == 2) or None
     return out
@@ -186,6 +187,16 @@ def line(base, now, trades=None, wins=None, pnl=None, arm=None):
             parts.append("po=" + _pre_code(fd["pre"]))
         parts.append("lo=" + ("off" if lo.get("on") is False else "%s:%s/%s" % (_fmt(lo.get("n")), _fmt(lo.get("cmp_same")), _fmt(lo.get("cmp_n")))))
         parts.append("su=" + _fmt(fd.get("su")))
+        o3 = fd.get("opt35")   # B662: the slow shares' connection on:contracts:live O / shares[!why off]:reconnects
+        if o3:
+            parts.append("w3=%d:%s:%s/%s%s:%s" % (1 if o3.get("connected") else 0, _fmt(o3.get("subs")), _fmt(lo.get("n35")), _fmt(o3.get("names")),
+                                                 ("!" + str(o3["off"]).replace(" ", "")) if o3.get("off") else "", max(0, (o3.get("connects") or 1) - 1)))
+        pc = fd.get("pace") or {}
+        if pc.get("day"):   # chain pace: seconds per name : real calls : 429s
+            parts.append("cp=%s:%s:%s" % (_fmt(pc.get("step")), _fmt(pc.get("n")), _fmt(pc.get("e"))))
+        pv = fd.get("pv") or {}
+        if pv.get("day") == datetime.fromtimestamp(now, IST).date().isoformat():   # our saved closing OI against Dhan's previous_oi on the fast names
+            parts.append("pv=" + ",".join("%s:%s" % (str(k)[:4], ("%s/%s" % (v[1], v[0])) if isinstance(v, list) and len(v) == 3 else v or "-") for k, v in sorted((pv.get("v") or {}).items())))
         _w = fd.get("why") or {}   # B581: gateway live-O windows: all/complete:first missing field counts (o=OI p=prev OI l=price) [!error]
         parts.append("lw=%s:%s:%s:o%sp%sl%s%s" % (_fmt(fd.get("win")), _fmt(fd.get("win_ok")), _fmt(lo.get("rd")), _w.get("oi", 0), _w.get("poi", 0), _w.get("ltp", 0),
                                               ("!" + str(fd["lerr"])) if fd.get("lerr") else ""))
@@ -196,7 +207,8 @@ def key_line():
     return ("कोड: tr=सौदे/जीत pnl=आज का P&L ws=WS(1/0):टिक-उम्र F/O/C=बीच/90%% उम्र (s) q=भाव-तालिका उम्र "
             "live=लाइव फ्यूचर्स नाम sw=कैंडल चक्र s rs=गेटवे RAM MB av=खाली RAM MB arm=ARM मिली qt=बाज़ार बंद "
             "cy/sf/so=मिनट-चक्र/फ्यूचर्स/चेन आख़िरी सफल (s पहले) e=आख़िरी गड़बड़ी on=आज की O वाले नाम ox=बिना O वाले नाम:वजह "
-            "dr=आज फ़ीड रुकी:सबसे लंबी s wo=ऑप्शन कनेक्शन:टिक-उम्र:सदस्य po=09:10/09:14 जाँच lo=लाइव O नाम:चेन से मेल/तुलना su=वॉल्यूम उछाल lw=लाइव O विंडो:पूरी:रनर ने पढ़ी:कमी o=OI p=पिछला OI l=भाव")
+            "dr=आज फ़ीड रुकी:सबसे लंबी s wo=ऑप्शन कनेक्शन:टिक-उम्र:सदस्य po=09:10/09:14 जाँच lo=लाइव O नाम:चेन से मेल/तुलना su=वॉल्यूम उछाल lw=लाइव O विंडो:पूरी:रनर ने पढ़ी:कमी o=OI p=पिछला OI l=भाव "
+            "w3=35 शेयरों का कनेक्शन:कॉन्ट्रैक्ट:O वाले/कुल:दोबारा जुड़ा cp=4 की चेन हर नाम s:कॉल:429 pv=सहेजा OI Dhan से मिला/जाँचा")
 
 
 def write(base, now, **kw):

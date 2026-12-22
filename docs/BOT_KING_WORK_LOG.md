@@ -3685,3 +3685,15 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Crypto: minutes missed by a service restart are replayed (they were already loaded, so nothing looked new); older minutes go to their own place; funding at 05:30 / 13:30 / 21:30 IST.
 - Texts: board heading counts its real names, the pool box line is narrower, "स्टॉप (-7%)" (was -8 %), P / SH lines say they hold only bot + board trades.
 - Tests changed on purpose: stop price after a jump (b244, b249, b286), win after costs (b271), 2028 instead of 2027 as the unlisted year (calendar, audit).
+
+## B662 (23 Dec 2026 night, owner "हाँ, यही बनाओ") - the 4 traded names and the 35 other shares on two separate paths (design: bot-king/chain-oi-timing-2026-12-22.md)
+- Chains in market hours (09:10-15:45): only NIFTY, BANKNIFTY, SENSEX, BSE, evenly spaced (ChainPace, chain-pace.json). 33 s per name (7.3 calls a minute, the pace that ran 22 Dec with 0 429); after a full clean day 30 s, then 26 s, never faster. One Dhan 429: 12 s pause, back to 33 s and it never speeds up by itself again. A phone's view, an open trade or the shortlist no longer adds calls. BOTKING_CHAIN_PACE=0 brings the old loop back, BOTKING_CHAIN_STEP_S fixes the step.
+- The chain's time is when Dhan answered (fetched_at), not when a memory copy was read. A price-lane 429 no longer pauses the chain lane. Each chain 429 keeps time, name, expiry and the gap to the call before (dhan-count.json c4).
+- 4 names live: +-10 strikes for BSE too; the live OI / premium / volume of those strikes is put into the chain the bot and the phone read (IV, PCR, max pain stay the chain's).
+- 35 shares: own live connection "opt35" (ATM+-3, ~490 contracts), own thread, own file live-oi35.json once a minute, never part of bank_gate. No REST chain or futures price call in market hours. O = live OI against yesterday's closing OI from prev-oi.json: one full-chain pass after 18:30 (12 s apart, the expiry of the next trading day), what is missing again 08:15-08:58. Missing = O blank, reason in ox / W3.
+- Switches: ws35-off (by hand) or ws35-auto-off (free memory < 100 MB six looks in a row = 1 minute; dated, tried again the next day) stop only that connection. Reconnect at most once a minute; all connections together at most 8 connects a minute (Dhan blocks a client id at more than 10).
+- Fixed on the way: the live-O and live-futures name lists were cut at 60 out of ~2,800 registry names, so only 4 names ever got them. Now all 39 futures are live: the indices' F every few seconds (same maths incl. the premium step; it was the 5-minute candle turn), the 35 shares' F once a minute.
+- Recorder: a chain older than 10 minutes is not written as this minute's.
+- Report: GP (real age of both groups, usual and worst of the day), CV (pace, calls, 429 with name and gap, real gap per name), W3 (the 35's connection, memory, off reason), PV (saved OI, and its match with Dhan's previous_oi on the 4). Digest: w3, cp, pv.
+- Phone (OTA): a slow share's option page shows the last evening's chain with its date in market hours, no vote from it.
+- C4, C8 and the chase block are unchanged (Saturday).

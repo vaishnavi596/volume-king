@@ -29,7 +29,7 @@ class OFlat(unittest.TestCase):
 
     def test_loop_uses_helper(self):
         src = (ROOT / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")
-        self.assertIn('if oi_result_apply(BOX_STATE, name, snap, sink.get("metrics") is not None, now):', src)
+        self.assertIn('if oi_result_apply(BOX_STATE, name, snap, sink.get("metrics") is not None, got):', src)   # B662: got = when Dhan answered
 
 
 if __name__ == "__main__":

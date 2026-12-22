@@ -36,6 +36,23 @@ STALE_RESUB_S = 60.0
 RESUB_EVERY_S = 30.0
 RESUB_CAP = 200
 DROPS_KEEP = 20
+# B662 (owner 23 Dec "4 + 35 का हिसाब अलग अलग रहे"): Dhan blocks a client id for a while after more than 10 connects a minute, so every
+# connection of this process shares one budget; the slow (35 shares) connection may only use it while the two fast ones have plenty left.
+CONN_PER_MIN = int(os.environ.get("BOTKING_WS_CONN_PER_MIN", "8"))
+CONN_SLOW_ROOM = 4
+_CONN_AT = []
+_CONN_LOCK = threading.Lock()
+
+
+def conn_slot(slow=False, now=None):
+    """True (and counted) when one more connect attempt fits the shared per-minute budget."""
+    now = time.monotonic() if now is None else now
+    with _CONN_LOCK:
+        _CONN_AT[:] = [t for t in _CONN_AT if 0 <= now - t < 60.0]
+        if len(_CONN_AT) >= (min(CONN_SLOW_ROOM, CONN_PER_MIN) if slow else CONN_PER_MIN):
+            return False
+        _CONN_AT.append(now)
+        return True
 
 
 # ---------------- packet parsing (little-endian, Dhan v2) ----------------
@@ -307,8 +324,12 @@ def stale_subs(subs, sub_at, store, now, age=STALE_RESUB_S, cap=RESUB_CAP):
 class LiveFeed:
     """wants() -> iterable of (seg, sid) to keep subscribed; creds() -> (client_id, token)."""
 
-    def __init__(self, creds, wants, off_file=None, clock=time.time, label="main"):
+    def __init__(self, creds, wants, off_file=None, clock=time.time, label="main", slow=False, off_extra=()):
         self.creds, self.wants, self.off_file, self.clock, self.label = creds, wants, off_file, clock, label
+        # B662: slow = the 35 shares' own connection: it re-connects at most once a minute, waits longer before it calls a silence a drop,
+        # asks a quiet contract again only after 5 minutes, and frees its rows when it is switched off (off_extra = more off files).
+        self.slow, self.off_extra = bool(slow), tuple(off_extra or ())
+        self.back_min, self.back_max = (60.0, 60.0) if slow else (BACK_MIN_S, BACK_MAX_S)
         self.store = {}
         self.dkeys = set()   # B608: keys whose full packets are counted as buy / sell volume (delta)
         self.subs = set()
@@ -361,7 +382,10 @@ class LiveFeed:
             self._thread.start()
 
     def _off(self):
-        return bool(self.off_file and os.path.exists(self.off_file))
+        return any(bool(p) and os.path.exists(p) for p in (self.off_file,) + self.off_extra)
+
+    def _silence(self, now):
+        return max(60.0, silence_limit(now)) if self.slow else silence_limit(now)
 
     def _subscribe(self, pairs):
         pairs = [p for p in pairs if p not in self.subs][:max(0, MAX_INSTRUMENTS - len(self.subs))]
@@ -439,10 +463,12 @@ class LiveFeed:
         self.st["down_since"] = None
 
     def _run(self):
-        back = BACK_MIN_S
+        back = self.back_min
         while True:
             now = self.clock()
             if self._off() or not market_hours(now):
+                if self.slow and self.store:
+                    self.store = {}   # B662: switched off (or the day is over): its rows go back to the memory
                 self.st["connected"] = False
                 self.st["down_since"] = None
                 self._kick = False
@@ -457,6 +483,10 @@ class LiveFeed:
                 self.st["down_since"] = None
                 time.sleep(5)
                 continue
+            if not conn_slot(self.slow):   # B662: never more than CONN_PER_MIN connect attempts a minute from all connections together
+                self.st["conn_wait"] = self.st.get("conn_wait", 0) + 1
+                time.sleep(5 if self.slow else 2)
+                continue
             try:
                 client, token = self.creds()
                 self.ws = WS(HOST, "/?version=2&token=%s&clientId=%s&authType=2" % (token, client))
@@ -466,9 +496,9 @@ class LiveFeed:
                 self.st.update(connected=True, since=self.clock(), error=None)
                 self.st["connects"] += 1
                 self._note_up()
-                lim = silence_limit(self.clock())
+                lim = self._silence(self.clock())
                 self.ws.sock.settimeout(lim)
-                back = BACK_MIN_S
+                back = self.back_min
                 next_sub = 0.0
                 next_resub = self.clock() + RESUB_EVERY_S
                 while market_hours(self.clock()) and not self._off():
@@ -486,14 +516,14 @@ class LiveFeed:
                         except Exception as exc:   # a bad 'wants' list never kills the feed
                             self.st["error"] = "wants: %s" % type(exc).__name__
                         next_sub = t + 5
-                        _l = silence_limit(t)
+                        _l = self._silence(t)
                         if _l != lim:
                             lim = _l
                             self.ws.sock.settimeout(lim)
                     if t >= next_resub:
                         next_resub = t + RESUB_EVERY_S
                         if core_hours(t):
-                            _st = stale_subs(self.subs, self.sub_at, self.store, t)
+                            _st = stale_subs(self.subs, self.sub_at, self.store, t, age=300.0 if self.slow else STALE_RESUB_S)
                             if _st:
                                 self._resubscribe(_st)
                     try:
@@ -514,7 +544,7 @@ class LiveFeed:
                     self.ws.close()
                     self.ws = None
                 time.sleep(back)
-                back = min(BACK_MAX_S, back * 2)
+                back = min(self.back_max, back * 2)
             finally:
                 if self.ws is not None:
                     self.ws.close()

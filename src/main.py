@@ -5855,7 +5855,8 @@ def app_main(page:ft.Page):
         age=time.time()-float(t)
         try:open_now=bool(refresh_hours() and regular_hours())
         except NameError:open_now=True
-        if not 0<=age<=(300 if open_now else 10*86400) or not option_chain_display_context(m).get("available"):return False   # B316: after the close show the server's LAST chain (labelled), not an endless 'loading'
+        old_day=bool((got or {}).get("slow") is True and open_now and 300<age<=10*86400)   # B662: a share the bot does not trade: its full chain is read once, in the evening -> shown with its date, never counted in a vote
+        if not (old_day or 0<=age<=(300 if open_now else 10*86400)) or not option_chain_display_context(m).get("available"):return False   # B316: after the close show the server's LAST chain (labelled), not an endless 'loading'
         if generation!=provider_generation[0] or sym!=chain_symbol.value or option_expiry_choice.value!="Nearest":return False
         expiry.value=chosen;expiry.read_only=True;prefs["option_expiry"]=chosen;save()
         option_expiry_note.value="सर्वर की चेन • "+chosen
@@ -5863,6 +5864,14 @@ def app_main(page:ft.Page):
         try:data["server_label"]=("सर्वर की चेन • %d सेकंड पुरानी • संकेत: रुकें"%age if age<600 else
                                   "सर्वर की आख़िरी चेन • "+datetime.fromtimestamp(float(t),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")+" IST • बाज़ार बंद • signals WAIT")
         except (OverflowError,OSError,ValueError):data["server_label"]="सर्वर की चेन"
+        if old_day:
+            _when=datetime.fromtimestamp(float(t),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")
+            data["server_label"]="पिछली शाम की चेन • "+_when+" IST • दिन में नहीं बदलती • संकेत: रुकें"
+            dhan_option_metrics.clear();dhan_option_metrics.update(data)
+            option_feed.clear();option_snapshots.pop(sym,None)
+            option_feed_status[0]="पिछली शाम की चेन • "+_when+" • इस शेयर का ताज़ा OI बॉक्स के O में है • फ़ोन ने Dhan को नहीं छुआ"
+            if current[0] in (0,1,3):request_view_refresh(current[0])
+            return True
         dhan_option_metrics.clear();dhan_option_metrics.update(data)
         dhan_option_context_cache[(generation,sym,chosen)]=dict(data)
         while len(dhan_option_context_cache)>80:del dhan_option_context_cache[next(iter(dhan_option_context_cache))]

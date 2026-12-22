@@ -741,6 +741,9 @@ def merge_tick_bars(api_bars, tick_bars, now):
 # 45-120 s. The chain call stays as the backup and as the check line. Read-only market data; never places an order.
 LIVE_OI_FILE = "live-oi.json"
 LIVE_OI_MAX_AGE_S = 20
+LIVE_OI35_FILE = "live-oi35.json"   # B662: the slow shares' live O (written once a minute by the gateway's slow-oi thread)
+LIVE_OI35_MAX_AGE_S = 180
+PREV_OI_FILE = "prev-oi.json"   # B662: closing OI per strike from the evening chain pass; name -> {"for": the day it is "yesterday" of, "exp", "oi": {strike: [CE, PE]}}
 LIVE_O_OFF_FILE = "live-o-off"   # this file in the private dir (or BOTKING_LIVE_O=0) = back to the chain-only O box
 SURGE_FILE = "opt-surge.jsonl"
 SURGE_MULT, SURGE_MIN_HIST = 3.0, 5
@@ -809,13 +812,82 @@ def write_live_oi(path, names, now, extra=None):
     tmp.replace(path)
 
 
-def read_live_oi(path, now, max_age=LIVE_OI_MAX_AGE_S):
-    """name -> entry (with its "exp"), only for entries younger than max_age seconds."""
+def read_json(path):
     try:
         d = json.loads(Path(path).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def live_oi_rows(d, now, max_age):
+    try:
         return {n: s for n, s in (d.get("names") or {}).items() if isinstance(s, dict) and type(s.get("t")) in (int, float) and 0 <= now - s["t"] <= max_age}
+    except AttributeError:
+        return {}
+
+
+def read_live_oi(path, now, max_age=LIVE_OI_MAX_AGE_S):
+    """name -> entry (with its "exp"), only for entries younger than max_age seconds."""
+    return live_oi_rows(read_json(path), now, max_age)
+
+
+def prev_oi_read(path, day):
+    """B662: name -> entry, only the ones saved FOR this day (the closing OI of the trading day before it)."""
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        return {n: e for n, e in (d.get("names") or {}).items() if isinstance(e, dict) and e.get("for") == day and isinstance(e.get("oi"), dict)}
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+def prev_oi_of(entry, exp):
+    """B662: a prev_oi(strike, side) reader for live_oi_entry; it answers None for another expiry or a strike that was not saved."""
+    oi = entry["oi"] if isinstance(entry, dict) and str(entry.get("exp")) == str(exp) else {}
+
+    def get(k, side):
+        v = oi.get("%g" % float(k))
+        x = v[0 if side == "ce" else 1] if isinstance(v, (list, tuple)) and len(v) == 2 else None
+        return x if type(x) in (int, float) else None
+    return get
+
+
+def closing_oi(metrics):
+    """B662: {strike: [CE OI, PE OI]} of a chain fetched while the market is closed. The chain's own "oi" is the closing OI; when Dhan has already
+    rolled the day over (every oi is 0) its "previous_oi" is. None when neither is usable."""
+    rows = ((metrics or {}).get("atm_window") or {}).get("rows") or []
+    for field in ("oi", "previous_oi"):
+        out = {}
+        for r in rows:
+            try:
+                a, b = r["ce"].get(field), r["pe"].get(field)
+                if type(a) in (int, float) and type(b) in (int, float):
+                    out["%g" % float(r["strike"])] = [a, b]
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+        if len(out) >= 7 and sum(a + b for a, b in out.values()) > 0:
+            return out
+    return None
+
+
+def prev_oi_check(saved, metrics):
+    """B662: how the OI we saved in the evening compares with Dhan's own previous_oi of the next day: (legs compared, legs within 1%, largest gap %)."""
+    oi = (saved or {}).get("oi") or {}
+    n = same = 0
+    worst = 0.0
+    for r in ((metrics or {}).get("atm_window") or {}).get("rows") or []:
+        try:
+            v = oi.get("%g" % float(r["strike"]))
+            for i, side in enumerate(("ce", "pe")):
+                po = r[side].get("previous_oi")
+                if v and type(po) in (int, float) and type(v[i]) in (int, float):
+                    d = abs(po - v[i]) * 100.0 / max(po, v[i], 1)
+                    n += 1
+                    same += d <= 1.0
+                    worst = max(worst, d)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return n, same, round(worst, 1)
 
 
 class SurgeRec:

@@ -288,7 +288,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def quota_remaining(lane=None):
         with quota_lock:
             if lane == "chain":
-                until = max(provider_cooldown_until[0], chain_cooldown_until[0])
+                until = chain_cooldown_until[0]   # B662: only a chain 429 holds the chains; a price 429 holds only the prices
             elif lane == "candles":
                 until = max(provider_cooldown_until[0], candles_cooldown_until[0])
             else:
@@ -1319,6 +1319,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             for _k in sorted(chain_memo, key=lambda k: chain_memo[k][0])[:100]:
                 chain_memo.pop(_k, None)
 
+    def chain_label(name):
+        try:
+            try:
+                from . import dhan_feed as _df
+            except ImportError:
+                import dhan_feed as _df
+            _df.CHAIN_LABEL.name = name
+        except Exception:
+            pass
+
     @app.post("/clone-v2/market/options/expiries")
     def market_option_expiries(body: MarketUnderlying,
                                x_botking_key: Optional[str] = Header(default=None)):
@@ -1330,6 +1340,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return JSONResponse(_memo, headers={"Cache-Control": "no-store"})
         try:
             quota_guard("chain")
+            chain_label(body.symbol)   # B662
             dates = provider().option_expiries(*option_known[body.symbol])
         except HTTPException:
             raise
@@ -1360,7 +1371,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 from dhan_option_metrics import (calculate_option_metrics, listed_atm_window,
                                                  OptionMetricsUnavailable)
             quota_guard("chain")
+            chain_label(body.symbol)   # B662: a 429 on this call is recorded with its name
             raw = provider().option_chain(*option_known[body.symbol], body.expiry.isoformat())
+            _got_at = time.time()
             metrics = calculate_option_metrics(raw)
             raw_data = raw.get("data", {})
             spot = raw_data.get("last_price") if isinstance(raw_data, dict) else None
@@ -1379,6 +1392,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         _pay = {"source": "dhan", "symbol": body.symbol,
                 "expiry": body.expiry.isoformat(), **metrics,
                 "atm_window": window, "atm_window_status": window_status,
+                "fetched_at": round(_got_at, 1),   # B662: when DHAN answered - a copy from memory keeps its true age
                 "live_orders_enabled": False}
         chain_memo_put(("ch", body.symbol, body.expiry.isoformat()), _pay)
         return JSONResponse(_pay, headers={"Cache-Control": "no-store"})
@@ -2185,6 +2199,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         rows = data.get("rows")
         if symbol is not None and isinstance(rows, dict):
             data = dict(data, rows={symbol: rows[symbol]} if symbol in rows else {})
+            try:   # B662: a fast name's strikes near the price carry the live OI / premium (the chain itself is up to ~33 s old)
+                data["rows"] = {k: live_chain_row(k, v) for k, v in data["rows"].items()}
+                data["slow"] = bool(SLOW_ON and symbol not in FAST_NAMES and symbol not in ATM_INDEXES)   # its full chain is read once, in the evening
+            except Exception:
+                pass
             if len(symbol) <= 20 and symbol.replace("-", "").replace("&", "").isalnum():
                 # B310: the runner refreshes the chain a phone is looking at every other call (see clone_signal_runner.oi_focus)
                 try:
@@ -2335,7 +2354,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     except ImportError:
         import market_flow as mflow
     # ---- B440: Dhan live tick feed (WebSocket). Prices / OI pushed by Dhan; every reader falls back to the old REST path when it has nothing fresh ----
-    ws_feed = {"obj": None, "opt": None}
+    ws_feed = {"obj": None, "opt": None, "opt35": None}   # B662: opt35 = the slow connection of the other shares, never part of bank_gate
+    # B662 (owner 23 Dec "4 + 35 का हिसाब अलग अलग रहे"): fast = the names the bot trades (live O every 5 s, +-10 strikes, REST chains);
+    # slow = every other share of the table (live O once a minute from its own connection, thread and file, no REST chain in market hours).
+    _AST = os.environ.get("BOTKING_ACTIVE_STOCKS", "BSE").strip()
+    ACTIVE_STOCKS = tuple(x.strip() for x in _AST.split(",") if x.strip()) if _AST.upper() != "ALL" else ()
+    FAST_NAMES = ("NIFTY", "BANKNIFTY", "SENSEX") + ACTIVE_STOCKS
+    SLOW_ON = _AST.upper() != "ALL" and os.environ.get("BOTKING_WS_OPT35", "1") != "0"
+    slow_win = {"names": {}, "es": {}, "es_day": None, "at": 0.0, "roster": [], "roster_at": 0.0}
+    slow_st = {"names": 0, "ok": 0, "at": None, "why": {}, "off": None}
     delta_fut = {}   # B608: name -> (seg, sid) of the future whose ticks are counted as buy / sell volume
     opt_win = {"at": 0.0, "names": {}}   # B572: name -> (expiry, atm, [(strike, CE pair, PE pair) x 7]) for the options connection
     app_post_watch = {}   # B518: pos_id -> (seg, sid, until) for the 60-minute premium watch after an exit
@@ -2396,15 +2423,23 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 pass
             return list(dict.fromkeys((str(a), str(b)) for a, b in out))
 
+        def _ws_opt35_wants():   # B662
+            return list(dict.fromkeys((str(a), str(b)) for w in list(slow_win["names"].values()) for _k, ce, pe in w[2] for a, b in (ce, pe)))
+
         if os.environ.get("BOTKING_PAPER_POLL") == "1" and market_feed_factory is None:
             ws_feed["obj"] = dhan_ws.LiveFeed(_ws_creds, _ws_wants, off_file=os.path.join(
                 os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "ws-off"))
             if os.environ.get("BOTKING_WS_OPT", "1") != "0":   # B572: options on their own connection (BOTKING_WS_OPT=0 switches it off)
                 ws_feed["opt"] = dhan_ws.LiveFeed(_ws_creds, _ws_opt_wants, off_file=os.path.join(
                     os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "ws-off"), label="opt")
+                if SLOW_ON:   # B662: the slow shares' own connection; ws35-off = switched off by hand, ws35-auto-off = switched off for low memory
+                    _pb = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+                    ws_feed["opt35"] = dhan_ws.LiveFeed(_ws_creds, _ws_opt35_wants, off_file=os.path.join(_pb, "ws-off"), label="opt35", slow=True,
+                                                        off_extra=(os.path.join(_pb, "ws35-off"), os.path.join(_pb, "ws35-auto-off")))
     except Exception:
         ws_feed["obj"] = None
         ws_feed["opt"] = None
+        ws_feed["opt35"] = None
 
     WS_QUOTE_QUIET_S = float(os.environ.get("BOTKING_WS_QUOTE_QUIET_S", "60"))   # B586 S2: a share's last tick counts this long while the feed is live
     WS_MISS_EVERY_S = float(os.environ.get("BOTKING_WS_MISS_EVERY_S", "15"))     # B586 S2: names without a tick go to Dhan at most this often
@@ -2822,7 +2857,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 now = time.time()
                 _added = False
                 _alive = _ws_alive(f, now)
+                _busy = {str(s).split()[0] for s in opt_inst}
                 for n, (seg, sid) in live_fut_targets(opt_inst).items():
+                    if fut_slow(n, _busy):   # B662: a slow share's sample every 20 s is enough for its once-a-minute F
+                        if now - slow_fut_at.get(n, 0) < SLOW_FUT_S:
+                            continue
+                        slow_fut_at[n] = now
                     r = f.row(str(seg), str(sid))
                     if r and r.get("ltp") and r.get("oi") and now - r.get("t", 0) <= (LIVE_FUT_QUIET_S if _alive else 10):
                         if live_fut["obj"] is None:
@@ -2903,6 +2943,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             if o is not None:
                 os_ = o.status()
                 extra["opt"] = {k: os_.get(k) for k in ("connected", "age", "subs", "fresh5", "connects", "errors", "drops_n", "down_s", "resubs", "silence", "error", "unsubs")}
+            s35 = ws_feed.get("opt35")   # B662
+            if s35 is not None:
+                _s = s35.status()
+                extra["opt35"] = dict({k: _s.get(k) for k in ("connected", "age", "subs", "connects", "errors", "drops_n", "down_s", "error", "packets", "conn_wait")},
+                                      **{k: slow_st.get(k) for k in ("names", "ok", "at", "why", "off", "mem", "err")})
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(dict(f.status(), **extra), fh)
             os.replace(tmp, p)
@@ -2925,7 +2970,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
         _o, _p = mflow.read_priority(os.path.join(base, "flow-priority.json"), now)
         # B603 item 9 (owner 17 Dec, tier 3): every option name gets its ATM+-3 window on the live feed (was the first 24), so every O is live
-        names = [n for n in dict.fromkeys(list(ATM_INDEXES) + list(_o) + list(_p) + sorted(option_known)) if n in option_known][:OPT_WIN_MAX]
+        # B662: option_known holds ~2,800 registry equities, so "+ sorted(option_known)" cut at OPT_WIN_MAX only added names without options and the
+        # shares of the table never got a window. Now: the fast names first; the other shares have their own slow connection (slow_oi_loop).
+        names = [n for n in dict.fromkeys(list(ATM_INDEXES) + list(ACTIVE_STOCKS) + list(_o) + list(_p) + ([] if SLOW_ON else slow_roster(now)))
+                 if n in option_known][:OPT_WIN_MAX]
         f = ws_feed["obj"]
         new = {}
         wide = {}
@@ -2950,7 +2998,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 w = mflow.atm_window_pairs(es[1], spot, lambda k, side, _n=n, _e=es[0]: option_contract(_n, _e, k, side))
                 if w:
                     new[n] = (es[0], w[0], w[1])
-                if n in ATM_INDEXES and IDX_WIDE > 3:   # B603 item 10: indices +-10 strikes for a live PCR (the O lean keeps its 7 strikes)
+                if (n in ATM_INDEXES or n in ACTIVE_STOCKS) and IDX_WIDE > 3:   # B662: the active share too   # B603 item 10: indices +-10 strikes for a live PCR (the O lean keeps its 7 strikes)
                     ww = mflow.atm_window_pairs(es[1], spot, lambda k, side, _n=n, _e=es[0]: option_contract(_n, _e, k, side), half=IDX_WIDE)
                     if ww:
                         wide[n] = (es[0], ww[0], ww[1])
@@ -3001,15 +3049,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             if surge_rec["obj"] is None:
                 surge_rec["obj"] = mflow.SurgeRec(os.path.join(base, mflow.SURGE_FILE))
             day = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
-            out, why = {}, {}
+            out, why, oa = {}, {}, {}
             for n, (exp, atm, pairs) in list(opt_win["names"].items()):
                 e = mflow.live_oi_entry((atm, pairs), o.row, now, prev_oi=lambda k, side, _n=n, _x=exp: chain_prev_oi(_n, _x, k, side, day), why=why)
                 if e:
                     e["exp"] = exp
                     out[n] = e
+                    oa[n] = leg_age(o, pairs, now)[1]   # B662
                     surge_rec["obj"].add(n, now, e.get("vol"), e.get("spr"), day=day)
             mflow.write_live_oi(os.path.join(base, mflow.LIVE_OI_FILE), out, now)
-            live_oi_st.update(names=len(opt_win["names"]), ok=len(out), surges=surge_rec["obj"].n, at=int(now), why=why)
+            live_oi_st.update(names=len(opt_win["names"]), ok=len(out), surges=surge_rec["obj"].n, at=int(now), why=why, oa=oa)
             try:   # B603 item 10: live PCR (put OI / call OI) over each index's +-10 strikes - report only, no vote
                 pcr = {}
                 for n, (exp, atm, pairs) in list((opt_win.get("wide") or {}).items()):
@@ -3026,6 +3075,191 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 pass
         except Exception as exc:
             live_oi_st["err"] = type(exc).__name__
+
+    def leg_age(feed, pairs, now):
+        """B662: (newest, median) seconds since the last packet of a window's contracts - the true age of its OI; (None, None) without any."""
+        a = sorted(now - r["oi_t"] for _k, ce, pe in pairs for r in (feed.row(*ce), feed.row(*pe)) if r and type(r.get("oi_t")) in (int, float))
+        return (int(max(0, a[0])), int(max(0, a[len(a) // 2]))) if a else (None, None)
+
+    def live_chain_row(name, crow, now=None):
+        """B662: the stored chain row of a FAST name with the live OI, premium and day volume of its +-10 strikes put in, where the live packet is
+        newer than the chain and at most 2 minutes old. IV, greeks, PCR and max pain stay the chain's. Any other row comes back as it is."""
+        now = time.time() if now is None else now
+        o = ws_feed.get("opt")
+        win = (opt_win.get("wide") or {}).get(name) or (opt_win.get("names") or {}).get(name)
+        if o is None or name not in FAST_NAMES or not isinstance(crow, dict) or not win or str(win[0]) != str(crow.get("expiry")) or not _ws_alive(o, now):
+            return crow
+        aw = (crow.get("metrics") or {}).get("atm_window")
+        rows = aw.get("rows") if isinstance(aw, dict) else None
+        if not isinstance(rows, list):
+            return crow
+        by = {float(k): (ce, pe) for k, ce, pe in win[2]}
+        t0 = float(crow.get("t") or 0)
+        out, n = [], 0
+        for r in rows:
+            q = by.get(float(r.get("strike") or 0)) if isinstance(r, dict) else None
+            if q:
+                r = dict(r)
+                for side, pair in (("ce", q[0]), ("pe", q[1])):
+                    x = o.row(*pair) or {}
+                    if isinstance(r.get(side), dict) and x.get("ltp") and type(x.get("oi")) is int and t0 <= (x.get("oi_t") or 0) and now - x["oi_t"] <= 120:
+                        r[side] = dict(r[side], oi=x["oi"], last_price=x["ltp"])
+                        if type(x.get("vol")) is int and x["vol"] > 0:
+                            r[side]["volume"] = x["vol"]
+                        n += 1
+            out.append(r)
+        return dict(crow, metrics=dict(crow["metrics"], atm_window=dict(aw, rows=out)), live_legs=n) if n else crow
+
+    # ---- B662: the slow shares - own connection (opt35), own thread, own file (live-oi35.json), once a minute ----
+    SLOW_EVERY_S = 60.0
+    SLOW_MEM_MB = int(os.environ.get("BOTKING_WS35_MIN_MB", "100"))   # 22 Dec market hours had 300-385 MB free
+    SLOW_MEM_HITS = 6   # low six times in a row (one look every 10 s), so a short dip does not switch it off
+
+    def slow_roster(now):
+        """The table's shares that are not fast (from the runner's own table file, looked at every 5 minutes)."""
+        if now - slow_win["roster_at"] >= 300 or not slow_win["roster"]:
+            slow_win["roster_at"] = now
+            try:
+                rows = advice_file("BOTKING_BOXES_FILE", os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "boxes-latest.json")).get("rows") or {}
+                got = sorted(n for n in rows if n in option_known and n not in FAST_NAMES and n not in ATM_INDEXES)
+                if got:
+                    slow_win["roster"] = got
+            except Exception:
+                pass
+        return list(slow_win["roster"])
+
+    def slow_strikes(day, names):
+        """name -> (nearest listed expiry, its strikes), read from the contract file once a day in ONE pass (it has every strike of every name)."""
+        if slow_win["es_day"] != day or not slow_win["es"]:
+            option_contract("NIFTY", "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
+            want, by = set(names), {}
+            for k in list(contract_cache["data"]):
+                a = k.split("|")
+                if len(a) == 4 and a[3] == "CE" and a[0] in want and a[1] >= day:
+                    try:
+                        by.setdefault(a[0], {}).setdefault(a[1], []).append(float(a[2]))
+                    except ValueError:
+                        continue
+            slow_win["es"] = {n: (min(v), sorted(v[min(v)])) for n, v in by.items()}
+            slow_win["es_day"] = day
+        return slow_win["es"]
+
+    def slow_window_refresh(now):
+        """Each slow share's 7 strikes around its live price (main connection). No fresh price: the last window stays."""
+        f = ws_feed["obj"]
+        day = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        names = slow_roster(now)
+        es = slow_strikes(day, names)
+        new = {}
+        for n in names:
+            try:
+                r = f.row(str(option_known[n][0]), str(option_known[n][1])) if f is not None else None
+                spot = r.get("ltp") if r and now - r.get("t", 0) <= 300 else None
+                old = slow_win["names"].get(n)
+                if not es.get(n) or spot is None:
+                    if old and es.get(n) and old[0] == es[n][0]:
+                        new[n] = old
+                    continue
+                w = mflow.atm_window_pairs(es[n][1], spot, lambda k, side, _n=n, _e=es[n][0]: option_contract(_n, _e, k, side))
+                if w:
+                    new[n] = (es[n][0], w[0], w[1])
+            except Exception:
+                continue
+        slow_win["names"] = new
+
+    def slow_oi_write(now):
+        """One pass over the slow shares: every leg's live OI and premium against yesterday's OI saved by the evening chain pass (prev-oi.json).
+        A share without yesterday's OI stays empty - nothing here ever asks Dhan. Each entry's time is its newest packet, not the time of writing."""
+        o = ws_feed.get("opt35")
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        path = os.path.join(base, mflow.LIVE_OI35_FILE)
+        roster = slow_roster(now)
+        if o is None or not _ws_alive(o, now):
+            slow_st.update(ok=0, names=len(roster))
+            return 0
+        day = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        prev = mflow.prev_oi_read(os.path.join(base, mflow.PREV_OI_FILE), day)
+        out, codes, why = {}, {}, {}
+        for n in roster:
+            w = slow_win["names"].get(n)
+            if not w:
+                codes[n] = "win"
+                continue
+            exp, atm, pairs = w
+            p = prev.get(n)
+            one = {}
+            e = mflow.live_oi_entry((atm, pairs), o.row, now, prev_oi=mflow.prev_oi_of(p, exp), why=one)
+            if not e:
+                codes[n] = next(iter(one), "?")
+                continue
+            newest, mid = leg_age(o, pairs, now)
+            if newest is None or newest > 600:
+                codes[n] = "old"
+                continue
+            e.update(exp=exp, t=int(now - newest), oa=mid)
+            out[n] = e
+        for c in codes.values():
+            why[c] = why.get(c, 0) + 1
+        mflow.write_live_oi(path, out, now, extra={"why": codes})
+        slow_st.update(ok=len(out), names=len(roster), at=int(now), why=why)
+        return len(out)
+
+    def mem_avail_mb():
+        try:
+            return next(int(l.split()[1]) // 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable:"))
+        except (OSError, ValueError, StopIteration):
+            return None
+
+    def slow_guard(now, avail):
+        """Low memory six looks in a row: only the slow connection is switched off for the rest of the day (ws35-auto-off). The file is dated,
+        so the next morning it is tried again. Never touches the fast connections."""
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        p = os.path.join(base, "ws35-auto-off")
+        day = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        slow_st["mem"] = avail
+        slow_st["low"] = slow_st.get("low", 0) + 1 if type(avail) is int and avail < SLOW_MEM_MB else 0
+        off = None
+        if os.path.exists(os.path.join(base, "ws35-off")):
+            off = "hand"
+        if os.path.exists(p):
+            try:
+                with open(p, encoding="utf-8") as fh:
+                    d = json.load(fh)
+            except (OSError, ValueError):
+                d = {}
+            if d.get("day") != day:
+                os.remove(p)
+            else:
+                off = off or "mem %sMB@%s" % (d.get("mb"), d.get("hm"))
+        elif slow_st["low"] >= SLOW_MEM_HITS and regular_session_now():
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump({"day": day, "mb": avail, "hm": datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M")}, fh)
+            off = off or "mem %sMB" % avail
+        slow_st["off"] = off
+        return off
+
+    def slow_oi_loop():
+        while True:
+            time.sleep(10)
+            try:
+                now = time.time()
+                _i = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
+                hm = _i.hour * 60 + _i.minute
+                if _i.weekday() >= 5 or not (9 * 60 + 5 <= hm < 15 * 60 + 31):
+                    if slow_win["names"] and hm >= 15 * 60 + 31:
+                        slow_win["names"] = {}   # the day is over: subscriptions and windows are dropped
+                    continue
+                if slow_guard(now, mem_avail_mb()):
+                    slow_st["ok"] = 0
+                    continue
+                if now - slow_win["at"] >= SLOW_EVERY_S - 1:
+                    slow_win["at"] = now
+                    slow_window_refresh(now)
+                    if regular_session_now():
+                        slow_oi_write(now)
+                slow_st["err"] = None
+            except Exception as exc:
+                slow_st["err"] = type(exc).__name__
 
     def ws_preopen_check(now):
         """B572: 09:10-09:14 - is each connection open with contracts subscribed and packets coming? If not, re-open it once
@@ -3164,7 +3398,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def fut_rest_wants(opt_inst):
         """The futures (name -> pair) that still need a REST price: not live from ticks, and not fetched by REST in the last WS_MISS_EVERY_S."""
-        _futs = live_fut_targets(opt_inst)
+        _busy = {str(s).split()[0] for s in opt_inst}
+        _futs = {n: p for n, p in live_fut_targets(opt_inst).items() if not fut_slow(n, _busy)}   # B662: no REST price call for a slow share's future
         _wsf = ws_feed["obj"]
         if _wsf is not None:   # B440: futures already live from ticks (price + OI) are not asked again
             _qa = LIVE_FUT_QUIET_S if _ws_alive(_wsf, time.time()) else 10.0   # B564: same quiet-future rule as the tick path
@@ -3213,6 +3448,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     merge_hook["fn"], merge_hook["take"] = merge_wants, merge_take
 
+    fut_list = {"at": 0.0, "v": []}
+    slow_fut_at = {}   # B662: slow share -> time of its last live futures sample
+    SLOW_FUT_S = 20.0
+
+    def fut_names(now):
+        if now - fut_list["at"] >= 60 or not fut_list["v"]:
+            slow = slow_roster(now)
+            fut_list.update(at=now, v=[k for k in (slow or [x for x in known if x != "INDIAVIX"]) if future_contract(k)])   # the runner reads only the table's names
+        return fut_list["v"]
+
+    def fut_slow(n, busy=()):
+        """B662: a table share the bot does not trade and nobody holds - its futures come only from the live feed, about once a minute."""
+        return SLOW_ON and n not in FAST_NAMES and n not in ATM_INDEXES and n not in busy
+
     def live_fut_targets(opt_inst):
         """B414: name -> (segment, security id) of the futures of every name with an open/waiting option trade plus the bot's shortlist."""
         if time.monotonic() < live_fut_off[0]:
@@ -3224,8 +3473,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             out = {}
             # B553 (owner 13 Dec): ALL names with futures (open/shortlist first), not just 24 - the runner turns these seconds-old ticks into
             # the F vote of every share. The WebSocket already carries every future, so this adds no Dhan call while ticks arrive.
-            _all = [k for k in known if k != "INDIAVIX"]
-            for n in list(dict.fromkeys(names + list(_o) + list(_p) + _all))[:LIVE_FUT_MAX]:
+            # B662: known holds ~2,800 equities, so the cut at LIVE_FUT_MAX kept mostly names WITHOUT futures (live=4 on 22 Dec, the indices' F up to
+            # 5 minutes old). Now only names that have a future count, the fast ones and the table's shares first.
+            _all = fut_names(time.time())
+            for n in list(dict.fromkeys(names + list(_o) + list(_p) + list(FAST_NAMES) + _all))[:LIVE_FUT_MAX]:
                 c = future_contract(n)
                 if c:
                     out[n] = (c["seg"], c["sid"])
@@ -3540,6 +3791,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         r = _chain_cache["rows"].get(name)
         if not isinstance(r, dict) or time.time() - (r.get("t") or 0) > 600:
             return None
+        try:
+            r = live_chain_row(name, r)   # B662: OI / premium of the strikes near the price from the live feed
+        except Exception:
+            pass
         win = ((r.get("metrics") or {}).get("atm_window") or {})
         rows = win.get("rows") if isinstance(win, dict) else None
         return {"expiry": r.get("expiry"), "rows": rows} if rows else None
@@ -3735,6 +3990,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             ws_feed["obj"].start()   # B440
             if ws_feed.get("opt") is not None:
                 ws_feed["opt"].start()   # B572: options connection
+            if ws_feed.get("opt35") is not None:   # B662: the slow shares' own connection and thread
+                ws_feed["opt35"].start()
+                threading.Thread(target=slow_oi_loop, name="slow-oi", daemon=True).start()
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
         # B422: the OI-at-9:20 test is switched off - every run answered "Dhan token expired or data access not entitled" (rollingoption) and fed nothing to the bot
         threading.Thread(target=auto_loop, name="auto-bot", daemon=True).start()

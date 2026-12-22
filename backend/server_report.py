@@ -896,9 +896,81 @@ def _pc_line(base):
     return "PC|" + "|".join("%s %.2f" % (k[:4], v) for k, v in sorted(p.items())) + ("|@%s" % _hm(lo["pcr_at"]) if lo.get("pcr_at") else "")
 
 
+def _grp_stat(rows, i):
+    """(usual, worst, at) of one column of grp-ages.json."""
+    v = [(r[i], r[0]) for r in rows if isinstance(r, list) and len(r) > i and type(r[i]) in (int, float)]
+    if not v:
+        return "-"
+    s = sorted(x for x, _h in v)
+    w = max(v)
+    return "%ss max %ss@%s" % (s[len(s) // 2], w[0], w[1])
+
+
+def _gp_line(base, now):
+    """B662: the real age of the data of both groups today - usual and worst, sampled once a minute. 4: the OLDEST of the four names;
+    35: the middle share, and in how many shares O / F is there now."""
+    g = _json(Path(base) / "grp-ages.json") or {}
+    if g.get("day") != datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d") or not g.get("s"):
+        return "GP|4 और 35 की उम्र आज अभी नहीं"
+    r = g["s"]
+    z = r[-1]
+    return "GP|4 नाम: चेन %s|O %s|F %s|35 शेयर: O %s (%s नाम)|F %s (%s नाम)|@%s" % (
+        _grp_stat(r, 1), _grp_stat(r, 2), _grp_stat(r, 3), _grp_stat(r, 4), z[5], _grp_stat(r, 6), z[7], z[0])
+
+
+def _cv_line(base, now):
+    """B662: the chain lane of the 4 names - pace, calls, 429s (time, name, gap to the call before), and the real gap between two answers per name."""
+    day = datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d")
+    p = _json(Path(base) / "chain-pace.json") or {}
+    d = _json(Path(base) / "dhan-count.json") or {}
+    hit = " ".join("%s %s %ss" % (x[0], x[1], x[3]) for x in (d.get("c4") or [])[-4:] if isinstance(x, list) and len(x) == 4) if d.get("day") == day else ""
+    if p.get("day") != day:
+        return "CV|चेन की रफ़्तार आज अभी नहीं" + ("|429 " + hit if hit else "")
+    gaps = " ".join("%s %d/%d" % (k[:4], v[1] // max(1, v[0]), v[2]) for k, v in sorted((p.get("g") or {}).items()) if isinstance(v, list) and len(v) == 3)
+    return "CV|हर नाम %ds%s|कॉल %s (%s-%s)|429 %s%s|असली दूरी औसत/max %s" % (
+        p.get("step") or 0, " रुकी" if p.get("hold") else "", p.get("n", 0), p.get("first") or "-", p.get("last") or "-", p.get("e", 0),
+        (": " + hit) if hit else "", gaps or "-")
+
+
+def _w3_line(base, now):
+    """B662: the 35 shares' own connection - state, contracts, reconnects, packets, live O, what is missing, free memory, switched off or not."""
+    o = (_json(Path(base) / "ws-status.json") or {}).get("opt35")
+    if not isinstance(o, dict):
+        return "W3|35 का कनेक्शन नहीं है"
+    why = o.get("why") or {}
+    nm = {"poi": "कल का OI", "oi": "OI", "ltp": "भाव", "win": "विंडो", "old": "पुराना"}
+    return "W3|35 का कनेक्शन %s|कॉन्ट्रैक्ट %s|O %s/%s|दोबारा जुड़ा %s|रुका %s|पैकेट %s|कमी %s|RAM %sMB|%s%s" % (
+        "ON" if o.get("connected") else "OFF", o.get("subs", "-"), o.get("ok", "-"), o.get("names", "-"), max(0, (o.get("connects") or 1) - 1),
+        ("%ds" % o["down_s"]) if o.get("down_s") else "0", o.get("packets", "-"),
+        " ".join("%s:%s" % (nm.get(k, k), v) for k, v in sorted(why.items())) or "0", o.get("mem", "-"),
+        ("बंद: %s" % ("हाथ से" if o["off"] == "hand" else o["off"])) if o.get("off") else "चालू",
+        ("|गड़बड़ी %s" % o["err"]) if o.get("err") else "")
+
+
+def _pv_line(base, now):
+    """B662: yesterday's closing OI we saved - for how many names today, evening / morning, and our numbers against Dhan's previous_oi on the 4."""
+    day = datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d")
+    rows = ((_json(Path(base) / "prev-oi.json") or {}).get("names")) or {}
+    fors = {}
+    for e in rows.values():
+        if isinstance(e, dict) and e.get("for"):
+            fors.setdefault(e["for"], {}).setdefault(e.get("src") or "?", []).append(1)
+    want = max(fors) if fors else None
+    if not want:
+        return "PV|कल का OI अभी सहेजा नहीं"
+    use = day if day in fors else want
+    c = _json(Path(base) / "prev-oi-check.json") or {}
+    chk = []
+    if c.get("day") == day:
+        for k, v in sorted((c.get("v") or {}).items()):
+            chk.append("%s %s" % (k[:4], ("%s/%s max %s%%" % (v[1], v[0], v[2])) if isinstance(v, list) and len(v) == 3 else "एक्सपायरी अलग" if v == "exp" else "नहीं"))
+    return "PV|%s के लिए पिछला OI %s नाम (शाम %s, सुबह %s)|4 का Dhan से मेल %s" % (
+        use[5:], sum(len(v) for v in fors[use].values()), len(fors[use].get("e", [])), len(fors[use].get("m", [])), " ".join(chk) or "अभी नहीं")
+
+
 def _b603_lines(base, now):
     out = []
-    for fn in (_ws2_line, _tr_line, _cs_line, _ep_line, _kc_line):
+    for fn in (_ws2_line, _tr_line, _cs_line, _ep_line, _kc_line, _gp_line, _cv_line, _w3_line, _pv_line):
         try:
             out.append(fn(base, now))
         except Exception as exc:

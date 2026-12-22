@@ -73,7 +73,8 @@ def _count_seed(day):
         out = {"n": {k: int(v) for k, v in (d.get("n") or {}).items()}, "e": {k: int(v) for k, v in (d.get("e") or {}).items()},
                "first429": str(d.get("first429") or ""), "last429": str(d.get("last429") or ""), "peak": {},
                "em": {str(k): int(v) for k, v in (d.get("em") or {}).items()},   # B595: 429s per minute
-               "ec": {str(k): int(v) for k, v in (d.get("ec") or {}).items()}}   # B648
+               "ec": {str(k): int(v) for k, v in (d.get("ec") or {}).items()},   # B648
+               "c4": [list(x)[:4] for x in (d.get("c4") or []) if isinstance(x, (list, tuple))][-12:]}   # B662
         pm = d.get("peak_min")
         if isinstance(pm, (list, tuple)) and len(pm) == 2:
             out["peak"] = {str(pm[0]): int(pm[1])}
@@ -84,6 +85,20 @@ def _count_seed(day):
 
 _HIST_SENDS = []   # B648: send times of the last history (candle) calls, to see if a chain 429 comes with a candle burst
 _CHAIN_LAST_SEND = [0.0]
+CHAIN_LABEL = threading.local()   # B662: .name = the underlying of the chain call this thread is making (the gateway sets it)
+
+
+def note_chain_429(gap, expiry=None, now=None, name=None):
+    """B662: every chain 429 keeps its time, name, expiry and the exact gap to the previous chain send (last 12 of the day); never raises."""
+    try:
+        now = now or time.time()
+        with _COUNT_LOCK:
+            lst = _COUNT.setdefault("c4", [])
+            lst.append([time.strftime("%H:%M:%S", time.gmtime(now + 19800)), str(name or getattr(CHAIN_LABEL, "name", None) or "?")[:12],
+                        str(expiry or "")[:10], round(gap, 1) if isinstance(gap, (int, float)) else None])
+            del lst[:-12]
+    except Exception:
+        pass
 
 
 def count(lane, is429=False, now=None, why=None):
@@ -95,7 +110,7 @@ def count(lane, is429=False, now=None, why=None):
         hm = time.strftime("%H:%M", ist)
         with _COUNT_LOCK:
             if _COUNT["day"] != day:
-                _COUNT.update(day=day, n={}, e={}, first429="", last429="", peak={}, em={}, ec={})
+                _COUNT.update(day=day, n={}, e={}, first429="", last429="", peak={}, em={}, ec={}, c4=[])
                 if not _COUNT.get("seeded"):   # B592: a gateway restart (update) went back to 0 - carry today's saved counts on
                     _COUNT["seeded"] = 1
                     _COUNT.update(_count_seed(day))
@@ -269,7 +284,7 @@ class DhanFeed:
         is_chain = endpoint in ("/optionchain", "/optionchain/expirylist")
         with self._rate_lock:
             _is_hist = endpoint in ("/charts/intraday", "/charts/historical", "/charts/rollingoption")
-            _until = (max(self._retry_after, DhanFeed._chain_retry_after) if is_chain
+            _until = (DhanFeed._chain_retry_after if is_chain   # B662: a 429 on the PRICE lane no longer holds the 4 chains back (22 Dec 14:10) - Dhan counts them apart
                       else max(self._retry_after, DhanFeed._history_retry_after) if _is_hist else self._retry_after)
             if time.monotonic() < _until and not _urg:
                 raise DhanCooldownError(_until - time.monotonic())
@@ -345,6 +360,8 @@ class DhanFeed:
                         _why = ("code:" + _code,)
                 except Exception:
                     _why = ("code:" + _code,)
+                if is_chain:
+                    note_chain_429(_gap_send, payload.get("Expiry") if isinstance(payload, dict) else None)   # B662
                 count("q" if endpoint in ("/marketfeed/ltp", "/marketfeed/quote") else "ch" if is_chain else "c", is429=True, why=_why)   # B586 S5
             if exc.code == 429 and _urg:
                 raise DhanRateLimitError("Dhan rate limit reached") from None   # B352: an urgent call never lengthens the shared cooldown
