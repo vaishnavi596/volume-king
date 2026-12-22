@@ -3625,3 +3625,9 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Real simple-mode and board trades: stop -7% (BOTKING_SIMPLE_STOP_PCT), target +5% (SIMPLE_PCT), no half booking, and _manage / morning exit skip them (BOTKING_PLAIN_EXITS=1): they end only at stop, target or 15:15 square-off. The −₹2 signal order (B651) stays; levels are based on the order price.
 - Shadow: P5 (old 5/5 plain) and P8 (8/5 plain) twins of each real trade; default twin levels follow the real 7/5. Report K|P5, K|P8; Z line adds sl7|plain1|sig1.
 - Old tests run with BOTKING_PLAIN_EXITS=0, BOTKING_SIMPLE_STOP_PCT=5 (conftest + CI env); test_v3_b652_plain_7_5.py switches the new rules on.
+
+## B653 (22 Dec 2026) - instant market buy (owner 09:49 "इंस्टेंट लेने वाला ही ठीक है... 100 का 101 में भी ले ले") [live-ok]
+- B651's −₹2 order is OFF (BOTKING_SIG_LIMIT default 0; =1 brings it back): the bot and board taps buy at once at the market price; no "छूटा"/K|MS from it. Fill check on every tick, set_sig and K|MS code stay (unused while off).
+- Plain mode: after the buy, stop −7% / target +5% are re-set from the ACTUAL fill when it differs >0.2% from the quote.
+- App (OTA): SIG_OFF=0 - ticket order price empty (= buy now), board/dialog show no −₹2 order.
+- Note (no change): the "पीछा-रोक" gate (wv_engine CHASE_POS 0.9) is about the UNDERLYING being in the last 10% of today's range in the trade's direction, not about the option premium.

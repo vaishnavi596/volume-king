@@ -245,7 +245,7 @@ EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry 
 EXP_CUT5 = os.environ.get("BOTKING_EXP_CUT5", "1") != "0"   # B534: simple-mode trades: -3% any time from minute 1 to 5 -> out (replaces the single 3-minute look of B507)
 EXP_BE_PCT = float(os.environ.get("BOTKING_EXP_BE_PCT", "0") or 0)   # B534: simple-mode trades: stop to the entry price at +3% (0 = off). B571 (owner 14 Dec "17 अभी हटाओ नियम"): OFF - real trades keep only +-5%; BOTKING_EXP_BE_PCT=3 brings it back
 PG_EVERY_S = 1200   # B650: one PG shadow trade per name+side per 20 min
-SIG_LIMIT = os.environ.get("BOTKING_SIG_LIMIT", "1") != "0"   # B651 (owner 21 Dec 15:25): every entry is a waiting order SIG_OFF_RS under the signal's premium (signal 100 -> order 98), placed at once with its stop and target; the advisor's deep pull-back price is no longer used. BOTKING_SIG_LIMIT=0 = old behaviour
+SIG_LIMIT = os.environ.get("BOTKING_SIG_LIMIT", "0") == "1"   # B653 (owner 22 Dec 09:49 "इंस्टेंट लेने वाला ही ठीक है"): OFF - a signal is bought at once at the market price; BOTKING_SIG_LIMIT=1 brings the -Rs2 order back.    # B651 (owner 21 Dec 15:25): every entry is a waiting order SIG_OFF_RS under the signal's premium (signal 100 -> order 98), placed at once with its stop and target; the advisor's deep pull-back price is no longer used. BOTKING_SIG_LIMIT=0 = old behaviour
 SIG_OFF_RS = float(os.environ.get("BOTKING_SIG_OFF_RS", "2") or 2)   # B651: rupees under the signal premium
 SIG_WAIT_S = int(float(os.environ.get("BOTKING_SIG_WAIT_S", "600") or 600))   # B651: an unfilled order is cancelled after this long (or earlier when the money turns against it) and recorded as missed (K|MS)
 LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minutes)
@@ -3740,6 +3740,15 @@ class AutoBot:
                 pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial, limit=wait_px)
             else:
                 pos = self.deps["open"](name, expiry, strike, side, lots, stop, target, partial)
+        if simple and PLAIN_EXITS and wait_px is None and self.deps.get("edit_levels"):
+            try:   # B653: stop -7% / target +5% from the ACTUAL fill (the market may have moved from 100 to 101 between the quote and the buy)
+                _fe = float((pos or {}).get("entry") or 0)
+                if _fe > 0 and abs(_fe - float(premium)) > 0.002 * _fe:
+                    stop, target = round(_fe * (1.0 - SIMPLE_STOP_PCT / 100.0), 2), round(_fe * (1.0 + SIMPLE_PCT / 100.0), 2)
+                    self.deps["edit_levels"](pos["id"], {"stop": stop, "target": target})
+                    notes.append("भरा ₹%.2f (संकेत ₹%.2f) → स्टॉप/टारगेट भरे भाव से" % (_fe, premium))
+            except Exception:
+                pass
         self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike,
                                     "exit_by": _hhmm(morn.get("exit"), None) if in_morning else None, "morning": in_morning,
                                     **({"exp": True} if simple else {}),   # B507: persisted flag (B503 put it only on the throw-away local list, so the 15:15 close never saw it)

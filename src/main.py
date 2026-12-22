@@ -5386,8 +5386,8 @@ def app_main(page:ft.Page):
     tk_note=txt("",12,MUTED)
     tk_stat_profit=txt("टारगेट पर मुनाफ़ा —",14,GREEN,True)   # B318: the two numbers that matter, always at the bottom
     tk_stat_loss=txt("सबसे बुरा नुकसान —",14,RED,True)
-    SIG_OFF=2.0   # B651 (owner 21 Dec 15:25): every BUY is an order ₹2 under the signal price (signal 100 -> order 98); the advisor's deep pull-back price is gone
-    tk_limit=ft.TextField(label="ऑर्डर-भाव ₹ (भाव − ₹2, अपने-आप • खाली = अभी खरीदें)",expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
+    SIG_OFF=0.0   # B653 (owner 22 Dec "इंस्टेंट लेने वाला ही ठीक है"): 0 = BUY at once at the market price (no order under it). B651 (owner 21 Dec 15:25): every BUY is an order ₹2 under the signal price (signal 100 -> order 98); the advisor's deep pull-back price is gone
+    tk_limit=ft.TextField(label="प्रतीक्षा-भाव ₹ (खाली = अभी खरीदें)",expand=True,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
     tk_partial_on=ft.Switch(label="टारगेट के आधे रास्ते पर आधे लॉट का मुनाफ़ा बुक करें",value=True,scale=0.9)
     tk_partial_pct=ft.TextField(label="कितने % रास्ते पर",value="50",width=120,keyboard_type=ft.KeyboardType.NUMBER,dense=True)
     def tk_ref():
@@ -5551,7 +5551,7 @@ def app_main(page:ft.Page):
                 fb=ticket_study.auto_levels(_fv(tk_ref()) or entry,tk_lots.value,desk_cache.get("study"),chain_symbol.value,tk.get("delta") or 0.5,with_wait=True)
                 if not fb:return False
                 wait=fb.get("wait");a1,a2,sl,tg=fb["avg1"],fb["avg2"],fb["sl"],fb["tg"];n0=None;n1,n2=fb["lots1"],fb["lots2"];kind="pct";basis=fb["basis"]   # B309: waiting price is filled in the fallback too
-            wait=(round(entry-SIG_OFF,2) if entry-SIG_OFF>0 else None)   # B651: price − ₹2
+            wait=(round(entry-SIG_OFF,2) if (SIG_OFF>0 and entry-SIG_OFF>0) else None)   # B651: price − ₹2; B653: none (buy now)
             tk_limit.value=format(wait,".2f") if wait is not None else ""
             try:_L=max(1,int(float(tk_lots.value or 1)))
             except (TypeError,ValueError):_L=1
@@ -5765,7 +5765,7 @@ def app_main(page:ft.Page):
             txt(head,15,GOLD,True),tk_cap_entry,txt(_wtxt,12,{"good":GREEN,"warn":GOLD,"bad":RED}[_tl]),exp_chips,ft.Column([option_strike,option_side],horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             ft.Column([
                 # B305 order: waiting price -> lots -> average 1, 2 -> target (+ half-profit) -> stop-loss LAST (it depends on the averages)
-                ft.Row([tk_limit],spacing=10),txt("ऑर्डर भाव से ₹2 नीचे लगता है: भाव उस तक आते ही सर्वर BUY करेगा (SL, टारगेट साथ में) • 10 मिनट में न भरे तो रद्द",11,MUTED),tk_cap_wait,
+                ft.Row([tk_limit],spacing=10),txt(("ऑर्डर भाव से ₹2 नीचे लगता है: भाव उस तक आते ही सर्वर BUY करेगा (SL, टारगेट साथ में) • 10 मिनट में न भरे तो रद्द" if SIG_OFF>0 else "BUY तुरंत बाज़ार भाव पर • SL और टारगेट भरे भाव से"),11,MUTED),tk_cap_wait,
                 ft.Row([tk_lots,tk_unit],spacing=10),tk_cap_lots,
                 txt("औसत (वही CE/PE, नीचे के भाव पर और लॉट) • खाली छोड़ें तो औसत नहीं",12,MUTED),
                 ft.ExpansionTile(title=txt("▸ औसत 1/2 (वैकल्पिक)",12,GOLD,True),initially_expanded=bool(str(tk_lv1_price.value).strip()),   # B318: collapsed unless filled
@@ -11824,7 +11824,7 @@ console.log('BOT KING Lightweight Charts ready');
             ticket_pick(float(r["strike"]),r["side"],float(r["prem"]))
             tk_lots.value="1"   # B426: 1 lot unless the owner changes it
             _sl=float(r["stop"]);_tg=float(r["target"]);_w=None
-            if float(r["prem"])-SIG_OFF>0:   # B651: the board's order is always ₹2 under its price
+            if SIG_OFF>0 and float(r["prem"])-SIG_OFF>0:   # B651: the board's order is always ₹2 under its price
                 _w=round(float(r["prem"])-SIG_OFF,2)
                 if 0<_w<float(r["prem"]):
                     _k=_w/float(r["prem"]);_sl=round(_sl*_k,2);_tg=round(_tg*_k,2)
@@ -11859,7 +11859,7 @@ console.log('BOT KING Lightweight Charts ready');
         _paint_after=[None];sel=["now"]   # B435: the chosen box also decides what 'ऑटो-बॉट से लें' does
         try:   # B359: 'buy now' and 'wait' side by side, each with its own SL / target / risk:reward
             prem=float(r["prem"]);stop=float(r["stop"]);tgt=float(r["target"])
-            wait=round(prem-SIG_OFF,2) if prem-SIG_OFF>0 else None   # B651: one box - the order ₹2 under the signal price
+            wait=round(prem-SIG_OFF,2) if (SIG_OFF>0 and prem-SIG_OFF>0) else None   # B651: one box - the order ₹2 under the signal price
             boxes={}
             def _paint():   # B431: the chosen box turns yellow (border + tint), the other stays white-grey
                 for _k,_c in boxes.items():
@@ -11893,12 +11893,12 @@ console.log('BOT KING Lightweight Charts ready');
             lines.append(ft.Column([c for c in cols],spacing=6,tight=True))   # B426: stacked, so the 'रुककर लें' box is never pushed out of the narrow dialog
             lines.append(ft.Row([ft.ElevatedButton("चुने हुए से टिकट खोलें",on_click=lambda e:(close(),pick_open_ticket(r,sel[0])),expand=True,height=38)],spacing=6))
             _paint_after[0]=_paint
-            lines.append(txt("भाव ₹2 नीचे आते ही भरेगा • 10 मिनट में न भरे तो रद्द और 'छूटा' में दर्ज",9,MUTED))
+            if wait is not None:lines.append(txt("भाव ₹2 नीचे आते ही भरेगा • 10 मिनट में न भरे तो रद्द और 'छूटा' में दर्ज",9,MUTED))
         except (TypeError,ValueError,KeyError):
             lines.append(txt("लेने लायक %s%% • %s लॉट • स्टॉप ₹%s • टारगेट ₹%s"%(r.get("pct"),r.get("lots"),r.get("stop"),r.get("target")),12,GOLD))
             lines.append(ft.Row([ft.ElevatedButton("अभी लें (टिकट)",on_click=to_ticket,expand=True,height=36)]))
         if r.get("st")=="WAIT" and r.get("why"):lines.append(txt("सलाहकार: "+str(r.get("why")),10,MUTED))
-        lines.append(txt("टिकट और ऑटो-बॉट दोनों भाव से ₹2 नीचे ऑर्डर लगाते हैं, SL और टारगेट साथ में • बॉट सौदा खुद संभालता है (पेपर)",10,MUTED))
+        lines.append(txt(("टिकट और ऑटो-बॉट दोनों भाव से ₹2 नीचे ऑर्डर लगाते हैं, SL और टारगेट साथ में • बॉट सौदा खुद संभालता है (पेपर)" if SIG_OFF>0 else "टिकट और ऑटो-बॉट दोनों तुरंत बाज़ार भाव पर लेते हैं • बॉट: स्टॉप 7% / टारगेट 5%, बीच में निकास नहीं (पेपर)"),10,MUTED))
         dlg=ft.AlertDialog(title=txt("🎯 "+str(r["n"]),15,GOLD,True),content=ft.Column(lines,spacing=4,tight=True),
                            actions=[ft.TextButton("ऑटो-बॉट से लें",on_click=to_bot),ft.TextButton("बंद",on_click=close)])
         try:
@@ -11940,7 +11940,7 @@ console.log('BOT KING Lightweight Charts ready');
             extra=[]
             if r.get("strike") and (good or wt):
                 extra=[ctxt([("%s लॉट"%r.get("lots"),GOLD),(" • ",MUTED),("SL ₹%s"%r.get("stop"),RED),(" • ",MUTED),("टारगेट ₹%s"%r.get("target"),GREEN),
-                             ((" • ऑर्डर ₹%s"%format(float(r["prem"])-SIG_OFF,".2f")) if float(r.get("prem") or 0)>SIG_OFF else "",GOLD)],10,True)]   # B651: order ₹2 under the price   # B641: SL red, target green
+                             ((" • ऑर्डर ₹%s"%format(float(r["prem"])-SIG_OFF,".2f")) if (SIG_OFF>0 and float(r.get("prem") or 0)>SIG_OFF) else "",GOLD)],10,True)]   # B651: order ₹2 under the price   # B641: SL red, target green
             if wt and r.get("why"):   # B364: a waiting name says WHY it waits (advisor text: stretched price / weak risk:reward / better premium nearby)
                 _wy=txt("क्यों रुकें: "+str(r["why"]),9,GOLD);_wy.max_lines=2;_wy.overflow=ft.TextOverflow.ELLIPSIS;extra.append(_wy)   # B622d: whole reason, up to 2 lines
             if r.get("strike") and not (good or wt) and r.get("why"):   # B358: a refused name says WHY right under its row

@@ -148,7 +148,7 @@ class Wiring(unittest.TestCase):
         sp = (ROOT / "backend" / "server_paper_positions.py").read_text(encoding="utf-8")
         self.assertIn('"sig_px": p.get("sig_px")', sp)
         mn = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn("SIG_OFF=2.0", mn)
+        self.assertIn("SIG_OFF=0.0", mn)   # B653: off - BUY at once
         self.assertIn('" पर ऑर्डर (संकेत ₹%g)"', mn)
         self.assertNotIn('"रुककर लें (-%.1f%%)"', mn)                       # the deep pull-back box is gone
         self.assertNotIn('" • प्रतीक्षा ₹%s"', mn)

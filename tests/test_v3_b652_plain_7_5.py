@@ -36,6 +36,25 @@ class Plain(unittest.TestCase):
         tw = {w["kind"]: w for w in bot.state.get("twins") or []}
         self.assertEqual((tw["P5"]["spct"], tw["P5"]["tpct"], tw["P8"]["spct"], tw["P8"]["tpct"]), (5.0, 5.0, 8.0, 5.0))
 
+    def test_b653_market_buy_levels_from_fill(self):
+        ab.SIG_LIMIT = False
+        t = [ts(10, 0)]
+        bot, _o, live = make(lambda: t[0])
+        got, edits = [], []
+
+        def do_open(name, expiry, strike, side, lots, stop, target, partial, limit=None, **kw):
+            got.append((limit, stop, target))
+            live.add("p1")
+            return {"id": "p1", "qty": 75, "entry": 101.0}   # quote 100, filled at 101
+        bot.deps.update({"open": do_open, "cancel_pending": lambda *a: True, "contract": lambda *a: {"seg": "NSE_FNO", "sid": "1"},
+                         "watch_raw": lambda *a: None, "px_raw": lambda *a: 100.0, "edit_levels": lambda pid, ch: edits.append((pid, ch))})
+        bot.set_config(True, 4, 2, [{"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 2, "start": "09:20", "end": "14:30"}])
+        for _ in range(3):
+            bot.step(); t[0] += 20
+        self.assertEqual(got, [(None, 93.0, 105.0)])                      # no order under the price
+        self.assertEqual(edits, [("p1", {"stop": 93.93, "target": 106.05})])   # -7% / +5% from the 101 fill
+        self.assertIn("|sig0", ab.rules_line())
+
     def test_no_mid_trade_exit(self):
         t = [ts(11, 0)]
         bot, _o, live = make(lambda: t[0])
