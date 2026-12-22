@@ -356,7 +356,7 @@ grep -q '^LIVE_ORDERS_ENABLED = False' "$W/p.py" || { status "$SHA" "BLOCKED_LIV
 OUT="$(bash "$W/i.sh" "$SHA" 2>&1)"
 printf "%s\\n" "$OUT" > "$PRIV/autoupdate-install-$SHA.log"
 chmod 600 "$PRIV/autoupdate-install-$SHA.log"
-if echo "$OUT" | grep -q SERVER_AWAY_INSTALL_OK; then rm -f "$FAILF"; echo "$SHA" > "$STATE"; TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST' > "$APPLIED_AT"; status "$SHA" "UPDATED_OK"; uphist; replay now
+if echo "$OUT" | grep -q SERVER_AWAY_INSTALL_OK; then rm -f "$FAILF"; echo "$SHA" > "$STATE"; TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST' > "$APPLIED_AT"; status "$SHA" "UPDATED_OK"; uphist; [ "$MARKET" = 0 ] && replay now   # B659: never the 5-25 min replay (4 weeks of candles) in market hours - one ran 12:09 on 22 Dec, free RAM 51 MB at 12:11
 else echo "$SHA $(date +%s)" > "$FAILF"; status "$SHA" "FAILED_ROLLED_BACK"; echo "$OUT" | tail -5
   # B597 (16 Dec): a failed install keeps its own log (the per-SHA log is overwritten when the same SHA later installs fine) and leaves a
   # res=fail row with a short reason in the history, so the report's UP line shows failures too. Reason = the installer's FAIL_WHY /

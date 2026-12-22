@@ -409,6 +409,7 @@ def move_ctx(bars, side):
             return out
         d = 1 if side == "CE" else -1
         out["ran"] = round(d * 100.0 * (bars[-1][4] / bars[-16][4] - 1.0), 3)
+        out["m5"] = round(d * 100.0 * (bars[-1][4] / bars[-6][4] - 1.0), 3)   # B659 (owner 22 Dec): the last 5 one-minute bars in the trade's direction (%)
         ch = [abs(100.0 * (bars[i][4] / bars[i - 15][4] - 1.0)) for i in range(15, len(bars), 5)]
         if ch:
             out["m15"] = round(sum(ch) / len(ch), 3)
@@ -3893,6 +3894,17 @@ class AutoBot:
             _mc = move_ctx(_gb5(name), side) if _gb5 else {}
             _mc["d"] = "T" if _tday else "R"
             self.state["taken"][-1]["mc"] = _mc
+            _m5 = _mc.get("m5")
+            if simple and isinstance(_m5, (int, float)) and self.deps.get("contract") and self.deps.get("px_raw"):
+                # B659 (owner 22 Dec "ओके"): N1 = the trade only when the last 5 minutes went WITH it, N2 = with it by 0.03-0.15 %. Same contract, plain stop/target. Records only.
+                _nk = [k for k, ok_ in (("N1", _m5 > 0), ("N2", 0.03 < _m5 <= 0.15)) if ok_]
+                if _nk:
+                    _nc = self.deps["contract"](name, expiry, strike, side)
+                    if isinstance(_nc, dict) and _nc.get("seg") is not None and _nc.get("sid") is not None:
+                        self.deps["watch_raw"]("twin:%s-N" % pos["id"], _nc["seg"], _nc["sid"], 8 * 3600)
+                        for _k in _nk:
+                            self._twin_add({"id": "%s-%s" % (pos["id"], _k), "kind": _k, "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
+                                            "qty": pos.get("qty"), "seg": str(_nc["seg"]), "sid": str(_nc["sid"]), "spct": SIMPLE_STOP_PCT, "tpct": SIMPLE_PCT})
             _sp5 = self.deps["spot"](name) if self.deps.get("spot") else None
             if (VS_TWIN and _mc.get("m15") and isinstance(_sp5, (int, float)) and _sp5 > 0 and premium and premium > 0
                     and self.deps.get("contract") and self.deps.get("px_raw")):
@@ -4316,7 +4328,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS", "P5", "P8"):
+    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS", "P5", "P8", "N1", "N2"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))

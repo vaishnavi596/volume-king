@@ -24,7 +24,7 @@ class B597(unittest.TestCase):
         self.assertIn('"res":"%s","why":"%s"', UPD)
         self.assertIn('"${1:-ok}" "${2:-}"', UPD)
         self.assertIn("tr -cd 'A-Za-z0-9_=:. -' | cut -c1-70", UPD)
-        self.assertIn('status "$SHA" "UPDATED_OK"; uphist; replay now', UPD)
+        self.assertIn('status "$SHA" "UPDATED_OK"; uphist; [ "$MARKET" = 0 ] && replay now', UPD)
 
     def test_installer_full_rollback(self):
         self.assertNotIn('echo "FAILED: rolling back gateway"', INST)

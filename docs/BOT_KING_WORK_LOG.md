@@ -3659,3 +3659,11 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Phone (OTA): Home cache save every 30 s (was 5 s) and its JSON hashing runs off the UI thread (FZ page-0 freeze in the JSON encoder).
 - RAM (gateway 540 MB at 12:11): investigation after the close from the M2 memory line; no blind change.
 - Old tests: BOTKING_NO_DEEP_WAIT=0, BOTKING_DIR_RECENT=1 (conftest + CI env).
+
+## B659 (22 Dec eve, owner "ओके") - data for the 15-minute study, no trade-rule change
+- clone_replay: candle bank candles-idx.json = 1-minute candles of NIFTY, BANKNIFTY, SENSEX, BSE (merged nightly, newest 30 trading days); the nightly backup copies it.
+- auto_bot: move_ctx records m5 (last 5 one-minute bars in the trade's direction); N1 (m5 > 0) and N2 (0.03 < m5 <= 0.15) shadow twins, plain 7/5; K|N1, K|N2.
+- Doctor (phone): the stale server-table / Super Five findings wait until the phone's first real fetch after the app comes back.
+- Updater: no replay right after an update in market hours (the 12:09 replay overlapped the 51 MB free RAM at 12:11).
+- Freeze watchdog: when the app loop is idle in select() but stalled, the FZ line names the busy thread (GIL holder) and its place.
+- Chain age 60+ s (BN 68 s at 09:29): by design - names with a fresh live O get a chain only about every 2 minutes as a check; O stays live.

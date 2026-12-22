@@ -29,6 +29,44 @@ START_IDX = 60
 HORIZONS = (20, 30, 60)
 
 
+CANDLE_BANK_FILE = Path(os.environ.get("BOTKING_CANDLE_BANK", str(OUT_FILE.parent / "candles-idx.json")))
+BANK_NAMES = ("NIFTY", "BANKNIFTY", "SENSEX", "BSE")
+BANK_KEEP_DAYS = 30
+
+
+def candle_bank_merge(old, new_by_name, keep_days=BANK_KEEP_DAYS):
+    """B659 (owner 22 Dec "ओके"): keep the 1-minute candles of the traded names day by day (newest keep_days trading days per name),
+    so a later study can test 5 / 15 / 30 / 60-minute rules on real moves. old/new: {name: [[t, o, h, l, c, v], ...]}. Pure."""
+    out = {}
+    for name in set(old or {}) | set(new_by_name or {}):
+        seen = {}
+        for b in list((old or {}).get(name) or []) + list((new_by_name or {}).get(name) or []):
+            try:
+                t = int(float(b[0])); row = [t] + [float(x) for x in b[1:5]] + [float(b[5]) if len(b) > 5 and b[5] is not None else 0.0]
+            except (TypeError, ValueError, IndexError):
+                continue
+            seen[t] = row
+        days = sorted({datetime.fromtimestamp(t, IST).date().isoformat() for t in seen})[-keep_days:]
+        keep = set(days)
+        out[name] = [seen[t] for t in sorted(seen) if datetime.fromtimestamp(t, IST).date().isoformat() in keep]
+    return out
+
+
+def candle_bank_save(new_by_name, path=None):
+    """B659: merge into candles-idx.json (the nightly backup copies it). Never raises."""
+    path = Path(path or CANDLE_BANK_FILE)
+    try:
+        old = (json.loads(path.read_text(encoding="utf-8")) or {}).get("bars") or {}
+    except (OSError, ValueError):
+        old = {}
+    try:
+        bars = candle_bank_merge(old, new_by_name)
+        atomic_write(path, json.dumps({"v": 1, "at": int(time.time()), "bars": bars}, separators=(",", ":")) + "\n")
+        return {k: len(v) for k, v in bars.items()}
+    except Exception:
+        return None
+
+
 def split_days(bars):
     days = {}
     for b in bars or ():
@@ -215,6 +253,20 @@ def main():
                 if b[0] not in seen_h:
                     seen_h.add(b[0]); merged_h.append(b)
             heavy_days[name] = split_days(merged_h)
+    bank_new = {}
+    for extra in [x for x in BANK_NAMES if x not in SYMBOLS]:   # B659: BSE (a stock) only for the candle bank
+        got = []
+        for w in range(INTRADAY_WINDOWS):
+            hi = today - timedelta(days=5 * w + (0 if w == 0 else 1))
+            lo = hi - timedelta(days=5 if w == 0 else 4)
+            try:
+                got.extend(with_integrity(post("/clone-v2/market/candles", {
+                    "symbol": extra, "interval": 1, "from_date": lo.isoformat(), "to_date": hi.isoformat()}, key, timeout=60)).get("bars") or [])
+            except Exception:
+                pass
+            time.sleep(1.2)
+        if got:
+            bank_new[extra] = got
     for symbol in SYMBOLS:
         all_bars, failure = [], None
         for w in range(INTRADAY_WINDOWS):   # B255: 5-day windows going back (gateway cap), ~4 weeks in total
@@ -235,6 +287,7 @@ def main():
         for b in sorted(all_bars, key=lambda x: x[0]):
             if b[0] not in seen_ts:
                 seen_ts.add(b[0]); merged.append(b)
+        bank_new[symbol] = merged   # B659
         days = split_days(merged)
         fut_days = {}   # B259: index-futures 1m candles + OI for the same days, so box F is scored on past data too
         f_bars, f_oi, f_ok = [], [], True
@@ -288,13 +341,14 @@ def main():
             next_day[symbol] = {"error": type(exc).__name__}
         time.sleep(1.2)
     report["days"].sort()
+    _bank = candle_bank_save(bank_new) if bank_new else None   # B659
     out = {"at": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"), "days": report["days"],
            "symbols": report["symbols"], "engine": report["engine"],
            "m_hit": finish(report["horizons"]), "m_by_window_30m": finish(report["windows"]),
            "m_by_confluence_30m": finish(report["confluence"]), "engine_dir_20m": finish(report["engine_dir"]),
            "box_hit": {k: finish(v) for k, v in sorted(report["box"].items())},
            "flat_moves": report.get("flat", 0), "next_day": next_day, "fut_days": report.get("fut_days", {}),
-           "note": "REPLAY on past real candles; analysis only; M is never a vote"}
+           "note": "REPLAY on past real candles; analysis only; M is never a vote", "candle_bank": _bank}
     atomic_write(REPLAY_FILE, json.dumps(out) + "\n")
     print("REPLAY_OK days=%s calls=%d errors=%d" % (",".join(out["days"]), report["engine"]["calls"], report["engine"]["errors"]))
 

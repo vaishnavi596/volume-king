@@ -12565,7 +12565,7 @@ console.log('BOT KING Lightweight Charts ready');
                 except Exception as exc:log_error("doctor_server_lines",exc)
             st=((master or {}).get("server_overview") or {}).get("server_table") or {}
             ctx={"market_open":doctor_market_open(),"server_connected":bool(clone_v2_gateway.connected),
-                 "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now")),
+                 "phone_dhan":bool(dhan_feed.connected),"server_table_ok":bool(st.get("usable_now")),"srv_not_fetched":(lambda f_:f_ is None or time.monotonic()-f_>60)(server_boxes_cache.get("fetched")),
                  "scanner_hidden":not prefs.get("show_scanner"),   # B443: the hidden Scanner/Chart page is not checked
                  "phone_scan_off":bool(clone_v2_gateway.connected) and prefs.get("phone_scan") is not True,   # B547: phone scan/3m warmup off -> server table feeds the Watchlist
                  "options_hidden":bool(prefs.get("light_layout",True)) and not prefs.get("show_options"),   # B549: Options tab hidden -> an empty phone chain cache is by design
@@ -13382,7 +13382,7 @@ console.log('BOT KING Lightweight Charts ready');
                         _ph.append("HP|"+"|".join(_hp))
                     except Exception as exc:log_error("report_hp",exc)
                     _fz=(["पिछली "+x for x in freeze_prev[-2:]]+list(freeze_log))[-3:]
-                    _ph.append("FZ|n%d"%len(freeze_log)+("|"+"|".join(str(x)[:70] for x in _fz) if _fz else ""))
+                    _ph.append("FZ|n%d"%len(freeze_log)+("|"+"|".join(str(x)[:(140 if " धागा " in str(x) or " अटका " in str(x) else 70)] for x in _fz) if _fz else ""))   # B659: the thread / place of a freeze needs more room
                     try:   # B617 fix 14: DS = phone copy of every page - restored keys / age at open, saves, fails, last save
                         _ds=desk_disk_stat
                         _ph.append("DS|खुला:%s%s|सेव %d|फ़ेल %d|आख़िरी %s|%s"%(_ds.get("restored","-"),(" %dमि पुराना"%(_ds["age"]//60)) if isinstance(_ds.get("age"),int) else "",
@@ -15216,7 +15216,7 @@ console.log('BOT KING Lightweight Charts ready');
             ap_note("b",(time.time()-table["at"]) if isinstance(table,dict) and type(table.get("at")) in (int,float) else None,bool(table))   # B600
             if table:
                 changed=table.get("at")!=(server_boxes_cache.get("table") or {}).get("at")
-                server_boxes_cache.update(table=table,got=time.monotonic())
+                server_boxes_cache.update(table=table,got=time.monotonic(),fetched=time.monotonic())   # B659: fetched = a real fetch (not the saved copy at app open)
                 if changed:
                     try:await asyncio.to_thread(market_store.put,"server_boxes",("latest",),dict(table))
                     except Exception as exc:log_error("server_boxes_save",exc)
@@ -15700,7 +15700,19 @@ console.log('BOT KING Lightweight Charts ready');
                     fr=_sys._current_frames().get(tid)
                     stack=traceback.extract_stack(fr)[-6:] if fr is not None else []
                     where=" ← ".join("%s:%s %s"%(_os.path.basename(f.filename),f.lineno,f.name) for f in reversed(stack)) or "?"
-                    if where.startswith("selectors.py"):continue   # B322: the loop is idle in select() = the phone was asleep, not stuck
+                    if where.startswith("selectors.py"):
+                        # B659 (owner 22 Dec page freezes 1.6-7.7 s with the loop idle in select()): another thread held the GIL - name it (thread + its top 2 frames)
+                        _busy=[]
+                        for _id,_f in list(_sys._current_frames().items()):
+                            if _id==tid or _f is None:continue
+                            _st=traceback.extract_stack(_f)[-2:]
+                            _top=_os.path.basename(_st[-1].filename) if _st else ""
+                            if _top in ("threading.py","selectors.py","queue.py","socket.py","ssl.py","thread.py") or not _st:continue
+                            _nm=next((t_.name for t_ in _th.enumerate() if t_.ident==_id),"?")[:14]
+                            _busy.append("%s %s"%(_nm," ← ".join("%s:%s %s"%(_os.path.basename(f.filename),f.lineno,f.name) for f in reversed(_st))))
+                        if not _busy:continue
+                        freeze_log.append(time.strftime("%H:%M:%S")+" धागा (पेज %s, %.1fs): %s"%(current[0],stalled," | ".join(_busy[:2])));del freeze_log[:-12]
+                        freeze_save(freeze_log[-1]);continue
                     freeze_log.append(time.strftime("%H:%M:%S")+" अटका (पेज %s, %.1f सेकंड से): %s"%(current[0],stalled,where));del freeze_log[:-12]
                     diagnostics.append(freeze_log[-1]);freeze_save(freeze_log[-1])
             except Exception:pass

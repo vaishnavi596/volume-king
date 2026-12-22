@@ -81,7 +81,7 @@ def phone_findings(master, active, ctx):
             ok.append("17 फ़िल्टर: %s गणना + %s संदर्भ" % (sc.get("calculated"), sc.get("oi_context_only")))
     sf = seg.get("SUPER_FIVE_ENGINES") or {}
     if sf:
-        if market and (sf.get("verified_boxes") or 0) == 0 and not ctx.get("server_table_ok"):
+        if market and (sf.get("verified_boxes") or 0) == 0 and not ctx.get("server_table_ok") and not ctx.get("srv_not_fetched"):   # B659
             out.append(_f("warn", "Super Five", "कोई बॉक्स सत्यापित नहीं", "बाज़ार खुला है पर न फ़ोन, न सर्वर के बॉक्स आए", "सर्वर जाँच देखें", "server:restart_runner", "sf_boxes"))
         else:
             ok.append("Super Five इंजन" + ("" if market else " (बाज़ार बंद: लाइव सत्यापन ज़रूरी नहीं)"))
@@ -152,7 +152,7 @@ def phone_findings(master, active, ctx):
     if st:
         if st.get("boxes_received") is False:
             out.append(_f("error", "सर्वर टेबल", "फ़ोन को सर्वर की बॉक्स-टेबल नहीं मिली", "सर्वर बंद या SSK गलत", "सर्वर जाँच देखें", "server:restart_runner", "srv_tbl"))
-        elif st.get("usable_now") is False and market:
+        elif st.get("usable_now") is False and market and not (ctx or {}).get("srv_not_fetched"):   # B659: right after the app comes back, the phone copy is old until its first fetch - not a server fault
             out.append(_f("error", "सर्वर टेबल", "सर्वर की बॉक्स-टेबल पुरानी (%s सेकंड)" % st.get("table_age_seconds"), "रनर रुका लगता है", "रनर रीस्टार्ट करें", "server:restart_runner", "srv_tbl_old"))
         else:
             ok.append("सर्वर टेबल ताज़ा (%s नाम)" % st.get("count"))
