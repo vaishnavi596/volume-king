@@ -3667,3 +3667,9 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Updater: no replay right after an update in market hours (the 12:09 replay overlapped the 51 MB free RAM at 12:11).
 - Freeze watchdog: when the app loop is idle in select() but stalled, the FZ line names the busy thread (GIL holder) and its place.
 - Chain age 60+ s (BN 68 s at 09:29): by design - names with a fresh live O get a chain only about every 2 minutes as a check; O stays live.
+
+## B660 (22 Dec, owner "ओके" - 3 crypto fixes, paper)
+- Auto bot: GROUP_NEED 4 (all four groups the same way, was 3); VOL no longer votes (C group = M15 only, VOL stays in the shadow CF line); after a stop / flip the coin waits STOP_PAUSE 1800 s (900 s after a TP).
+- Hedge range switch: chips 5-35 % on each coin's LONG and SHORT; a tap sets stop_pct = X and steps = [X / (max_avg + 0.5)] (running trades: filled averages stay, the rest use the new step; the phone warns when the trade is already past the new stop). Chips green / red from an isolated-margin simulation at the side's leverage; capital line = start + all averages ($ and ~Rs at 88). coin_cfg side "range" is a display tag (0 when stop / steps are typed by hand).
+- Warnings on the hedge coin row: yellow "बड़ी चाल" on a <=10 % range when price used >=60 % of it, a strong trend is against the side, or the 24 h move > half the range; red when the range is unsafe at that leverage.
+- Daily loss limit per coin: coin_cfg[c].day_loss (default $40, hedge both sides) and coin_fb[c].day_loss (default $8); today's closed P&L per coin and bot (IST day) in engine.json "day"; when hit, no new entries that day (open trades keep running). Row "day" shown on the coin rows.

@@ -502,9 +502,10 @@ class B629Tests(unittest.TestCase):
 
 
 class B630Tests(unittest.TestCase):
-    def test_groups_need_three_of_four(self):
+    def test_groups_need_three_of_four(self):   # B660: now all four
         g, sig, up, dn = ce.group_votes({"T1": 1, "T4": 1, "M15": 1, "ADX": 1, "BTC": 0, "FUND": -1, "OI": 0})
-        self.assertEqual((sig, up, dn), ("UP", 3, 1))
+        self.assertEqual((sig, up, dn), (None, 3, 1))
+        self.assertEqual(ce.group_votes({"T1": 1, "M15": 1, "ADX": 1, "FUND": 1, "VOL": -1})[1], "UP")   # VOL no longer votes
         self.assertEqual(ce.group_votes({"T1": 1, "M15": -1})[1], None)
 
     def _sides(self):
@@ -788,3 +789,45 @@ class B638Tests(unittest.TestCase):
         self.assertIn('"ऑटो • " if x.get("track") == "filter_bot" else "हेज • "', src)
         self.assertIn("run_spacing=16", src)
         self.assertIn("mg += m", src)   # averaging boxes: isolated liq
+
+
+class B660Tests(unittest.TestCase):
+    def test_auto_bot_waits_30_min_after_a_stop(self):
+        sd = {"L": ce.new_side("L", 650.0), "S": ce.new_side("S", 650.0)}
+        sd["L"].update(closed_at=1000, last_why="stop")
+        out = []
+        ce.step_filter(sd, 100.0, 1000 + 1000, ("UP", 4, 0), 25, 1.0, True, 0.059, 0, out, "BTC")
+        self.assertEqual(sd["L"]["qty"], 0.0)   # 1000 s < 30 min
+        ce.step_filter(sd, 100.0, 1000 + 1900, ("UP", 4, 0), 25, 1.0, True, 0.059, 0, out, "BTC")
+        self.assertGreater(sd["L"]["qty"], 0.0)
+
+    def test_range_and_day_loss_settings(self):
+        s = ce.clean_settings({"coin_cfg": {"BTC": {"L": {"range": 10, "stop_pct": 10, "steps": [0.952]}, "day_loss": 25}}, "coin_fb": {"BTC": {"day_loss": 5}}})
+        self.assertEqual(s["coin_cfg"]["BTC"]["L"]["range"], 10)
+        self.assertEqual(s["coin_cfg"]["BTC"]["S"]["range"], 0)
+        self.assertEqual(s["coin_cfg"]["BTC"]["day_loss"], 25)
+        self.assertEqual(s["coin_fb"]["BTC"]["day_loss"], 5)
+        self.assertEqual(ce.clean_settings({})["coin_cfg"]["ETH"]["day_loss"], 40)
+        self.assertEqual(ce.clean_settings({})["coin_fb"]["ETH"]["day_loss"], 8)
+
+    def test_day_loss_limit_blocks_new_entries(self):
+        with tempfile.TemporaryDirectory() as d:
+            e = ce.Engine(d)
+            mt = e.settings["coin_cfg"]["SOL"]["track"]
+            e.log_closed([{"t": int(e.now()), "coin": "SOL", "track": mt, "side": "L", "pnl": -45.0}, {"t": int(e.now()), "coin": "SOL", "track": "filter_bot", "side": "L", "pnl": -3.0}])
+            self.assertTrue(e.day_hit("mine", "SOL"))
+            self.assertFalse(e.day_hit("auto", "SOL"))
+            self.assertFalse(e.day_hit("mine", "BTC"))
+            row = [r for r in e.state()["coins"] if r["coin"] == "SOL"][0]
+            self.assertTrue(row["day"]["mine_hit"])
+
+    def test_phone_range_switch(self):
+        import crypto_page as cp
+        cf = {"lev": 15, "base": 15, "avg": 11, "mult": 1.1, "max_avg": 10}
+        self.assertTrue(cp.range_safe(10, cf))
+        self.assertFalse(cp.range_safe(35, cf))
+        self.assertTrue(cp.range_safe(30, dict(cf, lev=5)))
+        self.assertAlmostEqual(cp.ladder_cap(cf), 190.3, places=1)
+        src = (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8")
+        self.assertIn("बड़ी चाल", src)
+        self.assertIn("आज घाटा-सीमा पूरी", src)

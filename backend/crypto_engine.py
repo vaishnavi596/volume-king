@@ -35,7 +35,11 @@ PRESETS = {
 }
 FILTER_TRACK = "filter_bot"   # B630 (owner 20 Dec "हाँ, दोनों बनाओ"): NIFTY-style paper bot - trades only when 3 of 4 vote groups agree
 TRACKS = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop", FILTER_TRACK]   # B625: + Anmol with the trend guard (no stop)
-GROUPS = {"T": ("T1", "T4"), "C": ("M15", "VOL"), "F": ("ADX", "BTC"), "O": ("FUND", "OI")}
+GROUPS = {"T": ("T1", "T4"), "C": ("M15",), "F": ("ADX", "BTC"), "O": ("FUND", "OI")}   # B660 (owner 22 Dec "ओके"): VOL (32% right) no longer votes - still measured in the shadow
+GROUP_NEED = 4   # B660: all 4 groups the same way (was 3) - fewer, better auto bot trades
+STOP_PAUSE = 1800   # B660: after a stop the auto bot waits 30 min on that coin (900 s after a TP)
+RANGES = (5, 10, 15, 20, 25, 30, 35)   # B660: hedge range switch - stop at -X % from the first entry, the averages spread inside it
+DAY_LOSS = {"mine": 40.0, "auto": 8.0}   # B660: default daily loss limit per coin ($) - hedge bot / auto bot
 FB = {"base": 15.0, "lev": 10, "atr_mult": 1.5, "stop_min": 0.8, "stop_max": 3.0, "rr": 2.0, "trail_at": 1.0, "adx_min": 20.0, "cooldown": 900}
 DEFAULTS = {"running": True, "mode": "hedge", "coins": {c: True for c in COINS}, "presets": PRESETS, "wallet_side": 650.0,
             "fee_pct": 0.059, "stop_pct": 35.0, "main_track": "anmol_stop", "ram_pause_mb": 120, "ram_resume_mb": 180}
@@ -137,8 +141,14 @@ def clean_coin_cfg(p, settings, coin):
         one.pop("name", None)
         one["stop_pct"] = _num(src.get("stop_pct"), 0, 90, settings["stop_pct"] if stop == "stop" else 0.0)
         one["on"] = bool(src.get("on", settings["coins"].get(coin, True)))
+        try:
+            rg = int(float(src.get("range") or 0))
+        except (TypeError, ValueError):
+            rg = 0
+        one["range"] = rg if rg in RANGES else 0   # B660: which range button set these numbers (0 = typed by hand)
         out[sd] = one
     out["on"] = out["L"]["on"] or out["S"]["on"]
+    out["day_loss"] = _num(p.get("day_loss"), 0, 100000, DAY_LOSS["mine"])   # B660: 0 = no limit
     return out
 
 
@@ -146,7 +156,8 @@ def clean_coin_fb(p, on=True):
     """B637: one coin's own auto (filter) bot numbers + on/off."""
     p = p if isinstance(p, dict) else {}
     return {"on": bool(p.get("on", on)), "base": _num(p.get("base"), 1, 10000, FB["base"]), "lev": int(_num(p.get("lev"), 1, 50, FB["lev"])),
-            "atr_mult": _num(p.get("atr_mult"), 0.5, 5, FB["atr_mult"]), "rr": _num(p.get("rr"), 0.5, 6, FB["rr"])}
+            "atr_mult": _num(p.get("atr_mult"), 0.5, 5, FB["atr_mult"]), "rr": _num(p.get("rr"), 0.5, 6, FB["rr"]),
+            "day_loss": _num(p.get("day_loss"), 0, 100000, DAY_LOSS["auto"])}   # B660
 
 
 def clean_cmd(body):
@@ -301,7 +312,7 @@ def group_votes(v):
         g[k] = 1 if sm > 0 else (-1 if sm < 0 else 0)
     up = sum(1 for x in g.values() if x > 0)
     dn = sum(1 for x in g.values() if x < 0)
-    return g, ("UP" if up >= 3 else ("DOWN" if dn >= 3 else None)), up, dn
+    return g, ("UP" if up >= GROUP_NEED else ("DOWN" if dn >= GROUP_NEED else None)), up, dn
 
 
 def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, coin, fb=None):
@@ -329,6 +340,7 @@ def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, c
             why = "flip"
         if why:
             sd["tp" if why in ("tp", "trail") else "stops"] += 1
+            sd["last_why"] = why if (why != "trail" or gain <= 0) else "tp"   # B660: a stop pauses this coin 30 min
             _close(sd, px, 1.0, fee, why, t, out, coin, FILTER_TRACK, False, slip)
     if not may_open or not sig[0] or (adx_val or 0) < FB["adx_min"]:
         return
@@ -336,7 +348,9 @@ def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, c
         return
     s = "L" if sig[0] == "UP" else "S"
     sd = sides[s]
-    if t - max(sides["L"].get("closed_at") or 0, sides["S"].get("closed_at") or 0) < FB["cooldown"]:
+    lastc = max(sides.values(), key=lambda x: x.get("closed_at") or 0)
+    wait = STOP_PAUSE if lastc.get("last_why") in ("stop", "flip") else FB["cooldown"]
+    if t - (lastc.get("closed_at") or 0) < wait:
         return
     fb = dict(FB, **(fb or {}))   # B637: the coin's own base / lev / stop x ATR / target x stop
     dist = min(FB["stop_max"], max(FB["stop_min"], fb["atr_mult"] * (atr_pct or 1.0)))
@@ -632,6 +646,7 @@ class Engine:
         self.pause_info = st.get("pause_info") or {}
         self.gap_trades = st.get("gap_trades", 0)
         self.ddmax = st.get("ddmax") if isinstance(st.get("ddmax"), dict) else {}
+        self.day = st.get("day") if isinstance(st.get("day"), dict) and isinstance(st.get("day", {}).get("pnl"), dict) else {"d": "", "pnl": {}}
         self.boot_gap_from = st.get("saved_at") or 0   # B627: the service itself was off (install/restart) - fill that gap too
         self.err = 0
         self.last_err = ""
@@ -792,13 +807,15 @@ class Engine:
                 if not gap:
                     fs = self.fsig.get(coin) or (None, 0, 0)
                     fb = (self.settings.get("coin_fb") or {}).get(coin) or dict(FB, on=True)
-                    may = self.settings["running"] and fb.get("on", True)
+                    may = self.settings["running"] and fb.get("on", True) and not self.day_hit("auto", coin)   # B660: daily loss limit
                     rg = self.regime.get(coin) or {}
                     step_filter({s: self.sides["%s|%s|%s" % (tr, coin, s)] for s in ("L", "S")}, px, t, fs, rg.get("adx"), rg.get("atr"),
                                 may, self.settings["fee_pct"], slip, out, coin, fb)
                 continue
             for s in only:
                 cfg = track_cfg(self.settings, tr, coin, s)   # B638: LONG and SHORT have their own numbers
+                if cfg.get("mine") and self.day_hit("mine", coin):
+                    cfg["on_coin"] = False   # B660: daily loss limit reached - open positions keep running, no new ones today
                 sd = self.sides["%s|%s|%s" % (tr, coin, s)]
                 ctx = ctx_for(self.settings, cfg, s, ln, t_ist, coin)
                 ctx["slip"] = slip
@@ -809,7 +826,27 @@ class Engine:
                 self.gap_trades += len(out)
         return out
 
+    def day_key(self, t=None):
+        return datetime.fromtimestamp(t or self.now(), IST).strftime("%Y-%m-%d")
+
+    def day_pnl(self, bot, coin):
+        """B660: today's (IST) closed profit/loss of one coin's hedge bot ("mine") or auto bot ("auto")."""
+        if self.day.get("d") != self.day_key():
+            self.day = {"d": self.day_key(), "pnl": {}}
+        return self.day["pnl"].get("%s|%s" % (bot, coin), 0.0)
+
+    def day_hit(self, bot, coin):
+        part = "coin_fb" if bot == "auto" else "coin_cfg"
+        lim = float(((self.settings.get(part) or {}).get(coin) or {}).get("day_loss") or 0)
+        return lim > 0 and self.day_pnl(bot, coin) <= -lim
+
     def log_closed(self, out):
+        for r in out:   # B660: today's closed P&L per coin and bot, for the daily loss limit
+            bot = "auto" if r.get("track") == FILTER_TRACK else ("mine" if r.get("track") == ((self.settings.get("coin_cfg") or {}).get(r.get("coin")) or {}).get("track") else None)
+            if bot:
+                self.day_pnl(bot, r.get("coin"))
+                k = "%s|%s" % (bot, r.get("coin"))
+                self.day["pnl"][k] = round(self.day["pnl"].get(k, 0.0) + float(r.get("pnl") or 0), 4)
         self.recent.extend(out)
         with open(os.path.join(self.dir, "ledger.jsonl"), "a", encoding="utf-8") as fh:
             for r in out:
@@ -954,6 +991,8 @@ class Engine:
             row["sides"] = row["tracks"][main]
             mt = (self.settings.get("coin_cfg") or {}).get(c, {}).get("track", main)   # B637: the coin's own hedge bot
             row["mine"] = dict(row["tracks"].get(mt) or {}, track=mt)
+            row["day"] = {"mine": round(self.day_pnl("mine", c), 2), "auto": round(self.day_pnl("auto", c), 2),
+                          "mine_hit": self.day_hit("mine", c), "auto_hit": self.day_hit("auto", c)}   # B660
             fsg = self.fsig.get(c) or (None, 0, 0)
             row["groups"] = {"g": self.fgroups.get(c, {}), "sig": fsg[0], "up": fsg[1], "dn": fsg[2]}
             coins.append(row)
@@ -990,7 +1029,7 @@ class Engine:
         if full or t - self.last_save > 30:
             _write(os.path.join(self.dir, "engine.json"), {"ver": 3, "sides": self.sides, "shadow": self.shadow, "last_cmd": self.last_cmd, "fund_at": self.fund_at,
                                                            "pauses": self.pauses, "gap_min": self.gap_min, "paused_since": self.paused_since, "pause_info": self.pause_info,
-                                                           "gap_trades": self.gap_trades, "ddmax": self.ddmax, "saved_at": int(t),
+                                                           "gap_trades": self.gap_trades, "ddmax": self.ddmax, "day": self.day, "saved_at": int(t),
                                                            "events": list(self.events), "recent": list(self.recent)})
             self.last_save = t
 

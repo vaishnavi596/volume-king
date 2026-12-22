@@ -17,7 +17,37 @@ KINDS = ("all", "dash", "hedge", "filter", "hset", "pnl")   # B637 (owner 20 Dec
 KIND_TITLES = {"dash": "क्रिप्टो डैशबोर्ड", "hedge": "हेज बोट", "filter": "ऑटो बोट", "hset": "हेज सेटिंग", "pnl": "क्रिप्टो लाभ-हानि"}
 COIN_FIELDS = [("lev", "लीवरेज"), ("base", "शुरू $"), ("avg", "औसत $"), ("mult", "गुणा"), ("max_avg", "अधि. औसत"), ("steps", "गिरावट % (कॉमा)"),
                ("tp_floor", "TP नीचे %"), ("tp_target", "TP लक्ष्य %"), ("stop_pct", "स्टॉप % (0=नहीं)"), ("part_tp", "आधा TP %"), ("cooldown", "रुकें s")]
-FB_FIELDS = [("base", "शुरू $"), ("lev", "लीवरेज"), ("atr_mult", "स्टॉप x ATR"), ("rr", "लक्ष्य x स्टॉप")]
+FB_FIELDS = [("base", "शुरू $"), ("lev", "लीवरेज"), ("atr_mult", "स्टॉप x ATR"), ("rr", "लक्ष्य x स्टॉप"), ("day_loss", "रोज़ घाटा-सीमा $")]
+RANGES = (5, 10, 15, 20, 25, 30, 35)   # B660 (owner 22 Dec): one tap sets the stop at -X % and spreads the averages inside it
+INR = 88.0   # rough rupees per dollar, only for the capital line
+
+
+def ladder_cap(cf):
+    """B660: money one side locks when every average is filled (start + all averages), in $."""
+    try:
+        base, am, mult, n = float(cf.get("base") or 0), float(cf.get("avg") or 0), float(cf.get("mult") or 1), int(float(cf.get("max_avg") or 0))
+    except (TypeError, ValueError):
+        return None
+    return base + sum(am * mult ** i for i in range(n))
+
+
+def range_safe(x, cf, maint=0.005):
+    """B660: with isolated margin (like Delta), do all averages fill and does the stop at -x % come before liquidation?"""
+    try:
+        lev, base, am, mult, n = float(cf["lev"]), float(cf["base"]), float(cf["avg"]), float(cf["mult"]), int(float(cf["max_avg"]))
+    except (KeyError, TypeError, ValueError):
+        return True
+    step = x / (n + 0.5) if n else x
+    q, cost, mg, last = base * lev / 100.0, base * lev, base, 100.0
+    for i in range(n):
+        trig = last * (1 - step / 100)
+        a = cost / q
+        if (a * q - mg) / ((1 - maint) * q) >= trig:
+            return False
+        m = am * mult ** i
+        q, cost, mg, last = q + m * lev / trig, cost + m * lev, mg + m, trig
+    a = cost / q
+    return (a * q - mg) / ((1 - maint) * q) < 100 - x
 HEDGE = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop"]
 
 
@@ -384,8 +414,42 @@ class CryptoPanel:
             info = "$%s • %sx" % (_f(cf.get("base"), 0), cf.get("lev", "—"))
         bot = ft.Row([self.t(info, 12, c["MUTED"]), self.t("नेट %s$" % _f(nl + ns), 13, g(nl + ns), True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
         sl = [self.side_line(sides.get(x) or {}, x, r.get("px"), view) for x in ("L", "S")]
+        sl += self.warn_lines(r, view, sides)
         return ft.Container(content=ft.Column([top] + sl + [bot], spacing=2), padding=ft.padding.symmetric(horizontal=6, vertical=6), border_radius=8,
                             bgcolor=c["PANEL2"], on_click=lambda e, k=r["coin"]: self.toggle_coin(k))
+
+    def warn_lines(self, r, view, sides):
+        """B660 (owner 22 Dec): a yellow warning when a small range (5-10 %) meets a big move, red when the range is unsafe at this
+        leverage, and the daily loss limit."""
+        c, out = self.c, []
+        dy = r.get("day") or {}
+        bot = "mine" if view == "mine" else ("auto" if view == "filter_bot" else None)
+        if bot:
+            lim = float((self.ccfg(self.state or {}, r["coin"], view) or {}).get("day_loss") or 0)
+            if dy.get(bot + "_hit"):
+                out.append(self.t("⛔ आज घाटा-सीमा पूरी (%s$ / $%s) • नए सौदे कल से" % (_f(dy.get(bot)), _f(lim, 0)), 12, c["RED"], True))
+            elif lim:
+                out.append(self.t("आज %s$ • घाटा-सीमा $%s" % (_f(dy.get(bot)), _f(lim, 0)), 11, c["MUTED"]))
+        if view != "mine":
+            return out
+        for s, name in (("L", "LONG"), ("S", "SHORT")):
+            cf = self.ccfg(self.state or {}, r["coin"], view, s) or {}
+            x = float(cf.get("stop_pct") or 0)
+            if x and not range_safe(x, cf):
+                out.append(self.t("⚠ %s: %sx पर liq स्टॉप (%g%%) से पहले आएगा • लीवरेज कम करें" % (name, cf.get("lev"), x), 12, c["RED"], True))
+                continue
+            d = sides.get(s) or {}
+            if not (x and x <= 10 and d.get("open")):
+                continue
+            try:
+                mv = (float(r.get("px")) / float(d.get("first")) - 1) * 100 * (1 if s == "L" else -1)
+            except (TypeError, ValueError, ZeroDivisionError):
+                mv = 0
+            against = r.get("strong") and r.get("lean") == ("DOWN" if s == "L" else "UP")
+            big = abs(float(r.get("chg24") or 0)) > x / 2
+            if mv <= -0.6 * x or against or big:
+                out.append(self.t("⚠ %s: बड़ी चाल • रेंज %g%% छोटी है • 35%% रेंज और 5x लीवरेज करें?" % (name, x), 12, c["GOLD"], True))
+        return out
 
     def side_line(self, d, s, px, view):
         """B633 (owner 20 Dec): each side says loss/profit in colour, averages done and how far the next average is."""
@@ -741,8 +805,25 @@ class CryptoPanel:
                     fs["steps"].col = {"xs": 8}
                     fs["guard"] = ft.Checkbox(label="ट्रेंड गार्ड", value=bool(one.get("guard")), scale=0.9, col={"xs": 4})
                     fields[sd] = fs
-                    parts.append(ft.Container(content=ft.Column([self.t("%s की सेटिंग" % name, 13, col, True), grid(list(fs.values()))], spacing=10),
+                    chips = []
+                    for x in RANGES:   # B660: green = safe at this leverage, red = liquidation before the stop
+                        ok = range_safe(x, one)
+                        on = int(one.get("range") or 0) == x
+                        chips.append(ft.Container(content=self.t("%d%%" % x, 13, c["BG"] if on else (c["GREEN"] if ok else c["RED"]), True),
+                                                  bgcolor=(c["GREEN"] if ok else c["RED"]) if on else c["PANEL2"], border_radius=12,
+                                                  border=ft.border.all(1, c["GREEN"] if ok else c["RED"]), padding=ft.padding.symmetric(horizontal=8, vertical=4),
+                                                  on_click=lambda e, k=key, sd=sd, x=x: self.ask_range(k, sd, x)))
+                    cap = ladder_cap(one)
+                    capline = self.t("सारे %s औसत भरने पर इस तरफ़ $%s (करीब ₹%s) लगेंगे • %sx" % (one.get("max_avg", "—"), _f(cap, 0),
+                                                                                            "{:,}".format(int(round((cap or 0) * INR, -2))), one.get("lev", "—")), 12, c["MUTED"])
+                    parts.append(ft.Container(content=ft.Column([self.t("%s की सेटिंग" % name, 13, col, True),
+                                                                 self.t("रेंज (स्टॉप %) • हरा = इस लीवरेज पर सुरक्षित, लाल = स्टॉप से पहले liq", 12, c["MUTED"]),
+                                                                 ft.Row(chips, wrap=True, spacing=4, run_spacing=4), capline,
+                                                                 grid(list(fs.values()))], spacing=8),
                                               padding=ft.padding.only(top=6)))
+                fields["day_loss"] = fld("रोज़ घाटा-सीमा $ (दोनों तरफ़, 0 = नहीं)", cf.get("day_loss", 40))
+                fields["day_loss"].col = {"xs": 12}
+                parts.append(ft.Container(content=grid([fields["day_loss"]]), padding=ft.padding.only(top=8)))
             else:
                 fields = {k: fld(lbl, cf.get(k, "")) for k, lbl in FB_FIELDS}
                 parts.append(ft.Container(content=grid(list(fields.values())), padding=ft.padding.only(top=8)))
@@ -790,6 +871,30 @@ class CryptoPanel:
             upd = {"on": value}
         self.confirm(text, lambda: self.page.run_task(self.save_coin, key, upd))
 
+    def ask_range(self, key, side, x):
+        """B660: one tap - stop at -x % from the first entry, the averages spread evenly inside it (running trade too)."""
+        view, coin = key
+        cur = dict(self.ccfg(self.state or {}, coin, view, side) or {})
+        if not cur:
+            return
+        n = int(float(cur.get("max_avg") or 10)) or 10
+        cur.update(range=x, stop_pct=x, steps=[round(x / (n + 0.5), 3)])
+        name = "LONG" if side == "L" else "SHORT"
+        text = "%s %s की रेंज %d%% करें? स्टॉप पहली एंट्री से -%d%% पर, %d औसत हर %.2f%% पर।" % (coin, name, x, x, n, x / (n + 0.5))
+        row = next((r for r in (self.state or {}).get("coins") or [] if r.get("coin") == coin), {})
+        d = (row.get("mine") or {}).get(side) or {}
+        try:
+            mv = (float(row.get("px")) / float(d.get("first")) - 1) * 100 * (1 if side == "L" else -1)
+        except (TypeError, ValueError, ZeroDivisionError):
+            mv = None
+        if d.get("open") and mv is not None and mv <= -x:
+            text += "\n\n⚠ भाव पहले ही %.1f%% उल्टा है: बदलते ही यह सौदा स्टॉप पर बंद हो जाएगा।" % abs(mv)
+        elif d.get("open"):
+            text += "\n\nचलता सौदा: लगे हुए औसत वैसे ही रहेंगे, बाकी नए फ़ासले पर।"
+        if not range_safe(x, cur):
+            text += "\n\n⚠ %sx पर liquidation स्टॉप से पहले आएगा। लीवरेज कम करें।" % cur.get("lev")
+        self.confirm(text, lambda: self.page.run_task(self.save_coin, key, {side: cur}))
+
     def ask_coin_save(self, key):
         form = self.forms.get(key)
         if not form:
@@ -804,10 +909,13 @@ class CryptoPanel:
             return out
         f = form["fields"]
         if "L" in f:   # B638: hedge - method + LONG + SHORT, each side keeps its own on/off
-            upd = {"track": f["track"].value}
+            upd = {"track": f["track"].value, "day_loss": f["day_loss"].value}
             for sd in ("L", "S"):
                 one = read(f[sd])
-                one["on"] = (self.ccfg(self.state or {}, key[1], key[0], sd) or {}).get("on", True)
+                old = self.ccfg(self.state or {}, key[1], key[0], sd) or {}
+                one["on"] = old.get("on", True)
+                same = str(one.get("stop_pct")) == str(old.get("stop_pct")) and [str(x) for x in one.get("steps") or []] == [str(x) for x in old.get("steps") or []]
+                one["range"] = old.get("range", 0) if same else 0   # typed stop / steps by hand = no range button
                 upd[sd] = one
         else:
             upd = read(f)
