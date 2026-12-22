@@ -170,6 +170,8 @@ jobs:
           BOTKING_SIG_LIMIT: "0"
           BOTKING_PLAIN_EXITS: "0"
           BOTKING_SIMPLE_STOP_PCT: "5"
+          BOTKING_NO_DEEP_WAIT: "0"
+          BOTKING_DIR_RECENT: "1"
           SHARD: ${{ matrix.shard }}
         run: |
           python -u - <<'PY'

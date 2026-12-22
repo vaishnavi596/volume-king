@@ -3651,3 +3651,11 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - 22 Dec 11:51 report: noon11 (11:00-11:59 no new trade, B617) blocked 143 signals, 93% of 68 judged were right. wv_engine.NOON_ON default off (BOTKING_NOON_BLOCK=1 brings it back). Chase and other gates unchanged.
 - Shadow count: NN|11-12 सौदे|बंद|जीते|net = the 11:00-11:59 trades the block would have stopped. Z line adds noon0.
 - half14:00 (Z) is not a block: before 14:00 a trade of 2+ lots takes half the lots (B536); after 14:00 full lots.
+
+## B658 (22 Dec 2026) - owner 12:34 "60% करो" (with the 12:15 list), normal update after 15:45 + OTA
+- Weighted vote share limit 70% -> 60% (wv_engine.WV_SHARE); trades with score 60-70 counted on WB|60-70.
+- dir_recent re-entry block off (BOTKING_DIR_RECENT=1 brings it back); trades it would have blocked carry rr=1, counted on RR|दोबारा.
+- Advisor deep pull-back wait never used (BOTKING_NO_DEEP_WAIT=1): board rows show no wait price and "सलाह कमज़ोर (x%)" in place of "रुकिए / पुलबैक पर प्रीमियम ..."; a tap never places a waiting order at that price; bot WAIT plans are taken at the market. Found: B653 (SIG_LIMIT off) had brought the board's pull-back price back on the server.
+- Phone (OTA): Home cache save every 30 s (was 5 s) and its JSON hashing runs off the UI thread (FZ page-0 freeze in the JSON encoder).
+- RAM (gateway 540 MB at 12:11): investigation after the close from the M2 memory line; no blind change.
+- Old tests: BOTKING_NO_DEEP_WAIT=0, BOTKING_DIR_RECENT=1 (conftest + CI env).

@@ -8,7 +8,7 @@ from snapshot_store import SnapshotStore
 class OpenWithLastData(unittest.TestCase):
     def test_phone_keeps_and_restores_last_desk_copy(self):
         self.assertIn("page.run_task(desk_disk_keeper)", SRC)
-        self.assertIn('market_store.put,"desk_last",("latest",)', SRC)
+        self.assertIn('market_store.put("desk_last",("latest",)', SRC)   # B658: the put runs inside the off-thread _work
         self.assertIn('desk_cache["from_disk"]=float(saved["saved"])', SRC)
         self.assertIn('desk_host("disk_age",disk_age_note)', SRC)
         self.assertIn("पिछला डेटा • %s का • ताज़ा हो रहा है", SRC)

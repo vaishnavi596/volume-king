@@ -71,6 +71,8 @@ FRESH_GATE = os.environ.get("BOTKING_FRESH_GATE", "1") != "0"
 FRESH_F_S = 60
 FRESH_O_S = 120
 FRESH_MAX_WAITS = 3
+NO_DEEP_WAIT = os.environ.get("BOTKING_NO_DEEP_WAIT", "1") != "0"   # B658: the advisor's deep pull-back wait is never used (board, taps, bot); =0 = old behaviour (old tests)
+DIR_RECENT_BLOCK = os.environ.get("BOTKING_DIR_RECENT", "0") == "1"   # B658 (owner 22 Dec "60% करो" list): OFF - the same name + same direction right after an exit no longer needs FAVOUR money (22 Dec: 52% of its blocks right); such trades carry rr=1 and are counted on the RR line. =1 brings the block back
 HARD_STALE_S = int(float(os.environ.get("BOTKING_HARD_STALE_S", "300") or 0))   # B655 (owner 22 Dec 11:12): no NEW entry while this name's futures box F or chain box O is older than 5 minutes (22 Dec BSE PE 10:34 entered on O 1322 s old, -1254); missing F/O is not a block; 0 = off
 # B570 (owner 14 Dec "अभी लगाओ"): after the bot asked for fresh data it looks at that one name again FRESH_RECHECK_S seconds later (the data comes
 # in 3-10 s) instead of waiting for the next 20 s cycle; and when the asked-for box brought nothing new (its time did not move) it does not wait
@@ -3066,7 +3068,7 @@ class AutoBot:
             target = min(target, round(prem * 1.15, 2))
         wait = None
         try:
-            w0 = None if SIG_LIMIT else (plan.get("wait") or [{}])[0].get("premium")   # B651: the board shows no deep pull-back price
+            w0 = None if (NO_DEEP_WAIT or SIG_LIMIT) else (plan.get("wait") or [{}])[0].get("premium")   # B651/B658: the board never shows the advisor's deep pull-back price
             if isinstance(w0, (int, float)) and 0 < w0 < prem:
                 wait = round(w0, 2)
         except (IndexError, AttributeError, TypeError):
@@ -3078,7 +3080,7 @@ class AutoBot:
         elif plan.get("plan") == "NOW" and pct >= 70:
             st, why = "NOW", ""
         elif plan.get("plan") in ("NOW", "WAIT") and pct >= 55:
-            st, why = "WAIT", plan.get("text", "")
+            st, why = "WAIT", ("सलाह कमज़ोर (%d%%)" % pct) if NO_DEEP_WAIT else plan.get("text", "")   # B658: no "रुकिए / पुलबैक पर प्रीमियम ..." text - there is no waiting price any more
         else:
             st, why = "NO", plan.get("text", "") or "सलाह कमज़ोर"
         row.update({"st": st, "pct": int(pct), "why": why[:90], "exp": expiry, "strike": strike, "step": k, "prem": round(prem, 2),
@@ -3147,7 +3149,7 @@ class AutoBot:
             # 'now' buys at once. No mode = follow the board's own advice.
             stop_px, target_px, wait_px = row["stop"], row["target"], None
             _sig_tap = False
-            _want_wait = False if SIG_LIMIT else ((mode == "wait") or (mode is None and row.get("st") == "WAIT"))   # B651: no deep pull-back price; the tap is ordered SIG_OFF_RS under the live premium
+            _want_wait = False if (NO_DEEP_WAIT or SIG_LIMIT) else ((mode == "wait") or (mode is None and row.get("st") == "WAIT"))   # B658: a tap never waits at the board's pull-back price (an older app's "रुककर लें" buys at the market too)   # B651: no deep pull-back price; the tap is ordered SIG_OFF_RS under the live premium
             try:
                 _w, _pr = float(row.get("wait") or 0), float(row.get("prem") or 0)
             except (TypeError, ValueError):
@@ -3604,7 +3606,8 @@ class AutoBot:
             self.state["seen"].pop(name, None)
             return
         _lx = (self.state.get("last_exit") or {}).get(name)   # B415 (owner 07 Dec): no 15-minute clock. The same name in the OPPOSITE direction is free at once (stopped on a call, the market turns to puts -> take the put);
-        if _lx and _lx.get("side") == side and (_fv0 is None or _fv0["state"] != "FAVOUR"):   # the SAME direction again only while the money is with it (fresh data, FAVOUR)
+        _rr = bool(_lx and _lx.get("side") == side and (_fv0 is None or _fv0["state"] != "FAVOUR"))   # B658: what the old re-entry rule would have blocked
+        if _rr and DIR_RECENT_BLOCK:   # the SAME direction again only while the money is with it (fresh data, FAVOUR)
             st["why"] = "इसी दिशा का सौदा अभी निकला था — पैसा साथ (FAVOUR, ताज़ा फ़्यूचर्स) दिखे तभी दोबारा%s" % (" • फ़्यूचर्स पुराना" if (_fv0 or {}).get("stale") else "")
             self._fstat("reentry_block", name)
             self.state["seen"].pop(name, None)
@@ -3621,7 +3624,7 @@ class AutoBot:
             self._fstat("entry_now")
         if (inv or simple) and plan.get("plan") != "NOW":   # B493 (owner 10 Dec): the advisor's wait/skip advice was written for the signal's own side - the inverted order is always taken at once at the live premium
             plan = dict(plan, plan="NOW")
-        if SIG_LIMIT and plan.get("plan") == "WAIT":   # B651: the advisor's deep pull-back wait is gone - the signal is ordered SIG_OFF_RS under its premium below
+        if (NO_DEEP_WAIT or SIG_LIMIT) and plan.get("plan") == "WAIT":   # B651/B658: the advisor's deep pull-back wait is gone - the signal is ordered SIG_OFF_RS under its premium below
             plan = dict(plan, plan="NOW")
         wait_px = None
         sig_lim = False
@@ -3929,6 +3932,8 @@ class AutoBot:
             if _wvon:   # B617: the weighted score of this trade, the trend label and which old filters would have blocked it
                 _jj = self._jfind(pos["id"]) or {}
                 _jj["wv"], _jj["tl"], _jj["of"] = st.get("wv"), st.get("tl"), st.get("of") or ""
+            if _rr:   # B658: a re-entry the old dir_recent rule would have blocked
+                (self._jfind(pos["id"]) or {})["rr"] = 1
             if in_morning:
                 self._jfind(pos["id"])["morning"] = True
         except Exception:
@@ -4291,6 +4296,14 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
                         _c.append("%s%.1f" % ({"U": "u", "CE": "c", "PE": "p"}[_s], 100.0 * (_r["h"] - _r["l"]) / _r["f"]))
                 _cells.append("%s %s" % (_n[:5], "/".join(_c)))
             out.append("OD|%s|दायरा%%|" % _d[5:] + "|".join(_cells))
+    except Exception:
+        pass
+    try:   # B658: trades the old 70% vote limit (wv 60-70) and the old re-entry rule (rr) would have blocked: n / closed / wins / net
+        _today = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0)]
+        for _lab, _sel in (("WB|60-70", lambda j: isinstance(j.get("wv"), (int, float)) and j["wv"] < 70), ("RR|दोबारा", lambda j: j.get("rr"))):
+            _g = [j for j in _today if _sel(j)]
+            _gv = [j["exit"]["pnl"] for j in _g if isinstance((j.get("exit") or {}).get("pnl"), (int, float))]
+            out.append("%s सौदे%d|बंद%d|जीते%d|%+d" % (_lab, len(_g), len(_gv), sum(1 for v in _gv if v > 0), sum(_gv)))
     except Exception:
         pass
     try:   # B657: the 11:00-11:59 trades the old noon11 block would have stopped (n / wins / total net)

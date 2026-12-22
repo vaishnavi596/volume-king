@@ -18,7 +18,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 WV_FROM = os.environ.get("BOTKING_WV_FROM", "2026-12-21")          # the new method trades from this IST date
 WV_ON = os.environ.get("BOTKING_WV", "1") != "0"
 WV_DAYS = int(os.environ.get("BOTKING_WV_DAYS", "5") or 5)
-WV_SHARE = float(os.environ.get("BOTKING_WV_SHARE", "70") or 70)   # one side must hold this % of the voting weight
+WV_SHARE = float(os.environ.get("BOTKING_WV_SHARE", "60") or 60)   # one side must hold this % of the voting weight. B658 (owner 22 Dec 12:34 "60% करो"): was 70 - on 22 Dec 64% of the signals it blocked were right
 WV_MIN_INPUTS = int(os.environ.get("BOTKING_WV_MIN_INPUTS", "3") or 3)
 WV_MIN_ACC = float(os.environ.get("BOTKING_WV_MIN_ACC", "52") or 52)
 WV_PRIOR = 50          # shrinkage: (right + 50) / (judged + 100)

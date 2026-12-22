@@ -7,3 +7,5 @@ os.environ.setdefault("BOTKING_B484", "0")   # B484: old tests assume the old ex
 os.environ.setdefault("BOTKING_SIG_LIMIT", "0")   # B651: old tests assume immediate entries; the signal-minus-Rs2 order has its own test file (it switches the rule on)
 os.environ.setdefault("BOTKING_PLAIN_EXITS", "0")   # B652: old tests keep the mid-trade exits; test_v3_b652 switches the plain mode on
 os.environ.setdefault("BOTKING_SIMPLE_STOP_PCT", "5")   # B652: old tests assume the 5%/5% simple levels
+os.environ.setdefault("BOTKING_NO_DEEP_WAIT", "0")   # B658: old tests keep the advisor pull-back wait; test_v3_b658 checks the new default
+os.environ.setdefault("BOTKING_DIR_RECENT", "1")   # B658: old tests keep the re-entry block

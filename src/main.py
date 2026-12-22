@@ -15269,7 +15269,7 @@ console.log('BOT KING Lightweight Charts ready');
             await asyncio.to_thread(desk_disk_restore_now)
             if desk_cache.get("from_disk"):request_view_refresh(current[0])
         while True:
-            await asyncio.sleep(5)
+            await asyncio.sleep(30)   # B658: was 5 s - each save serialised the whole Home cache on the UI thread (FZ page-0 freeze in json encoder)
             if desk_cache.get("from_disk"):continue
             await desk_save_now()
     async def desk_save_now(force=False):
@@ -15277,9 +15277,13 @@ console.log('BOT KING Lightweight Charts ready');
             if not isinstance(desk_cache.get("cards"),dict):return
             data={k:desk_cache.get(k) for k in ("cards","book","mhist","scanner","advice") if isinstance(desk_cache.get(k),dict)}
             if isinstance(server_quotes_cache.get("table"),dict):data["quotes"]=server_quotes_cache["table"]
-            sig=hash(json.dumps(data,sort_keys=True,default=str))
-            if sig==desk_disk_stat.get("sig") and not force:return
-            ok=await asyncio.to_thread(market_store.put,"desk_last",("latest",),{"saved":time.time(),"data":data})
+            _old_sig=desk_disk_stat.get("sig")
+            def _work():   # B658: hashing (a full JSON dump) and the write both run off the UI thread
+                _s=hash(json.dumps(data,sort_keys=True,default=str))
+                if _s==_old_sig and not force:return _s,None
+                return _s,market_store.put("desk_last",("latest",),{"saved":time.time(),"data":data})
+            sig,ok=await asyncio.to_thread(_work)
+            if ok is None:return
             if ok:
                 desk_disk_stat["sig"]=sig;desk_disk_stat["saves"]=desk_disk_stat.get("saves",0)+1;desk_disk_stat["saved_at"]=time.time()
                 desk_disk_stat["keys"]=",".join(sorted(data))
