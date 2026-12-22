@@ -13,8 +13,7 @@ class OptionWindowDisplay127(unittest.TestCase):
         self.assertIn('prev=leg.get("previous_oi")',block)
         self.assertIn('"—"',block)
         self.assertIn('delta=cur-prev',block)
-        self.assertIn('"CE ΔOI"',block)
-        self.assertIn('"PE ΔOI"',block)
+        self.assertIn('["CE ₹","CE OI","ΔOI","स्ट्राइक","ΔOI","PE OI","PE ₹"]',block)   # B663: the header colour says which side
         self.assertIn('ΔOI असली पैसा नहीं',block)   # B622f: Hindi
 
     def test_option_remains_display_only(self):

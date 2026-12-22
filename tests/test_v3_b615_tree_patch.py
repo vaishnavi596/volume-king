@@ -42,3 +42,18 @@ def test_different_shape_replaces_whole_card():
 def test_wired_into_desk_refresh():
     src = (ROOT / "src/main.py").read_text(encoding="utf-8")
     assert "v3_tree_patch.patch(host.content,_new)" in src and "import v3_tree_patch" in src
+
+
+def test_many_coloured_line_moves_in_place():
+    """B663: entry -> now on the Home card is one line of coloured parts; its live price must change without a rebuild."""
+    class St:
+        def __init__(self, c): self.color, self.size = c, 14
+
+    class Sp:
+        def __init__(self, t, c): self.text, self.style = t, St(c)
+
+    class Line:
+        def __init__(self, *p): self.spans, self.plain = [Sp(*x) for x in p], "".join(x[0] for x in p)
+    a, b = Line(("60.57", "blue"), (" • 200", "grey")), Line(("61.10", "blue"), (" • 200", "grey"))
+    assert tp.patch(a, b) == (True, 1) and a.plain == "61.10 • 200" and a.spans[0].text == "61.10"
+    assert tp.patch(a, Line(("61.10", "blue"), (" • 200", "grey"))) == (True, 0)   # nothing changed -> nothing sent

@@ -29,8 +29,8 @@ class OptionsLayoutTests(unittest.TestCase):
         _, v = start({"source": "Dhan", "scanner_live": False})
         shown = rendered_text(v["option_chain_preview"]())
         self.assertIn("Dhan", shown)
-        self.assertIn("Option-chain data not loaded", shown)
-        self.assertIn("Missing strikes are not zero", shown)
+        self.assertIn("चेन अभी नहीं आई", shown)
+        self.assertIn("खाली स्ट्राइक का मतलब शून्य नहीं", shown)
         self.assertFalse(v["selected_option_rows"]())
 
     def test_options_auto_refresh_without_manual_button(self):

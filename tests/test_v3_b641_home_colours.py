@@ -1,4 +1,4 @@
-"""B641 (owner 21 Dec): Home P&L big and bold in its own line, numbers coloured by sign, box ▲ green ▼ red, no white text on Home cards."""
+"""B641 (owner 21 Dec): Home P&L big and bold in its own line, numbers coloured by sign, box ▲ teal ▼ violet (B663), no white text on Home cards."""
 import pathlib
 
 MAIN = (pathlib.Path(__file__).resolve().parents[1] / "src" / "main.py").read_text(encoding="utf-8")
@@ -19,7 +19,7 @@ def test_pnl_total_is_its_own_big_line():
 
 def test_box_line_coloured():
     v = seg("def pool_box_view(sym):", "def pool_board_view(b):")
-    assert '("▲%d "%round(e["b"]),GREEN)' in v and '("▼%d"%round(e["s"]),RED)' in v
+    assert '("▲%d"%round(e["b"]),CALL)' in v and '("▼%d"%round(e["s"]),PUT)' in v   # B663: sides have their own colours
     assert "bx=pool_box_view(r[\"n\"])" in MAIN
 
 

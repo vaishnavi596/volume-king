@@ -7,7 +7,8 @@ are always refreshed so a button never keeps an old trade's id. Pure Python: wor
 """
 SINGLE = ("content", "title", "subtitle", "leading", "trailing")
 LISTS = ("controls",)
-VALUES = ("value", "text", "color", "size", "weight", "bgcolor", "visible", "icon", "icon_color", "tooltip", "disabled", "opacity")
+VALUES = ("value", "text", "color", "size", "weight", "bgcolor", "visible", "icon", "icon_color", "tooltip", "disabled", "opacity",
+          "border", "expand")   # B663: the card frame (profit / loss colour) and the ▲▼ strip lengths stayed at their first paint
 HANDLERS = ("on_click", "on_change", "data")
 
 
@@ -37,7 +38,25 @@ def _same_shape(a, b):
     return True
 
 
+def _span_sig(c):
+    """B663: the parts of a many-coloured line (text + colour); such a line has no .value, so its numbers never moved in place."""
+    out = []
+    for x in getattr(c, "spans", None) or []:
+        st = getattr(x, "style", None)
+        out.append((getattr(x, "text", None), getattr(st, "color", None), getattr(st, "size", None)))
+    return out
+
+
 def _apply(a, b, changed):
+    if getattr(b, "spans", None) or getattr(a, "spans", None):
+        if _span_sig(a) != _span_sig(b):
+            try:
+                a.spans = b.spans
+                if hasattr(b, "plain"):
+                    a.plain = b.plain
+                changed.append(a)
+            except Exception:
+                pass
     for n in VALUES:
         if hasattr(b, n) or hasattr(a, n):
             nv, ov = getattr(b, n, None), getattr(a, n, None)

@@ -22,7 +22,7 @@ class CloneB1StatusContract(unittest.TestCase):
 
     def test_obsolete_callback_instruction_replaced(self):
         self.assertNotIn('Clone browser Dhan consent requires separate approved Clone callback', self.source)
-        self.assertIn('Existing Oracle callback: /dhan/callback', self.source)
+        self.assertIn('आम तौर पर इनकी ज़रूरत नहीं, सर्वर खुद जुड़ा रहता है', self.source)
 
     def test_price_status_uses_shared_session_caption(self):
         self.assertIn('f"Dhan connected • {received}/{total_symbols} LTP • "', self.source)

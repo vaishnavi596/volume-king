@@ -119,9 +119,9 @@ class SmartApplyQueueTests(unittest.TestCase):
     def test_watchlist_price_cells_still_update_independently(self):
         source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text(encoding="utf-8")
         tick = source.split("    async def watch_visible_tick():", 1)[1].split("    def watchlist():", 1)[0]
-        price_path = tick.split("for cell,val,col in ((price,p,color),(change,c,color)):", 1)[1]
+        price_path = tick.split("for cell,val,col in ((price,p,pcol_),(change,c,color)):", 1)[1]
         self.assertIn("if cell.value!=val or cell.color!=col:", price_path)
-        self.assertLess(tick.index("for cell,val,col in ((price,p,color),(change,c,color))"),
+        self.assertLess(tick.index("for cell,val,col in ((price,p,pcol_),(change,c,color))"),
                         tick.index("if last_evidence_signatures.get(sym)!=evidence_signature:"))
 
     def test_zero_budget_does_not_apply(self):

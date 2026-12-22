@@ -602,8 +602,9 @@ class B633Tests(unittest.TestCase):
                 walk(ch)
         walk(p.control)
         self.assertTrue(any(x.startswith("पिछला डेटा • सर्वर से जवाब नहीं") for x in texts))
-        self.assertTrue(any(x.startswith("LONG ") and "औसत किए" in x for x in texts))
-        self.assertTrue(any("घाटा" in x or "लाभ" in x for x in texts))
+        self.assertTrue({"LONG", "SHORT"} <= set(texts))   # B663: both sides next to each other, badge + money + averages done
+        self.assertTrue(any(x.startswith("औसत ") and "/" in x for x in texts))
+        self.assertTrue(any(x[:2] in ("+$", "-$") or x == "$0.00" for x in texts))
 
 
 class B634Tests(unittest.TestCase):

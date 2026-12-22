@@ -36,7 +36,7 @@ class ClosedMarketMessageContract(unittest.TestCase):
         self.assertIn("current Dhan login required.", SRC)  # open-market wording kept
 
     def test_quote_check_button_is_labelled_test_only(self):
-        self.assertIn("Check Clone B3 Dhan Quotes (test only)", SRC)
+        self.assertIn("Dhan भाव जाँचें (सिर्फ़ जाँच)", SRC)
         self.assertIn("does not switch the app to LIVE", SRC)
 
 
