@@ -1893,13 +1893,18 @@ def oi_loop(key):
             time.sleep(min(_w, 30))
             continue
         if PACE_ON:   # B662: the 4 fast names evenly paced in market hours; the 35 slow shares once, only while the market is closed
-            if fast_chain_time(now):
-                time.sleep(fast_chain_lap(key, now, stats))
-                continue
-            _job = slow_pass_job(now)
-            if _job:
-                _r = slow_pass_turn(key, _job, now, stats)
-                time.sleep(60.0 if _r == "429" else SLOW_PASS_GAP_S)
+            try:
+                if fast_chain_time(now):
+                    time.sleep(fast_chain_lap(key, now, stats))
+                    continue
+                _job = slow_pass_job(now)
+                if _job:
+                    _r = slow_pass_turn(key, _job, now, stats)
+                    time.sleep(60.0 if _r == "429" else SLOW_PASS_GAP_S)
+                    continue
+            except Exception as exc:   # this thread must never die: the 4 chains would stop for the day
+                stats["last"] = "pace: %s" % type(exc).__name__
+                time.sleep(SLOW_PASS_GAP_S)
                 continue
         fx = oi_focus(now, names)
         _ord = [x for x in (BOX_STATE.get("order_names") or []) if x in names]

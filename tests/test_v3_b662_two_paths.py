@@ -500,6 +500,15 @@ class Wiring(unittest.TestCase):
         self.assertIn('data["slow"] = bool(SLOW_ON and symbol not in FAST_NAMES', GW)
 
 
+    def test_loop_survives_an_error_and_hand_switch_exists(self):
+        s = (ROOT / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")
+        loop = s[s.index("def oi_loop(key):"):s.index("def candles_save():")]
+        self.assertLess(loop.index("            try:\n                if fast_chain_time(now):"), loop.index('stats["last"] = "pace: %s"'))
+        up = (ROOT / "ops" / "botking_autoupdate.sh").read_text(encoding="utf-8")
+        self.assertIn('ws35_off) touch "$PRIV/ws35-off"', up)
+        self.assertIn('ws35_on) rm -f "$PRIV/ws35-off" "$PRIV/ws35-auto-off"', up)
+
+
 class Report(unittest.TestCase):
     def test_lines(self):
         now = ist(2026, 12, 23, 15, 40)

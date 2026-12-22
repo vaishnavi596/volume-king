@@ -252,6 +252,9 @@ $(sudo journalctl -u botking-dhan-token-keeper.service -n 4 --no-pager -o cat 2>
   # B572 (owner 14 Dec): the O box back to the option chain only (live_o_off) or the live options-connection O again (live_o_on); takes effect within seconds, no restart
   live_o_off) touch "$PRIV/live-o-off" && act_result 1 "O box: chain only from now (live O off)" || act_result 0 "could not switch" ;;
   live_o_on) rm -f "$PRIV/live-o-off"; act_result 1 "O box: live O on (chain stays as backup)" ;;
+  # B662 (owner 23 Dec): only the 35 other shares' own live connection off / on (seconds, no restart); the 4 traded names are never touched
+  ws35_off) touch "$PRIV/ws35-off" && act_result 1 "35 shares: live connection off (the 4 names keep running)" || act_result 0 "could not switch" ;;
+  ws35_on) rm -f "$PRIV/ws35-off" "$PRIV/ws35-auto-off"; act_result 1 "35 shares: live connection on" ;;
   backup_now) sudo systemctl start --no-block botking-journal-backup.service >/dev/null 2>&1; act_result 1 "full backup started - files in 4g-ai-memory/server-backup/ within ~2 min" ;;
   expired_request) act_result 0 "request older than 30 min - not run (send it again with a fresh time)" ;;
   *) act_result 0 "unknown action" ;;
