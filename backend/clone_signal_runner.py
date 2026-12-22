@@ -1499,6 +1499,22 @@ def oi_focus(now, names):
 OI_WHY_SHORT = (("Seven listed strikes", "7k"), ("Previous OI missing", "pOI"), ("Invalid strike", "stk"), ("no chain", "nc"))
 
 
+def oi_result_apply(box_state, name, snap, fresh_chain, now):
+    """B656 (owner 22 Dec "कारण ख़त्म करना था"): store one chain turn's O lean. A fresh chain that shows NO measurable direction (OI change too small /
+    balanced) now clears the old lean: before, the lean of an earlier turn stayed with its old time, so BSE showed "O 1322 s old" at 10:34 although its
+    chain had just been read, and the bot traded on a 22-minute-old direction. A failed fetch (no chain) keeps the old lean, which then ages honestly.
+    Returns True when a lean was stored."""
+    if snap and type(snap.get("bullish")) in (int, float):
+        box_state["oi"][name] = dict(snap, t=int(now))
+        box_state["oi_ok_t"] = int(now)   # B556: report shows how long ago the last O lean was refreshed
+        box_state.setdefault("oi_why", {}).pop(name, None)
+        return True
+    if fresh_chain:
+        box_state["oi"].pop(name, None)
+        box_state["oi_flat_t"] = int(now)
+    return False
+
+
 def oi_why_code(reason):
     """B557: a 2-4 letter code for why a chain gave no O lean (shown in the short report next to the name)."""
     r = str(reason or "no chain")
@@ -1639,11 +1655,8 @@ def oi_loop(key):
                         OI_LOCK.update(name, snap, sink["metrics"], (QUOTE_PREV.get(name) or (None,))[0], now)
                     except Exception as exc:
                         stats["last"] = ("oi_lock %s: %s" % (name, type(exc).__name__))[:80]
-            if snap and type(snap.get("bullish")) in (int, float):
-                BOX_STATE["oi"][name] = dict(snap, t=int(now))
+            if oi_result_apply(BOX_STATE, name, snap, sink.get("metrics") is not None, now):
                 stats["ok"] += 1
-                BOX_STATE["oi_ok_t"] = int(now)   # B556: report shows how long ago the last O lean was refreshed
-                BOX_STATE.setdefault("oi_why", {}).pop(name, None)
             else:
                 stats["none"] += 1
                 stats["last"] = ("%s: %s" % (name, (snap or {}).get("reason") or "no chain"))[:80]

@@ -3641,3 +3641,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - 22 Dec BSE PE 10:34 entered on O box 1322 s old (-1254): the B553 fresh wait is skipped under the B617 weighted vote, and after 3 waits it went on with old data.
 - Now: no NEW entry while the name's F or O box is older than 300 s (BOTKING_HARD_STALE_S); the bot asks the runner for fresh data and decides on the next check. A missing F/O time is not a block. fstat stale_block. Board taps not gated.
 - Answers (no change): no clock pause after a stop (COOLDOWN_S 0, B415); the same name in the SAME direction needs the futures money FAVOUR, the opposite direction and other names are free at once. RE line "BSE n2 sl15→0" = 2 BSE trades, 0 re-entries within 15 min of a stop. Crypto CX "D100!" = lean DOWN, 100% of votes, strong (ADX>25) - a signal, not a stuck price (CR line feed age shows price freshness).
+
+## B656 (22 Dec 2026) - root cause of BSE "O 1322 s old" (owner 11:23 "कारण ख़त्म करना था") [live-ok]
+- Cause: BSE's chain WAS read every turn, but its OI change was too small to give a direction (report ox=BSE:OI = "OI change too small"). The runner then kept the LAST lean (from ~10:12) with its old time, so the box table showed O 1322 s old and the bot traded BSE PE 10:34 on a 22-minute-old direction. Not congestion: 429 = 0, chains fresh.
+- Fix: oi_result_apply() - a fresh chain with no measurable direction clears the old lean (O "—" until a real new lean); a failed fetch keeps the old lean, which ages and is caught by the B655 5-minute floor.
+- Proof in the report: DA line ">300s" count stays 0; ox=BSE:OI with O "—" for BSE on the pool board means "chain fresh, no direction".
