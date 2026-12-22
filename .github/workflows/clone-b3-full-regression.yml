@@ -168,6 +168,8 @@ jobs:
           BOTKING_INVERT: "0"
           BOTKING_HALF_BEFORE: ""
           BOTKING_SIG_LIMIT: "0"
+          BOTKING_PLAIN_EXITS: "0"
+          BOTKING_SIMPLE_STOP_PCT: "5"
           SHARD: ${{ matrix.shard }}
         run: |
           python -u - <<'PY'

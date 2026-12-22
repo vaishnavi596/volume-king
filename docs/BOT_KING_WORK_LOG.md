@@ -3619,3 +3619,9 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Home: waiting order line "₹98 पर ऑर्डर (संकेत ₹100)" (paper field sig_px); board card "ऑर्डर ₹98"; pick dialog one box "ऑर्डर ₹98 (संकेत ₹100, −₹2)"; ticket order price auto-filled = price − ₹2.
 - Correction to B650: in the live simple mode the bot always bought at the market premium (WAIT plans were turned into NOW), so the ₹80/₹30 floor was already on the market price for bot trades; the wait price was only on board/ticket orders (the owner's 78.14 order).
 - Old tests run with BOTKING_SIG_LIMIT=0 (conftest + CI env); test_v3_b651_signal_minus2.py switches it on.
+
+## B652 (22 Dec 2026) - plain 7%/5% (owner 09:42 "बीच में निकलने वाला नियम हटा दें... स्टॉप 7%, टारगेट 5%", 09:43 "सर्वर पर अभी लागू करें") [live-ok]
+- Study (138 trades 11-21 Dec, post-exit highs/lows): real -9,402; plain ±5% -1,687; plain stop 7 / target 5 +3,801 (best); 10/5 -2,711; 15/5 -6,508; one averaging add at -5% -14.5k to -26.9k. Entry filters (time, index/stock, boxes, trend) all 45-50% win.
+- Real simple-mode and board trades: stop -7% (BOTKING_SIMPLE_STOP_PCT), target +5% (SIMPLE_PCT), no half booking, and _manage / morning exit skip them (BOTKING_PLAIN_EXITS=1): they end only at stop, target or 15:15 square-off. The −₹2 signal order (B651) stays; levels are based on the order price.
+- Shadow: P5 (old 5/5 plain) and P8 (8/5 plain) twins of each real trade; default twin levels follow the real 7/5. Report K|P5, K|P8; Z line adds sl7|plain1|sig1.
+- Old tests run with BOTKING_PLAIN_EXITS=0, BOTKING_SIMPLE_STOP_PCT=5 (conftest + CI env); test_v3_b652_plain_7_5.py switches the new rules on.

@@ -11,7 +11,7 @@ def test_lf_twin_rules_in_code():
     seg = src[src.index("# B646 (owner 21 Dec"):src.index("_mc = {}", src.index("# B646 (owner 21 Dec"))]
     assert '"kind": "LF"' in seg and '"tpct": 2 * SIMPLE_PCT' in seg and "LF_FROM <= _lm < LF_TO" in seg and "_lfirst" in seg
     assert ab.LF_FROM == 9 * 60 + 45 and ab.LF_TO == 11 * 60
-    assert '_tp = w.get("tpct") or _sp' in src
+    assert '_tp = w.get("tpct") or (_sp if w.get("spct") else SIMPLE_PCT)' in src
 
 
 def test_k_and_h_lines_list_lf():

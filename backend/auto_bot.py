@@ -237,6 +237,8 @@ def benched(name, now):
 TREND_REAL = os.environ.get("BOTKING_TREND_REAL", "1") != "0"   # B538 (owner 12 Dec, test): in the safe zone, when NIFTY is >= TREND_PCT from its open, real paper trades WITH that direction are allowed
 TREND_DIR_MAX = int(os.environ.get("BOTKING_TREND_DIR_MAX", "4") or 4)   # B538: open trades allowed in the trend direction on such a day (normal: SAME_DIR_MAX)
 SHADOW_VOTE = os.environ.get("BOTKING_SHADOW_VOTE", "1") != "0"   # B539: weighted-vote paper track on/off
+SIMPLE_STOP_PCT = float(os.environ.get("BOTKING_SIMPLE_STOP_PCT", "7") or 7)   # B652 (owner 22 Dec 09:42 "स्टॉप 7%, टारगेट 5%"): the simple mode's stop is 7%; its target stays SIMPLE_PCT (5%)
+PLAIN_EXITS = os.environ.get("BOTKING_PLAIN_EXITS", "1") != "0"   # B652 (owner 22 Dec "बीच में निकलने वाला नियम हटा दें"): a simple-mode / board trade ends only at its stop, its target or the 15:15 square-off - no money-flow / advice / trail / time / morning exits, no half booking; BOTKING_PLAIN_EXITS=0 = old rules
 TAP_RULES = os.environ.get("BOTKING_TAP_RULES", "1") != "0"   # B588 (owner 15 Dec "पूरा 27"): board taps use the live premium, +-SIMPLE_PCT, SAME_DIR_MAX per direction, WAIT_MAX_PENDING waiting orders
 HALF_BEFORE = os.environ.get("BOTKING_HALF_BEFORE", "14:00")   # B536: before this IST time new trades take half the lots ("" = off)
 EXT_MAX = float(os.environ.get("BOTKING_EXT_MAX", "3") or 0)   # B535: no entry when the underlying is more than EXT_MAX ATR(5m) past VWAP in the trade's direction (0 = off)
@@ -2202,8 +2204,8 @@ class AutoBot:
             if w.get("entry") is None:   # the first live tick is the entry; no tick for 3 minutes -> dropped
                 if isinstance(px, (int, float)) and px > 0:
                     w["entry"], w["t0"] = round(float(px), 2), int(now)
-                    _sp = w.get("spct") or SIMPLE_PCT   # B585: the VS twin carries its own distance (the name's usual move)
-                    _tp = w.get("tpct") or _sp   # B646: the LF twin's target is 2x its stop
+                    _sp = w.get("spct") or SIMPLE_STOP_PCT   # B585: the VS twin carries its own distance (the name's usual move). B652: default stop 7% like the real trades
+                    _tp = w.get("tpct") or (_sp if w.get("spct") else SIMPLE_PCT)   # B646: the LF twin's target is 2x its stop. B652: default target 5%
                     w["stop"], w["target"] = round(px * (1.0 - _sp / 100.0), 2), round(px * (1.0 + _tp / 100.0), 2)
                 elif now - w["t"] > 180:
                     w["exit"] = {"t": int(now), "px": None, "reason": "NO_TICK", "pnl": None}
@@ -2628,6 +2630,9 @@ class AutoBot:
                 if not p or not isinstance(px, (int, float)):
                     continue
                 first = (p.get("fills") or [{"price": p["entry"]}])[0]["price"]
+                if PLAIN_EXITS and (t.get("exp") or t.get("picked")):   # B652: plain trade - only its stop / target (paper engine) and the 15:15 square-off end it
+                    t["peak"] = max(t.get("peak", px), px)
+                    continue
                 fv = self._flow(t, now)
                 t["flow"] = None if fv is None else {"s": fv["s"], "state": fv["state"], "t": fv["t"]}
                 if fv is None:   # B409: no fresh money data for this trade: the old rules protect it; say so once so the report shows the gap
@@ -2779,6 +2784,8 @@ class AutoBot:
         get_pos = self.deps.get("position")
         for t in mine_open:
             if t.get("exit_by") is None or minute < t["exit_by"] or not get_pos:
+                continue
+            if PLAIN_EXITS and (t.get("exp") or t.get("picked")):   # B652: no morning-window exit for a plain trade
                 continue
             try:
                 p, px = get_pos(t["id"])
@@ -3081,7 +3088,7 @@ class AutoBot:
                 if _same >= SAME_DIR_MAX:
                     raise ValueError("एक ही दिशा (%s) के %d सौदे पहले से खुले/रुके — बोट का नियम, और नहीं" % ("तेज़ी" if row["side"] == "CE" else "मंदी", _same))
             lots = int(row["lots"])
-            partial = 50.0 if lots >= 2 else None
+            partial = None if (PLAIN_EXITS and TAP_RULES) else (50.0 if lots >= 2 else None)   # B652: no half booking
             # B435 (owner 07 Dec): a WAIT row (or the owner's 'रुककर लें') is a WAITING order at the board's pull-back price, not an instant buy;
             # 'now' buys at once. No mode = follow the board's own advice.
             stop_px, target_px, wait_px = row["stop"], row["target"], None
@@ -3111,7 +3118,7 @@ class AutoBot:
                 elif SIG_LIMIT and self.deps.get("cancel_pending") and _live - SIG_OFF_RS > 0:
                     wait_px, _sig_tap = round(_live - SIG_OFF_RS, 2), True   # B651: live 100 -> order 98
                 _base = wait_px if wait_px is not None else _live
-                stop_px, target_px = round(_base * (1.0 - SIMPLE_PCT / 100.0), 2), round(_base * (1.0 + SIMPLE_PCT / 100.0), 2)
+                stop_px, target_px = round(_base * (1.0 - SIMPLE_STOP_PCT / 100.0), 2), round(_base * (1.0 + SIMPLE_PCT / 100.0), 2)   # B652: 7% / 5%
             if wait_px is not None:
                 pos = self.deps["open"](name, row["exp"], row["strike"], row["side"], lots, stop_px, target_px, partial, limit=wait_px)
             else:
@@ -3119,7 +3126,7 @@ class AutoBot:
                 try:   # B588 27: the paper fill can differ from the live quote a moment earlier - levels follow the real entry
                     _ent = float((pos or {}).get("entry") or 0)
                     if TAP_RULES and _ent > 0 and self.deps.get("edit_levels") and abs(_ent - (_live or _ent)) > 0.005 * _ent:
-                        stop_px, target_px = round(_ent * (1.0 - SIMPLE_PCT / 100.0), 2), round(_ent * (1.0 + SIMPLE_PCT / 100.0), 2)
+                        stop_px, target_px = round(_ent * (1.0 - SIMPLE_STOP_PCT / 100.0), 2), round(_ent * (1.0 + SIMPLE_PCT / 100.0), 2)
                         self.deps["edit_levels"](pos["id"], {"stop": stop_px, "target": target_px})
                     if TAP_RULES and _ent > 0:
                         _live = _ent
@@ -3670,13 +3677,13 @@ class AutoBot:
             except Exception:
                 pass
             return
-        partial = 50.0 if lots >= 2 else None
+        partial = None if (simple and PLAIN_EXITS) else (50.0 if lots >= 2 else None)   # B652: no half booking in the plain mode
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
             notes.append("1 लॉट: टारगेट +15%")
         if simple and premium:   # B502 (owner 10 Dec): both straight and inverted trades use the same near levels (default +-5% of the entry premium) so the two are compared on equal terms
-            stop, target = round(premium * (1.0 - SIMPLE_PCT / 100.0), 2), round(premium * (1.0 + SIMPLE_PCT / 100.0), 2)
-            notes.append("सरल प्रयोग: स्टॉप -%.0f%% / टारगेट +%.0f%%" % (SIMPLE_PCT, SIMPLE_PCT))
+            stop, target = round(premium * (1.0 - SIMPLE_STOP_PCT / 100.0), 2), round(premium * (1.0 + SIMPLE_PCT / 100.0), 2)
+            notes.append("सरल प्रयोग: स्टॉप -%g%% / टारगेट +%g%%%s" % (SIMPLE_STOP_PCT, SIMPLE_PCT, " • बीच में निकास नहीं" if PLAIN_EXITS else ""))
         if simple:   # B507: record the trend strength (ADX of the traded name, 5m) on every experiment trade so Monday can split the results by it
             try:
                 _gbx = self.deps.get("day_bars")
@@ -3761,6 +3768,9 @@ class AutoBot:
                     self.deps["watch_raw"]("twin:%s-AP" % pos["id"], _pc["seg"], _pc["sid"], 8 * 3600)
                     self._twin_add({"id": "%s-AP" % pos["id"], "kind": "AP", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
                                     "qty": pos.get("qty"), "seg": str(_pc["seg"]), "sid": str(_pc["sid"])})
+                    for _k, _s in (("P5", 5.0), ("P8", 8.0)):   # B652 (owner 22 Dec): plain twins of the same contract - P5 = the old 5%/5% rule, P8 = 8% stop / 5% target - to compare with the real 7%/5%
+                        self._twin_add({"id": "%s-%s" % (pos["id"], _k), "kind": _k, "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
+                                        "qty": pos.get("qty"), "seg": str(_pc["seg"]), "sid": str(_pc["sid"]), "spct": _s, "tpct": SIMPLE_PCT})
         except Exception:
             pass
         try:   # B646 (owner 21 Dec "इसे शैडो में चलाओ"): LF "कम सौदे" twin - same contract, only entries 09:45-10:59, the first trade of a name+side
@@ -4188,7 +4198,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS"):
+    for k in ("S", "I", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS", "P5", "P8"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))
@@ -4444,9 +4454,9 @@ def kind_stats(twins, journal, day_start=None):
 
 def rules_line():
     """B576: the rules that were live when this report was made (so days can be compared with the right rule set)."""
-    return "Z|cut%d|be%g|beAP%g|pf%d|ent%s|half%s|bench%d@%s|sp%g|box%s/%d|rs%d" % (
+    return "Z|cut%d|be%g|beAP%g|pf%d|ent%s|half%s|bench%d@%s|sp%g|box%s/%d|rs%d|sl%g|plain%d|sig%d" % (
         1 if EARLY_CUT_ON else 0, EXP_BE_PCT, TWIN_BE_PCT, 1 if PLAN_FALLBACK else 0, ENTRY_FROM or "-", HALF_BEFORE or "-", len(BENCH), BENCH_UNTIL,
-        SIMPLE_PCT, os.environ.get("BOTKING_BOXES", "T,C,M,F,O").replace(",", ""), MIN_BOXES, 1 if REAL_STRAIGHT else 0)
+        SIMPLE_PCT, os.environ.get("BOTKING_BOXES", "T,C,M,F,O").replace(",", ""), MIN_BOXES, 1 if REAL_STRAIGHT else 0, SIMPLE_STOP_PCT, 1 if PLAIN_EXITS else 0, 1 if SIG_LIMIT else 0)
 
 
 def compact_extra(journal, tape, day_start, fstat=None, cost_per_order=25.0, vix=None):
