@@ -1969,6 +1969,56 @@ class AutoBot:
         self.state.setdefault("twins", []).append(w)
         del self.state["twins"][:-400]
 
+    def _odr_tick(self, now, minute):
+        """B654 (owner 22 Dec "रोज़ कितने का मूवमेंट रहता है"): for every traded name, the ATM CE and PE contract fixed at the first look of the day (from 09:15)
+        and the underlying: first / high / low / last and when, sampled at most once a minute. Kept 15 days in state["odr"]. Records only, never an order."""
+        try:
+            if not (9 * 60 + 15 <= minute <= 15 * 60 + 30):
+                return
+            if now - getattr(self, "_odr_last", 0.0) < 55:
+                return
+            self._odr_last = now
+            day = datetime.fromtimestamp(now, IST).date().isoformat()
+            od = self.state.setdefault("odr", {})
+            for k in sorted(od)[:-15]:
+                od.pop(k, None)
+            dd = od.setdefault(day, {})
+            names = list(NAMES) + [n for n in ACTIVE_STOCKS if n not in NAMES]
+            for name in names:
+                spot = self.deps["spot"](name) if self.deps.get("spot") else None
+                if not (isinstance(spot, (int, float)) and spot > 0):
+                    continue
+                nd = dd.setdefault(name, {})
+                self._odr_put(nd, "U", float(spot), now)
+                if "k" not in nd and self.deps.get("strikes"):
+                    pk = self.deps["strikes"](name)
+                    if pk:
+                        nd["e"], nd["k"] = pk[0], min(pk[1], key=lambda x: abs(x - spot))
+                if "k" not in nd or not (self.deps.get("contract") and self.deps.get("px_raw") and self.deps.get("watch_raw")):
+                    continue
+                for side in ("CE", "PE"):
+                    c = self.deps["contract"](name, nd["e"], nd["k"], side)
+                    if not (isinstance(c, dict) and c.get("seg") is not None and c.get("sid") is not None):
+                        continue
+                    self.deps["watch_raw"]("odr:%s:%s" % (name, side), c["seg"], c["sid"], 900)
+                    px = self.deps["px_raw"](c["seg"], c["sid"])
+                    if isinstance(px, (int, float)) and px > 0:
+                        self._odr_put(nd, side, float(px), now)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _odr_put(nd, key, px, now):
+        r = nd.get(key)
+        if not r:
+            nd[key] = {"f": round(px, 2), "h": round(px, 2), "l": round(px, 2), "c": round(px, 2), "ht": int(now), "lt": int(now), "n": 1}
+            return
+        if px > r["h"]:
+            r["h"], r["ht"] = round(px, 2), int(now)
+        if px < r["l"]:
+            r["l"], r["lt"] = round(px, 2), int(now)
+        r["c"], r["n"] = round(px, 2), r.get("n", 0) + 1
+
     def _ms_add(self, pos, name, expiry, strike, side, sig_px, now):
         try:
             if self.deps.get("sig_px"):
@@ -2252,6 +2302,9 @@ class AutoBot:
                 po["hi"], po["hi_t"] = float(px), int(now)
             if px < po["lo"]:
                 po["lo"], po["lo_t"] = float(px), int(now)
+            pp = po.setdefault("path", [])   # B654 (owner 22 Dec): the minute path after the exit too - where it turned after the stop / target, not only its high and low
+            if (not pp or now - pp[-1][0] >= 55) and len(pp) < 70:
+                pp.append([int(now), round(float(px), 2)])
             if age >= 3600:
                 po["end"] = float(px)
         except Exception:
@@ -3177,6 +3230,7 @@ class AutoBot:
             try:
                 if ist.weekday() < 5:
                     self._scout_step(now, ist.hour * 60 + ist.minute)   # data collection runs even when the bot itself is switched off
+                    self._odr_tick(now, ist.hour * 60 + ist.minute)   # B654: day range of each traded name's morning ATM CE / PE (records only)
                     self._pool_step(now, ist.hour * 60 + ist.minute, self._open_mine())
             except Exception:
                 pass
@@ -4204,6 +4258,25 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
         ex = w.get("exit") or {}
         if w.get("entry") and isinstance(ex.get("pnl"), (int, float)):
             acc.setdefault(w.get("kind") or "?", []).append((ex["pnl"], 100.0 * ex["pnl"] / (w["entry"] * (w.get("qty") or 1))))
+    try:   # B654: data capture for the weekly stop/target study - trades with an in-trade path, with the 60-minute after-exit path, and the day ranges
+        _jt = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0)]
+        _pp = [j for j in _jt if isinstance(j.get("post2"), dict) and j["post2"].get("path")]
+        out.append("DC|सौदे%d|पाथ%d|बाद60:%d(%dपॉइंट)|पूरे60:%d" % (len(_jt), sum(1 for j in _jt if len(j.get("path") or []) >= 2), len(_pp),
+                   sum(len(j["post2"]["path"]) for j in _pp), sum(1 for j in _jt if isinstance(j.get("post2"), dict) and j["post2"].get("end") is not None)))
+        _od = ((ast or {}).get("odr") or {})
+        if _od:
+            _d = sorted(_od)[-1]
+            _cells = []
+            for _n, _v in sorted(_od[_d].items()):
+                _c = []
+                for _s in ("U", "CE", "PE"):
+                    _r = _v.get(_s)
+                    if _r and _r.get("f"):
+                        _c.append("%s%.1f" % ({"U": "u", "CE": "c", "PE": "p"}[_s], 100.0 * (_r["h"] - _r["l"]) / _r["f"]))
+                _cells.append("%s %s" % (_n[:5], "/".join(_c)))
+            out.append("OD|%s|दायरा%%|" % _d[5:] + "|".join(_cells))
+    except Exception:
+        pass
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))

@@ -3631,3 +3631,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Plain mode: after the buy, stop −7% / target +5% are re-set from the ACTUAL fill when it differs >0.2% from the quote.
 - App (OTA): SIG_OFF=0 - ticket order price empty (= buy now), board/dialog show no −₹2 order.
 - Note (no change): the "पीछा-रोक" gate (wv_engine CHASE_POS 0.9) is about the UNDERLYING being in the last 10% of today's range in the trade's direction, not about the option premium.
+
+## B654 (22 Dec 2026) - week data for the 28 Dec stop/target decision (owner 10:24 "मूवमेंट क्या रहा और किस तरह से रहा") [live-ok], records only
+- Already captured (journal, in the nightly backup): every bot trade's premium path while open (about 1 a minute), peak/trough with times, exit, 60 min after every exit the premium's high/low with times (post2), underlying 15/30/60 min after a losing exit (post), U-turn watch (du); underlying daily digest per name (range, up/down, mean 1/5-min move, flips, pullback, 30-min max rise/fall) in mhist.
+- Added: post2.path = the premium once a minute for 60 min after the exit (where it turned after the stop/target); state.odr = per day, for NIFTY/BANKNIFTY/SENSEX/BSE, the morning ATM CE and PE contract and the underlying: first/high/low/last + times (15 days kept).
+- Report: DC|सौदे|पाथ|बाद60:n(पॉइंट)|पूरे60 and OD|date|दायरा%|NAME u/c/p (underlying / CE / PE day range %).
