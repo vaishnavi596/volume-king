@@ -23,7 +23,13 @@ class WVTest(unittest.TestCase):
         self.assertEqual(wv.decide({"T": 1, "FL": 1}, w)[0], 0)   # fewer than 3 inputs
 
     def test_gates(self):
-        self.assertIn("11 बजे", wv.gates(11 * 60 + 5, 0.1, "CE", {}))
+        self.assertIsNone(wv.gates(11 * 60 + 5, 0.1, "CE", {}))   # B657: the 11:00-11:59 block is off by default
+        _old = wv.NOON_ON
+        wv.NOON_ON = True
+        try:
+            self.assertIn("11 बजे", wv.gates(11 * 60 + 5, 0.1, "CE", {}))
+        finally:
+            wv.NOON_ON = _old
         self.assertIn("रुझान", wv.gates(600, 0.1, "CE", {"5m": {"bias": "BEARISH"}}))
         self.assertIn("पीछा", wv.gates(600, 0.95, "CE", {}))
         self.assertIn("बीच", wv.gates(600, 0.5, "PE", {}))

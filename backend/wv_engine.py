@@ -26,6 +26,7 @@ WV_MOVE_MIN = 0.03     # o15 smaller than this (%) is not judged (same as the R 
 SECTOR_MIN = 0.1       # sector peers' mean move (%) needed for the sector-opposite vote
 DAY_TREND_MIN = 0.5    # the name's own move since the open (%) needed for the day-trend vote
 NOON_FROM, NOON_TO = 11 * 60, 12 * 60   # 11:00-11:59 no new trade (owner 18 Dec)
+NOON_ON = os.environ.get("BOTKING_NOON_BLOCK", "0") == "1"   # B657 (owner 22 Dec 11:52 "हाँ, बंद करो"): OFF - on 22 Dec it blocked 143 signals, 93% of 68 judged were right; trades of 11:00-11:59 are counted on the NN report line. =1 brings the block back
 CHASE_POS = 0.9        # no entry in the last 10% of the day's range in the trade's direction
 MID_LO, MID_HI = 1.0 / 3, 2.0 / 3       # C4: no entry in the middle third of the day's range
 
@@ -164,7 +165,7 @@ def archive_rows(tape_path, today_iso, days=WV_DAYS):
 def gates(minute, pos, side, scan_row):
     """New hard gates (besides data freshness / disagree which stay in auto_bot). Returns a Hindi reason or None.
     pos = place of the price in today's range (0 low .. 1 high); side 'CE' / 'PE'."""
-    if NOON_FROM <= minute < NOON_TO:
+    if NOON_ON and NOON_FROM <= minute < NOON_TO:
         return "11 बजे का घंटा: नया सौदा नहीं (11:00-11:59)"
     d = 1 if side == "CE" else -1
     for tf in ("5m", "15m"):

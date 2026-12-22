@@ -3646,3 +3646,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Cause: BSE's chain WAS read every turn, but its OI change was too small to give a direction (report ox=BSE:OI = "OI change too small"). The runner then kept the LAST lean (from ~10:12) with its old time, so the box table showed O 1322 s old and the bot traded BSE PE 10:34 on a 22-minute-old direction. Not congestion: 429 = 0, chains fresh.
 - Fix: oi_result_apply() - a fresh chain with no measurable direction clears the old lean (O "—" until a real new lean); a failed fetch keeps the old lean, which ages and is caught by the B655 5-minute floor.
 - Proof in the report: DA line ">300s" count stays 0; ox=BSE:OI with O "—" for BSE on the pool board means "chain fresh, no direction".
+
+## B657 (22 Dec 2026) - noon11 block off (owner 11:52 "हाँ, बंद करो") [live-ok]
+- 22 Dec 11:51 report: noon11 (11:00-11:59 no new trade, B617) blocked 143 signals, 93% of 68 judged were right. wv_engine.NOON_ON default off (BOTKING_NOON_BLOCK=1 brings it back). Chase and other gates unchanged.
+- Shadow count: NN|11-12 सौदे|बंद|जीते|net = the 11:00-11:59 trades the block would have stopped. Z line adds noon0.
+- half14:00 (Z) is not a block: before 14:00 a trade of 2+ lots takes half the lots (B536); after 14:00 full lots.

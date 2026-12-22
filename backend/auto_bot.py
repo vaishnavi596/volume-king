@@ -4293,6 +4293,13 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
             out.append("OD|%s|दायरा%%|" % _d[5:] + "|".join(_cells))
     except Exception:
         pass
+    try:   # B657: the 11:00-11:59 trades the old noon11 block would have stopped (n / wins / total net)
+        _nn = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0)
+               and 11 * 60 <= (lambda d: d.hour * 60 + d.minute)(datetime.fromtimestamp(j["t"], IST)) < 12 * 60]
+        _nv = [j["exit"]["pnl"] for j in _nn if isinstance((j.get("exit") or {}).get("pnl"), (int, float))]
+        out.append("NN|11-12 सौदे%d|बंद%d|जीते%d|%+d" % (len(_nn), len(_nv), sum(1 for v in _nv if v > 0), sum(_nv)))
+    except Exception:
+        pass
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
@@ -4552,9 +4559,9 @@ def kind_stats(twins, journal, day_start=None):
 
 def rules_line():
     """B576: the rules that were live when this report was made (so days can be compared with the right rule set)."""
-    return "Z|cut%d|be%g|beAP%g|pf%d|ent%s|half%s|bench%d@%s|sp%g|box%s/%d|rs%d|sl%g|plain%d|sig%d" % (
+    return "Z|cut%d|be%g|beAP%g|pf%d|ent%s|half%s|bench%d@%s|sp%g|box%s/%d|rs%d|sl%g|plain%d|sig%d|noon%d" % (
         1 if EARLY_CUT_ON else 0, EXP_BE_PCT, TWIN_BE_PCT, 1 if PLAN_FALLBACK else 0, ENTRY_FROM or "-", HALF_BEFORE or "-", len(BENCH), BENCH_UNTIL,
-        SIMPLE_PCT, os.environ.get("BOTKING_BOXES", "T,C,M,F,O").replace(",", ""), MIN_BOXES, 1 if REAL_STRAIGHT else 0, SIMPLE_STOP_PCT, 1 if PLAIN_EXITS else 0, 1 if SIG_LIMIT else 0)
+        SIMPLE_PCT, os.environ.get("BOTKING_BOXES", "T,C,M,F,O").replace(",", ""), MIN_BOXES, 1 if REAL_STRAIGHT else 0, SIMPLE_STOP_PCT, 1 if PLAIN_EXITS else 0, 1 if SIG_LIMIT else 0, 1 if wv_engine.NOON_ON else 0)
 
 
 def compact_extra(journal, tape, day_start, fstat=None, cost_per_order=25.0, vix=None):
