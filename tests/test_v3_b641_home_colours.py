@@ -18,12 +18,21 @@ def test_pnl_total_is_its_own_big_line():
 
 
 def test_box_line_coloured():
-    v = seg("def pool_box_view(sym):", "def pool_board_view(b):")
-    assert '("▲%d"%round(e["b"]),CALL)' in v and '("▼%d"%round(e["s"]),PUT)' in v   # B663: sides have their own colours
-    assert "bx=pool_box_view(r[\"n\"])" in MAIN
+    v = seg("def watch_box_line(sym):", "def watch_trades_line(sym):")   # B665: Home and the watchlist share this line
+    assert '"▲%d  "%round(b_),CALL' in v and '"▼%d  "%round(s_),PUT' in v
+    assert 'strip=strip+[watch_box_line(r["n"])]' in MAIN
 
 
 def test_no_white_on_home_cards():
     for a, b in (("def pool_board_view(b):", "def market_board_card():"), ("def picks_card_build(b):", "ATM से 1–2 कदम"),
                  ("def conn_strip():", "def doctor_home_strip():"), ("def day_rows():", "if not opens:"), ("def trade_title(", "def rest_of(")):
         assert "WHITE" not in seg(a, b), a
+
+
+def test_home_board_uses_the_watchlist_badge():   # B665 (owner 23 Dec): one badge and one box line for both pages, so they cannot drift apart
+    assert "side_pill(d,pct,tag)" in seg("def pool_board_view(b):", "def market_board_card():")
+    assert "return side_pill(" in seg("def server_badge(", "def server_bar(")
+    pill = seg("def side_pill(", "def server_badge(")
+    assert '"▲ तेज़ी "' in pill and '"▼ मंदी "' in pill and "none_text" in pill
+    assert MAIN.count('"▲ तेज़ी " if up else "▼ मंदी "') == 1
+    assert "pool_box_view" not in MAIN

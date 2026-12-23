@@ -3702,3 +3702,7 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - load_lot_sizes read the whole list (31 MB) into memory every 12 h: +183 MB on a 31 MB sample, 50 MB were left on the server at 10:06 on 22 Dec. Now it goes to a temporary file and is read line by line: +8 MB, the four output files are identical.
 - When: 07:00 IST every morning and 12 h later; never on a weekday 09:00-15:45 while a usable list is there. No list, a new roster or a list with expired futures: at once, also in the market. A failed or cut-off download keeps the old list and is tried again after 5 minutes.
 - Runner log line "CONTRACT_LIST ok | lots n/39 | futures n/39 | options n | MB in s". No trading rule changed.
+
+## B665 (23 Dec 2026, owner "जिस हिसाब से वॉच लिस्ट में है उसी हिसाब से डैशबोर्ड में भी") - phone only
+- Home pool board: the direction badge ("▲ तेज़ी 75%", "▼ मंदी 80%", plain "• उलझा" / "• वोट कम" / "• वोट नहीं") and the box line (only the stronger side of each box, 50/50 when equal, — when empty, "n/4 बॉक्स") are the watchlist card's own code (side_pill, watch_box_line).
+- Left out: x/4 filter groups beside the badge (a different count from n/4 boxes). Price, day trend word, strip, reason line and the tap to Options are unchanged. No server or trading change.

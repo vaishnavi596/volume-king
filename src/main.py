@@ -3607,15 +3607,18 @@ def app_main(page:ft.Page):
                 return "WAIT",50.0,px
         except Exception:pass
         return None
+    def side_pill(d,pct,none_text="• वोट नहीं"):
+        """B665: the one direction badge of the watchlist cards and the Home pool board: ▲ तेज़ी 76% teal, ▼ मंदी 80% violet, anything undecided plain."""
+        up=d==1;dn=d==-1
+        return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी ")+str(int(round(pct or 0)))+"%" if (up or dn) else none_text,size=11,
+                            color=BG if (up or dn) else MUTED,weight=ft.FontWeight.BOLD,no_wrap=True),
+                            bgcolor=CALL if up else PUT if dn else BORDER,border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2))   # B663: call side teal, put side violet, undecided plain
     def server_badge(sym,tf="5m"):
         # B315/B316: green/red badge with agreement % from the server (scanner row, else server boxes); empty when the server has nothing
         r=server_lean(sym)
         if not r:return ft.Container()
         bias,pct,_px=r
-        up=bias=="BULLISH";dn=bias=="BEARISH"
-        return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी " if dn else "• बराबर ")+str(int(round(pct)))+"%" if (up or dn or pct) else "• वोट नहीं",size=11,
-                            color=BG if (up or dn) else MUTED,weight=ft.FontWeight.BOLD,no_wrap=True),
-                            bgcolor=CALL if up else PUT if dn else BORDER,border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2))   # B663: call side teal, put side violet, undecided plain
+        return side_pill(1 if bias=="BULLISH" else -1 if bias=="BEARISH" else 0,pct,"• बराबर %d%%"%round(pct) if pct else "• वोट नहीं")
     def server_bar(sym,height=5):
         # B316: thin green/red strip (green share = bullish %, red = bearish %) from the same server lean as the badge
         r=server_lean(sym)
@@ -12057,27 +12060,6 @@ console.log('BOT KING Lightweight Charts ready');
         if not isinstance(b,dict) or not isinstance(b.get("rows"),list) or not b["rows"]:return None
         if desk_old(b.get("at"),180):return None
         return b
-    def pool_box_line(sym):
-        """B620 (owner 18 Dec): one small line per pool name - every voting box's CE-side (▲) and PE-side (▼) share, straight from the server box table."""
-        row=srv_box_row(sym)
-        if not row:return ""
-        parts=[]
-        for k in ("T","C","F","O"):
-            e=row.get(k) or {}
-            if type(e.get("b")) in (int,float) and type(e.get("s")) in (int,float):parts.append("%s ▲%d ▼%d"%(k,round(e["b"]),round(e["s"])))
-            else:parts.append(k+" —")
-        return " • ".join(parts)
-    def pool_box_view(sym):
-        """B641 (owner 21 Dec): the same box line in colour - B663: letter grey, ▲CE% teal, ▼PE% violet."""
-        row=srv_box_row(sym)
-        if not row:return None
-        parts=[]
-        for i,k in enumerate(("T","C","F","O")):
-            e=row.get(k) or {}
-            if i:parts.append(("  ",MUTED))   # B661: narrower, so the O box no longer falls onto a second line
-            if type(e.get("b")) in (int,float) and type(e.get("s")) in (int,float):parts+=[(k+" ",MUTED),("▲%d"%round(e["b"]),CALL),("▼%d"%round(e["s"]),PUT)]   # B663: CE side teal, PE side violet
-            else:parts.append((k+" —",MUTED))
-        return ctxt(parts,10,True,13)   # B663: four boxes stay on one line at L / XL too
     def pool_board_view(b):
         rows=[]
         board_live=bool((desk_cache.get("scanner") or {}).get("market_open")) and (time.monotonic()-float(paper_hb_cache.get("at") or -1e9))<90   # B629: live only in market hours with a fresh server read
@@ -12091,15 +12073,13 @@ console.log('BOT KING Lightweight Charts ready');
             if not isinstance(r,dict) or not r.get("n"):continue
             d=r.get("d") or 0;pct=r.get("pct")
             up=d==1;dn=d==-1
-            tag=("▲ %s%%"%pct) if up else ("▼ %s%%"%pct) if dn else ("• वोट कम" if (pct is not None and "सिर्फ़" in str(r.get("why") or "")) else "• उलझा" if pct is not None else "• —")
+            tag=("• वोट कम" if (pct is not None and "सिर्फ़" in str(r.get("why") or "")) else "• उलझा" if pct is not None else "• वोट नहीं")
             px=r.get("px");price=("₹%g"%px) if isinstance(px,(int,float)) and not isinstance(px,bool) else "—"
-            cats=r.get("cats")
             mark=ft.Container(content=ft.Text("●",size=11,color=GREEN),width=12) if r.get("open") else ft.Container(width=12)
             line=ft.Row([mark,ft.Container(content=ft.Text(str(r["n"])[:12],size=min(16,text_size(12)),color=NAME_COL,weight=ft.FontWeight.BOLD,no_wrap=True),width=96),   # B663: one name colour; the pill on the right says the side
                          ft.Container(content=live_px("pool|"+str(r["n"]),px,board_live,12),expand=True),
-                         txt(str(r["tl"]) if r.get("tl") else ("%s/4"%cats) if isinstance(cats,int) else "",10,(CALL if r.get("tl")=="चढ़ता" else PUT if r.get("tl")=="गिरता" else MUTED)),   # B617 fix 15: day trend label in place of x/4
-                         ft.Container(content=ft.Text(tag,size=11,color=BG if (up or dn) else MUTED,weight=ft.FontWeight.BOLD,no_wrap=True),
-                                      bgcolor=CALL if up else PUT if dn else BORDER,border_radius=6,padding=ft.padding.symmetric(horizontal=5,vertical=0),width=70,alignment=ft.alignment.center)],
+                         txt("" if r.get("tl") in (None,"-") else str(r["tl"]),10,(CALL if r.get("tl")=="चढ़ता" else PUT if r.get("tl")=="गिरता" else MUTED)),   # B617 fix 15: day trend label; B665: x/4 (filter groups) left, the box line has its own count
+                         side_pill(d,pct,tag)],   # B665 (owner 23 Dec "वॉचलिस्ट के हिसाब से"): the watchlist card's badge
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
             why=str(r.get("why") or "")
             if why.startswith("समय-सीमा के बाहर"):why=""   # said once in the header instead of on every row
@@ -12112,14 +12092,12 @@ console.log('BOT KING Lightweight Charts ready');
             elif bl is not None:   # B333: green/red bullish-bearish strip back under each row (owner 02 Dec 20:50)
                 g=max(2,min(98,int(round(bl))))
                 strip=[ft.Row([ft.Container(expand=g,height=3,bgcolor=CALL,border_radius=3),ft.Container(expand=100-g,height=3,bgcolor=PUT,border_radius=3)],spacing=1)]
-            bx=pool_box_view(r["n"])   # B620 (owner 18 Dec): each box's CE ▲% / PE ▼% in place of the colour strip
-            if bx is not None:strip=strip+[bx]   # B622 (owner 19 Dec): green/red strip stays, box % line under it; B641: ▲ green ▼ red
+            strip=strip+[watch_box_line(r["n"])]   # B665: the watchlist card's own box line - the stronger side of each box + how many are filled
             col=[line]+strip+([txt(why,10,MUTED)] if why else [])
             rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=1),on_click=lambda e,v=r["n"]:open_stock(v)))
             if r.get("idx") and r is b["rows"][min(2,len(b["rows"])-1)] and len(b["rows"])>3:
                 rows.append(ft.Divider(height=1,color=BORDER))
-        rows.append(txt(("● खुला • % = वजन-स्कोर • ▲CE ▼PE • दबाएँ: Options") if any((x or {}).get("tl") for x in b["rows"][:16])
-                        else "● खुला • x/4 = वर्ग • ▲CE ▼PE • दबाएँ: Options",10,MUTED))   # B622: one line
+        rows.append(txt("● खुला • ▲ तेज़ी CE • ▼ मंदी PE • दबाएँ: Options",10,MUTED))
         return card(ft.Column(rows,spacing=0))
     def market_board_card():
         # B327 (owner 02 Dec): ONE live pool board (3 fixed indices + the chosen shares) replaces the old market board AND Super Five.

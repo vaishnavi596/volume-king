@@ -40,7 +40,7 @@ class Colours(unittest.TestCase):
 
     def test_green_red_are_not_used_for_sides(self):
         self.assertIn('bgcolor=CALL if kind=="CE" else PUT', seg("def trade_title(", "def rest_of("))
-        for a, b in (("def pool_box_view(sym):", "def pool_board_view(b):"), ("def server_badge(", "mh_full=set()"), ("def bot_box_chips(", "def five_engine_chips(")):
+        for a, b in (("def watch_box_line(sym):", "def watch_trades_line(sym):"), ("def side_pill(", "mh_full=set()"), ("def bot_box_chips(", "def five_engine_chips(")):
             self.assertNotIn("GREEN", seg(a, b))
         self.assertNotIn('c["GREEN"] if s == "L"', CRYPTO)
         self.assertNotIn('"LONG", c["GREEN"]', CRYPTO)
