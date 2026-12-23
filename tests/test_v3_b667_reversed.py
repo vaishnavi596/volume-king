@@ -104,6 +104,14 @@ class Reversed(unittest.TestCase):
         j = self.bot.state["journal"][-1]["s15"]
         self.assertEqual((sorted(j["hit"]), j["pnl"], j["x"][2]), (["-10", "-12", "-7", "5"], 325.0, "TARGET"))
         self.assertEqual(self.bot.duel()["o"]["net"], -575)
+        with open(os.path.join(self.bot.deep.folder, "duel-days.jsonl"), encoding="utf-8") as fh:      # one line per finished record, whatever happens to the twin list
+            rows = [json.loads(x) for x in fh]
+        self.assertEqual([(r["kind"], r["rid"], r["x"][3]) for r in rows if r["kind"] == "S15"], [("S15", "p1", 325.0)])
+        self.assertEqual(rows[-1]["hit"]["-10"][1], 89.0)
+        self.bot.state["twins"] = []
+        self.t[0] += 3
+        self.bot.fast_manage()
+        self.assertEqual(self.bot.duel()["w"]["net"], 325)                                             # the sums do not come from that list
 
     def test_the_wide_stop_record_ends_at_1515(self):
         self.enter()

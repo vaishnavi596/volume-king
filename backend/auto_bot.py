@@ -2009,6 +2009,9 @@ class AutoBot:
                         elif isinstance(j.get("lp"), (int, float)):
                             run["o"] += (j["lp"] - (j.get("fill") or j["entry"])) * (j.get("qty") or 0) - 50.0
             for w in self.state.get("twins") or []:
+                if w.get("kind") in PLAIN_KINDS and w.get("entry") and w.get("exit") is not None and not w.get("kept"):
+                    w["kept"] = 1
+                    self._keep_record(w)
                 if w.get("kind") == "I5" and w.get("entry") and w.get("rid") in du["o"] and not isinstance(du["r"].get(w["rid"]), (int, float)):
                     pnl = (w.get("exit") or {}).get("pnl")
                     du["r"][w["rid"]] = pnl if isinstance(pnl, (int, float)) else None
@@ -2029,6 +2032,18 @@ class AutoBot:
                         if j is not None:
                             j["s15"] = {"e": w["entry"], "hit": w.get("hit") or {}, "x": [ex.get("t"), ex.get("px"), ex.get("reason")], "pnl": ex["pnl"], "lo": w.get("lo"), "hi": w.get("hi")}
             self.duel_pub = duel_view(du, run)
+        except Exception:
+            pass
+
+    def _keep_record(self, w):
+        """B667: the twin list holds 400 and a busy day fills it by noon, so each finished record of ours goes to a file of its own at once (duel-days.jsonl, nightly
+        backup), one line each. The totals never come from the list: they are in state["duel"]."""
+        try:
+            row = {"d": datetime.fromtimestamp(w["t"], IST).date().isoformat()}
+            row.update({k: w.get(k) for k in ("id", "kind", "rid", "name", "side", "strike", "t", "qty", "entry", "hi", "hi_t", "lo", "lo_t", "hit", "also", "sigp", "mv") if w.get(k) is not None})
+            row["x"] = [w["exit"].get(k) for k in ("t", "px", "reason", "pnl")]
+            with open(os.path.join(self.deep.folder, "duel-days.jsonl"), "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
         except Exception:
             pass
 
