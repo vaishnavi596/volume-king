@@ -237,10 +237,10 @@ class Server(unittest.TestCase):
         self.assertFalse(re.search(r"place_order|/orders|import dhan|access.token", src))
 
     def test_reads_refuse_the_market_hours(self):
-        seg = GW[GW.index("def _eq_evening("):GW.index('@app.get("/clone-v2/snapshot/shadow")')]
+        seg = GW[GW.index("def _eq_evening("):GW.index('@app.post("/clone-v2/market/futures/context")')]
         self.assertIn("8 * 60 + 45 <= n.hour * 60 + n.minute < 15 * 60 + 45", seg)
         self.assertEqual(seg.count("_eq_evening(body.ids"), 2)
-        self.assertEqual(seg.count("authorized("), 3)
+        self.assertEqual(seg.count("authorized("), 2)
         self.assertEqual(seg.count("quota_guard()"), 2)
 
     def test_runner_and_installer(self):
