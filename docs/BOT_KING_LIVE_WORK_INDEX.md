@@ -234,3 +234,6 @@ Official Dhan Market Quote supports up to 1000 instruments per request at 1 quot
 - Updater/installer (B418, B425, B427-B429): CI verdict via ci-green branch when the GitHub API is limited; installer guard no longer pins old dhan_feed numbers; installer waits up to 90 s for gateway health. Server applied 448bd5e at 14:4x (manual installer run).
 - Owner rules applied: 1 lot default, owner's lots setting is the ceiling (B424, B426); carry-forward is default, no clock exits (B433/B434); the auto-bot decides by market position only - advisor exit/stop-raise/averaging-drop off, no advice box or carry switch on bot trades (B433); pick dialog 'now / wait' are selectable boxes (B431).
 - Open: wait-order instant-fill cause (needs evidence, B420 logging is live); BANKNIFTY futures age in the money block (9900 s) vs live-futures line - check fut-live.json; 1-minute candles from quotes (needs owner approval).
+
+### 23 Dec 2026 — B669 momentum shares (paper only)
+- backend/momentum_paper.py + runner momentum_loop + Home card "शेयर रखो". Open: first evening list from Dhan's real answers; bought at the next trading day's close. Details: docs/BOT_KING_WORK_LOG.md B669.

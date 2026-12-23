@@ -724,6 +724,7 @@ CODE_KEY = ("कुंजी2: BK0 समय/बाज़ार • SV अपड
             "B603: WS|मुख्य/ऑप्शन ON/OFF subs re=दोबारा-जुड़े down=बंद-समय drop hटा=हटाए स्ट्राइक|बैंक hit miss(प्लान को भाव नहीं) rest(एक सामान्य कॉल) रोक(नई एंट्री रुकी, क्यों)|विंडो नाम+इंडेक्स±10|fbREST pp खुले-सौदे be बोट-एंट्री ho हाथ|फ़ोन-रोका = बाज़ार में फ़ोन की Dhan कॉल रोकी • "
             "TR T1 खुले सौदे टिक-उम्र|T2 11 नाम चेन-उम्र|T3 लाइव-O ठीक/कुल, बाकी चेन की बीच-उम्र/सबसे पुरानी • CS चेन रुकी (कब, कितनी देर) • EP हर एंट्री hhmm नाम भाव-उम्र (R = Dhan कॉल) टियर • KC टिक-कैंडल बनाम Dhan कैंडल (मिलीं/कुल, औसत अंतर) • PC लाइव PCR (सिर्फ़ पढ़ने को) • DH काम = कॉल किसने (runner phone srv hand bot) • L हार के कारण C1-C9 (C7 डेल्टा-उल्टा, C8 टारगेट/स्टॉप के 20 मि में उसी नाम-दिशा में दोबारा, C9 T बॉक्स उल्टा) • SH हर C नियम क्या रोकता और तब नेट, BE2.5 = +2.5% पर स्टॉप एंट्री पर तो कितना बचता (सिर्फ़ गिनती) • DF डेल्टा(D) मिला/कुल फ़ैसले|+ - = झुकाव • DU यू-टर्न चेतावनी (नया शिखर/तल पर डेल्टा उल्टा): चेतावनी/देखे|वहाँ निकास% असल%|बंद ≈₹वहाँ बनाम असल|बेहतर • X/HX में D = डेल्टा बॉक्स (शैडो) • cgNow अभी की RAM, ⚠gw>500 • "
             "NT रात की जाँच: sim सिम्युलेटर (बंद/समय|d दिन n सौदे w l नेट) • rp रीप्ले समय|d दिन|M30 सही%/नमूने|बॉक्स सही%|err • BG GitHub बैकअप आख़िरी समय|ok/fail|फ़ाइलें • AC आज की सर्वर-आदेश पर्चियाँ समय आदेश ok/fail • RP आज रिपोर्ट कितनी बार बनी (बाज़ार में)|किस तरह की|minAvR बनते समय सबसे कम खाली RAM • BK1 5 लाइनें (09:40/11/13/15/आख़िरी) • कुंजी|vXXXXXX वही = कोड नहीं बदले, पूरी कुंजी पिछली बार वाली • "
+            "M9 सुबह 09:31 वाला रूप|हाल|सूची किस दिन की, डेटा किस दिन का, बनी, तैयार/साफ़/कुल|आज • M9T हर सौदा या रिकॉर्ड: नाम, x = वॉल्यूम गुना, चाल, घुसे -> निकले, भाव-फ़र्क़, नेट, दिन का निचला, हेज का नेट, 15:14 तक रुकते तो • M9S शुरू से कुल • M9R आज की किताब और असली ख़रीद-बिक्री फ़र्क़ का खर्च (पेपर नेट में शामिल नहीं, 09:31 वाले सौदों में शामिल) • M9D पुराना बोट सीधा बनाम वही सौदे उल्टे (स्टॉप 5 टारगेट 5, सिर्फ़ रिकॉर्ड) और एक दिशा में 2 वाले नियम ने जो रोके • K RD = सिर्फ़ उसी नियम ने रोका, RX = आगे की जाँच भी रोकती, S15 = असली सौदा स्टॉप 15 टारगेट 5 पर दिन के अंत तक • "
             "HS दिन|n सौदे w जीते l हारे|कुल ख़र्च से पहले|ख़र्च|नेट • OR खुला सौदा|नाम|साइड|मात्रा|हाल|₹ (OR|0 = कोई खुला नहीं) • SD सर्वर-डॉक्टर • CK जाँच ठीक/कुल|गड़बड़")
 
 
@@ -980,6 +981,33 @@ def _b603_lines(base, now):
     except Exception:
         pass
     return out
+
+
+def _m9_lines(base, now):
+    """B667: the 09:31 version (M9, M9T, M9S) the two paper books with the measured buy / sell gap (M9R), the old bot beside "every trade reversed" (M9D)."""
+    try:
+        try:
+            from . import morning_pick as mp
+        except ImportError:
+            import morning_pick as mp
+        out = mp.report_lines(str(base), now)
+        rt, day = Path(base).parent / "botking-clone-v2-runtime", mp.day_of(now)
+        for name, f in (("पुराना", "paper_state.json"), ("09:31", "paper_state.json.m931.json")):
+            rows = [p for p in ((_json(rt / f) or {}).get("positions") or []) if p.get("status") == "CLOSED" and p.get("closed_at") and mp.day_of(p["closed_at"]) == day]
+            net = [p["net_pnl"] for p in rows if mp.num(p.get("net_pnl"))]
+            gap = [p["spread_cost"] for p in rows if mp.num(p.get("spread_cost"))]
+            out.append("M9R|%s-किताब आज n%d w%d नेट %+d|भाव-फ़र्क़ का खर्च औसत %s (%d नापे)" % (
+                name, len(net), sum(1 for v in net if v > 0), round(sum(net)), ("₹%d" % round(sum(gap) / len(gap))) if gap else "-", len(gap)))
+        du = (_json(rt / "paper_state.json.auto.json") or {}).get("duel")
+        if isinstance(du, dict):
+            cell = []
+            for name, k in (("सीधा", "o"), ("उल्टा5/5", "r"), ("नियम-रोका", "b"), ("स्टॉप15/5", "w")):
+                v, t = [x for x in (du.get(k) or {}).values() if mp.num(x)], (du.get("tot") or {}).get(k) or [0, 0, 0]
+                cell.append("%s n%d w%d %+d कुल n%d w%d %+d" % (name, len(v), sum(1 for x in v if x > 0), round(sum(v)), t[0] + len(v), t[1] + sum(1 for x in v if x > 0), round(t[2] + sum(v))))
+            out.append("M9D|%s|%s|%s से" % (str(du.get("d") or "-")[5:], "|".join(cell), str(du.get("since") or "-")[5:]))
+        return out
+    except Exception as exc:
+        return ["M9|पढ़ नहीं सके (%s)" % type(exc).__name__]
 
 
 def _dh_line(base, now):
@@ -1374,6 +1402,7 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
     out.append(_sv_line(base))
     out.append(_dh_line(base, now))   # B586 S5
     out.extend(_b603_lines(base, now))   # B603 (owner 17 Dec): WS, tiers, chain stalls, entry price age, tick candles, live PCR
+    out.extend(_m9_lines(base, now))   # B667
     try:   # B623 (owner 19 Dec): crypto segment (Delta, paper only) - the crypto service's own coded lines CR/CX/CT/CF/CE
         _cs = _json(Path(base) / "crypto" / "state.json") or {}
         if _cs.get("lines"):
