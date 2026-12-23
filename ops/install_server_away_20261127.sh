@@ -145,6 +145,22 @@ if [ "$CRYPTO_OK" = 1 ]; then [ -f "$ROOT/crypto_engine.py" ] && cp -p "$ROOT/cr
 _bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q '"digest.json"' "$_bk"; then sudo -n sed -i 's/("market-flow.jsonl", PRIV)\]/("market-flow.jsonl", PRIV), ("digest.json", PRIV)]/' "$_bk" || true; fi   # B553: the nightly backup keeps the coded digest too
 _bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q '"candles-idx.json"' "$_bk"; then sudo -n sed -i 's/("digest.json", PRIV)\]/("digest.json", PRIV), ("candles-idx.json", PRIV)]/' "$_bk" || true; fi   # B659: the nightly backup keeps the 4 names' 1-minute candle bank
 _bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q '"morning-state.json"' "$_bk"; then sudo -n sed -i '/^FILES = /s/)\]$/), ("morning-state.json", PRIV), ("morning-days.jsonl", PRIV), ("morning-card.json", PRIV), ("morning-vol16.json", PRIV), ("paper_state.json.m931.json", RUNTIME), ("duel-days.jsonl", RUNTIME)]/' "$_bk" || true; fi   # B667: the 09:31 version's record and its paper book
+_bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q 'B668' "$_bk"; then sudo -n /usr/bin/python3.9 - "$_bk" <<'PYB' && echo "BACKUP_LIST_B668 ok" || echo "NOTE: backup list B668 not changed"
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+m = re.search(r"^FILES = \[(.*)\]$", s, re.M)
+have = re.findall(r'\("([^"]+)", (PRIV|RUNTIME)\)', m.group(1)) if m else []
+want = [("candles-idx.json", "PRIV"), ("paper_state.json.auto.json.tape.json", "RUNTIME"), ("ram-hist.jsonl", "PRIV"), ("chain-stalls.jsonl", "PRIV")]
+for w in want:
+    if w not in have:
+        have.append(w)
+line = "FILES = [" + ", ".join('("%s", %s)' % w for w in have) + "]"
+s = s[:m.start()] + line + s[m.end():] if m else s
+s = s.replace("for f, d in FILES:", "import glob as _g  # B668: today's and yesterday's deep record (every entry, exit and shadow of the day)\nFILES += [(os.path.basename(_p), RUNTIME) for _p in sorted(_g.glob(os.path.join(RUNTIME, 'deep-*.jsonl')))[-2:]]\nfor f, d in FILES:", 1)
+assert "B668" in s and line in s
+open(p, "w").write(s)
+PYB
+fi   # B668 (owner 23 Dec "हाँ, इसको लगा दे"): decision tape, RAM / chain-stall logs and the deep record go to the nightly backup too
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/oci_arm_retry.py" -o "$WORK/oci_arm_retry.py" && python3 -m py_compile "$WORK/oci_arm_retry.py" && for _arm in /home/opc/oci_arm_retry.py /home/opc/ops/oci_arm_retry.py /home/opc/botking-clone-v2-runtime/oci_arm_retry.py; do [ -f "$_arm" ] && cp -p "$_arm" "$_arm.rollback-$TS" && install -m 750 "$WORK/oci_arm_retry.py" "$_arm"; done; true   # B552: the retry script (where a copy already runs) also writes its latest result
 for f in filter_lab.py server_doctor.py; do [ -f "$SIG/$f" ] && cp -p "$SIG/$f" "$SIG/$f.rollback-$TS"; install -m 600 "$WORK/$f" "$SIG/$f"; done   # B318 (runner imports)
 [ -f "$ROOT/trade_review.py" ] && cp -p "$ROOT/trade_review.py" "$ROOT/trade_review.py.rollback-$TS"; install -m 640 "$WORK/trade_review.py" "$ROOT/trade_review.py"

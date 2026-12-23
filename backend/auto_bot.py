@@ -255,6 +255,7 @@ LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minute
 DUEL_KEYS = ("o", "r", "b", "w")
 WIDE_STOP, WIDE_MARKS = 15.0, (-7, -10, -12, -15, 5)   # B667 (owner 23 Dec 14:38 "सीधा 15% और 5%"): the wide-stop record and the levels whose first touch is kept
 PLAIN_KINDS = ("I5", "RD", "RX", "S15")   # B667: records with nothing but stop, target and 15:15, followed every 3 s
+TWIN_KEEP = int(os.environ.get("BOTKING_TWIN_KEEP", "1200"))   # B668 (owner 23 Dec): was 400 - a busy day (53 trades by 12:37 x ~8 shadows) filled it by noon and the day's K lines lost the morning
 REV_PCT = 5.0   # B667 (owner 23 Dec 12:58): the reversed record has the same distance on both sides
 TWIN_BE_PCT = float(os.environ.get("BOTKING_TWIN_BE_PCT", "3") or 0)   # B571: the AP twin of every real trade now records the OLD rule (stop to entry at +3%) so the two can still be compared
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
@@ -2099,8 +2100,16 @@ class AutoBot:
             pass
         tw = self.state.setdefault("twins", [])
         tw.append(w)
-        if len(tw) > 400:   # B667: a reversed or rule-stopped record that still runs is never pushed out by newer tracks (a busy day adds more than 400)
-            tw[:-400] = [x for x in tw[:-400] if x.get("kind") in PLAIN_KINDS and x.get("exit") is None]
+        if len(tw) > TWIN_KEEP:   # B667: a reversed or rule-stopped record that still runs is never pushed out by newer tracks (a busy day adds more than 400)
+            old = tw[:-TWIN_KEEP]
+            for x in old:   # B668 (owner 23 Dec "हाँ, इसको लगा दे"): a shadow pushed out of the list is written to the day's deep record first, so no result is lost
+                if not x.get("dr") and not (x.get("kind") in PLAIN_KINDS and x.get("exit") is None):
+                    x["dr"] = 1
+                    try:
+                        self.deep.write("twin", dict({k: v for k, v in x.items() if k not in ("seg", "sid", "dr")}, cut=1))
+                    except Exception:
+                        pass
+            tw[:-TWIN_KEEP] = [x for x in old if x.get("kind") in PLAIN_KINDS and x.get("exit") is None]
 
     def _odr_tick(self, now, minute):
         """B654 (owner 22 Dec "रोज़ कितने का मूवमेंट रहता है"): for every traded name, the ATM CE and PE contract fixed at the first look of the day (from 09:15)
