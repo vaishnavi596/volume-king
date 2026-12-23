@@ -160,6 +160,20 @@ def ap_note(stat, lane, age, ok, now=None):
     return True
 
 
+def old_line(code, now):
+    """B666 (owner 23 Dec 10:45 "दोनों जारी करो"): the server answers with its last report when RAM is low or a new one is still being built, and says so in
+    "note"; the phone dropped it, so the 10:25 copy looked new though its server part was from 10:19. None when the report is a new one."""
+    note = str((code or {}).get("note") or "").strip()
+    if not note:
+        return None
+    why = note[note.index("(") + 1:].rstrip(") ") if "(" in note else note
+    at = code.get("at")
+    when = "का समय पता नहीं"
+    if type(at) in (int, float) and at > 0:
+        when = "%s का, %d मिनट पुराना" % (time.strftime("%H:%M", time.gmtime(at + 19800)), max(0, int(now - at) // 60))
+    return "⚠ पुरानी रिपोर्ट|सर्वर वाला हिस्सा %s|%s" % (when, why)
+
+
 def ap_line(stat, now=None):
     """B600: AP|q ok/fail max Ns@hh:mm|b ...|d ... for today, or a plain note when the app was not open in market hours today."""
     now = now or time.time()
