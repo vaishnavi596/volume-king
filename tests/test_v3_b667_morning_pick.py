@@ -249,6 +249,49 @@ class Morning(unittest.TestCase):
         self.assertEqual(t["hold"][0], round((60.0 - 40.2) * 250 - 50))
         self.assertEqual(len(self.m.bot.s["closed"]), 1)
 
+    def test_second_try_after_a_stop_is_only_a_record(self):
+        self.move("N03", 4.0, 1.5)
+        self.to_0931()
+        t = self.m.trade("N03")
+        self.m.q[t["sid"]] = (29.0, 29.6, 29.5)
+        self.m.at(10, 30)
+        self.move("N03", 5.0, -0.5)               # by then the share is under its open
+        self.m.at(10, 34, 50)
+        self.assertEqual(len(self.m.bot.s["day"]["trades"]), 1)
+        self.m.at(10, 35, 1)
+        self.m.at(10, 35, 2)
+        two = self.m.bot.s["day"]["trades"][1]
+        self.assertEqual((two["n"], two["s"], two["two"], two["st"], two.get("id"), two["in"], two["stop"]), ("N03", "PE", 1, "open", None, 40.2, 30.15))
+        self.assertEqual(len(self.m.paper.positions), 1)                     # nothing more in the paper book
+        self.m.q[two["sid"]] = (20.0, 20.2)
+        self.m.at(11, 0)
+        self.assertEqual(two["why"], "STOP_LOSS")
+        self.m.at(11, 30)
+        self.m.at(15, 14, 1)
+        self.assertEqual(len(self.m.bot.s["day"]["trades"]), 2)               # never a third
+        tot = self.m.bot.totals()
+        self.assertEqual((tot["m"]["n"], tot["two"]["n"], tot["rec"]["n"], self.m.bot.check()["n"]), (1, 1, 0, 1))
+        self.assertIn("स्टॉप के बाद दूसरा n1", mp.report_lines(self.dir.name, self.m.now)[-1])
+        self.m.at(15, 15, 5)
+        self.assertEqual(self.m.bot.s["day"]["st"], "done")
+
+    def test_no_second_try_after_1430_or_after_a_record(self):
+        self.move("N03", 4.0, 1.5)
+        self.move("N11", 9.0, 3.0)
+        self.to_0931()
+        self.m.at(9, 31, 5)
+        r = self.m.trade("N11")
+        self.m.q[r["sid"]] = (20.0, 20.2)
+        self.m.at(10, 0)
+        self.m.at(10, 10)
+        self.assertEqual(len(self.m.bot.s["day"]["trades"]), 2)
+        t = self.m.trade("N03")
+        self.m.q[t["sid"]] = (29.0, 29.6, 29.5)
+        self.m.at(14, 26)
+        self.m.at(14, 31, 5)
+        self.m.at(14, 40)
+        self.assertEqual(len(self.m.bot.s["day"]["trades"]), 2)
+
     def test_five_at_most_three_a_side(self):
         for i, n in enumerate(self.names[:9]):
             self.move(n, 5.0, (3.0 - i * 0.1) if i < 6 else -(1.0 + i * 0.1))

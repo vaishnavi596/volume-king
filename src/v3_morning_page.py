@@ -40,9 +40,14 @@ def day_words(iso, today):
         return "–"
 
 
+def first(v):
+    """The names chosen at 09:31 (without the second tries after a stop, which are only written down)."""
+    return [t for t in v.get("picks") or [] if not t.get("two")]
+
+
 def rest_line(v):
     """The one line under the chosen names: what happened to the others."""
-    picks = v.get("picks") or []
+    picks = first(v)
     total = ((v.get("ready") or {}).get("n") or [36])[0]
     st = v.get("st")
     if st == "wait":
@@ -124,12 +129,15 @@ class Page:
         return b
 
     def chosen(self, v, ask_close=None):
-        picks = v.get("picks") or []
+        picks = first(v)
         real = [t for t in picks if t.get("id")]
         out = [self.head("आज के चुने नाम: %d" % len(real) if v.get("st") != "wait" else "आज के चुने नाम", "09:31 पर पक्के • 5 तक")]
         out += [self.pick(t, ask_close) for t in real] + [self.pick(t) for t in picks if not t.get("id")]
         a, b = rest_line(v)
         out.append(self.box([self.txt(a, 12, self.WHITE, True)] + ([self.txt(b, 11, self.MUTED)] if b else [])))
+        two = [t for t in v.get("picks") or [] if t.get("two")]
+        if two:
+            out.append(self.fold("m9_two", "स्टॉप के बाद दूसरा सौदा: %d, सिर्फ़ रिकॉर्ड" % len(two), [self.pick(t) for t in two]))
         return out
 
     def paper_check(self, v):
@@ -140,6 +148,10 @@ class Page:
             n = d.get("n") or 0
             rows.append(self.cells([self.txt(name, 12, self.WHITE if bold else self.MUTED, bold), self.txt(n, 12, self.WHITE, bold), self.txt("%d%%" % round(100.0 * d["w"] / n) if n and num(d.get("w")) else "–", 12, self.WHITE, bold),
                                     self.txt(rs(d.get("avg")) if n else "–", 12, self.sgn_col(d.get("avg")) if n else self.MUTED, bold), self.txt(rs(d.get("cost"), False) if n and num(d.get("cost")) else "–", 12, self.MUTED, bold)], w))
+        d = s.get("two") or {}
+        n = d.get("n") or 0
+        rows.append(self.cells([self.txt("स्टॉप के बाद दूसरा (सिर्फ़ रिकॉर्ड)", 12, self.MUTED), self.txt(n, 12, self.WHITE), self.txt("%d%%" % round(100.0 * (d.get("w") or 0) / n) if n else "–", 12, self.WHITE),
+                                self.txt(rs(d.get("avg")) if n else "–", 12, self.sgn_col(d.get("avg")) if n else self.MUTED), self.txt("–", 12, self.MUTED)], w))
         c = v.get("check") or {}
         n, of = c.get("n") or 0, c.get("of") or 60
         rows.append(self.pair(self.txt("पहली जाँच %d सौदों पर" % of, 11, self.MUTED), self.txt("%d / %d" % (n, of), 12, self.WHITE, True)))

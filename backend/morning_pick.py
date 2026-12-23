@@ -5,6 +5,8 @@ option worth taking, and the five that usually move most. No CALL / PUT in the e
 Morning (gateway, MorningBot): at 09:31 a share is picked when its first-16-minute volume is more than 3 times its own 20-day average; above the day's
 open = CALL, below = PUT. At most 5, at most 3 on one side, one ATM lot, one trade per name per day, stop 25%, no target, out at 15:14.
 Bought at the ask and sold at the bid, so the real buy/sell gap is in the result. A signal that could not be traded is followed as a record.
+Second try (owner 23 Dec "दूसरा रिकॉर्ड करो"), RECORD ONLY: a picked name that hit its stop gets one more trade written down, never placed. Fixed
+beforehand: 5 minutes after the stop and before 14:30, above the day's open = CALL, below = PUT, the ATM option of that moment, stop 25%, out at 15:14.
 Hedge: for every picked name the same trade with the option two strikes further out sold beside it is written down. It never opens a trade.
 
 This is the best lead of the 23 Dec check, not a proven edge (+1% a trade on 918 old trades, maybe luck). Nothing here talks to Dhan or places an order.
@@ -43,12 +45,14 @@ BASE_DAYS, BASE_MIN = 20, 10
 FIRST_CHECK = 60
 CHECK_AVG_PCT = -8.0
 OPEN_M, PICK_M, PICK_LAST_M, TRY_LAST_M, OUT_M = 9 * 60 + 15, 9 * 60 + 31, 9 * 60 + 34, 9 * 60 + 37, 15 * 60 + 14
+SECOND_WAIT_S, SECOND_LAST_M, SECOND_TRY_M = 300, 14 * 60 + 30, 5
 READY_FROM_M, READY_LAST_M = 19 * 60 + 10, 8 * 60 + 58
 READY_FILE, VOL_FILE, SPREAD_FILE, STATE_FILE, MODE_FILE, DAYS_FILE, CARD_FILE = (
     "morning-ready.json", "morning-vol16.json", "morning-spread.json", "morning-state.json", "morning-mode.json", "morning-days.jsonl", "morning-card.json")
 WHY = {"day": "आज का भाव नहीं आया", "bars": "कैंडल अधूरी", "vol": "वॉल्यूम का इतिहास कम", "contract": "ऑप्शन की सूची में नहीं", "costly": "लॉट महँगा", "cheap": "लॉट बहुत सस्ता",
        "spread": "ख़रीद-बिक्री का फ़र्क़ बड़ा", "skip": "आपने हटाया", "side": "एक तरफ़ 3 पहले से", "max": "5 पहले से", "noquote": "ऑप्शन का भाव नहीं मिला",
-       "engine": "पेपर इंजन ने मना किया", "paused": "पहली जाँच में रुका", "ready": "तैयार सूची से बाहर"}
+       "engine": "पेपर इंजन ने मना किया", "paused": "पहली जाँच में रुका", "ready": "तैयार सूची से बाहर",
+       "second": "स्टॉप के बाद दूसरा, सिर्फ़ रिकॉर्ड"}
 
 
 # ---------------- small helpers ----------------
@@ -640,7 +644,7 @@ class MorningBot:
         return True
 
     def _try(self, t, now, m):
-        last = m >= TRY_LAST_M
+        last = m >= t.get("dl", TRY_LAST_M)
         if "sid" not in t and not self._legs(t, t["spot"], t["d"]):
             t.update(st="miss", miss=t.get("miss") or "contract")
             return
@@ -670,11 +674,28 @@ class MorningBot:
         t.update(st="open", **{"in": ask, "stop": stop, "ba0": [q["bid"], q["ask"]], "gap0": round(gap, 2), "t0": int(now), "money": int(cost), "low": 0.0, "high": 0.0})
 
     # ---- while trades run ----
+    def _second(self, t, now, m, day):
+        """The stopped name once more, as a record: no paper position, not in the bot's result."""
+        if now - t["t1"] < SECOND_WAIT_S:
+            return
+        t["again"] = 1
+        if m >= SECOND_LAST_M:
+            return
+        q = self.deps["stock"](t["n"]) or {}
+        if not (num(q.get("ltp")) and num(q.get("open")) and q["open"] > 0 and q["ltp"] > 0 and now - float(q.get("t") or 0) <= 90) or q["ltp"] == q["open"]:
+            t.pop("again")      # no fresh price (or exactly at the open): looked at again a second later
+            return
+        mv = round(100.0 * (q["ltp"] / q["open"] - 1.0), 3)
+        day["trades"].append({"n": t["n"], "s": "CE" if mv > 0 else "PE", "d": t["d"], "st": "try", "miss": "second", "two": 1, "dl": m + SECOND_TRY_M, "x": t["x"], "mv": mv,
+                              "spot": q["ltp"], "nf": self.deps["index"]("NIFTY"), "vix": t.get("vix")})
+
     def _after(self, now, m, day):
         if m >= 10 * 60 and "1000" not in day["snap"] and day["rows"]:
             day["snap"]["1000"] = self._vols(day["rows"], now)
-        for t in day["trades"]:
+        for t in list(day["trades"]):
             old = t["d"] != day["d"]
+            if t["st"] == "out" and t.get("id") and t.get("why") == "STOP_LOSS" and not t.get("again") and not old:
+                self._second(t, now, m, day)
             if t["st"] == "try":
                 self._try(t, now, m)
                 if t["st"] != "try":
@@ -764,10 +785,8 @@ class MorningBot:
             h["no"] = "noquote"
         if why == "TIME_1514":
             t["hold"] = [t["net"], h.get("net") if "out" in h else None]
-        if not old:
-            pass
         self.s["closed"].append({"d": t["d"], "n": t["n"], "s": t["s"], "real": bool(t.get("id")), "miss": t.get("miss"), "in": t["in"], "lot": t["lot"], "net": t["net"],
-                                 "cost": t["cost"], "gap": t["gap0"], "why": why, "h": h.get("net") if "out" in h else None, "low": t["low"], "hl": h.get("low") if "out" in h else None})
+                                 "cost": t["cost"], "gap": t["gap0"], "why": why, "two": t.get("two"), "h": h.get("net") if "out" in h else None, "low": t["low"], "hl": h.get("low") if "out" in h else None})
         del self.s["closed"][:-1500]
         self.save(now)
 
@@ -817,7 +836,8 @@ class MorningBot:
         c = self.s["closed"]
         real = [x for x in c if x.get("real")]
         pair = [x for x in real if num(x.get("h"))]
-        out = {"m": self._stat([(x["d"], x["net"]) for x in real]), "rec": self._stat([(x["d"], x["net"]) for x in c if not x.get("real")]),
+        out = {"m": self._stat([(x["d"], x["net"]) for x in real]), "rec": self._stat([(x["d"], x["net"]) for x in c if not x.get("real") and not x.get("two")]),
+               "two": self._stat([(x["d"], x["net"]) for x in c if x.get("two")]),
                "buy": self._stat([(x["d"], x["net"]) for x in pair]), "hedge": self._stat([(x["d"], x["h"]) for x in pair])}
         if real:
             out["m"]["cost"] = round(sum(x["cost"] for x in real) / float(len(real)))
@@ -829,7 +849,7 @@ class MorningBot:
 
     def _show(self, t):
         h = t.get("h") or {}
-        out = {k: t.get(k) for k in ("n", "s", "k", "x", "mv", "st", "in", "px", "out", "stop", "net", "low", "money", "lot", "why", "t0", "t1", "id", "gap0", "cost")}
+        out = {k: t.get(k) for k in ("n", "s", "k", "x", "mv", "st", "in", "px", "out", "stop", "net", "low", "money", "lot", "why", "t0", "t1", "id", "gap0", "cost", "two")}
         out["miss"] = WHY.get(t.get("miss"), t.get("miss")) if t.get("miss") else None
         if num(t.get("in")) and num(t.get("net")) and t.get("lot"):
             out["pct"] = round(100.0 * t["net"] / (t["in"] * t["lot"]), 1)
@@ -879,9 +899,9 @@ def report_lines(base, now):
             t.get("out", t.get("px", "-")), t.get("why") or t.get("st"), t.get("gap0", "-"), t.get("net", "-"), t.get("low", "-"), h.get("net", h.get("no") or "-"),
             "/".join(str(x) for x in t.get("hold") or []) or "-"))
     c = s.get("closed") or []
-    real, rec = [x for x in c if x.get("real")], [x for x in c if not x.get("real")]
+    real, rec = [x for x in c if x.get("real")], [x for x in c if not x.get("real") and not x.get("two")]
     one = lambda v: "n%d w%d औसत %+d" % (len(v), sum(1 for x in v if x > 0), round(sum(v) / float(len(v)))) if v else "n0"
-    out.append("M9S|%s से|सौदे %s|रिकॉर्ड %s|खर्च औसत %s|हेज जोड़ी: ख़रीद %s, हेज %s" % (
-        str(s.get("since") or "-")[5:], one([x["net"] for x in real]), one([x["net"] for x in rec]), round(sum(x["cost"] for x in real) / float(len(real))) if real else "-",
+    out.append("M9S|%s से|सौदे %s|रिकॉर्ड %s|स्टॉप के बाद दूसरा %s|खर्च औसत %s|हेज जोड़ी: ख़रीद %s, हेज %s" % (
+        str(s.get("since") or "-")[5:], one([x["net"] for x in real]), one([x["net"] for x in rec]), one([x["net"] for x in c if x.get("two")]), round(sum(x["cost"] for x in real) / float(len(real))) if real else "-",
         one([x["net"] for x in real if num(x.get("h"))]), one([x["h"] for x in real if num(x.get("h"))])))
     return out
