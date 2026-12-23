@@ -832,3 +832,58 @@ class B660Tests(unittest.TestCase):
         src = (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8")
         self.assertIn("बड़ी चाल", src)
         self.assertIn("आज घाटा-सीमा पूरी", src)
+
+
+class B670CapitalTests(unittest.TestCase):
+    def _state(self):
+        d = tempfile.mkdtemp()
+        e = ce.Engine(d)
+        e.tick = {c: {"px": 100.0, "t": e.now()} for c in ce.COINS}
+        mt = e.settings["coin_cfg"]["BTC"]["track"]
+        sd = e.sides["%s|BTC|L" % mt]
+        ce._fill(sd, 100, 15, 15, 0.0)
+        ce._fill(sd, 97, 11, 15, 0.0)
+        sd["n"], sd["first"] = 1, 100
+        ce._fill(e.sides["filter_bot|ETH|S"], 100, 15, 10, 0.0)
+        return ce.trim_state(e.state(), "mine")
+
+    def test_capital_account(self):
+        import flet as ft
+        import crypto_page as cp
+        st = self._state()
+        cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER", "LIVE", "STALE", "CALL", "PUT")}
+        p = cp.CryptoPanel(ft, object(), object(), cols, lambda: False, cache={"state": st, "fold_levcheck": True}, kind="dash")
+        k = p.capital(st)
+        self.assertAlmostEqual(k["now"], 15 + 11 + 15, places=3)   # hedge BTC LONG 26 + auto ETH SHORT 15
+        self.assertAlmostEqual(k["full"], 10 * cp.ladder_cap(p.ccfg(st, "BTC", "mine", "L")) + 15, places=3)   # every side on, 10/10
+        self.assertAlmostEqual(k["free"], k["fund"] - k["full"], places=6)
+        def page_text():
+            texts = []
+
+            def walk(c):
+                if isinstance(c, ft.Text):
+                    texts.append(c.value)
+                for ch in c._get_children():
+                    walk(ch)
+            walk(p.control)
+            return " | ".join(x for x in texts if x)
+        p.paint()
+        j = page_text()
+        for w in ("पूँजी का हिसाब", "अभी लगी", "सारे सौदे 10/10 औसत तक जाएँ तो लगेगी", "उतनी अलग रखने के बाद ख़ाली", "लीवरेज बदलें तो?",
+                  "15x से 10x करें", "▸ BTC हेज", "▸ ऑटो बोट • सारे कॉइन", "पक्का "):
+            self.assertIn(w, j)
+        self.assertNotIn("जुड़ा 1/10", j)   # closed coin: only its one total line outside
+        p.toggle_dash("BTC")
+        p.paint()   # a repaint keeps it open
+        j = page_text()
+        for w in ("▾ BTC हेज", "कटा 0 बार • जुड़ा 1/10", "पूरे 10/10 पर $190", "अभी खुला", "LONG"):
+            self.assertIn(w, j)
+        p.toggle_dash("BTC")
+        self.assertNotIn("जुड़ा 1/10", page_text())
+        # every coin's total + the auto bot = the top number; booked + running = the top number
+        top = float(st["mine"]["net"]) + float(st["tracks"]["filter_bot"]["net"])
+        coins = sum(float((r["mine"].get(x) or {}).get("net") or 0) for r in st["coins"] for x in ("L", "S"))
+        self.assertAlmostEqual(coins + float(st["tracks"]["filter_bot"]["net"]), top, places=1)
+        tot, booked, run = p.pnl_parts(st)
+        self.assertAlmostEqual(tot, top, places=1)
+        self.assertAlmostEqual(booked + run, top, places=6)

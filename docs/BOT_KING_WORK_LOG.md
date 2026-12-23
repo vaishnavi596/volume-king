@@ -3743,3 +3743,7 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Checked: the server code replayed on the real daily files of Mar - 18 Dec 2026 (191 evenings, killed in the middle and resumed). Dhan's own evening answers for all shares are first seen after this release.
 - Tests: test_v3_momentum_paper.py, test_v3_momentum_routes.py.
 - Undo: remove the momentum_loop thread line in clone_signal_runner.py main(); nothing else depends on it.
+## B670 (23 Dec, owner said yes to picture v2) - crypto dashboard capital account, phone only
+- Dashboard: two big tiles (fund, total P&L) + small trend line; "पूँजी का हिसाब": money in trades now, if every ladder fills to max averages (each coin both sides from its own settings, auto bot open margin as is), free after that, red "$X कम" when short. Folded "लीवरेज बदलें तो?": 10x / 15x (and the current one) for the same trade size - now, at 10/10, free, liq distance (~1/lev from average), and the extra money for the switch.
+- Running bot rows: big coin x lev + P&L, "लगी $ • पूरे 10/10 पर $", "कटा N बार • जुड़ा n/max • liq % दूर". No server change.
+- B670 add-on (owner 23 Dec 14:24 "ऊपर लाभ, नीचे घाटा", 14:27 shape): dashboard running bots = one line per coin "SOL हेज • कुल ±$" (L+S net since start) + money in + ⚠ near liq; tap opens LONG/SHORT each with "कुल" and "अभी खुला" + ladder facts; open coins kept in cache across the 5 s repaint; auto bot same; top total gets "पक्का +X • अभी खुला -Y". Test: coin totals + auto = top number, open survives repaint.

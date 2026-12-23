@@ -367,7 +367,7 @@ class CryptoPanel:
         if k == "dash":   # B637: dashboard - your bots on top, the P&L page and the 5-method comparison folded at the bottom
             pnl = self.fold("pnl", self.t("लाभ-हानि • हेज, ऑटो बोट, कुल और 5 तरीकों की तुलना", 14, c["GOLD"], True),
                             [self.split_pnl(st, view), self.best_worst(st), self.box([self.t("5 तरीकों की तुलना (पीछे चलती है)", 14, c["GOLD"], True)] + rows, pad=8)])
-            new = [self.box(top, pad=8), self.dash_tiles(st, view), self.bot_rows(st, view), pnl, folds]
+            new = [self.box(top, pad=8), self.dash_tiles(st, view)] + self.capital_box(st) + [self.bot_rows(st, view), pnl, folds]   # B670
         elif k == "hedge":   # B637: one row per coin; a tap opens that coin's own bot (settings, run/stop, averaging boxes)
             new = ([self.box(stale, pad=8)] if stale else []) + [self.hedge_pnl(st)] + self.warn_box(st, view) + [coins, folds]   # B663: warnings once for all coins
         elif k == "hset":
@@ -620,7 +620,7 @@ class CryptoPanel:
                           ft.ResponsiveRow(cells, spacing=4, run_spacing=4)], spacing=2)
 
     def dash_tiles(self, st, view):
-        """B634: Anmol-style three tiles - fund, P&L after fees, trend meter."""
+        """B670 (owner 23 Dec, picture v2 "ऐसा ही"): two big numbers - fund and total P&L; the capital account follows."""
         ft, c = self.ft, self.c
         tv = (st.get("mine") or {}) if view == "mine" else ((st.get("tracks") or {}).get(view) or {})
         fb = (st.get("tracks") or {}).get("filter_bot") or {}
@@ -629,40 +629,162 @@ class CryptoPanel:
         dns = sum(1 for r in st.get("coins") or [] if r.get("lean") == "DOWN")
         n = len(st.get("coins") or []) or 1
         meter = ("%d%% ऊपर" % round(100 * ups / n)) if ups > dns else (("%d%% नीचे" % round(100 * dns / n)) if dns > ups else "दायरा")
-        tile = lambda a, b, col: ft.Container(content=ft.Column([self.t(a, 12, c["MUTED"]), self.t(b, 17, col, True)], spacing=2), expand=1, padding=8,
+        tile = lambda a, b, col: ft.Container(content=ft.Column([self.t(a, 14, c["MUTED"]), self.t(b, 24, col, True)], spacing=2), expand=1, padding=10,
                                               bgcolor=c["PANEL"], border_radius=10, border=ft.border.all(1, c["BORDER"]))
-        title = "आपके बोट: हर कॉइन का अपना हेज बोट + ऑटो बोट" if view == "mine" else "तरीका: " + TRACK_NAMES.get(view, view)
-        return ft.Column([self.t(title, 13, c["GOLD"], True),
-                          ft.Row([tile("कुल फ़ंड", "$%s" % _f(tv.get("equity"), 0), c["WHITE"]),
-                                  tile("लाभ-हानि (फ़ीस बाद)", _m(net), c["GREEN"] if net >= 0 else c["RED"]),
-                                  tile("ट्रेंड मीटर", meter, c["GOLD"])], spacing=6)], spacing=4)
+        extra = []
+        if view == "mine":   # B670: the top total = booked + running now
+            _t, booked, run = self.pnl_parts(st)
+            extra = [self.t("पक्का %s • अभी खुला %s • शुरू से अब तक, फ़ीस-funding कटकर" % (_m(booked), _m(run)), 14, c["WHITE"], True)]
+        return ft.Column([ft.Row([tile("कुल फ़ंड", "$%s" % "{:,.0f}".format(float(tv.get("equity") or 0)), c["WHITE"]),
+                                  tile("कुल लाभ-हानि", _m(net), c["GREEN"] if net >= 0 else c["RED"])], spacing=6)] + extra +
+                         [self.t("ट्रेंड मीटर: " + meter, 12, c["MUTED"])], spacing=4)
+
+    def capital(self, st):
+        """B670: money in the trades now, money if every ladder fills to max averages, what stays free after that, and the same at
+        10x / 15x for the same trade size. Worked out on the phone from each side's settings and margin (no server change)."""
+        fund = float((st.get("mine") or {}).get("equity") or 0)
+        now = full = notional_now = notional_full = auto = 0.0
+        levs = []
+        for r in st.get("coins") or []:
+            for s in ("L", "S"):
+                cf = self.ccfg(st, r["coin"], "mine", s) or {}
+                d = (r.get("mine") or {}).get(s) or {}
+                lev = float(d.get("lev") or cf.get("lev") or 15)
+                m = float(d.get("margin") or 0) if d.get("open") else 0.0
+                cap = ladder_cap(cf) or 0.0
+                if cf.get("on", True) or d.get("open"):
+                    full += cap
+                    notional_full += cap * lev
+                    levs.append(lev)
+                now += m
+                notional_now += m * lev
+            d = ((r.get("tracks") or {}).get("filter_bot") or {})
+            for s in ("L", "S"):
+                x = d.get(s) or {}
+                if x.get("open"):   # the auto bot keeps its own leverage - counted as it is, not scaled in the table
+                    auto += float(x.get("margin") or 0)
+        cur = max(set(levs), key=levs.count) if levs else 15
+        return {"fund": fund, "now": now + auto, "full": full + auto, "free": fund - full - auto, "nn": notional_now, "nf": notional_full, "lev": cur, "auto": auto}
+
+    def capital_box(self, st):
+        ft, c = self.ft, self.c
+        k = self.capital(st)
+        inr = lambda x: "करीब ₹" + "{:,}".format(int(round(x * INR, -2)))
+        line = lambda a, b, col=None, small="": ft.Row([ft.Column([self.t(a, 15, c["WHITE"]), self.t(small, 11, c["MUTED"])] if small else [self.t(a, 15, c["WHITE"])], spacing=0, expand=True),
+                                                       self.t(b, 22, col or c["WHITE"], True)], vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        rows = [self.t("पूँजी का हिसाब • आपका प्लान %gx" % k["lev"], 16, c["GOLD"], True),
+                line("अभी लगी", "$%s" % "{:,.0f}".format(k["now"]), small=inr(k["now"])),
+                line("सारे सौदे 10/10 औसत तक जाएँ तो लगेगी", "$%s" % "{:,.0f}".format(k["full"]), small="हर कॉइन की दोनों तरफ़, आपकी सेटिंग से • ऑटो बोट +$15 हर सौदा"),
+                line("उतनी अलग रखने के बाद ख़ाली", "$%s" % "{:,.0f}".format(k["free"]), c["GREEN"] if k["free"] >= 0 else c["RED"])]
+        if k["free"] < 0:
+            rows.append(self.t("⚠ फ़ंड $%s कम है • लीवरेज बढ़ाएँ या औसत घटाएँ" % "{:,.0f}".format(-k["free"]), 15, c["RED"], True))
+        # leverage check - same trade size, only the margin changes
+        cols = [("लीवरेज", 2), ("अभी लगी", 3), ("10/10 पर", 3), ("ख़ाली", 3), ("liq दूरी", 2)]
+        head = ft.ResponsiveRow([ft.Container(content=self.t(h, 13, c["GOLD"], True), col={"xs": w}) for h, w in cols], spacing=2)
+        table = [head]
+        levs = sorted({10.0, 15.0, float(k["lev"])})
+        for L in levs:
+            nw, fl = k["nn"] / L + k["auto"], k["nf"] / L + k["auto"]
+            vals = ["%gx%s" % (L, " ★" if L == k["lev"] else ""), "$%s" % "{:,.0f}".format(nw), "$%s" % "{:,.0f}".format(fl),
+                    "$%s" % "{:,.0f}".format(k["fund"] - fl), "~%.1f%%" % max(0.0, 100.0 / L - 0.5)]
+            table.append(ft.ResponsiveRow([ft.Container(content=self.t(v, 16, c["RED"] if i == 3 and k["fund"] - fl < 0 else c["WHITE"], True), col={"xs": w})
+                                           for i, (v, (_h, w)) in enumerate(zip(vals, cols))], spacing=2))
+        other = 10.0 if k["lev"] != 10 else 15.0
+        dn, df = k["nn"] / other - k["nn"] / k["lev"], k["nf"] / other - k["nf"] / k["lev"]
+        word = "और लगेगी" if dn >= 0 else "छूट जाएगी"
+        table.append(self.t("%gx से %gx करें: अभी $%s %s, पूरे 10/10 पर $%s %s" % (k["lev"], other, "{:,.0f}".format(abs(dn)), word, "{:,.0f}".format(abs(df)), word), 14, c["GOLD"], True))
+        table.append(self.t("हेज बोट का लीवरेज बदलकर, सौदे का आकार वही • liq दूरी औसत भाव से • यह सिर्फ़ हिसाब है, कोई सौदा नहीं बदलता", 11, c["MUTED"]))
+        lev_fold = self.fold("levcheck", self.t("लीवरेज बदलें तो?", 15, c["GOLD"], True), [self.box(table, pad=8)])
+        return [self.box(rows, pad=10), lev_fold]
 
     def bot_rows(self, st, view):
-        """B634: one row per running side - LONG / SHORT badge, coin x leverage, averages x/y, P&L, liquidation."""
+        """B634: running bots. B670 (owner 23 Dec "ऊपर लाभ, नीचे घाटा" / "ओवरऑल प्रॉफिट है तो प्रॉफिट ही दिखे"): outside, ONE big line per
+        coin - "SOL हेज • कुल ±$" (both sides' true net since the start, closed + running, costs paid), money in now, ⚠ if a side is near
+        liquidation. A tap opens it: LONG and SHORT apart, each with "अब तक कुल" (that side's net) and "अभी खुला" (running P&L), money in,
+        money at full averages, closes, averages, liquidation. Open coins are kept in the cache, so the 5 s repaint never closes them.
+        The auto bot is one more such line. Coin totals + the auto bot add up to the top number."""
         ft, c = self.ft, self.c
-        rows = [self.t("चलते बोट", 14, c["GOLD"], True)]
-        views = [("mine", "हेज"), ("filter_bot", "ऑटो")] if view == "mine" else [(view, "")]   # B637: both of your bots on the dashboard
-        for r, (vw, tag) in [(r, v) for v in views for r in st.get("coins") or []]:
-            pr = self.ccfg(st, r["coin"], vw)
-            sides = self.sides_of(r, vw)
-            for s in ("L", "S"):
-                d = sides.get(s) or {}
-                if not d.get("open"):
-                    continue
-                up = float(d.get("upnl") or 0)
-                badge = ft.Container(content=self.t("LONG" if s == "L" else "SHORT", 12, c["BG"], True), bgcolor=c["CALL"] if s == "L" else c["PUT"],
-                                     border_radius=12, padding=ft.padding.symmetric(horizontal=8, vertical=4))
-                lq = d.get("liq")
-                lp = d.get("liq_pct")
-                rows.append(ft.Container(content=ft.Row([badge, ft.Column([self.t("%s x%s%s" % (r["coin"], d.get("lev") or self.ccfg(st, r["coin"], vw, s).get("lev", "—"), (" • " + tag) if tag else ""), 15, None, True),
-                                                                            self.t("चालू • औसत %s/%s" % (d.get("n", 0), d.get("max", 0)), 12, c["MUTED"])], spacing=1, expand=True),
-                                                          ft.Column([self.t(_m(up), 15, c["GREEN"] if up >= 0 else c["RED"], True),
-                                                                     self.t("liq %s" % (_px(lq) if lq else "नहीं"), 12, c["GOLD"] if lp is not None and lp < 10 else c["MUTED"])],
-                                                                    spacing=1, horizontal_alignment=ft.CrossAxisAlignment.END)], spacing=8),
-                                         padding=8, border_radius=10, bgcolor=c["PANEL2"], on_click=lambda e, k=r["coin"]: self.toggle_coin(k)))
-        if len(rows) == 1:
-            rows.append(self.t("अभी कोई सौदा खुला नहीं", 13, c["MUTED"]))
+        rows = [self.t("चलते बोट • टैप = LONG/SHORT अलग", 16, c["GOLD"], True)]
+        g = lambda x: c["GREEN"] if x >= 0 else c["RED"]
+        opened = self.cache.setdefault("dash_open", [])
+        groups = [(r, "mine", "हेज") for r in st.get("coins") or []] if view == "mine" else [(r, view, "") for r in st.get("coins") or []]
+        if view == "mine":
+            groups.append((None, "filter_bot", "ऑटो बोट"))
+        for r, vw, tag in groups:
+            if r is None:   # the auto bot: one total over all coins
+                tot = float(((st.get("tracks") or {}).get("filter_bot") or {}).get("net") or 0)
+                items = [(x["coin"], s, (x.get("tracks") or {}).get("filter_bot", {}).get(s) or {}) for x in st.get("coins") or [] for s in ("L", "S")]
+                key, title = "_auto", "ऑटो बोट • सारे कॉइन"
+            else:
+                sides = self.sides_of(r, vw)
+                items = [(r["coin"], s, sides.get(s) or {}) for s in ("L", "S")]
+                tot = sum(float(d.get("net") or 0) for _c, _s, d in items)
+                key, title = r["coin"], "%s%s" % (r["coin"], (" " + tag) if tag else "")
+            live = [it for it in items if it[2].get("open")]
+            used = sum(float(d.get("margin") or 0) for _c, _s, d in live)
+            near = any(d.get("liq_pct") is not None and d.get("liq_pct") < 5 for _c, _s, d in live)
+            is_open = key in opened
+            head = ft.Container(content=ft.Row([
+                ft.Column([self.t(("▾ " if is_open else "▸ ") + title + (" ⚠" if near else ""), 18, c["GOLD"] if near else None, True),
+                           self.t(("लगी $%s • %s खुले" % (_f(used, 0), len(live))) if live else "अभी कोई सौदा खुला नहीं", 12, c["MUTED"])], spacing=0, expand=True),
+                ft.Column([self.t("कुल", 11, c["MUTED"]), self.t(_m(tot), 20, g(tot), True)], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.END)]),
+                on_click=lambda e, k=key: self.toggle_dash(k))
+            lines = [head]
+            if is_open:
+                for coin, s, d in items:
+                    if r is not None or d.get("open") or float(d.get("net") or 0):
+                        lines.append(self.side_line(st, coin, vw, s, d, r is None))
+            rows.append(ft.Container(content=ft.Column(lines, spacing=3), padding=8, border_radius=10, bgcolor=c["PANEL2"]))
         return self.box(rows, pad=8)
+
+    def side_line(self, st, coin, vw, s, d, show_coin):
+        """B670: one side inside an opened coin - its own total and its running P&L, then money and ladder facts."""
+        ft, c = self.ft, self.c
+        g = lambda x: c["GREEN"] if x >= 0 else c["RED"]
+        cf = self.ccfg(st, coin, vw, s) or {}
+        net, up, opn = float(d.get("net") or 0), float(d.get("upnl") or 0), bool(d.get("open"))
+        badge = ft.Container(content=self.t("LONG" if s == "L" else "SHORT", 12, c["BG"], True), bgcolor=c["CALL"] if s == "L" else c["PUT"],
+                             border_radius=12, padding=ft.padding.symmetric(horizontal=7, vertical=3))
+        lev = d.get("lev") or cf.get("lev", "—")
+        top = ft.Row([badge, self.t("%s%sx" % ((coin + " ") if show_coin else "", lev), 14, None, True), ft.Container(expand=True),
+                      self.t("कुल", 11, c["MUTED"]), self.t(_m(net), 15, g(net), True),
+                      self.t("अभी खुला", 11, c["MUTED"]), self.t(_m(up) if opn else "—", 15, g(up) if opn else c["MUTED"], True)], spacing=5)
+        if not opn:
+            return ft.Container(content=ft.Column([top, self.t("अभी बंद • कटा %s बार" % d.get("cycles", 0), 12, c["MUTED"])], spacing=1),
+                                padding=ft.padding.only(left=6, top=2, bottom=2))
+        lp = d.get("liq_pct")
+        mine = vw == "mine"
+        l2 = ["लगी $%s" % _f(float(d.get("margin") or 0), 0)] + (["पूरे %s/%s पर $%s" % (d.get("max", 0), d.get("max", 0), _f(ladder_cap(cf), 0))] if mine else [])
+        l3 = ["कटा %s बार" % d.get("cycles", 0)] + (["जुड़ा %s/%s" % (d.get("n", 0), d.get("max", 0))] if mine else [])
+        l3.append(("liq %s%% दूर" % _f(lp, 1)) if lp is not None and lp <= 100 else "liq बहुत दूर")
+        warn = lp is not None and lp < 5
+        return ft.Container(content=ft.Column([top, self.t(" • ".join(l2 + l3) + (" ⚠" if warn else ""), 12, c["GOLD"] if warn else c["MUTED"])], spacing=1),
+                            padding=ft.padding.only(left=6, top=2, bottom=2))
+
+    def toggle_dash(self, k):
+        """B670: open/close one coin on the dashboard; several may be open; kept in the cache so a repaint keeps it open."""
+        o = self.cache.setdefault("dash_open", [])
+        if k in o:
+            o.remove(k)
+        else:
+            o.append(k)
+        self.paint()
+        try:
+            self.control.update()
+        except Exception:
+            pass
+
+    def pnl_parts(self, st):
+        """B670: the top total split into closed (booked, costs paid) and running (open trades now). closed + running = total."""
+        tot = run = 0.0
+        for r in st.get("coins") or []:
+            for vw in ("mine", "filter_bot"):
+                sides = self.sides_of(r, vw)
+                for s in ("L", "S"):
+                    d = sides.get(s) or {}
+                    tot += float(d.get("net") or 0)
+                    run += float(d.get("upnl") or 0) if d.get("open") else 0.0
+        return tot, tot - run, run
 
     def best_worst(self, st):
         c = self.c
