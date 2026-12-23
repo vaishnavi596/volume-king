@@ -103,7 +103,7 @@ class GatewayContract(unittest.TestCase):
     def test_route_and_poller_wiring(self):
         src = (pathlib.Path(__file__).parents[1] / "backend" / "clone_v2_gateway.py").read_text()
         self.assertIn('"/clone-v2/paper/open-option"', src)
-        self.assertIn("paper.open_instruments()", src)
+        self.assertIn("books.open_instruments()", src)
         self.assertIn("Market closed: option paper entry needs a live premium", src)
         self.assertIn("authorized(x_botking_key)", src[src.index("def paper_open_option"):][:300])
         self.assertIn('"live_orders_enabled"', src)

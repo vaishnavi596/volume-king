@@ -71,6 +71,7 @@ class NightMode(unittest.TestCase):
         bot, t, daily = self._bot()
         bot._night_step(t[0], 16 * 60)
         first_day = bot.state["night"]["day"]
+        bot.state["night"]["frozen"]["at"] = NOW            # B667: the list was made before the judged day opened
         for v in daily.values():
             v.append([NOW + 43200, 100, 103, 99, 101, 1])
         bot._night_step(t[0] + 4 * 3600, 20 * 60)           # 4 hours later: recomputed, previous list evaluated

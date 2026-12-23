@@ -128,6 +128,10 @@ except Exception:
     F18 = None
 if not LOCKS_920_ON:   # B543: nothing is recorded; the auto bot never read any of them
     OI_LOCK = OI_TIMELINE = F18 = None
+try:
+    import morning_pick   # B667: the evening list of the 09:31 version
+except ImportError:
+    morning_pick = None
 try:   # B297: history bank (daily snapshots + full-day 1m candles); the runner keeps working without it
     import history_bank as _history_bank
     HISTORY = _history_bank.HistoryBank(os.environ.get("BOTKING_HISTORY_DIR", str(OUT_FILE.parent)))
@@ -1047,9 +1051,13 @@ CONTRACT_UNDERLYINGS = ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY")
 FUTURES_FILE = Path(os.environ.get("BOTKING_FUTURES_CONTRACTS", str(OUT_FILE.parent / "futures-contracts.json")))
 
 
+STOCK_EXPIRIES = 2   # B667
+
+
 def parse_option_contracts(lines, today_iso, keep_expiries=3):
     """Pure: scrip-master lines -> {"NIFTY|2026-12-02|24500|CE": [segment, security_id, lot]} for
-    the nearest `keep_expiries` expiries of each index underlying (B324: and the nearest expiry of each roster share). Never raises on bad rows."""
+    the nearest `keep_expiries` expiries of each index underlying (B324: and the nearest of each roster share; B667: the two nearest, so the 09:31
+    version can move to the next month by itself in the expiry week). Never raises on bad rows."""
     per = {}
     for row in csv.DictReader(lines):
         kind = row.get("SEM_INSTRUMENT_NAME")
@@ -1076,7 +1084,7 @@ def parse_option_contracts(lines, today_iso, keep_expiries=3):
             ("%s|%s|%g|%s" % (name, expiry, strike, side), [exch + "_FNO", sid, lot]))
     out = {}
     for name, by_exp in per.items():
-        for expiry in sorted(by_exp)[:(keep_expiries if name in CONTRACT_UNDERLYINGS else 1)]:
+        for expiry in sorted(by_exp)[:(keep_expiries if name in CONTRACT_UNDERLYINGS else STOCK_EXPIRIES)]:
             out.update(dict(by_exp[expiry]))
     return out
 
@@ -1174,7 +1182,7 @@ def load_lot_sizes(now):
         has_stock_opt = False
         if CONTRACT_FILE.exists():
             with open(CONTRACT_FILE, encoding="utf-8") as fh:
-                has_stock_opt = '"stocks":1' in fh.read(80).replace(" ", "")
+                has_stock_opt = ('"stocks":%d' % STOCK_EXPIRIES) in fh.read(80).replace(" ", "")   # B667: a list with one expiry per share is read again once
     except (OSError, ValueError):
         has_stock_opt = False
     today = datetime.fromtimestamp(now, IST).date().isoformat()
@@ -1202,7 +1210,7 @@ def load_lot_sizes(now):
                 with rows() as fh:
                     contracts = parse_option_contracts(fh, today)
                 if contracts:
-                    atomic_write(CONTRACT_FILE, json.dumps({"stocks": 1, "fetched": int(now), "contracts": contracts},
+                    atomic_write(CONTRACT_FILE, json.dumps({"stocks": STOCK_EXPIRIES, "fetched": int(now), "contracts": contracts},
                                                           separators=(",", ":")) + "\n")
             except Exception:
                 pass  # contracts are best-effort
@@ -1731,6 +1739,7 @@ def chain_refused(name, exc, stats):
 # their own connection (gateway, live-oi35.json) and needs only yesterday's closing OI, read here once in the evening (18:30) or, if missed, at 08:15.
 PACE_ON = bool(CHAIN_STOCKS) and os.environ.get("BOTKING_CHAIN_PACE", "1") != "0"
 PACE_STEPS = (33.0, 30.0, 26.0)
+PACE_NAMES = 4
 PACE_FILE = OUT_FILE.parent / "chain-pace.json"
 PREV_OI_PATH = OUT_FILE.parent / "prev-oi.json"
 PREV_CHECK_FILE = OUT_FILE.parent / "prev-oi-check.json"
@@ -1755,7 +1764,7 @@ class ChainPace:
             pass
 
     @staticmethod
-    def clean_day(d, names=4):
+    def clean_day(d, names=4):   # names = 4 is also the most the pace is ever shared by (PACE_NAMES)
         """A full market day (first call by 09:20, last after 15:25, at least 85% of the planned calls) without a single 429."""
         try:
             return d["e"] == 0 and d["first"] <= "09:20" and d["last"] >= "15:25" and d["n"] >= 0.85 * 378 * 60 * names / d["step"]
@@ -1775,12 +1784,13 @@ class ChainPace:
         s.update(day=day, n=0, e=0, first=None, last=None, g={}, hit=[])
 
     def gap(self, now, names):
-        self.roll(now, len(names))
+        self.roll(now, min(len(names), PACE_NAMES))
         try:
             step = float(os.environ.get("BOTKING_CHAIN_STEP_S") or self.s["step"])
         except ValueError:
             step = self.s["step"]
-        return max(step, PACE_STEPS[-1]) / max(1, len(names))
+        # B667: more names never means faster calls. The gap between two calls stays what four names get (33 s / 4); each name just waits longer.
+        return max(step, PACE_STEPS[-1]) / max(1, min(len(names), PACE_NAMES))
 
     def pick(self, names):
         return min(names, key=lambda n: (self.att.get(n, 0), names.index(n)))
@@ -2179,6 +2189,14 @@ def daily_collect(names, old, fetch, sleep=time.sleep, passes=4, pause=20.0):
     return got, fresh, todo
 
 
+def daily_evening_due(now, mtime):
+    """B667: one more read of the daily candles after 19:00 on a trading day (the file's 12-hour clock left it a day behind every evening)."""
+    d = datetime.fromtimestamp(now, IST)
+    if regular_equity_day is None or not regular_equity_day(d) or d.hour < 19:
+        return False
+    return mtime < d.replace(hour=19, minute=0, second=0, microsecond=0).timestamp()
+
+
 def daily_fetch_loop(key):
     """B274: daily candles (last ~45 sessions) for every name, refreshed about twice a day, for the trade advisor (5/10/30-day ranges and trend).
     B563: failed names are retried and keep their older bars; the file counts as fresh only when (nearly) every name is in it."""
@@ -2188,6 +2206,11 @@ def daily_fetch_loop(key):
             age_ok = DAILY_FILE.exists() and time.time() - DAILY_FILE.stat().st_mtime < 12 * 3600
         except OSError:
             age_ok = False
+        try:
+            if age_ok and daily_evening_due(time.time(), DAILY_FILE.stat().st_mtime):   # B667
+                age_ok = False
+        except OSError:
+            pass
         have = daily_file_names()
         # B586 S7: in market hours a file that already has (nearly) every name is never refetched (one Dhan call per name at the open
         # competed with the candle lane); the twice-a-day refresh runs outside the session.
@@ -2216,6 +2239,28 @@ def daily_fetch_loop(key):
             if len(got) >= 10 and got_new:   # never replace a good file with a nearly empty one
                 atomic_write(DAILY_FILE, json.dumps({"v": 1, "at": int(time.time()), "bars": got}, separators=(",", ":")) + "\n")
         time.sleep(1800 if fresh else 600)
+
+
+def morning_ready_loop(key):
+    """B667 (owner 23 Dec): from 19:10 the frozen list for the next morning's 09:31 version (morning_pick.EveningJob). No Dhan call in market hours;
+    the only calls are the past 1-minute candles of a name with fewer than 20 days of history, 6 s apart, in the evening."""
+    def fetch(name, lo, hi):
+        return with_integrity(post("/clone-v2/market/candles", {"symbol": name, "interval": 1, "from_date": lo, "to_date": hi}, key, timeout=40)).get("bars") or []
+
+    def contracts():
+        return json.loads(CONTRACT_FILE.read_text(encoding="utf-8")).get("contracts") or {}
+
+    def daily():
+        return json.loads(DAILY_FILE.read_text(encoding="utf-8")).get("bars") or {}
+    job = morning_pick.EveningJob(str(OUT_FILE.parent), list(STOCK_ROSTER), {
+        "bars": lambda: BOX_STATE["bars"], "daily": daily, "chains": lambda: BOX_STATE["chains"], "contracts": contracts, "fetch": fetch, "history": HISTORY,
+        "is_day": regular_equity_day, "next_day": next_trading_day})
+    while True:
+        try:
+            job.turn(time.time())
+        except Exception as exc:
+            print("MORNING_LIST failed:", type(exc).__name__, exc, flush=True)
+        time.sleep(60)
 
 
 MOVE_FILE = Path(os.environ.get("BOTKING_MOVE_OUT", str(OUT_FILE.parent / "move-study.json")))
@@ -2920,6 +2965,8 @@ def main():
         threading.Thread(target=vix_loop, args=(key,), daemon=True).start()          # B318
         threading.Thread(target=doctor_loop, daemon=True).start()                    # B318
         threading.Thread(target=daily_fetch_loop, args=(key,), daemon=True).start()
+        if morning_pick is not None and regular_equity_day is not None:
+            threading.Thread(target=morning_ready_loop, args=(key,), daemon=True).start()   # B667
         threading.Thread(target=ram_hist_loop, daemon=True).start()   # B576
         threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
         threading.Thread(target=telegram_loop, args=(key,), daemon=True).start()

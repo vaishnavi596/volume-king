@@ -94,6 +94,7 @@ curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/market_flow.py" -o "$WORK/market_
 python3 -m py_compile "$WORK/market_flow.py"
 grep -q "def flow(" "$WORK/market_flow.py" && grep -q "def trade_view(" "$WORK/market_flow.py" || { echo "BLOCKED: wrong market-flow candidate"; exit 1; }
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/wv_engine.py" -o "$WORK/wv_engine.py" && python3 -m py_compile "$WORK/wv_engine.py" && grep -q "def decide" "$WORK/wv_engine.py" || { echo "BLOCKED: wv_engine.py download/compile failed"; exit 1; }   # B621: B617 weighted vote (auto_bot imports it)
+curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/morning_pick.py" -o "$WORK/morning_pick.py" && python3 -m py_compile "$WORK/morning_pick.py" && grep -q "class MorningBot" "$WORK/morning_pick.py" || { echo "BLOCKED: morning_pick.py download/compile failed"; exit 1; }   # B667: the 09:31 version (gateway + runner import it)
 # B623 (owner 19 Dec): crypto segment (Delta, paper only). Never blocks the NSE install: a failed crypto download only skips the crypto part.
 CRYPTO_OK=0; curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/crypto_engine.py" -o "$WORK/crypto_engine.py" && python3 -m py_compile "$WORK/crypto_engine.py" && grep -q "^LIVE_ORDERS_ENABLED = False" "$WORK/crypto_engine.py" && grep -q "class Engine" "$WORK/crypto_engine.py" && CRYPTO_OK=1 || echo "NOTE: crypto_engine.py skipped"
 python3 -m py_compile "$WORK/clone_replay.py"
@@ -134,6 +135,8 @@ for f in oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_st
 for f in auto_bot.py filter_lab.py server_doctor.py journal_stats.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done   # B318
 [ -f "$ROOT/v3_equity_session_calendar.py" ] && cp -p "$ROOT/v3_equity_session_calendar.py" "$ROOT/v3_equity_session_calendar.py.rollback-$TS"; install -m 640 "$WORK/v3_equity_session_calendar.py" "$ROOT/v3_equity_session_calendar.py"   # B661: the gateway knows the NSE holidays too
 [ -f "$ROOT/wv_engine.py" ] && cp -p "$ROOT/wv_engine.py" "$ROOT/wv_engine.py.rollback-$TS"; install -m 640 "$WORK/wv_engine.py" "$ROOT/wv_engine.py"   # B621
+[ -f "$ROOT/morning_pick.py" ] && cp -p "$ROOT/morning_pick.py" "$ROOT/morning_pick.py.rollback-$TS"; install -m 640 "$WORK/morning_pick.py" "$ROOT/morning_pick.py"   # B667
+[ -f "$SIG/morning_pick.py" ] && cp -p "$SIG/morning_pick.py" "$SIG/morning_pick.py.rollback-$TS"; install -m 600 "$WORK/morning_pick.py" "$SIG/morning_pick.py"   # B667
 if [ "$CRYPTO_OK" = 1 ]; then [ -f "$ROOT/crypto_engine.py" ] && cp -p "$ROOT/crypto_engine.py" "$ROOT/crypto_engine.py.rollback-$TS"; install -m 640 "$WORK/crypto_engine.py" "$ROOT/crypto_engine.py"; fi   # B623 (gateway + crypto unit import it)
 [ -f "$ROOT/app_prefs.py" ] && cp -p "$ROOT/app_prefs.py" "$ROOT/app_prefs.py.rollback-$TS"; install -m 640 "$WORK/app_prefs.py" "$ROOT/app_prefs.py"   # B550
 [ -f "$ROOT/deep_record.py" ] && cp -p "$ROOT/deep_record.py" "$ROOT/deep_record.py.rollback-$TS"; install -m 640 "$WORK/deep_record.py" "$ROOT/deep_record.py"   # B551
@@ -141,6 +144,7 @@ if [ "$CRYPTO_OK" = 1 ]; then [ -f "$ROOT/crypto_engine.py" ] && cp -p "$ROOT/cr
 [ -f "$ROOT/data_digest.py" ] && cp -p "$ROOT/data_digest.py" "$ROOT/data_digest.py.rollback-$TS"; install -m 640 "$WORK/data_digest.py" "$ROOT/data_digest.py"   # B553
 _bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q '"digest.json"' "$_bk"; then sudo -n sed -i 's/("market-flow.jsonl", PRIV)\]/("market-flow.jsonl", PRIV), ("digest.json", PRIV)]/' "$_bk" || true; fi   # B553: the nightly backup keeps the coded digest too
 _bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q '"candles-idx.json"' "$_bk"; then sudo -n sed -i 's/("digest.json", PRIV)\]/("digest.json", PRIV), ("candles-idx.json", PRIV)]/' "$_bk" || true; fi   # B659: the nightly backup keeps the 4 names' 1-minute candle bank
+_bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q '"morning-state.json"' "$_bk"; then sudo -n sed -i '/^FILES = /s/)\]$/), ("morning-state.json", PRIV), ("morning-days.jsonl", PRIV), ("morning-card.json", PRIV), ("morning-vol16.json", PRIV), ("paper_state.json.m931.json", RUNTIME), ("duel-days.jsonl", RUNTIME)]/' "$_bk" || true; fi   # B667: the 09:31 version's record and its paper book
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/oci_arm_retry.py" -o "$WORK/oci_arm_retry.py" && python3 -m py_compile "$WORK/oci_arm_retry.py" && for _arm in /home/opc/oci_arm_retry.py /home/opc/ops/oci_arm_retry.py /home/opc/botking-clone-v2-runtime/oci_arm_retry.py; do [ -f "$_arm" ] && cp -p "$_arm" "$_arm.rollback-$TS" && install -m 750 "$WORK/oci_arm_retry.py" "$_arm"; done; true   # B552: the retry script (where a copy already runs) also writes its latest result
 for f in filter_lab.py server_doctor.py; do [ -f "$SIG/$f" ] && cp -p "$SIG/$f" "$SIG/$f.rollback-$TS"; install -m 600 "$WORK/$f" "$SIG/$f"; done   # B318 (runner imports)
 [ -f "$ROOT/trade_review.py" ] && cp -p "$ROOT/trade_review.py" "$ROOT/trade_review.py.rollback-$TS"; install -m 640 "$WORK/trade_review.py" "$ROOT/trade_review.py"
@@ -158,6 +162,7 @@ python3 -m py_compile "$ROOT/market_flow.py"
 # B427: prove the exact module used by AutoBot exists in the runtime and imports before restarting the gateway.
 test -s "$ROOT/market_flow.py" || { echo "BLOCKED: market_flow.py missing after runtime install"; undo_run; exit 1; }
 PYTHONPATH="$ROOT" /usr/bin/python3.9 -c 'import market_flow, wv_engine; from auto_bot import AutoBot; assert callable(market_flow.flow) and callable(market_flow.trade_view) and callable(wv_engine.decide) and AutoBot' || { echo "BLOCKED: runtime market_flow/AutoBot import smoke test failed"; undo_run; exit 1; }
+PYTHONPATH="$ROOT" /usr/bin/python3.9 -c 'import morning_pick; from server_paper_positions import PaperBooks, PaperEngine; assert morning_pick.MorningBot and morning_pick.EveningJob and PaperBooks(PaperEngine(), PaperEngine())' || { echo "BLOCKED: runtime morning_pick import smoke test failed"; undo_run; exit 1; }   # B667
 if ! sudo systemctl cat "$RUNNER" >/dev/null 2>&1; then
   sudo tee /etc/systemd/system/$RUNNER >/dev/null <<'U'
 [Unit]

@@ -71,6 +71,8 @@ def entry_window(ts):
 
 
 class PaperEngine:
+    """One paper book."""
+
     def __init__(self, path=None, clock=time.time):
         self.path = path
         self.clock = clock
@@ -160,6 +162,30 @@ class PaperEngine:
             self._track_peak()
             pk = self.peak
             return {"now": self.invested_now(), "day_peak": pk["day_peak"], "day_at": pk["day_at"], "all_peak": pk["all_peak"], "all_day": pk["all_day"], "all_at": pk["all_at"]}
+
+    quote_fn = None   # B667: (segment, security id) -> {"bid", "ask", "ltp", "t"} of the live feed, set by the gateway; None in tests and tools
+
+    def _ba(self, pos):
+        """B667: [bid, ask] of a position's option right now (at most a minute old), or None. A record of the real buy / sell gap; never raises."""
+        ins = pos.get("instrument")
+        if self.quote_fn is None or not isinstance(ins, dict):
+            return None
+        try:
+            q = self.quote_fn(ins["seg"], ins["sid"])
+            if q and self._num(q.get("bid")) and self._num(q.get("ask")) and q["bid"] <= q["ask"] and self.clock() - q["t"] <= 60:
+                return [q["bid"], q["ask"]]
+        except Exception:
+            pass
+        return None
+
+    def mark(self, pos_id, **kw):
+        """B667: extra marks on an open position (who opened it, sold at the bid or not)."""
+        with self.lock:
+            pos = next((p for p in self.positions if p["id"] == pos_id), None)
+            if pos is not None:
+                pos.update({k: v for k, v in kw.items() if k in ("src", "at_bid", "tag", "ba")})
+                self._save()
+                return dict(pos)
 
     # ---- commands ----
     def _today_net(self):
@@ -340,6 +366,9 @@ class PaperEngine:
                    "levels": clean, "level_expires_at": expires_at, "averaged": False, "partial_pct": pp,
                    "fills": [{"price": float(entry), "qty": qty, "lots": lots, "t": self.clock()}],
                    "opened_at": self.clock(), "window": entry_window(self.clock()), "status": "OPEN", "mode": "PAPER"}
+            _ba = self._ba(pos)
+            if _ba:
+                pos["ba"] = _ba
             self.positions.append(pos)
             self._track_peak()
             self._save()
@@ -422,6 +451,9 @@ class PaperEngine:
             p["triggered_at"] = now
             p["fill_wait_s"] = round(now - (p.get("opened_at") or now), 1); p["fill_px"] = float(lo if by_lo else px)   # B420: how long a waiting order really waited (0-3 s = the wait price was already reached when placed)
             p["window"] = entry_window(now)
+            _ba = self._ba(p)
+            if _ba:
+                p["ba"] = _ba
             if by_lo:
                 p["fill_by"] = "low"
             self._level_dirty = True
@@ -444,6 +476,11 @@ class PaperEngine:
         except Exception:
             pos["costs"] = None
             pos["net_pnl"] = None
+        _ba = self._ba(pos)   # B667: half the gap on the way in + half on the way out = what the last-price booking leaves out
+        if _ba:
+            pos["ba_out"] = _ba
+            if pos.get("ba"):
+                pos["spread_cost"] = round((pos["ba"][1] - pos["ba"][0] + _ba[1] - _ba[0]) / 2.0 * pos["qty"], 2)
 
     def set_tag(self, pos_id, tag):
         """B498: a short label on a position (the bot marks straight / inverted trades); display only."""
@@ -564,6 +601,10 @@ class PaperEngine:
                 if stp is not None and ((px <= stp) if buy else (px >= stp)):
                     # B661 (owner 22 Dec "हाँ"): a price that jumped past the stop is booked at the real price, not at the stop
                     fill = stp if not self.STOP_FILL_LIVE else (min(stp, px) if buy else max(stp, px))
+                    if buy and p.get("at_bid"):   # B667: this trade is sold where a buyer stands
+                        _ba = self._ba(p)
+                        if _ba and _ba[0] >= 0.8 * px:
+                            fill = min(fill, _ba[0])
                     if fill != stp:
                         p["stop_slip"] = round(abs(fill - stp) * p["qty"], 2)   # rupees beyond the stop, for a fair comparison with the shadow tracks
                     self._close(p, fill, "STOP_LOSS")
@@ -843,7 +884,8 @@ class PaperEngine:
                 row = {"id": p["id"], "symbol": p["symbol"], "side": p["side"], "qty": p.get("qty"), "mode": p.get("mode", "PAPER"),
                        "entry": p.get("entry"), "stop": p.get("stop"), "target": p.get("target"), "status": p.get("status"),
                        "opened_at": p.get("opened_at"), "entry_source": p.get("entry_source"),
-                       "limit": p.get("limit"), "fill_wait_s": p.get("fill_wait_s"), "tag": p.get("tag"), "sig_px": p.get("sig_px")}   # B498: "🔄उल्टा" / "सीधा" label from the bot
+                       "limit": p.get("limit"), "fill_wait_s": p.get("fill_wait_s"), "tag": p.get("tag"), "sig_px": p.get("sig_px"),
+                       "src": p.get("src"), "ba": p.get("ba"), "ba_out": p.get("ba_out"), "spread_cost": p.get("spread_cost")}   # B498: "🔄उल्टा" / "सीधा" label from the bot
                 if p.get("status") in ("CLOSED", "CANCELLED"):
                     row.update(reason=p.get("reason"), exit=p.get("exit"), pnl=p.get("pnl"), closed_at=p.get("closed_at"),
                                costs=p.get("costs"), net_pnl=p.get("net_pnl"))
@@ -919,3 +961,48 @@ def scenarios(entry, lots, lot_size, levels, stop, target, target_avg, stop_avg=
         return {"ok": True, "reason": "", "rows": rows}
     except (TypeError, ValueError, AttributeError):
         return {"ok": False, "reason": "invalid input", "rows": []}
+
+
+class PaperBooks:
+    """B667: the paper book (old bot, hand trades) and the 09:31 version's own paper book, seen as one by the price loops only. Money, limits and order
+    lists stay apart, so nothing in one book can stop a trade in the other."""
+
+    def __init__(self, main, m9):
+        self.main, self.m9 = main, m9
+        m9.get_settings = main.get_settings      # same square-off rule; the day's loss limit counts the first book alone
+        m9.daily_loss_limit = lambda: None
+
+    def all(self):
+        return (self.main, self.m9)
+
+    def of(self, pos_id):
+        """The book that holds this position (the paper book when nobody knows it)."""
+        with self.m9.lock:
+            if any(p.get("id") == pos_id for p in reversed(self.m9.positions)):
+                return self.m9
+        return self.main
+
+    def open_instruments(self):
+        out = dict(self.m9.open_instruments())
+        out.update(self.main.open_instruments())
+        return out
+
+    def open_symbols(self):
+        return list(dict.fromkeys(list(self.main.heartbeat()["open_symbols"]) + sorted(self.m9.open_instruments())))
+
+    def pending_positions(self):
+        return self.main.pending_positions() + self.m9.pending_positions()
+
+    def observe(self, prices, lows=None):
+        out = []
+        for b in self.all():
+            mine = b.open_instruments()
+            px = prices if b is self.main else {k: v for k, v in (prices or {}).items() if k in mine}
+            low = lows if b is self.main else {k: v for k, v in (lows or {}).items() if k in mine}
+            if b is self.main or px or low:
+                got = b.observe(px, low)
+                out += got if b is self.main else []
+        return out
+
+    def expire_due(self):
+        return self.main.expire_due() + self.m9.expire_due()

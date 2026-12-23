@@ -1,0 +1,903 @@
+"""B667 (owner 23 Dec 2026 "पहले दो बनाओ"): the 09:31 morning version (PAPER ONLY) and the hedge RECORD.
+
+Evening (signal runner, from 19:10 IST): build_ready() writes the frozen list for the next trading day - which of the 36 shares have clean data and an
+option worth taking, and the five that usually move most. No CALL / PUT in the evening: over 8 years an evening trend rule was right 48.8% of the time.
+Morning (gateway, MorningBot): at 09:31 a share is picked when its first-16-minute volume is more than 3 times its own 20-day average; above the day's
+open = CALL, below = PUT. At most 5, at most 3 on one side, one ATM lot, one trade per name per day, stop 25%, no target, out at 15:14.
+Bought at the ask and sold at the bid, so the real buy/sell gap is in the result. A signal that could not be traded is followed as a record.
+Second try (owner 23 Dec "दूसरा रिकॉर्ड करो"), RECORD ONLY: a picked name that hit its stop gets one more trade written down, never placed. Fixed
+beforehand: 5 minutes after the stop and before 14:30, above the day's open = CALL, below = PUT, the ATM option of that moment, stop 25%, out at 15:14.
+Hedge: for every picked name the same trade with the option two strikes further out sold beside it is written down. It never opens a trade.
+
+This is the best lead of the 23 Dec check, not a proven edge (+1% a trade on 918 old trades, maybe luck). Nothing here talks to Dhan or places an order.
+Design: bot-king/daily5-plan-2026-12-23.md. Pure Python 3.9; the gateway and the runner hand in everything through functions."""
+import json
+import math
+import os
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _env(name, default):
+    try:
+        return float(os.environ.get(name, "") or default)
+    except ValueError:
+        return float(default)
+
+
+SRC = "M931"                                        # mark on every paper position this module opens
+VOL_X = _env("BOTKING_M931_VOL_X", 3.0)             # first 16 minutes' volume must be more than this many times the 20-day average
+MAX_PICKS = int(_env("BOTKING_M931_MAX", 5))
+SIDE_MAX = int(_env("BOTKING_M931_SIDE_MAX", 3))
+STOP_PCT = _env("BOTKING_M931_STOP", 25.0)
+SPREAD_MAX = _env("BOTKING_M931_SPREAD", 1.0)       # % between bid and ask at the entry; wider = no trade, only a record
+SPREAD_EVENING = _env("BOTKING_M931_SPREAD_EVE", 2.0)   # the day's usual gap above this keeps a name off the ready list
+LOT_MIN = _env("BOTKING_M931_LOT_MIN", 5000)
+LOT_MAX = _env("BOTKING_M931_LOT_MAX", 25000)
+ROLL_DAYS = int(_env("BOTKING_M931_ROLL_DAYS", 3))  # this many calendar days or fewer to expiry: the next month's option
+HEDGE_STEPS = 2
+EXPOSURE = 0.035                                    # rough extra margin on the sold leg (share of the contract value); shown as an estimate
+FEE = 25.0                                          # rupees per order, as everywhere in the app
+BASE_DAYS, BASE_MIN = 20, 10
+FIRST_CHECK = 60
+CHECK_AVG_PCT = -8.0
+OPEN_M, PICK_M, PICK_LAST_M, TRY_LAST_M, OUT_M = 9 * 60 + 15, 9 * 60 + 31, 9 * 60 + 34, 9 * 60 + 37, 15 * 60 + 14
+SECOND_WAIT_S, SECOND_LAST_M, SECOND_TRY_M = 300, 14 * 60 + 30, 5
+READY_FROM_M, READY_LAST_M = 19 * 60 + 10, 8 * 60 + 58
+READY_FILE, VOL_FILE, SPREAD_FILE, STATE_FILE, DAYS_FILE, CARD_FILE = (
+    "morning-ready.json", "morning-vol16.json", "morning-spread.json", "morning-state.json", "morning-days.jsonl", "morning-card.json")
+WHY = {"day": "आज का भाव नहीं आया", "bars": "कैंडल अधूरी", "vol": "वॉल्यूम का इतिहास कम", "contract": "ऑप्शन की सूची में नहीं", "costly": "लॉट महँगा", "cheap": "लॉट बहुत सस्ता",
+       "spread": "ख़रीद-बिक्री का फ़र्क़ बड़ा", "skip": "आपने हटाया", "side": "एक तरफ़ 3 पहले से", "max": "5 पहले से", "noquote": "ऑप्शन का भाव नहीं मिला",
+       "engine": "पेपर इंजन ने मना किया", "paused": "पहली जाँच में रुका", "ready": "तैयार सूची से बाहर",
+       "second": "स्टॉप के बाद दूसरा, सिर्फ़ रिकॉर्ड"}
+
+
+# ---------------- small helpers ----------------
+def ist(now):
+    return datetime.fromtimestamp(now, IST)
+
+
+def day_of(now):
+    return ist(now).date().isoformat()
+
+
+def minute_of(now):
+    d = ist(now)
+    return d.hour * 60 + d.minute
+
+
+def at_minute(now, minute):
+    d = ist(now)
+    return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() + minute * 60
+
+
+def num(v):
+    return type(v) in (int, float) and math.isfinite(v)
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json(path, doc):
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, separators=(",", ":"), ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+# ---------------- evening side (signal runner) ----------------
+def first16(bars, day):
+    """(volume, open, close, bars) of 09:15-09:30 of `day` from 1-minute bars [t,o,h,l,c,v]; None when fewer than 12 of the 16 bars are there."""
+    out = []
+    for b in bars or []:
+        if len(b) >= 6:
+            d = ist(b[0])
+            if d.date().isoformat() == day and OPEN_M <= d.hour * 60 + d.minute < PICK_M:
+                out.append(b)
+    if len(out) < 12:
+        return None
+    return sum(float(b[5] or 0) for b in out), float(out[0][1]), float(out[-1][4]), len(out)
+
+
+def vol_add(book, name, day, vol):
+    """One day's first-16-minute volume into the book {name: {day: volume}}; the newest 40 days stay."""
+    if not (num(vol) and vol > 0):
+        return False
+    d = book.setdefault(name, {})
+    d[day] = int(vol)
+    for old in sorted(d)[:-40]:
+        d.pop(old, None)
+    return True
+
+
+def vol_base(book, name, before):
+    """(average of the last 20 days before `before`, how many days) - (None, n) with fewer than 10 days."""
+    d = (book or {}).get(name) or {}
+    v = [d[k] for k in sorted(d) if k < before][-BASE_DAYS:]
+    return (sum(v) / float(len(v)) if len(v) >= BASE_MIN else None), len(v)
+
+
+def daily_with_today(daily, minute, day):
+    """The daily bars with `day` added from its own 1-minute bars when Dhan's daily answer does not have it yet (seen every evening 9-22 Dec: the
+    21:40 list used prices up to the day before). Needs a whole session of bars; anything else gives the list back as it is."""
+    daily = [b for b in (daily or []) if b and len(b) >= 5]
+    if daily and day_of(daily[-1][0]) >= day:
+        return daily
+    m = [b for b in (minute or []) if len(b) >= 5 and day_of(b[0]) == day and OPEN_M <= minute_of(b[0]) < 15 * 60 + 30]
+    if len(m) < 340 or minute_of(m[-1][0]) < 15 * 60 + 24:
+        return daily
+    return daily + [[int(at_minute(m[0][0], 0)), m[0][1], max(b[2] for b in m), min(b[3] for b in m), m[-1][4], sum(float(b[5] or 0) for b in m if len(b) > 5)]]
+
+
+def move15(bars):
+    tot = n = 0
+    b = bars or []
+    for i in range(0, len(b) - 15):
+        if 840 <= b[i + 15][0] - b[i][0] <= 960 and b[i][4]:
+            tot += abs(b[i + 15][4] / b[i][4] - 1.0)
+            n += 1
+    return 100.0 * tot / n if n >= 40 else None
+
+
+def pick_expiry(expiries, day):
+    """The nearest expiry with more than ROLL_DAYS calendar days left; the last listed one if none has (then the caller sees the few days left)."""
+    d0 = datetime.strptime(day, "%Y-%m-%d").date()
+    good = sorted(e for e in expiries or () if e >= day)
+    for e in good:
+        if (datetime.strptime(e, "%Y-%m-%d").date() - d0).days > ROLL_DAYS:
+            return e
+    return good[-1] if good else None
+
+
+def contracts_of(contracts, names):
+    """{"BSE|2026-12-29|2500|CE": [seg, sid, lot]} -> {name: {expiry: {strike: lot}}} in one pass."""
+    want, out = set(names), {}
+    for key, row in (contracts or {}).items():
+        a = key.split("|")
+        if len(a) == 4 and a[3] == "CE" and a[0] in want and isinstance(row, (list, tuple)) and len(row) == 3:
+            try:
+                out.setdefault(a[0], {}).setdefault(a[1], {})[float(a[2])] = int(row[2])
+            except ValueError:
+                continue
+    return out
+
+
+def lot_cost(px, by_exp, exp, chain, day):
+    """(rupees of one ATM lot, estimated?) from the evening chain. The chain is of the nearest expiry; for another one the premium grows with the
+    square root of the days left. (None, False) without a chain."""
+    rows = (((chain or {}).get("metrics") or {}).get("atm_window") or {}).get("rows") or []
+    best = None
+    for r in rows:
+        try:
+            c, p = float(r["ce"].get("last_price") or 0), float(r["pe"].get("last_price") or 0)
+            if c > 0 and p > 0 and (best is None or abs(r["strike"] - px) < abs(best[0] - px)):
+                best = (float(r["strike"]), (c + p) / 2.0)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    ks = (by_exp or {}).get(exp) or {}
+    if not best or not ks:
+        return None, False
+    lot = ks[min(ks, key=lambda k: abs(k - px))]
+    prem, est = best[1], False
+    ce = str((chain or {}).get("expiry") or "")
+    if ce != exp and ce:
+        try:
+            d0 = datetime.strptime(day, "%Y-%m-%d").date()
+            a, b = ((datetime.strptime(x, "%Y-%m-%d").date() - d0).days + 0.5 for x in (ce, exp))
+            prem, est = prem * math.sqrt(b / max(a, 0.5)), True
+        except ValueError:
+            return None, False
+    return prem * lot, est
+
+
+def build_ready(now, for_day, data_day, names, daily, minute, vols, chains, contracts, spreads):
+    """The evening list for `for_day` from data up to `data_day` only. Every name gets a row; ok = False carries the reasons."""
+    con = contracts_of(contracts, names)
+    rows = {}
+    for n in names:
+        why = []
+        d = daily_with_today((daily or {}).get(n), (minute or {}).get(n), data_day)
+        px = float(d[-1][4]) if d and num(d[-1][4]) else None
+        if not d or day_of(d[-1][0]) != data_day:
+            why.append("day")
+        f16 = first16((minute or {}).get(n), data_day)
+        if not f16:
+            why.append("bars")
+        base, nb = vol_base(vols, n, for_day)
+        if base is None:
+            why.append("vol")
+        last = [b for b in d[-10:] if b[4]]
+        rng = 100.0 * sum((b[2] - b[3]) / b[4] for b in last) / len(last) if len(last) >= 5 else None
+        exp = pick_expiry((con.get(n) or {}).keys(), for_day)
+        cost, est = (None, False)
+        if exp is None:
+            why.append("contract")
+        elif px:
+            cost, est = lot_cost(px, con.get(n), exp, (chains or {}).get(n), for_day)
+            if cost is not None and cost > LOT_MAX:
+                why.append("costly")
+            elif cost is not None and cost < LOT_MIN:
+                why.append("cheap")
+        spr = (spreads or {}).get(n)
+        spr = spr[0] if isinstance(spr, (list, tuple)) and spr and num(spr[0]) else None
+        if spr is not None and spr > SPREAD_EVENING:
+            why.append("spread")
+        m15 = move15((minute or {}).get(n))
+        rows[n] = {"ok": not why, "why": why, "px": px, "rng": round(rng, 2) if rng is not None else None, "m15": round(m15, 2) if m15 is not None else None,
+                   "exp": exp, "cost": int(cost) if cost is not None else None, "est": bool(est), "spr": round(spr, 2) if spr is not None else None,
+                   "v16": int(base) if base else None, "n16": nb}
+    good = [n for n in names if rows[n]["ok"]]
+    clean = [n for n in names if not set(rows[n]["why"]) & {"day", "bars", "vol"}]
+    top = sorted((n for n in good if rows[n]["rng"] is not None), key=lambda n: -rows[n]["rng"])[:5]
+    return {"v": 1, "for": for_day, "data": data_day, "made": int(now), "rows": rows, "top": top,
+            "n": [len(names), len(clean), len(good)], "whole": len(clean) >= 0.9 * len(names)}
+
+
+def freeze_ready(base, doc, now):
+    """Writes the list once. A list for a day that has already opened is never written or changed; an incomplete one may be made again before 08:58."""
+    if now >= datetime.strptime(doc["for"], "%Y-%m-%d").replace(tzinfo=IST).timestamp() + READY_LAST_M * 60:
+        return False
+    p = os.path.join(base, READY_FILE)
+    old = read_json(p)
+    if old.get("for") == doc["for"] and (old.get("whole") or not doc.get("whole")):
+        return False
+    write_json(os.path.join(base, "morning-ready-%s.json" % doc["for"]), doc)
+    write_json(p, doc)
+    try:
+        for f in sorted(x for x in os.listdir(base) if x.startswith("morning-ready-2"))[:-60]:
+            os.remove(os.path.join(base, f))
+    except OSError:
+        pass
+    return True
+
+
+def score_day(base, day, daily, minute):
+    """Report card of the list made BEFORE `day`: how far its five moved that day against the other ready names. Reads only the frozen file of that
+    day, so nothing known later can flatter it. Kept once per day in morning-card.json."""
+    doc = read_json(os.path.join(base, "morning-ready-%s.json" % day))
+    if not doc.get("top") or float(doc.get("made") or 0) >= datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=IST).timestamp() + OPEN_M * 60:
+        return None
+    p = os.path.join(base, CARD_FILE)
+    card = read_json(p)
+    days = card.setdefault("days", {})
+    if day in days:
+        return days[day]
+    rng = {}
+    for n, r in doc["rows"].items():
+        if r.get("ok"):
+            d = daily_with_today((daily or {}).get(n), (minute or {}).get(n), day)
+            b = next((x for x in reversed(d) if day_of(x[0]) == day and x[4]), None)
+            if b:
+                rng[n] = 100.0 * (b[2] - b[3]) / b[4]
+    a, r = [rng[n] for n in doc["top"] if n in rng], [v for n, v in rng.items() if n not in doc["top"]]
+    if len(a) < 4 or len(r) < 5:
+        return None
+    days[day] = [round(sum(a) / len(a), 2), round(sum(r) / len(r), 2)]
+    for old in sorted(days)[:-60]:
+        days.pop(old)
+    write_json(p, card)
+    return days[day]
+
+
+class EveningJob:
+    """The runner's evening work, one look a minute. deps: bars() | daily() | chains() | contracts() | fetch(name, lo, hi) | history (HistoryBank or None)
+    | is_day(datetime) | next_day(now) -> iso date. Order: today's first-16-minute volumes, the older ones, last list's report card, the new list."""
+
+    def __init__(self, base, names, deps, sleep=time.sleep):
+        self.base, self.names, self.deps, self.sleep = base, names, deps, sleep
+        self.next_try = 0.0
+
+    def days_for(self, now):
+        """(data day, day of the list) or None while the list is not due: 19:10 of a trading day to 08:58 of the next one, all day on holidays."""
+        d, m = ist(now), minute_of(now)
+        if self.deps["is_day"](d):
+            if READY_LAST_M <= m < READY_FROM_M:
+                return None
+            if m >= READY_FROM_M:
+                return d.date().isoformat(), self.deps["next_day"](now)
+            for_day = d.date().isoformat()
+        else:
+            for_day = self.deps["next_day"](now)
+        for k in range(1, 12):
+            p = d - timedelta(days=k)
+            if self.deps["is_day"](p):
+                return p.date().isoformat(), for_day
+        return None
+
+    def volumes(self, data_day, minute, allow_calls):
+        """The book of first-16-minute volumes: today from the live bars, older days from the saved day files, a name that still has fewer than 20 days
+        (new on the list) from Dhan's past candles once a day."""
+        p = os.path.join(self.base, VOL_FILE)
+        doc = read_json(p)
+        book, seen = doc.setdefault("vol", {}), doc.setdefault("seen", [])
+        changed = False
+        for n in self.names:
+            f = first16(minute.get(n), data_day)
+            if f and (book.get(n) or {}).get(data_day) != int(f[0]):
+                changed |= vol_add(book, n, data_day, f[0])
+        hist = self.deps.get("history")
+        if hist is not None:
+            for day in hist.days()[-35:]:
+                if day in seen or day >= data_day:
+                    continue
+                bars = (hist.get(day, candles=True) or {}).get("bars") or {}
+                for n in self.names:
+                    f = first16(bars.get(n), day)
+                    if f:
+                        vol_add(book, n, day, f[0])
+                seen.append(day)
+                changed = True
+            del seen[:-60]
+        tried = doc.setdefault("tried", {})
+        if allow_calls:
+            d1 = datetime.strptime(data_day, "%Y-%m-%d").date()
+            for n in self.names:
+                if len(book.get(n) or {}) >= BASE_DAYS or tried.get(n) == data_day:
+                    continue
+                tried[n] = data_day
+                changed = True
+                for k in range(6):   # 6 x 5 calendar days back
+                    hi = d1 - timedelta(days=5 * k)
+                    try:
+                        bars = self.deps["fetch"](n, (hi - timedelta(days=4)).isoformat(), hi.isoformat())
+                    except Exception:
+                        bars = []
+                    for day in {day_of(b[0]) for b in bars or [] if b}:
+                        f = first16(bars, day)
+                        if f and day not in (book.get(n) or {}):
+                            vol_add(book, n, day, f[0])
+                    self.sleep(6)
+        if changed:
+            write_json(p, doc)
+        return book
+
+    def turn(self, now):
+        due = self.days_for(now)
+        if not due or not due[1] or now < self.next_try:
+            return None
+        data_day, for_day = due
+        old = read_json(os.path.join(self.base, READY_FILE))
+        if old.get("for") == for_day and old.get("whole"):
+            return None
+        self.next_try = now + 600
+        minute = self.deps["bars"]()
+        minute = {n: list(minute.get(n) or []) for n in self.names}
+        daily = self.deps["daily"]()
+        book = self.volumes(data_day, minute, True)
+        try:
+            score_day(self.base, data_day, daily, minute)
+        except Exception as exc:
+            print("MORNING_CARD failed:", type(exc).__name__, flush=True)
+        sp = read_json(os.path.join(self.base, SPREAD_FILE))
+        doc = build_ready(now, for_day, data_day, self.names, daily, minute, book, self.deps["chains"](), self.deps["contracts"](),
+                          sp.get("names") if sp.get("day") == data_day else {})
+        done = freeze_ready(self.base, doc, now)
+        print("MORNING_LIST for %s data %s | clean %d ready %d of %d | top %s | %s" % (
+            for_day, data_day, doc["n"][1], doc["n"][2], doc["n"][0], " ".join(doc["top"]), "saved" if done else "kept the old one"), flush=True)
+        return doc
+
+
+# ---------------- morning side (gateway) ----------------
+def quote_ok(q, now, max_age):
+    return bool(q) and num(q.get("bid")) and num(q.get("ask")) and 0 < q["bid"] <= q["ask"] and now - float(q.get("t") or 0) <= max_age
+
+
+def spread_pct(q):
+    return 100.0 * (q["ask"] - q["bid"]) / ((q["ask"] + q["bid"]) / 2.0)
+
+
+def sell_px(q):
+    """What a sale gets now: the bid; the last price when there is no believable bid."""
+    if not q:
+        return None
+    b, l = q.get("bid"), q.get("ltp")
+    if num(b) and b > 0 and (not num(l) or l <= 0 or b >= 0.8 * l):
+        return float(b)
+    return float(l) if num(l) and l > 0 else None
+
+
+def buy_px(q):
+    if not q:
+        return None
+    a, l = q.get("ask"), q.get("ltp")
+    if num(a) and a > 0 and (not num(l) or l <= 0 or a <= 1.25 * l + 0.1):
+        return float(a)
+    return float(l) if num(l) and l > 0 else None
+
+
+def choose(rows, ready, skip=(), paused=False):
+    """[(name, side, None or why it is only recorded)] - the biggest move first, at most MAX_PICKS trades, at most SIDE_MAX on one side."""
+    hits = [n for n, r in rows.items() if num(r.get("x")) and r["x"] > VOL_X and num(r.get("mv")) and r["mv"] != 0]
+    hits.sort(key=lambda n: (-abs(rows[n]["mv"]), n))
+    out, cnt = [], {"CE": 0, "PE": 0}
+    for n in hits:
+        side = "CE" if rows[n]["mv"] > 0 else "PE"
+        rr = (ready.get("rows") or {}).get(n) or {}
+        if n in skip:
+            why = "skip"
+        elif not rr.get("ok"):
+            why = (rr.get("why") or ["ready"])[0]
+        elif paused:
+            why = "paused"
+        elif cnt["CE"] + cnt["PE"] >= MAX_PICKS:
+            why = "max"
+        elif cnt[side] >= SIDE_MAX:
+            why = "side"
+        else:
+            why = None
+            cnt[side] += 1
+        out.append((n, side, why))
+    return out
+
+
+class MorningBot:
+    """deps (functions): stock(name) -> {"ltp","vol","open","t"} | chain(name) -> {expiry: [strikes]} | contract(name, exp, strike, side) -> {"seg","sid","lot"}
+    | quote(seg, sid) -> {"bid","ask","ltp","t"} | want(seg, sid) | alive(now) -> bool | trading_day(now) -> bool | open(...) -> position
+    | position(id) -> position or None | close(id, price, reason) | index(name) -> % move or None | vix() | old(since) -> stats of the recorded old bot."""
+
+    def __init__(self, base, deps, clock=time.time):
+        self.base, self.deps, self.clock = base, deps, clock
+        self.lock = threading.RLock()
+        self.ready, self.ready_mt = {}, None
+        self.spread = {}
+        self.spread_day = None
+        self.saved = self.want_at = self.spread_saved = 0.0
+        self.err = None
+        self.s = {"v": 1, "since": None, "day": {}, "closed": [], "skip": {}}
+        if base:
+            d = read_json(os.path.join(base, STATE_FILE))
+            if d.get("v") == 1:
+                self.s.update(d)
+            sp = read_json(os.path.join(base, SPREAD_FILE))
+            self.spread_day, self.spread = sp.get("day"), {k: [v[0]] * min(3, v[1]) for k, v in (sp.get("names") or {}).items() if isinstance(v, list) and len(v) == 2}
+
+    # ---- files ----
+    def path(self, name):
+        return os.path.join(self.base, name)
+
+    def save(self, now, force=True):
+        if self.base and (force or now - self.saved >= 30):
+            self.saved = now
+            write_json(self.path(STATE_FILE), self.s)
+
+    def load_ready(self):
+        if not self.base:
+            return self.ready
+        try:
+            mt = os.stat(self.path(READY_FILE)).st_mtime
+        except OSError:
+            return self.ready
+        if mt != self.ready_mt:
+            d = read_json(self.path(READY_FILE))
+            if d.get("rows"):
+                self.ready, self.ready_mt = d, mt
+        return self.ready
+
+    def set_skip(self, name, on):
+        """The owner takes one name off the list of the coming morning (or puts it back). No effect once that morning's picks are made."""
+        with self.lock:
+            r = self.load_ready()
+            d = r.get("for")
+            if not d or name not in (r.get("rows") or {}):
+                raise ValueError("यह नाम तैयार सूची में नहीं")
+            if self.clock() >= datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=IST).timestamp() + PICK_M * 60:
+                raise ValueError("आज का चुनाव हो चुका, अब बदल नहीं सकते")
+            cur = set(self.s["skip"].get(d) or [])
+            (cur.add if on else cur.discard)(name)
+            self.s["skip"] = {d: sorted(cur)}
+            self.save(self.clock())
+            return sorted(cur)
+
+    def note_spread(self, name, spr, now):
+        """The usual gap between bid and ask of a name's ATM options during the day (from the live windows the gateway has anyway)."""
+        if not num(spr) or not (9 * 60 + 25 <= minute_of(now) < 15 * 60 + 20):
+            return
+        d = day_of(now)
+        with self.lock:
+            if self.spread_day != d:
+                self.spread_day, self.spread = d, {}
+            v = self.spread.setdefault(name, [])
+            v.append(round(float(spr), 3))
+            del v[:-400]
+            if self.base and now - self.spread_saved >= 600:
+                self.spread_saved = now
+                write_json(self.path(SPREAD_FILE), {"day": d, "names": {k: [sorted(x)[len(x) // 2], len(x)] for k, x in self.spread.items() if x}})
+
+    # ---- one look (about every second) ----
+    def step(self):
+        now = self.clock()
+        with self.lock:
+            m = minute_of(now)
+            if not self.deps["trading_day"](now) or not (8 * 60 <= m < 15 * 60 + 40):
+                return
+            day = self.s["day"]
+            if day.get("d") != day_of(now):
+                left = [t for t in day.get("trades") or [] if t.get("st") == "open"]   # the server was off at the close: they end at the first price
+                day = self.s["day"] = {"d": day_of(now), "st": "wait", "pre": {}, "snap": {}, "rows": {}, "trades": left}
+                self.save(now)
+            r = self.load_ready()
+            if day["st"] == "wait":
+                self._before(now, m, day, r)
+            if day["st"] in ("picked", "none", "nodata", "noready") or day["trades"]:
+                self._after(now, m, day)
+            self.save(now, False)
+
+    def _names(self, r):
+        return list((r.get("rows") or {}).keys())
+
+    def _before(self, now, m, day, r):
+        good = r.get("for") == day["d"]
+        names = self._names(r)
+        if 9 * 60 + 8 <= m < OPEN_M:   # the volume of the pre-open auction, to be taken off (the 1-minute history starts at 09:15)
+            for n in names:
+                q = self.deps["stock"](n)
+                if q and num(q.get("vol")) and now - float(q.get("t") or 0) <= 120:
+                    day["pre"][n] = int(q["vol"])
+            return
+        if m < OPEN_M:
+            return
+        if m >= 9 * 60 + 20 and "0920" not in day["snap"]:
+            day["snap"]["0920"] = self._vols(names, now)
+        if good and PICK_M - 4 <= m < PICK_M and now - self.want_at >= 20:   # the options of the likely names get on the live feed a few minutes early
+            self.want_at = now
+            for n, x in self._measure(now, day, r).items():
+                if num(x.get("x")) and x["x"] > 0.66 * VOL_X:
+                    for side in ("CE", "PE"):
+                        self._legs({"n": n, "s": side}, x["px"], day["d"])
+        if m < PICK_M:
+            return
+        if not good:
+            day["st"] = "noready"
+        elif not self.deps["alive"](now) and m < PICK_LAST_M:
+            return
+        else:
+            rows = self._measure(now, day, r)
+            if sum(1 for x in rows.values() if num(x.get("x"))) < 0.6 * max(1, r["n"][1]):
+                if m < PICK_LAST_M:
+                    return
+                day["st"] = "nodata"
+            day["rows"] = rows
+            if day["st"] == "wait":
+                self.s["since"] = self.s.get("since") or day["d"]
+                got = choose(rows, r, self.s["skip"].get(day["d"]) or (), self.check()["paused"])
+                nf = self.deps["index"]("NIFTY")
+                for n, side, why in got:
+                    day["trades"].append({"n": n, "s": side, "d": day["d"], "st": "try", "miss": why, "x": rows[n]["x"], "mv": rows[n]["mv"], "spot": rows[n]["px"],
+                                          "nf": nf, "vix": (self.deps["vix"]() or {}).get("ltp")})
+                day["st"] = "picked" if got else "none"
+        day["at"] = int(now)
+        self.save(now)
+
+    def _vols(self, names, now):
+        out = {}
+        for n in names:
+            q = self.deps["stock"](n)
+            if q and num(q.get("vol")):
+                out[n] = int(q["vol"])
+        return out
+
+    def _measure(self, now, day, r):
+        """name -> {"x": volume against its own average, "mv": % since the day's open, "px"}; "no" says what was missing."""
+        t0 = at_minute(now, OPEN_M)
+        el = (now - t0) / 60.0
+        out = {}
+        for n, rr in (r.get("rows") or {}).items():
+            q = self.deps["stock"](n) or {}
+            base = rr.get("v16")
+            if not base:
+                out[n] = {"no": "vol"}
+                continue
+            if not (num(q.get("vol")) and num(q.get("ltp")) and num(q.get("open")) and q["open"] > 0 and q["ltp"] > 0) or not t0 <= float(q.get("t") or 0) or now - q["t"] > 90:
+                out[n] = {"no": "px"}
+                continue
+            v, pre = float(q["vol"]), float(day["pre"].get(n) or 0)
+            if 0 < pre < 0.5 * v:
+                v -= pre
+            if el > 16:
+                v *= 16.0 / el      # looked a little late: the volume of 16 minutes
+            out[n] = {"x": round(v / base, 2), "mv": round(100.0 * (q["ltp"] / q["open"] - 1.0), 3), "px": q["ltp"], "v": int(v)}
+        return out
+
+    # ---- options ----
+    def _legs(self, t, spot, day):
+        """Fills the option to buy (ATM) and the one the hedge record sells (two strikes further out) and asks for both on the live feed."""
+        ch = self.deps["chain"](t["n"]) or {}
+        exp = pick_expiry(ch.keys(), day)
+        ks = sorted(ch.get(exp) or [])
+        if not ks:
+            return False
+        i = min(range(len(ks)), key=lambda j: (abs(ks[j] - spot), ks[j]))
+        c = self.deps["contract"](t["n"], exp, ks[i], t["s"])
+        if not c:
+            return False
+        t.update(exp=exp, k=ks[i], seg=c["seg"], sid=c["sid"], lot=c["lot"])
+        self.deps["want"](c["seg"], c["sid"])
+        j = i + HEDGE_STEPS if t["s"] == "CE" else i - HEDGE_STEPS
+        h = self.deps["contract"](t["n"], exp, ks[j], t["s"]) if 0 <= j < len(ks) else None
+        if h:
+            t["h"] = {"k": ks[j], "seg": h["seg"], "sid": h["sid"]}
+            self.deps["want"](h["seg"], h["sid"])
+        return True
+
+    def _try(self, t, now, m):
+        last = m >= t.get("dl", TRY_LAST_M)
+        if "sid" not in t and not self._legs(t, t["spot"], t["d"]):
+            t.update(st="miss", miss=t.get("miss") or "contract")
+            return
+        q = self.deps["quote"](t["seg"], t["sid"])
+        if not quote_ok(q, now, 20):
+            if last:
+                t.update(st="miss", miss=t.get("miss") or "noquote")
+            return
+        gap, cost = spread_pct(q), q["ask"] * t["lot"]
+        if not t.get("miss"):
+            if cost > LOT_MAX:
+                t["miss"] = "costly"
+            elif cost < LOT_MIN:
+                t["miss"] = "cheap"
+            elif gap > SPREAD_MAX:
+                if not last:
+                    return
+                t["miss"] = "spread"
+        ask = float(q["ask"])
+        stop = round(ask * (1 - STOP_PCT / 100.0), 2)
+        if not t.get("miss"):
+            try:
+                pos = self.deps["open"](t["n"], t["exp"], t["k"], t["s"], {"seg": t["seg"], "sid": t["sid"], "lot": t["lot"]}, ask, stop, [q["bid"], q["ask"]])
+                t["id"] = pos["id"]
+            except Exception as exc:
+                t["miss"], t["err"] = "engine", str(exc)[:60]
+        t.update(st="open", **{"in": ask, "stop": stop, "ba0": [q["bid"], q["ask"]], "gap0": round(gap, 2), "t0": int(now), "money": int(cost), "low": 0.0, "high": 0.0})
+
+    # ---- while trades run ----
+    def _second(self, t, now, m, day):
+        """The stopped name once more, as a record: no paper position, not in the bot's result."""
+        if now - t["t1"] < SECOND_WAIT_S:
+            return
+        t["again"] = 1
+        if m >= SECOND_LAST_M:
+            return
+        q = self.deps["stock"](t["n"]) or {}
+        if not (num(q.get("ltp")) and num(q.get("open")) and q["open"] > 0 and q["ltp"] > 0 and now - float(q.get("t") or 0) <= 90) or q["ltp"] == q["open"]:
+            t.pop("again")      # no fresh price (or exactly at the open): looked at again a second later
+            return
+        mv = round(100.0 * (q["ltp"] / q["open"] - 1.0), 3)
+        day["trades"].append({"n": t["n"], "s": "CE" if mv > 0 else "PE", "d": t["d"], "st": "try", "miss": "second", "two": 1, "dl": m + SECOND_TRY_M, "x": t["x"], "mv": mv,
+                              "spot": q["ltp"], "nf": self.deps["index"]("NIFTY"), "vix": t.get("vix")})
+
+    def _after(self, now, m, day):
+        if m >= 10 * 60 and "1000" not in day["snap"] and day["rows"]:
+            day["snap"]["1000"] = self._vols(day["rows"], now)
+        for t in list(day["trades"]):
+            old = t["d"] != day["d"]
+            if t["st"] == "out" and t.get("id") and t.get("why") == "STOP_LOSS" and not t.get("again") and not old:
+                self._second(t, now, m, day)
+            if t["st"] == "try":
+                self._try(t, now, m)
+                if t["st"] != "try":
+                    self.save(now)
+            if t["st"] == "open":
+                self._run(t, now, m, old)
+            elif t["st"] == "out" and not t.get("hold") and not old:   # stopped earlier: the same option is followed to 15:14 to see what waiting would have given
+                self._hold(t, now, m)
+        if now - self.want_at >= 60:   # keeps every followed option on the live feed (also after a restart)
+            self.want_at = now
+            for t in day["trades"]:
+                if t.get("sid") and (t["st"] == "open" or (t["st"] == "out" and not t.get("hold"))):
+                    for leg in (t, t.get("h") or {}):
+                        if leg.get("sid"):
+                            self.deps["want"](leg["seg"], leg["sid"])
+        if m >= OUT_M + 1 and day["st"] != "done" and not any(t["st"] in ("try", "open") for t in day["trades"]):
+            self._finish(now, day)
+
+    def _hedge_in(self, t, now):
+        h = t.get("h")
+        if not h or "in" in h or h.get("no"):
+            return
+        q = self.deps["quote"](h["seg"], h["sid"])
+        if quote_ok(q, now, 60):
+            h.update(**{"in": float(q["bid"]), "ba0": [q["bid"], q["ask"]], "t0": int(now), "low": 0.0,
+                        "money": int((t["in"] - q["bid"]) * t["lot"] + EXPOSURE * t["spot"] * t["lot"])})
+        elif now - t["t0"] > 90:
+            h["no"] = "noquote"
+
+    def _marks(self, t, now):
+        """(sale price, net if sold now, buy-back price of the sold leg, net of the hedged pair) - after costs."""
+        q = self.deps["quote"](t["seg"], t["sid"])
+        px = sell_px(q) if q and now - float(q.get("t") or 0) <= 600 else None
+        net = (px - t["in"]) * t["lot"] - 2 * FEE if px is not None else None
+        h = t.get("h") or {}
+        hb = hn = None
+        if "in" in h:
+            hq = self.deps["quote"](h["seg"], h["sid"])
+            hb = buy_px(hq) if hq and now - float(hq.get("t") or 0) <= 600 else None
+            if hb is not None and px is not None:
+                hn = net - (hb - h["in"]) * t["lot"] - 2 * FEE
+        return q, px, net, hb, hn
+
+    def _run(self, t, now, m, old):
+        if not old:
+            self._hedge_in(t, now)
+        q, px, net, hb, hn = self._marks(t, now)
+        h = t.get("h") or {}
+        if net is not None:
+            t["px"], t["net"] = px, round(net)
+            t["low"], t["high"] = min(t["low"], round(net)), max(t["high"], round(net))
+        if hn is not None:
+            h["px"], h["net"], h["low"] = hb, round(hn), min(h.get("low", 0.0), round(hn))
+        out = why = None
+        pos = self.deps["position"](t["id"]) if t.get("id") else None
+        if t.get("id") and (pos is None or pos.get("status") != "OPEN"):   # the paper engine ended it (stop, by hand, 15:15)
+            out, why = float((pos or {}).get("exit") or t.get("px") or t["in"]), (pos or {}).get("reason") or "GONE"
+            if pos and num(pos.get("net_pnl")):
+                net = pos["net_pnl"]
+        elif not t.get("id") and q and num(q.get("ltp")) and 0 < q["ltp"] <= t["stop"] and now - float(q.get("t") or 0) <= 60:
+            out, why = min(t["stop"], px or t["stop"]), "STOP_LOSS"
+        elif (m >= OUT_M or old) and px is not None and OPEN_M < m:
+            fine = quote_ok(q, now, 60) and q["bid"] >= 0.9 * float(q.get("ltp") or q["bid"])
+            if fine or now >= at_minute(now, OUT_M) + 40 or old:
+                out, why = px, "TIME_1514"
+                if t.get("id"):
+                    try:
+                        self.deps["close"](t["id"], px, why)
+                        pos = self.deps["position"](t["id"])
+                        net = pos["net_pnl"] if pos and num(pos.get("net_pnl")) else net
+                    except Exception as exc:
+                        self.err = type(exc).__name__
+                        return
+        if out is None:
+            return
+        t.update(st="out", out=round(out, 2), why=why, t1=int(now), net=round(net if net is not None and why != "STOP_LOSS" or t.get("id") else (out - t["in"]) * t["lot"] - 2 * FEE))
+        t["ba1"] = [q.get("bid"), q.get("ask")] if q else None
+        g0 = (t["ba0"][1] - t["ba0"][0]) / 2.0
+        g1 = (t["ba1"][1] - t["ba1"][0]) / 2.0 if t["ba1"] and num(t["ba1"][0]) and num(t["ba1"][1]) and t["ba1"][1] >= t["ba1"][0] > 0 else g0
+        t["cost"] = round(2 * FEE + (g0 + g1) * t["lot"])
+        t["low"] = min(t["low"], t["net"])
+        if "in" in h and hb is not None:
+            h["out"] = hb
+            h["net"] = round(t["net"] - (hb - h["in"]) * t["lot"] - 2 * FEE)
+            h["low"] = min(h.get("low", 0.0), h["net"])
+        elif "in" in h:
+            h["no"] = "noquote"
+        if why == "TIME_1514":
+            t["hold"] = [t["net"], h.get("net") if "out" in h else None]
+        self.s["closed"].append({"d": t["d"], "n": t["n"], "s": t["s"], "real": bool(t.get("id")), "miss": t.get("miss"), "in": t["in"], "lot": t["lot"], "net": t["net"],
+                                 "cost": t["cost"], "gap": t["gap0"], "why": why, "two": t.get("two"), "h": h.get("net") if "out" in h else None, "low": t["low"], "hl": h.get("low") if "out" in h else None})
+        del self.s["closed"][:-1500]
+        self.save(now)
+
+    def _hold(self, t, now, m):
+        if m < OUT_M:
+            return
+        _q, _px, net, _hb, hn = self._marks(t, now)
+        if net is not None or m > OUT_M:
+            t["hold"] = [round(net) if net is not None else None, round(hn) if hn is not None else None]
+
+    def _finish(self, now, day):
+        """The day's record: every ready name at 09:31 and where it stood at 15:14, picked or not - so the rule can be checked on days nobody had seen."""
+        if day["rows"]:
+            for n, x in day["rows"].items():
+                q = self.deps["stock"](n)
+                if q and num(q.get("ltp")) and num(x.get("px")) and x["px"] > 0:
+                    x["end"] = round(100.0 * (q["ltp"] / x["px"] - 1.0), 3)
+        day["st"] = "done" if day["st"] in ("picked", "none") else day["st"]
+        day["done"] = int(now)
+        if self.base and not day.get("kept"):
+            day["kept"] = 1
+            try:
+                with open(self.path(DAYS_FILE), "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({k: day.get(k) for k in ("d", "at", "st", "rows", "snap", "trades")}, separators=(",", ":"), ensure_ascii=False) + "\n")
+            except OSError as exc:
+                self.err = type(exc).__name__
+        self.save(now)
+
+    # ---- numbers ----
+    def check(self):
+        """The first check the owner was promised: after 60 real paper trades an average worse than -8% of the money stops new ones (records go on)."""
+        c = [x for x in self.s["closed"] if x.get("real")]
+        avg = sum(100.0 * x["net"] / (x["in"] * x["lot"]) for x in c) / len(c) if c else None
+        return {"n": len(c), "of": FIRST_CHECK, "avg_pct": round(avg, 2) if avg is not None else None, "paused": len(c) >= FIRST_CHECK and avg < CHECK_AVG_PCT}
+
+    @staticmethod
+    def _stat(rows):
+        if not rows:
+            return {"n": 0}
+        by = {}
+        for d, v in rows:
+            by[d] = by.get(d, 0) + v
+        return {"n": len(rows), "w": sum(1 for _d, v in rows if v > 0), "avg": round(sum(v for _d, v in rows) / float(len(rows))), "sum": round(sum(v for _d, v in rows)),
+                "worst": round(min(min(by.values()), 0))}
+
+    def totals(self):
+        c = self.s["closed"]
+        real = [x for x in c if x.get("real")]
+        pair = [x for x in real if num(x.get("h"))]
+        out = {"m": self._stat([(x["d"], x["net"]) for x in real]), "rec": self._stat([(x["d"], x["net"]) for x in c if not x.get("real") and not x.get("two")]),
+               "two": self._stat([(x["d"], x["net"]) for x in c if x.get("two")]),
+               "buy": self._stat([(x["d"], x["net"]) for x in pair]), "hedge": self._stat([(x["d"], x["h"]) for x in pair])}
+        if real:
+            out["m"]["cost"] = round(sum(x["cost"] for x in real) / float(len(real)))
+        return out
+
+    def today(self, day):
+        """The 09:31 version's own trades of the day (running ones at their price now) and since the start, for the table beside the old bot."""
+        t = [x for x in day.get("trades") or [] if x.get("id") and x.get("d") == day.get("d")]
+        done, tot = [x["net"] for x in t if x["st"] == "out"], self._stat([(x["d"], x["net"]) for x in self.s["closed"] if x.get("real")])
+        return {"n": len(t), "open": len(t) - len(done), "w": sum(1 for v in done if v > 0), "l": sum(1 for v in done if v <= 0),
+                "net": sum(x["net"] for x in t if num(x.get("net"))), "tn": tot["n"], "tw": tot.get("w", 0), "tnet": tot.get("sum", 0)}
+
+    def both(self, day):
+        """{"m": the 09:31 version, "o": the old bot, "r": the old bot's trades the other way round, "b": trades its direction rule stopped, "w": its trades with a 15% stop (all three record only)}"""
+        try:
+            d = self.deps["duel"]() or {}
+        except Exception:
+            d = {}
+        return {"m": self.today(day), "o": d.get("o"), "r": d.get("r"), "b": d.get("b"), "w": d.get("w"), "since": d.get("since")}
+
+    def _show(self, t):
+        h = t.get("h") or {}
+        out = {k: t.get(k) for k in ("n", "s", "k", "x", "mv", "st", "in", "px", "out", "stop", "net", "low", "money", "lot", "why", "t0", "t1", "id", "gap0", "cost", "two")}
+        out["miss"] = WHY.get(t.get("miss"), t.get("miss")) if t.get("miss") else None
+        if num(t.get("in")) and num(t.get("net")) and t.get("lot"):
+            out["pct"] = round(100.0 * t["net"] / (t["in"] * t["lot"]), 1)
+        out["h"] = {k: h.get(k) for k in ("k", "in", "px", "out", "net", "low", "money", "no")} if h else None
+        return out
+
+    def view(self):
+        """Everything the phone shows (rides along with the cards it already fetches)."""
+        now = self.clock()
+        if not self.lock.acquire(timeout=1.0):
+            return None
+        try:
+            r = self.load_ready()
+            day = self.s["day"] if self.s["day"].get("d") == day_of(now) else {}
+            rows = r.get("rows") or {}
+            card = [v for _k, v in sorted((read_json(self.path(CARD_FILE)).get("days") or {}).items())] if self.base else []
+            pub = {"v": 1, "at": int(now), "day": day.get("d"), "st": day.get("st") or "wait", "pick_at": day.get("at"),
+                   "picks": [self._show(t) for t in day.get("trades") or [] if t["d"] == day.get("d") or t["st"] == "open"],
+                   "idx": [[n, self.deps["index"](n)] for n in ("NIFTY", "BANKNIFTY", "SENSEX")], "sum": self.totals(), "both": self.both(day), "check": self.check(), "vol_x": VOL_X, "err": self.err,
+                   "ready": {"for": r.get("for"), "data": r.get("data"), "made": r.get("made"), "n": r.get("n"),
+                             "top": [dict(n=n, **{k: rows[n].get(k) for k in ("rng", "m15", "cost", "est", "spr")}) for n in r.get("top") or [] if n in rows],
+                             "ok": [n for n in rows if rows[n].get("ok") and n not in (r.get("top") or [])],
+                             "out": [[n, WHY.get((rows[n].get("why") or ["?"])[0], "?")] for n in rows if not rows[n].get("ok")],
+                             "skip": self.s["skip"].get(r.get("for")) or []} if rows else None,
+                   "card": [len(card), round(sum(v[0] for v in card) / len(card), 2), round(sum(v[1] for v in card) / len(card), 2)] if card else None}
+            return json.loads(json.dumps(pub))
+        finally:
+            self.lock.release()
+
+
+# ---------------- coded report lines (server_report) ----------------
+def report_lines(base, now):
+    """M9 = the 09:31 version: mode and list, M9T = one line per trade or record of the last day, M9S = totals since the start."""
+    s, r = read_json(os.path.join(base, STATE_FILE)), read_json(os.path.join(base, READY_FILE))
+    if not s and not r:
+        return ["M9|09:31 वाला रूप: अभी सूची नहीं बनी"]
+    day = s.get("day") or {}
+    hm = lambda x: ist(x).strftime("%H:%M") if x else "-"
+    out = ["M9|%s|सूची %s के लिए, डेटा %s, बनी %s, तैयार %s|आज %s %s @%s%s" % (
+        "09:31 और पुराना बोट, दोनों पेपर में", str(r.get("for") or "-")[5:], str(r.get("data") or "-")[5:],
+        hm(r.get("made")), "/".join(str(x) for x in reversed(r.get("n") or [])) or "-", str(day.get("d") or "-")[5:],
+        {"wait": "इंतज़ार", "picked": "चुने", "none": "कोई नहीं", "nodata": "डेटा नहीं मिला", "noready": "सूची नहीं थी", "done": "पूरा"}.get(day.get("st"), "-"), hm(day.get("at")), "")]
+    for t in (day.get("trades") or [])[:12]:
+        h = t.get("h") or {}
+        out.append("M9T|%s %s %s|x%s चाल %s%%|%s|%s -> %s %s|फ़र्क़ %s%%|नेट %s निचला %s|हेज %s|15:14 तक %s" % (
+            t.get("n"), t.get("s"), "%g" % t["k"] if num(t.get("k")) else "-", t.get("x"), t.get("mv"), "सौदा" if t.get("id") else "रिकॉर्ड: %s" % (t.get("miss") or "-"), t.get("in", "-"),
+            t.get("out", t.get("px", "-")), t.get("why") or t.get("st"), t.get("gap0", "-"), t.get("net", "-"), t.get("low", "-"), h.get("net", h.get("no") or "-"),
+            "/".join(str(x) for x in t.get("hold") or []) or "-"))
+    c = s.get("closed") or []
+    real, rec = [x for x in c if x.get("real")], [x for x in c if not x.get("real") and not x.get("two")]
+    one = lambda v: "n%d w%d औसत %+d" % (len(v), sum(1 for x in v if x > 0), round(sum(v) / float(len(v)))) if v else "n0"
+    out.append("M9S|%s से|सौदे %s|रिकॉर्ड %s|स्टॉप के बाद दूसरा %s|खर्च औसत %s|हेज जोड़ी: ख़रीद %s, हेज %s" % (
+        str(s.get("since") or "-")[5:], one([x["net"] for x in real]), one([x["net"] for x in rec]), one([x["net"] for x in c if x.get("two")]), round(sum(x["cost"] for x in real) / float(len(real))) if real else "-",
+        one([x["net"] for x in real if num(x.get("h"))]), one([x["h"] for x in real if num(x.get("h"))])))
+    return out
