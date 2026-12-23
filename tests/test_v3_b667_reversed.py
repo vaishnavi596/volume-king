@@ -83,6 +83,37 @@ class Reversed(unittest.TestCase):
         d = self.bot.duel()
         self.assertEqual((d["o"]["n"], d["r"]["n"]), (1, 0))
 
+    def test_the_wide_stop_record_runs_on_to_the_end_of_the_day(self):
+        self.enter()
+        w = next(x for x in self.bot.state["twins"] if x["kind"] == "S15")
+        self.assertEqual((w["side"], w["entry"], w["stop"], w["target"]), ("CE", 100.0, 85.0, 105.0))
+        for px in (92.5, 89.0, 87.9):
+            self.px["CE"] = px
+            self.t[0] += 3
+            self.bot.fast_manage()
+            if px == 92.5:
+                self.end_real(-575.0)                      # the real trade ended at its own stop
+        d = self.bot.duel()["w"]
+        self.assertEqual((d["open"], d["net"]), (1, -957))
+        self.assertEqual({k: v[1] for k, v in w["hit"].items()}, {"-7": 92.5, "-10": 89.0, "-12": 87.9})
+        self.t[0] += 3 * 3600                              # far past the 60 minutes the old after-watch lasts
+        self.px["CE"] = 105.5
+        self.bot.fast_manage()
+        self.assertEqual((w["exit"]["reason"], w["exit"]["pnl"]), ("TARGET", 325.0))
+        self.assertEqual(self.bot.duel()["w"], {"n": 1, "open": 0, "w": 1, "l": 0, "net": 325, "tn": 1, "tw": 1, "tnet": 325})
+        j = self.bot.state["journal"][-1]["s15"]
+        self.assertEqual((sorted(j["hit"]), j["pnl"], j["x"][2]), (["-10", "-12", "-7", "5"], 325.0, "TARGET"))
+        self.assertEqual(self.bot.duel()["o"]["net"], -575)
+
+    def test_the_wide_stop_record_ends_at_1515(self):
+        self.enter()
+        self.px["CE"] = 97.0
+        self.end_real(10.0)
+        self.t[0] = T.ts(15, 15) + 1
+        self.bot.fast_manage()
+        w = next(x for x in self.bot.state["twins"] if x["kind"] == "S15")
+        self.assertEqual((w["exit"]["reason"], w["exit"]["pnl"]), ("BOT_SQUARE_OFF", -275.0))
+
     def blocked(self, **flow):
         """Two CALL trades run, the third signal (NIFTY CALL) is stopped by the direction rule."""
         self.live |= {"a", "b"}
@@ -120,7 +151,7 @@ class Reversed(unittest.TestCase):
             self.bot._twin_add({"id": "z%d" % k, "kind": "CS", "name": "NIFTY", "t": self.t[0], "mv": 0})
         tw = self.bot.state["twins"]
         self.assertTrue(any(x is w for x in tw))
-        self.assertEqual(len(tw), 401)
+        self.assertEqual(len(tw), 402)   # the reversed and the wide-stop record of the running trade stay
 
 
 if __name__ == "__main__":

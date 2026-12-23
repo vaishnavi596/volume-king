@@ -162,18 +162,19 @@ class Page:
 
     # ---- the two bots side by side ----
     def both(self, v):
-        """One table under the day's account: the old bot, the same trades the other way round and the ones its direction rule stopped (both record only), the 09:31 version."""
-        b, w = v.get("both") or {}, (32, 50, 62, 66)
+        """One table under the day's account: the old bot, the same trades the other way round, the ones its direction rule stopped and its trades with a 15% stop (all record only), the 09:31 version."""
+        b, w = v.get("both") or {}, (28, 44, 58, 62)
         if not b.get("m"):
             return []
         rows = [self.cells([self.txt(" ", 11, self.MUTED)] + [self.txt(x, 11, self.MUTED) for x in ("सौदे", "जीत/हार", "आज नेट", "कुल नेट")], w)]
-        for name, k, bold in (("पुराना बोट", "o", True), ("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("सुबह 09:31", "m", True)):
+        for name, k, bold in (("पुराना बोट", "o", True), ("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("सुबह 09:31", "m", True)):
             d = b.get(k) or {}
             n, tn, col = d.get("n") or 0, d.get("tn") or 0, self.WHITE if bold else self.GOLD
-            rows.append(self.cells([self.txt(name, 12, col, bold), self.txt(n, 12, self.WHITE, bold), self.txt("%d/%d" % (d.get("w") or 0, d.get("l") or 0), 12, self.WHITE, bold),
+            rows.append(self.cells([self.txt(name, 12 if bold else 11, col, bold), self.txt(n, 12, self.WHITE, bold), self.txt("%d/%d" % (d.get("w") or 0, d.get("l") or 0), 12, self.WHITE, bold),
                                     self.txt(rs(d.get("net")) if n else "–", 12, self.sgn_col(d.get("net")) if n and num(d.get("net")) else self.MUTED, bold),
                                     self.txt(rs(d.get("tnet")) if tn else "–", 12, self.sgn_col(d.get("tnet")) if tn and num(d.get("tnet")) else self.MUTED, bold)], w))
         rows.append(self.txt("सुनहरी लाइनें सिर्फ़ रिकॉर्ड। उल्टा: वही सौदे दूसरी तरफ़, स्टॉप 5% टारगेट 5%", 10, self.MUTED))
+        rows.append(self.txt("स्टॉप 15 / टारगेट 5: वही सौदे, वही दिशा, चौड़े स्टॉप के साथ दिन के अंत तक", 10, self.MUTED))
         rows.append(self.txt("नियम ने रोके: एक दिशा में 2 खुले थे, इसलिए छूटे (स्टॉप 7% टारगेट 5%)", 10, self.MUTED))
         return [self.head("दोनों बोट, अलग-अलग", "पेपर • खर्च काटकर"), self.box(rows)]
 
