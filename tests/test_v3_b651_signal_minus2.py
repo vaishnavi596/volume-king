@@ -142,7 +142,7 @@ class Wiring(unittest.TestCase):
     def test_gateway_and_phone(self):
         gw = (ROOT / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
         self.assertIn("def pending_lows(opt_inst)", gw)
-        self.assertIn("return paper.observe(prices, lows) if (prices or lows) else []", gw)
+        self.assertIn("return books.observe(prices, lows) if (prices or lows) else []", gw)
         self.assertIn('"sig_px": paper.set_sig', gw)
         self.assertIn('got[1] >= float(p.get("opened_at") or 0) - 0.5', gw)   # ticks from before the order never fill it
         sp = (ROOT / "backend" / "server_paper_positions.py").read_text(encoding="utf-8")

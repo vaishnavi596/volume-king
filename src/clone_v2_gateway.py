@@ -124,7 +124,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","crypto/state","crypto/settings","crypto/cmd")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment
+        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","morning/skip","morning/mode","crypto/state","crypto/settings","crypto/cmd")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -134,7 +134,7 @@ class CloneV2Gateway:
         elif path.startswith("crypto/"):   # B623: /clone-v2/crypto/...
             url=origin+"/clone-v2/"+path
         else:
-            url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/","auto/")) else "paper/"+path)
+            url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/","auto/","morning/")) else "paper/"+path)
         if params:
             from urllib.parse import urlencode
             url=url+"?"+urlencode({str(k):str(v) for k,v in params.items() if v is not None})
@@ -340,6 +340,14 @@ class CloneV2Gateway:
     def auto_take(self, name, mode=None):
         """B346: one tap on the pick board - the server bot opens that row's PAPER trade with its own lots / stop / target and manages the exit."""
         return self._paper_call("POST","auto/take",body=({"name":str(name),"mode":mode} if mode in ("now","wait") else {"name":str(name)}))
+
+    def morning_skip(self, name, on=True):
+        """B667: take one name off (or back on) the ready list of the coming morning."""
+        return self._paper_call("POST","morning/skip",body={"name":str(name),"on":bool(on)},limit=262144)
+
+    def morning_mode(self, mode):
+        """B667: "morning" = the 09:31 version trades on paper, "old4" = the old four-name bot does; the other one is only recorded."""
+        return self._paper_call("POST","morning/mode",body={"mode":str(mode)},limit=262144)
 
     def auto_status(self):
         """B318: today's auto-bot trades, per-name reason it is waiting, and its short log."""
