@@ -387,7 +387,7 @@ class GatewaySlow(unittest.TestCase):
         self.ns = gateway_block({
             "os": os, "json": json, "time": real_time, "datetime": datetime, "timezone": timezone, "timedelta": timedelta, "mflow": mf,
             "ws_feed": {"obj": self.main, "opt": self.opt, "opt35": self.o35}, "slow_win": {"names": {}, "es": {}, "es_day": None, "at": 0.0, "roster": [], "roster_at": 0.0},
-            "slow_st": {"names": 0, "ok": 0, "why": {}}, "opt_win": {"names": {}, "wide": {}}, "FAST_NAMES": ("NIFTY", "BANKNIFTY", "SENSEX", "BSE"),
+            "slow_st": {"names": 0, "ok": 0, "why": {}}, "m9": {"bot": None}, "opt_win": {"names": {}, "wide": {}}, "FAST_NAMES": ("NIFTY", "BANKNIFTY", "SENSEX", "BSE"),
             "ATM_INDEXES": ("NIFTY",), "option_known": known, "contract_cache": {"data": self.contracts}, "option_contract": option_contract,
             "advice_file": lambda env, p: json.loads(Path(p).read_text()), "_ws_alive": lambda f, now: f.st.get("alive", True), "regular_session_now": lambda: True})
         self.env = mock.patch.dict(os.environ, {"BOTKING_PRIVATE_DIR": self.d})
