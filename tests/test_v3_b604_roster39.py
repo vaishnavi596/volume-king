@@ -64,7 +64,7 @@ class AfterFirstNightReport(unittest.TestCase):
         rep = (ROOT / "backend" / "server_report.py").read_text(encoding="utf-8")
         self.assertIn('check("chains", len(ch.get("rows") or {}) >= 33,', rep)
         run = (ROOT / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")
-        self.assertIn('and cached.get("roster") == list(STOCK_ROSTER)):', run)
+        self.assertIn('and cached.get("roster") == list(STOCK_ROSTER))', run)
         self.assertIn('"hyphen": 1, "roster": list(STOCK_ROSTER)}', run)
 
 

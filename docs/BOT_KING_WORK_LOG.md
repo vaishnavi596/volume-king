@@ -3697,3 +3697,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Report: GP (real age of both groups, usual and worst of the day), CV (pace, calls, 429 with name and gap, real gap per name), W3 (the 35's connection, memory, off reason), PV (saved OI, and its match with Dhan's previous_oi on the 4). Digest: w3, cp, pv.
 - Phone (OTA): a slow share's option page shows the last evening's chain with its date in market hours, no vote from it.
 - C4, C8 and the chase block are unchanged (Saturday).
+
+## B664 (23 Dec 2026 morning, owner "अभी लगाओ") - Dhan's contract list no longer fills the memory in market hours (check: bot-king/open-0915-check-2026-12-23.md)
+- load_lot_sizes read the whole list (31 MB) into memory every 12 h: +183 MB on a 31 MB sample, 50 MB were left on the server at 10:06 on 22 Dec. Now it goes to a temporary file and is read line by line: +8 MB, the four output files are identical.
+- When: 07:00 IST every morning and 12 h later; never on a weekday 09:00-15:45 while a usable list is there. No list, a new roster or a list with expired futures: at once, also in the market. A failed or cut-off download keeps the old list and is tried again after 5 minutes.
+- Runner log line "CONTRACT_LIST ok | lots n/39 | futures n/39 | options n | MB in s". No trading rule changed.

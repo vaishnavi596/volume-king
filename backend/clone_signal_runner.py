@@ -1115,8 +1115,50 @@ def lot_by_expiry(contracts):
     return out
 
 
+MASTER_MORNING_MIN = 7 * 60          # B664: one fresh contract list every morning (07:00 IST), so expired contracts are gone before the open
+MASTER_HOLD_MIN = (9 * 60, 15 * 60 + 45)   # B664: weekdays, a usable list is not replaced in these minutes
+MASTER_RETRY_S = 300   # B664: after a failed or incomplete read the next try is 5 minutes later (it was every minute, 31 MB each)
+MASTER_TRY = [0.0]
+
+
+def contracts_expired(futures, today_iso):
+    """B664: True when a stored nearest future has already expired (the list is from before the expiry day), so the list must be read again."""
+    return any(isinstance(r, list) and len(r) == 4 and str(r[3]) < today_iso for r in (futures or {}).values())
+
+
+def master_due(now, fetched, usable, expired):
+    """B664: read Dhan's contract list (31 MB) now? No usable list or an expired one: at once, also in the market. Otherwise never on a weekday
+    09:00-15:45; outside that when the list is 12 h old or from before 07:00 today. (Before: every 12 h, so 09:09 or 10:06 on market days.)"""
+    ist = datetime.fromtimestamp(now, IST)
+    if not usable or (expired and datetime.fromtimestamp(fetched, IST).date() < ist.date()):
+        return True
+    mins = ist.hour * 60 + ist.minute
+    if ist.weekday() < 5 and MASTER_HOLD_MIN[0] <= mins < MASTER_HOLD_MIN[1]:
+        return False
+    morning = ist.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() + MASTER_MORNING_MIN * 60
+    return now - fetched >= LOT_REFRESH_S or (now >= morning and fetched < morning)
+
+
+def master_download(path):
+    """B664: the list goes to a file in small pieces. A cut-off download raises, so half a list is never used."""
+    with urllib.request.urlopen(MASTER_URL, timeout=180) as resp:
+        want = resp.headers.get("Content-Length")
+        got = 0
+        with open(path, "wb") as fh:
+            while True:
+                part = resp.read(262144)
+                if not part:
+                    break
+                fh.write(part)
+                got += len(part)
+    if want and want.isdigit() and got != int(want):
+        raise OSError("contract list cut off")
+    return got
+
+
 def load_lot_sizes(now):
-    """Cached lot-size map; refreshed from Dhan's public scrip master at most every 12 h. Never raises."""
+    """Cached lot-size map from Dhan's public scrip master (when it is read again: master_due). Never raises.
+    B664: read line by line from a file; the whole text in memory took about 180 MB of the server's 945 (50 MB were left at 10:06 on 22 Dec)."""
     try:
         cached = json.loads(LOT_FILE.read_text(encoding="utf-8")) if LOT_FILE.exists() else {}
     except (OSError, ValueError):
@@ -1124,52 +1166,77 @@ def load_lot_sizes(now):
     if not isinstance(cached, dict):
         cached = {}
     try:   # B260: an older futures file has indices only; force one refresh so the share futures appear
-        has_stock_fut = any(k in (json.loads(FUTURES_FILE.read_text(encoding="utf-8")).get("futures") or {})
-                            for k in STOCK_ROSTER) if FUTURES_FILE.exists() else False
-    except (OSError, ValueError):
-        has_stock_fut = False
+        futs = (json.loads(FUTURES_FILE.read_text(encoding="utf-8")).get("futures") or {}) if FUTURES_FILE.exists() else {}
+        has_stock_fut = any(k in futs for k in STOCK_ROSTER)
+    except (OSError, ValueError, AttributeError):
+        futs, has_stock_fut = {}, False
     try:   # B324: an older contract file holds the indices only; force one refresh so the share options appear
-        has_stock_opt = '"stocks":1' in CONTRACT_FILE.read_text(encoding="utf-8")[:80] if CONTRACT_FILE.exists() else False
-    except OSError:
         has_stock_opt = False
-    if (now - float(cached.get("fetched", 0) or 0) < LOT_REFRESH_S and cached.get("lots") and (cached.get("hyphen") or not FNO_HYPHEN_FIX)   # B549: one forced re-read so BAJAJ-AUTO futures/options appear
-            and CONTRACT_FILE.exists() and has_stock_fut and has_stock_opt and VIX_ID_FILE.exists()
-            and cached.get("roster") == list(STOCK_ROSTER)):   # B604: a changed roster re-reads the scrip master once, so new names get their options/futures/lots now, not up to 12 h later
+        if CONTRACT_FILE.exists():
+            with open(CONTRACT_FILE, encoding="utf-8") as fh:
+                has_stock_opt = '"stocks":1' in fh.read(80).replace(" ", "")
+    except (OSError, ValueError):
+        has_stock_opt = False
+    today = datetime.fromtimestamp(now, IST).date().isoformat()
+    usable = bool(cached.get("lots") and (cached.get("hyphen") or not FNO_HYPHEN_FIX)   # B549: one forced re-read so BAJAJ-AUTO futures/options appear
+                  and has_stock_fut and has_stock_opt and VIX_ID_FILE.exists()
+                  and cached.get("roster") == list(STOCK_ROSTER))   # B604: a changed roster re-reads the scrip master once, so new names get their options/futures/lots now, not up to 12 h later
+    if not master_due(now, float(cached.get("fetched", 0) or 0), usable, contracts_expired(futs, today)):
         return cached["lots"]
+    if 0 <= now - MASTER_TRY[0] < MASTER_RETRY_S:
+        return cached.get("lots") or {}
+    MASTER_TRY[0] = now
+    tmp = LOT_FILE.parent / ("scrip-master.%d.tmp" % os.getpid())
+
+    def rows():
+        return open(tmp, encoding="utf-8", errors="replace", newline="")
+    t0 = time.time()
     try:
-        with urllib.request.urlopen(MASTER_URL, timeout=180) as resp:
-            raw = resp.read()
-        text = raw.decode("utf-8", "replace")
-        lots = parse_lot_sizes(io.StringIO(text, newline=""))
+        size = master_download(tmp)
+        with rows() as fh:
+            lots = parse_lot_sizes(fh)
         if lots.get("NIFTY"):
             atomic_write(LOT_FILE, json.dumps({"fetched": int(now), "lots": lots, "hyphen": 1, "roster": list(STOCK_ROSTER)}) + "\n")
+            contracts = new_futs = None
             try:
-                today = datetime.fromtimestamp(now, IST).date().isoformat()
-                contracts = parse_option_contracts(io.StringIO(text, newline=""), today)
+                with rows() as fh:
+                    contracts = parse_option_contracts(fh, today)
                 if contracts:
                     atomic_write(CONTRACT_FILE, json.dumps({"stocks": 1, "fetched": int(now), "contracts": contracts},
                                                           separators=(",", ":")) + "\n")
             except Exception:
                 pass  # contracts are best-effort
             try:   # B318: India VIX id straight from the scrip master (no guessing): the gateway reads it at start
-                for row in csv.DictReader(io.StringIO(text, newline="")):
-                    if str(row.get("SEM_TRADING_SYMBOL", "")).strip().upper() in ("INDIA VIX", "INDIAVIX") and str(row.get("SEM_INSTRUMENT_NAME", "")).upper() == "INDEX":
-                        atomic_write(VIX_ID_FILE, json.dumps({"id": int(float(row["SEM_SMST_SECURITY_ID"])), "segment": str(row.get("SEM_SEGMENT", "")),
-                                                              "symbol": str(row.get("SEM_TRADING_SYMBOL", ""))}) + "\n")
-                        break
-                else:
-                    atomic_write(VIX_ID_FILE, json.dumps({"id": None, "note": "INDIA VIX row not found in the scrip master"}) + "\n")
+                with rows() as fh:
+                    for row in csv.DictReader(fh):
+                        if str(row.get("SEM_TRADING_SYMBOL", "")).strip().upper() in ("INDIA VIX", "INDIAVIX") and str(row.get("SEM_INSTRUMENT_NAME", "")).upper() == "INDEX":
+                            atomic_write(VIX_ID_FILE, json.dumps({"id": int(float(row["SEM_SMST_SECURITY_ID"])), "segment": str(row.get("SEM_SEGMENT", "")),
+                                                                  "symbol": str(row.get("SEM_TRADING_SYMBOL", ""))}) + "\n")
+                            break
+                    else:
+                        atomic_write(VIX_ID_FILE, json.dumps({"id": None, "note": "INDIA VIX row not found in the scrip master"}) + "\n")
             except Exception:
                 pass
             try:
-                futs = parse_future_contracts(io.StringIO(text, newline=""), today)
-                if futs:
-                    atomic_write(FUTURES_FILE, json.dumps({"fetched": int(now), "futures": futs}) + "\n")
+                with rows() as fh:
+                    new_futs = parse_future_contracts(fh, today)
+                if new_futs:
+                    atomic_write(FUTURES_FILE, json.dumps({"fetched": int(now), "futures": new_futs}) + "\n")
             except Exception:
                 pass  # futures list is best-effort
+            names = list(SYMBOLS) + list(STOCK_ROSTER)
+            print("CONTRACT_LIST ok | lots %d/%d | futures %d/%d | options %d | %.1f MB in %.0f s" % (
+                sum(1 for n in names if n in lots), len(names), sum(1 for n in names if n in (new_futs or {})), len(names),
+                len(contracts or {}), size / 1e6, time.time() - t0), flush=True)
             return lots
-    except Exception:
-        pass
+        print("CONTRACT_LIST no NIFTY row, old list stays", flush=True)
+    except Exception as exc:
+        print("CONTRACT_LIST failed, old list stays:", type(exc).__name__, flush=True)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
     return cached.get("lots") or {}
 
 
