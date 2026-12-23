@@ -392,6 +392,15 @@ def app_main(page:ft.Page):
         at=srv_table().get("at")
         if type(at) not in (int,float):return ""
         return " • सर्वर "+datetime.fromtimestamp(at,timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M")
+    def srv_last_price(sym):
+        """B671: (price, when the server read it, live now?, when it last changed) for one name, however old - the caller compares the time. None when the server has no price."""
+        q=server_quotes_cache.get("table") or {}
+        row=(q.get("rows") or {}).get(sym) if isinstance(q.get("rows"),dict) else None
+        at=q.get("at");p=row.get("ltp") if isinstance(row,dict) else None
+        if type(p) not in (int,float) or not math.isfinite(p) or p<=0 or type(at) not in (int,float) or not math.isfinite(at) or not 0<at<=time.time()+60:return None
+        t=row.get("t")   # when this price last changed (the table itself is written again and again after the close)
+        return float(p),float(at),bool(q.get("market_open")) and time.time()-at<=30,float(t) if type(t) in (int,float) and 0<t<=at else float(at)
+    watch_px_memo={}   # B671: sym -> (monotonic, price) - a live server price is repainted on a card at most every 10 s
     def srv_price(sym):
         q=server_quotes_cache.get("table") or {}
         at=q.get("at")
@@ -1094,9 +1103,10 @@ def app_main(page:ft.Page):
     def dhan_offline():
         return prefs.get("source")=="Dhan" and not dhan_feed.connected
     hist_close_memo={}
+    hist_stamp_memo={}   # B671: the start time of the candle whose close is shown
     def hist_close_for_display(sym):
         """B242: last completed HIST close (1m, then 3m/5m) as (price label, status) or None."""
-        from v3_hist_close_display import historical_close_display
+        from v3_hist_close_display import historical_close_display,historical_close_stamp
         # B338: the watchlist tick asked this 3x per row every 2 s and rescanned 800 bars each time (1.8 s freezes, 21:06 report) -> 20 s memo per name
         _c=hist_close_memo.get(sym)
         if _c and time.monotonic()-_c[0]<20:return _c[1]
@@ -1106,6 +1116,7 @@ def app_main(page:ft.Page):
             if shown is not None:
                 out=shown;break
         hist_close_memo[sym]=(time.monotonic(),out)
+        hist_stamp_memo[sym]=historical_close_stamp(shared_history(sym,frame),now=time.time(),frame=frame) if out is not None else None
         return out
     def quote_price(sym):
         if not dhan_offline():
@@ -1130,6 +1141,16 @@ def app_main(page:ft.Page):
         # not wait for the clock/holiday calendar to permit HIST fallback.
         if prefs.get("source")=="Dhan":
             historical=hist_close_for_display(sym)
+            # B671: the phone keeps its own saved candles for days; the server's price wins when it was read after that candle
+            # (23 Dec: the cards showed closes of 18-22 Dec beside today's price in the board)
+            srv=srv_last_price(sym)
+            if srv is not None and (historical is None or srv[1]>(hist_stamp_memo.get(sym) or 0)):
+                if srv[2]:
+                    held=watch_px_memo.get(sym)
+                    if not held or time.monotonic()-held[0]>=10:held=watch_px_memo[sym]=(time.monotonic(),srv[0])
+                    return "₹%g"%held[1],"सर्वर का भाव • लाइव"
+                clock=datetime.fromtimestamp(srv[3],timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")
+                return "₹%g • %s"%(srv[0],"पुराना" if regular_hours() else "बंद"),"सर्वर का आख़िरी भाव • %s का • लाइव नहीं"%clock
             if historical is not None:
                 return historical
         return "—",None
@@ -3666,7 +3687,8 @@ def app_main(page:ft.Page):
             if len(days_all)>len(days):
                 def _more(e,s=sym):
                     mh_full.add(s)
-                    try:fill_watch()
+                    try:
+                        fill_watch();desk_hosts_refresh("board_watch")
                     except Exception as exc:log_error("mh_more",exc)
                 cols.insert(0,ft.Container(content=txt("+%d\nपुराने"%(len(days_all)-len(days)),9,GOLD,True),on_click=_more,padding=2))
             have=sum(1 for d in days if len(d)>5 and isinstance(d[4],(int,float)))
@@ -3707,13 +3729,21 @@ def app_main(page:ft.Page):
                 parts.append(("▲%d  "%round(b_),CALL) if b_>s_ else ("▼%d  "%round(s_),PUT) if s_>b_ else ("50/50  ",MUTED))
             else:parts.append(("—  ",MUTED))
         return ft.Row([ft.Container(content=ctxt(parts,12,True),expand=True),txt("%d/4 बॉक्स"%have,11,MUTED)],spacing=4)
-    def watch_trades_line(sym):
+    board_full=set()   # B671: board names whose detail is open
+    def board_flip(sym):
+        (board_full.discard if sym in board_full else board_full.add)(sym)
+        desk_hosts_refresh("board_watch")
+    def board_details(sym):
+        """B671: a share in the board keeps what its card in the list had: 5 days of moves, its trades, and "पूरा" with the rest."""
+        on=sym in board_full
+        return [watch_moves(sym)]+([move_hist_block(sym),five_engine_chips(sym,display_timeframe="1m")] if on else [])+[watch_trades_line(sym,on,board_flip)]
+    def watch_trades_line(sym,opened=None,flip=None):
         doc=desk_cache.get("mhist")
         r=((doc.get("rows") or {}).get(sym) if isinstance(doc,dict) else None) or {}
         nt,w,net=r.get("n"),r.get("w"),r.get("net")
         left=[txt("%d सौदे, %s जीते"%(nt,w if w is not None else "—"),11,MUTED),pl_txt(net or 0,12)] if isinstance(nt,int) and nt>0 else [txt("अभी कोई सौदा नहीं",11,MUTED)]
-        on=sym in watch_full
-        return ft.Row(left+[ft.Container(expand=True),ft.Container(content=txt("कम ▴" if on else "पूरा ▾",11,GOLD,True),padding=ft.padding.symmetric(horizontal=8,vertical=2),on_click=lambda e,s_=sym:watch_flip(s_))],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        on=(sym in watch_full) if opened is None else opened
+        return ft.Row(left+[ft.Container(expand=True),ft.Container(content=txt("कम ▴" if on else "पूरा ▾",11,GOLD,True),padding=ft.padding.symmetric(horizontal=8,vertical=2),on_click=lambda e,s_=sym:(flip or watch_flip)(s_))],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER)
     def watch_boxes(sym):
         return five_engine_chips(sym,display_timeframe="1m") if (sym in watch_full or not prefs.get("compact_watch",True)) else watch_box_line(sym)
     def watch_body(sym):
@@ -3742,7 +3772,9 @@ def app_main(page:ft.Page):
         except Exception:return 0
     def watch_chip_counts():
         out={"All":0,"Bullish":0,"Bearish":0,"Neutral":0}
+        up=watch_board_names()
         for x in watch_groups[active_watch[0]]:
+            if x in up:continue   # B671: it is counted where it is shown, in the board above
             out["All"]+=1
             r=server_lean(x)
             out[{"BULLISH":"Bullish","BEARISH":"Bearish"}.get(r[0],"Neutral") if r else "Neutral"]+=1
@@ -3758,22 +3790,29 @@ def app_main(page:ft.Page):
         if morning_on():return set()   # B667: Home shows the morning's names, so every share is in the Watchlist
         bd=watch_pool_board()
         return {r.get("n") for r in (bd.get("rows") or []) if isinstance(r,dict) and not r.get("idx")}
-    def watch_batch_card():
-        """B442 (owner 07 Dec): the chosen shares are on Home; the Watchlist shows the other shares in their batches and which batch is checked next."""
-        bd=watch_pool_board()
-        batches=[b for b in (bd.get("batches") or []) if isinstance(b,list)]
-        if not batches:return note("टोलियाँ: सर्वर से अभी नहीं आईं (बाज़ार खुलने के बाद हर ~90 सेकंड)")
-        chosen=sorted(watch_pool_names())
-        nxt=set(bd.get("next_batch") or [])
-        bi=bd.get("bi")
-        rows=[txt("चुने %d (होम पर): %s"%(len(chosen),", ".join(chosen) or "—"),12,NAME_COL,True)]
-        for k,b in enumerate(batches):
-            tag=" ◀ अगली जाँच" if nxt and set(b)==nxt else (" • पिछली जाँच" if bi==k else "")
-            _tl=txt("टोली %d (%d)%s: %s"%(k+1,len(b),tag,", ".join(b)),11,NAME_COL if tag.startswith(" ◀") else MUTED)
-            _tl.max_lines=1;_tl.overflow=ft.TextOverflow.ELLIPSIS   # B620 (owner 18 Dec): one line per batch
-            rows.append(_tl)
-        rows.append(note("हर ~90 से. तुलना • अधिक 2 नाम बदलें • आख़िरी चक्र "+str(bd.get("cycle_at") or "—")))
-        return ft.Container(content=ft.Column(rows,spacing=1),padding=4,border=ft.border.all(1,BORDER),border_radius=8)
+    watch_board_last=[None]
+    def watch_board_data():
+        """B671: the board on top of the Watchlist - the server's, or the last one that came (its prices then read old / closed), so no name jumps between
+        the board and the list after a short gap. None = no board, then the list shows every name."""
+        if not morning_on():return None
+        b=pool_board_rows()
+        if b is None:
+            c=desk_cache.get("cards")
+            x=c.get("board") if isinstance(c,dict) else None
+            b=x if isinstance(x,dict) and isinstance(x.get("rows"),list) and x["rows"] else None
+        if b is not None:watch_board_last[0]=b
+        return watch_board_last[0]
+    def watch_board_names():
+        """B671 (owner 23 Dec "BSE डबल हो गया"): the names the board really shows; the list below leaves them out."""
+        try:return {r["n"] for r in (watch_board_data() or {}).get("rows",[])[:16] if isinstance(r,dict) and r.get("n")}
+        except Exception as exc:
+            log_error("watch_board_names",exc);return set()
+    watch_left_out=[None]   # the names left out when the list was last filled
+    def watch_home_text():
+        """The line on Home that opens the Watchlist, with the same split as the page itself."""
+        up=watch_board_names()
+        n=len([x for x in dict.fromkeys(all_watch_symbols()) if x not in up and x not in ("NIFTY","BANKNIFTY","SENSEX","FINNIFTY")])
+        return "वॉचलिस्ट: ऊपर %d नाम + नीचे %d शेयर"%(len(up),n) if up else None
     def watch_vote_coverage():
         """B547 (owner 12 Dec): are all 54 names (3 indices + the watchlist shares) joined to their OWN server row, and which cannot get a bot vote and why."""
         t=srv_table();rows=t.get("rows") or {}
@@ -3835,6 +3874,8 @@ def app_main(page:ft.Page):
             except Exception as exc:log_error("watch_vote_coverage",exc)
         visible_count=0
         _chosen=watch_pool_names() if not prefs.get("watch_show_pool") else set()   # B442: chosen shares live on Home, not here
+        _up=watch_board_names();watch_left_out[0]=frozenset(_up)
+        if not search.value:_chosen=_chosen|_up   # B671: shown in the board above; a search still finds the name here
         for sym in sorted(watch_groups[active_watch[0]],key=watch_agree_key):   # B315: strongest agreement first
             if search.value and search.value.upper() not in sym:continue
             if sym in _chosen:continue
@@ -3883,7 +3924,7 @@ def app_main(page:ft.Page):
             # The symbol label, action button, rows and scroll position stay put.
             _wps=watch_price_and_status(sym)
             price_cell=txt(_wps[0] if prefs.get("source")=="Dhan" else quote_price(sym) if quote_source==expected_quote_source else "—",
-                           16,STALE if (prefs.get("source")=="Dhan" and _wps[1] is not None) else LIVE if quote_source==expected_quote_source else (WHITE if _wps[0] not in ("—",None) else MUTED),True)   # B630: an old (last-close) price is dark grey
+                           16,LIVE if _wps[1]=="सर्वर का भाव • लाइव" else STALE if (prefs.get("source")=="Dhan" and _wps[1] is not None) else LIVE if quote_source==expected_quote_source else (WHITE if _wps[0] not in ("—",None) else MUTED),True)   # B630: an old (last-close) price is dark grey
             change_cell=txt(("सर्वर डेटा" if clone_v2_gateway.connected else "CONNECT DHAN") if dhan_offline() else
                             quote_change(sym) if quote_source==expected_quote_source else "SOURCE MISMATCH",
                             10,price_color(sym) if quote_source==expected_quote_source else MUTED)
@@ -4769,7 +4810,7 @@ def app_main(page:ft.Page):
                     c=("सर्वर डेटा" if clone_v2_gateway.connected else "CONNECT DHAN") if dhan_offline() else quote_change(sym) if same else "SOURCE MISMATCH"
                     if c in ("सर्वर डेटा","—") and prefs.get("compact_watch",True):c=""   # B549: dense card - no filler line under the price
                     color=price_color(sym) if same else MUTED
-                    pcol_=STALE if (prefs.get("source")=="Dhan" and watch_price_and_status(sym)[1] is not None) else LIVE if same else MUTED   # B663: the price is blue when live, grey when old; only the % is green / red
+                    pcol_=LIVE if watch_price_and_status(sym)[1]=="सर्वर का भाव • लाइव" else STALE if (prefs.get("source")=="Dhan" and watch_price_and_status(sym)[1] is not None) else LIVE if same else MUTED   # B663: the price is blue when live, grey when old; only the % is green / red
                     for cell,val,col in ((price,p,pcol_),(change,c,color)):
                         if cell.value!=val or cell.color!=col:
                             cell.value=val;cell.color=col
@@ -4861,7 +4902,6 @@ def app_main(page:ft.Page):
                    visible=bool(missing_defaults(watch_groups,watch_symbols,maximum=MAX_WATCHLIST_EQUITIES) or restore_note.value)),   # B620 (owner 18 Dec): this empty row was the big gap under the search box
             ft.Row([ft.TextButton(text={"All":"सब","Bullish":"बुलिश","Bearish":"बेयरिश","Neutral":"न्यूट्रल"}[n]+" "+str(watch_chip_counts().get(n,0))+(" शेयर" if n=="All" else ""),on_click=lambda e,v=n:set_filter(v),style=ft.ButtonStyle(color=(CALL if n=="Bullish" else PUT if n=="Bearish" else ORANGE) if watch_filter[0]==n else MUTED,padding=2,visual_density=ft.VisualDensity.COMPACT)) for n in ["All","Bullish","Bearish","Neutral"]],scroll=ft.ScrollMode.AUTO,spacing=2,height=28),
             watch_index_board(),
-            watch_batch_card(),
             remembered_fold("watch_add","नाम जोड़ें",[ft.Row([add_symbol,ft.ElevatedButton("जोड़ें",on_click=add_watch,bgcolor=GREEN,color=BG)]),feedback]),
             watch_list]
     symbol=ft.Dropdown(label="Symbol",value=prefs.get("chart_symbol","NIFTY"),options=[ft.dropdown.Option(x) for x in selection_symbols()],expand=True)
@@ -12041,15 +12081,17 @@ console.log('BOT KING Lightweight Charts ready');
     def morning_home():
         v=v3_morning_page.data(desk_cache.get("cards"))
         if not v:return ft.Container()   # an old server: Home stays as it was
-        try:return card(morning_ui().home(v,time.strftime("%Y-%m-%d",time.gmtime(time.time()+19800)),{"go_watch":lambda e:navigate_to(4),"ask_skip":morning_ask_skip,"ask_close":morning_ask_close}))
+        try:return card(morning_ui().home(v,time.strftime("%Y-%m-%d",time.gmtime(time.time()+19800)),{"watch_text":watch_home_text(),"go_watch":lambda e:navigate_to(4),"ask_skip":morning_ask_skip,"ask_close":morning_ask_close}))
         except Exception as exc:
             log_error("morning_home",exc);return card(txt("सुबह वाला हिस्सा नहीं बन सका: "+type(exc).__name__,11,RED))
     def watch_index_board():
         """B667: the 3 indices and BSE live at the top of the Watchlist while Home shows the morning's names."""
         def build():
-            rows=pool_board_rows() if morning_on() else None
-            if not rows:return ft.Container()
-            return remembered_fold("watch_idx","NIFTY, BANKNIFTY, SENSEX, BSE • पुराना बोट",[pool_board_view(rows)],True)
+            b=watch_board_data()
+            if not b:return ft.Container()
+            names=watch_board_names()
+            if watch_left_out[0] is not None and frozenset(names)!=watch_left_out[0]:request_view_refresh(4)   # B671: the board came or changed after the list was filled
+            return remembered_fold("watch_idx",", ".join(str(r["n"]) for r in b["rows"][:16] if isinstance(r,dict) and r.get("n"))+" • पुराना बोट",[pool_board_view(dict(b,details=True))],True)
         return desk_host("board_watch",build)
     def picks_card():
         """B359: the 11-row board is rebuilt only when the server's board changed (it is ~100 controls; rebuilding it on every Home paint caused 1-3 s stalls)."""
@@ -12138,6 +12180,7 @@ console.log('BOT KING Lightweight Charts ready');
                 strip=[ft.Row([ft.Container(expand=g,height=3,bgcolor=CALL,border_radius=3),ft.Container(expand=100-g,height=3,bgcolor=PUT,border_radius=3)],spacing=1)]
             strip=strip+[watch_box_line(r["n"])]   # B665: the watchlist card's own box line - the stronger side of each box + how many are filled
             col=[line]+strip+([txt(why,10,MUTED)] if why else [])
+            if b.get("details") and not r.get("idx"):col=col+board_details(r["n"])   # B671
             rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=1),on_click=lambda e,v=r["n"]:open_stock(v)))
             if r.get("idx") and r is b["rows"][min(2,len(b["rows"])-1)] and len(b["rows"])>3:
                 rows.append(ft.Divider(height=1,color=BORDER))
@@ -12910,7 +12953,10 @@ console.log('BOT KING Lightweight Charts ready');
             feed_t=txt(str(da.get("feed") or "")[:150],11,RED,True)
             feed_t.max_lines=1;feed_t.overflow=ft.TextOverflow.ELLIPSIS
             _has=bool(da.get("feed") or da.get("line"))
-            body=ft.Column([row]+([ft.Container(content=feed_t if da.get("feed") else age_t)] if _has else []),spacing=1)   # B622e: no fixed height   # B622 (owner 19 Dec): no empty band when there is no data-age line   # B620: one fixed slot - a feed warning takes the data-age line's place
+            arm=paper_hb_cache.get("arm") or {}   # B671 (owner 23 Dec): only when the free ARM machine is made, asking has stopped or there is a fault; else nothing
+            arm_s=str(arm.get("home") or "")[:160] if isinstance(arm,dict) else ""
+            arm_rows=[txt(arm_s,11,GREEN if arm.get("got") else GOLD,True)] if arm_s else []
+            body=ft.Column([row]+arm_rows+([ft.Container(content=feed_t if da.get("feed") else age_t)] if _has else []),spacing=1)   # B622e: no fixed height   # B622 (owner 19 Dec): no empty band when there is no data-age line   # B620: one fixed slot - a feed warning takes the data-age line's place
             return ft.Container(content=body,
                 bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=8,vertical=3),border_radius=8,on_click=lambda e:page.run_task(doctor_scan))   # B606: tap = check now (the Settings doctor card is gone)
         return desk_host("doctor_strip",build)
@@ -13490,7 +13536,8 @@ console.log('BOT KING Lightweight Charts ready');
                     _had=isinstance(desk_cache.get("mhist"),dict)
                     desk_cache["mhist"]=await desk_keep("server_movehist") or desk_cache.get("mhist");desk_cache["mhist_at"]=time.time()
                     if not _had and isinstance(desk_cache.get("mhist"),dict) and current[0]==4 and watch_list.page is not None:
-                        try:fill_watch()
+                        try:
+                            fill_watch();desk_hosts_refresh("board_watch")
                         except Exception as exc:log_error("mhist_repaint",exc)
                 desk_cache["scanner"]=await desk_keep("server_scanner") or desk_cache.get("scanner")
                 desk_cache["advice"]=await desk_keep("paper_advice") or desk_cache.get("advice")

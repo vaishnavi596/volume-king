@@ -80,7 +80,7 @@ class B442PoolBatches(unittest.TestCase):
     def test_app_watchlist_shows_batches_and_hides_chosen(self):
         src = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text(encoding="utf-8")
         self.assertIn("if sym in _chosen:continue", src)
-        self.assertIn("watch_batch_card(),", src)
+        self.assertNotIn("watch_batch_card", src)   # B671: only BSE is left in the pool, so there are no batches to show
         rep = (Path(__file__).resolve().parents[1] / "backend" / "server_report.py").read_text(encoding="utf-8")
         self.assertIn('check("pool_cycle"', rep)
 

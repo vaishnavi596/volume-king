@@ -4,8 +4,8 @@ from math import isfinite
 
 IST=timezone(timedelta(hours=5,minutes=30))
 
-def historical_close_display(history, *, now, frame="3m"):
-    """Return (price label, status) for a completed exact-frame (1m/3m/5m) Dhan candle, else None."""
+def _latest(history, now, frame):
+    """(start time, close) of the newest completed exact-frame candle, else None."""
     if not isinstance(history,dict) or history.get("source")!="Dhan" or history.get("_scanner_timeframe")!=frame or frame not in ("1m","3m","5m"):
         return None
     bars=history.get("bars")
@@ -25,6 +25,16 @@ def historical_close_display(history, *, now, frame="3m"):
             continue
         if latest is None or stamp>latest[0]:
             latest=(stamp,closing)
+    return latest
+
+def historical_close_stamp(history, *, now, frame="3m"):
+    """B671: the start time of the candle historical_close_display shows, else None."""
+    latest=_latest(history, now, frame)
+    return latest[0] if latest else None
+
+def historical_close_display(history, *, now, frame="3m"):
+    """Return (price label, status) for a completed exact-frame (1m/3m/5m) Dhan candle, else None."""
+    latest=_latest(history, now, frame)
     if latest is None:
         return None
     stamp,closing=latest

@@ -270,7 +270,7 @@ class Page:
         d = (v.get("ready") or {}).get("for")
         title = "आज की तैयार सूची (कल की शाम 7 बजे के बाद)" if d == today else "अगले दिन की तैयार सूची" if d and d > today else "कल की तैयार सूची (शाम 7 बजे के बाद)"
         out.append(self.fold("m9_ready", title, self.ready(v, today, act["ask_skip"])))
-        out.append(ft.Container(content=self.pair(self.txt("वॉचलिस्ट: 3 इंडेक्स + %d शेयर" % ((v.get("ready") or {}).get("n") or [36])[0], 13, self.ORANGE, True), self.txt("›", 14, self.MUTED)), bgcolor=self.PANEL, padding=9,
+        out.append(ft.Container(content=self.pair(self.txt(act.get("watch_text") or "वॉचलिस्ट: 3 इंडेक्स + %d शेयर" % ((v.get("ready") or {}).get("n") or [36])[0], 13, self.ORANGE, True), self.txt("›", 14, self.MUTED)), bgcolor=self.PANEL, padding=9,
                                     border_radius=10, border=ft.border.all(1, self.BORDER), on_click=act["go_watch"]))
         if v.get("err"):
             out.append(self.txt("सुबह वाले हिस्से में गड़बड़: " + str(v["err"])[:60], 10, self.RED))

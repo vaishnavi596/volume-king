@@ -35,6 +35,13 @@ if __name__ == "__main__" and market_pause_left():
         sys.exit(0)   # timer pass during market hours: nothing loaded, nothing asked
     time.sleep(market_pause_left())
 
+MADE = os.path.expanduser("~/arm-created.json")
+LAST = os.path.expanduser("~/arm-last.json")
+STATS = os.path.expanduser("~/arm-stats.json")
+if __name__ == "__main__" and os.path.exists(MADE):
+    # B671: the machine exists - never ask for a second one (a timer pass had no such stop; on a paid account a second machine could cost money)
+    sys.exit(0)
+
 try:
     import oci
 except ImportError:
@@ -45,18 +52,65 @@ AD = "jgEo:AP-MUMBAI-1-AD-1"
 SHAPE = "VM.Standard.A1.Flex"
 
 
-def log(*a):
-    print(time.strftime("%d %b %H:%M:%S"), *a, flush=True)
-    try:   # B552: the latest result only (overwritten every pass) - the app shows it as one caption line
-        tmp = os.path.expanduser("~/arm-last.json.tmp")
-        with open(tmp, "w") as f:
-            json.dump({"at": int(time.time()), "msg": " ".join(str(x) for x in a)[:140]}, f)
-        os.replace(tmp, os.path.expanduser("~/arm-last.json"))
+def _save(path, d):
+    try:
+        with open(path + ".tmp", "w") as f:
+            json.dump(d, f)
+        os.replace(path + ".tmp", path)
     except OSError:
         pass
 
 
+def count(kind, now=None):
+    """B671: tries per hour by answer (cap = no capacity, busy = 429, auth = 400/401/403/404, err = other, net = no connection, made), last 8 days."""
+    now = int(time.time() if now is None else now)
+    try:
+        with open(STATS) as f:
+            d = json.load(f)
+        hours = dict(d.get("h") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        d, hours = {}, {}
+    key = str(now // 3600)
+    row = dict(hours.get(key) or {})
+    row[kind] = int(row.get(kind) or 0) + 1
+    hours[key] = row
+    hours = {k: v for k, v in hours.items() if int(k) > now // 3600 - 192}
+    first = d.get("bad_since")
+    _save(STATS, {"h": hours, "bad_since": None if kind in ("cap", "made") else (first or now)})
+
+
+def log(*a, **k):
+    print(time.strftime("%d %b %H:%M:%S"), *a, flush=True)
+    kind = k.get("kind")
+    d = {"at": int(time.time()), "msg": " ".join(str(x) for x in a)[:140]}
+    if kind:
+        d["kind"] = kind
+        count(kind)
+    _save(LAST, d)   # B552: the latest result only (overwritten every pass)
+
+
+def fail_kind(status):
+    return "busy" if status == 429 else "auth" if status in (400, 401, 403, 404) else "err"
+
+
+def made(iid, ocpus, mem):
+    _save(MADE, {"id": iid, "ocpus": ocpus, "mem": mem, "at": int(time.time())})
+    log("CREATED", iid, "-", ocpus, "OCPU", mem, "GB", kind="made")
+
+
 def main():
+    """One run; anything that breaks before the ask (keys, network, image list) is written down too - before B671 it only left a traceback."""
+    try:
+        return run()
+    except oci.exceptions.ServiceError as e:
+        log("setup - error", e.status, (e.message or "")[:90], kind=fail_kind(e.status))
+        return 4
+    except Exception as e:
+        log("setup -", type(e).__name__, kind="net" if "onnect" in type(e).__name__ or "imeout" in type(e).__name__ else "err")
+        return 5
+
+
+def run():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=os.path.expanduser("~/.oci/config"))
     ap.add_argument("--ssh-pub", required=True)
@@ -78,12 +132,17 @@ def main():
     imgs = cc.list_images(comp, operating_system="Oracle Linux", shape=SHAPE, sort_by="TIMECREATED", sort_order="DESC").data
     imgs = [i for i in imgs if str(i.operating_system_version).startswith("9")] or imgs
     if not imgs:
-        print("no Oracle Linux image found for", SHAPE)
+        log("no Oracle Linux image found for", SHAPE, kind="err")
         return 3
     image = imgs[0]
+    mine = [i for i in cc.list_instances(comp, display_name=a.name).data if i.lifecycle_state not in ("TERMINATED", "TERMINATING")]
+    if mine:   # B671: an earlier ask went through although its answer never came back (timeout) - write it down, do not ask again
+        sc = getattr(mine[0], "shape_config", None)
+        made(mine[0].id, getattr(sc, "ocpus", None), getattr(sc, "memory_in_gbs", None))
+        return 0
     subs = [s for s in vn.list_subnets(comp).data if not s.prohibit_public_ip_on_vnic and s.lifecycle_state == "AVAILABLE"]
     if not subs:
-        print("no public subnet found")
+        log("no public subnet found", kind="err")
         return 3
     sub = subs[0]
     log("image:", image.display_name, "| subnet:", sub.display_name, "| shape:", a.ocpus, "OCPU /", a.mem, "GB")
@@ -106,24 +165,22 @@ def main():
                 metadata={"ssh_authorized_keys": ssh})
             try:
                 inst = cc.launch_instance(det).data
-                log("CREATED", inst.id, "-", ocpus, "OCPU", mem, "GB")
-                with open(os.path.expanduser("~/arm-created.json"), "w") as f:
-                    json.dump({"id": inst.id, "ocpus": ocpus, "mem": mem, "at": int(time.time())}, f)
+                made(inst.id, ocpus, mem)
                 return 0
             except oci.exceptions.ServiceError as e:
                 why = (e.message or "")[:90]
                 if e.status == 500 or "capacity" in why.lower():
-                    log("try", n, "- no capacity (%gx%g)" % (ocpus, mem))
+                    log("try", n, "- no capacity (%gx%g)" % (ocpus, mem), kind="cap")
                 elif e.status == 429:
-                    log("try", n, "- too many requests, waiting longer")
+                    log("try", n, "- too many requests, waiting longer", kind="busy")
                     if a.once: return 0
                     time.sleep(300)
                 else:
-                    log("try", n, "- error", e.status, why)
+                    log("try", n, "- error", e.status, why, kind=fail_kind(e.status))
                     if e.status in (400, 401, 403, 404):
                         return 4
             except Exception as e:   # network blips
-                log("try", n, "-", type(e).__name__)
+                log("try", n, "-", type(e).__name__, kind="net")
             time.sleep(2 if a.once else a.every)
         if a.once:
             return 0

@@ -168,6 +168,20 @@ case "$ACT" in
   update_now) ARG="--force"; rm -f "$ETAGF" "$FAILF"; act_result 1 "update check started - see updater status" ;;
   # B529: read-only extras (also usable from the phone request file)
   timers) act_result 1 "$(systemctl list-timers --all --no-pager 2>&1 | grep -i -E 'NEXT|bot|dhan|clone|renew' | cut -c1-200)" ;;
+  # B671 (owner 23 Dec): read-only state of the free-ARM ask (timer on/off, last answer, tries by answer). Starts and changes nothing; no ids, keys or config.
+  arm_status) act_result 1 "$( {
+    U="$(sudo grep -rls oci_arm_retry /etc/systemd/system /home/opc/.config/systemd/user 2>/dev/null | grep '\.service$' | sort -u | head -3)"
+    [ -z "$U" ] && echo "unit: none names oci_arm_retry"
+    for f in $U; do n="$(basename "$f" .service)"; case "$f" in */user/*) S="systemctl --user"; J="journalctl --user";; *) S="systemctl"; J="sudo journalctl";; esac
+      echo "timer $n: $($S is-enabled "$n.timer" 2>&1 | head -1) / $($S is-active "$n.timer" 2>&1 | head -1); last run $($S show "$n.service" -p Result -p ExecMainStatus -p ExecMainExitTimestamp 2>&1 | tr '\n' ' ')"
+      $S list-timers --all --no-pager 2>&1 | grep -F "$n" | cut -c1-200
+      echo "answers per day (8 days):"
+      timeout 25 $J -u "$n.service" -q --no-pager -o short-iso --since "8 days ago" 2>/dev/null | awk '{d=substr($1,1,10); k=""; if(/no capacity/)k="no-capacity"; else if(/too many requests/)k="429"; else if(/- error/){k="error"; for(i=1;i<NF;i++) if($i=="error")k="error-" $(i+1)} else if(/CREATED/)k="CREATED"; else if(/Traceback/)k="crash"; if(k!="")c[d " " k]++} END{for(x in c)print x, c[x]}' | sort
+      echo "last lines:"; timeout 25 $J -u "$n.service" -q --no-pager -o short-iso -n 6 2>/dev/null | cut -c1-200
+    done
+    for f in arm-last arm-stats; do echo "$f: $(tail -c 1500 /home/opc/$f.json 2>&1)"; done
+    [ -f /home/opc/arm-created.json ] && echo "machine: CREATED $(date -r /home/opc/arm-created.json '+%d %b %H:%M')" || echo "machine: not created"
+  } 2>&1 | sed -E 's/ocid1\.[A-Za-z0-9._-]+/[id]/g')" ;;
   disk_ram) act_result 1 "$(df -h / /home 2>&1; free -m 2>&1; du -sh "$PRIV" /home/opc/botking-clone-v2-runtime 2>&1; ps -eo rss,comm --sort=-rss 2>/dev/null | head -8)" ;;
   log_doctor) act_result 1 "$(tail -c 6000 "$PRIV/doctor-log.json" 2>&1)" ;;
   log_backup) act_result 1 "$(sudo journalctl -u botking-journal-backup.service -n 20 --no-pager 2>&1 | cut -c1-220)" ;;
