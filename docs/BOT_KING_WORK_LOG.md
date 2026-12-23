@@ -3728,3 +3728,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Report: M9, M9T, M9S, M9R, M9D, K|I5, K|RD, K|RX, K|S15. Phone: src/v3_morning_page.py on Home (chosen names, hedge record, paper check, ready list with tap to remove, both bots side by side); pool board and pick board leave Home, the 3 indices + BSE sit on top of the Watchlist.
 - Checked: 120 real market days (May-Oct 2026, 33 names, 1-minute bars, modelled option prices) through the real code: the same names as a separate calculation on 120 of 120 days, every trade closed the same day.
 - Tests: test_v3_b667_morning_pick.py, _phone_page.py, _gateway.py, _runner.py, _reversed.py. Changed on purpose: b244 route count, b249 and b651 (books instead of paper), b485 (the list must be older than the judged day), b662 (new name in the block).
+
+## B668 (23 Dec, owner "हाँ, इसको लगा दे") - records only, no trade rule changed (stacked on B667)
+- auto_bot: shadow list keeps 1200 (BOTKING_TWIN_KEEP, was 400; 23 Dec filled 400 by 12:37); a shadow pushed out is first written to the day's deep record (cut=1).
+- clone_replay: the 4 names' candle bank is fetched first and saved at once (before the heavy constituents part, which can hit the 300 MB / 15-minute limits); the index loop reuses those bars.
+- Nightly backup: decision tape (paper_state.json.auto.json.tape.json), ram-hist.jsonl, chain-stalls.jsonl, and today's / yesterday's deep-*.jsonl; the installer rewrites the backup list once (marker B668) and adds candles-idx.json if the B659 line never landed.

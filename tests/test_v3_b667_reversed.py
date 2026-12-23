@@ -147,11 +147,11 @@ class Reversed(unittest.TestCase):
 
     def test_a_busy_day_does_not_push_a_running_record_out(self):
         w = self.enter()
-        for k in range(450):
+        for k in range(ab.TWIN_KEEP + 50):   # B668: the list keeps TWIN_KEEP (was 400)
             self.bot._twin_add({"id": "z%d" % k, "kind": "CS", "name": "NIFTY", "t": self.t[0], "mv": 0})
         tw = self.bot.state["twins"]
         self.assertTrue(any(x is w for x in tw))
-        self.assertEqual(len(tw), 402)   # the reversed and the wide-stop record of the running trade stay
+        self.assertEqual(len(tw), ab.TWIN_KEEP + 2)   # the reversed and the wide-stop record of the running trade stay
 
 
 if __name__ == "__main__":

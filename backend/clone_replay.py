@@ -67,6 +67,28 @@ def candle_bank_save(new_by_name, path=None):
         return None
 
 
+def bank_fetch(key, today, names, windows=None, sleep=1.2):
+    """B668: 1-minute candles of the bank names, newest ~4 weeks in 5-day windows -> {name: (sorted unique bars, first error or None)}."""
+    out = {}
+    for name in names:
+        got, fail = [], None
+        for w in range(INTRADAY_WINDOWS if windows is None else windows):
+            hi = today - timedelta(days=5 * w + (0 if w == 0 else 1))
+            lo = hi - timedelta(days=5 if w == 0 else 4)
+            try:
+                got.extend(with_integrity(post("/clone-v2/market/candles", {
+                    "symbol": name, "interval": 1, "from_date": lo.isoformat(), "to_date": hi.isoformat()}, key, timeout=60)).get("bars") or [])
+            except Exception as exc:
+                fail = fail or type(exc).__name__
+            time.sleep(sleep)
+        seen, merged = set(), []
+        for b in sorted(got, key=lambda x: x[0]):
+            if b[0] not in seen:
+                seen.add(b[0]); merged.append(b)
+        out[name] = (merged, fail)
+    return out
+
+
 def split_days(bars):
     days = {}
     for b in bars or ():
@@ -234,6 +256,9 @@ def main():
               "engine": {"calls": 0, "errors": 0, "directional_ge3": 0}, "days": [], "symbols": {}}
     heavy_days = {}
     next_day = {}
+    pre = bank_fetch(key, today, BANK_NAMES)   # B668: the candle bank first and saved at once - the heavy part below can hit the 300 MB / 15-minute limits
+    bank_new = {n: b for n, (b, _f) in pre.items() if b}
+    _bank = candle_bank_save(bank_new) if bank_new else None
     if constituents:
         for name in sorted({c for s_ in SYMBOLS for c in constituents(s_)}):
             collected = []
@@ -253,23 +278,9 @@ def main():
                 if b[0] not in seen_h:
                     seen_h.add(b[0]); merged_h.append(b)
             heavy_days[name] = split_days(merged_h)
-    bank_new = {}
-    for extra in [x for x in BANK_NAMES if x not in SYMBOLS]:   # B659: BSE (a stock) only for the candle bank
-        got = []
-        for w in range(INTRADAY_WINDOWS):
-            hi = today - timedelta(days=5 * w + (0 if w == 0 else 1))
-            lo = hi - timedelta(days=5 if w == 0 else 4)
-            try:
-                got.extend(with_integrity(post("/clone-v2/market/candles", {
-                    "symbol": extra, "interval": 1, "from_date": lo.isoformat(), "to_date": hi.isoformat()}, key, timeout=60)).get("bars") or [])
-            except Exception:
-                pass
-            time.sleep(1.2)
-        if got:
-            bank_new[extra] = got
     for symbol in SYMBOLS:
-        all_bars, failure = [], None
-        for w in range(INTRADAY_WINDOWS):   # B255: 5-day windows going back (gateway cap), ~4 weeks in total
+        all_bars, failure = list((pre.get(symbol) or ([], None))[0]), (pre.get(symbol) or ([], None))[1]   # B668: fetched once at the start
+        for w in (range(INTRADAY_WINDOWS) if not all_bars else ()):   # B255: 5-day windows going back (gateway cap), ~4 weeks in total
             hi = today - timedelta(days=5 * w + (0 if w == 0 else 1))
             lo = hi - timedelta(days=5 if w == 0 else 4)
             try:
@@ -287,7 +298,6 @@ def main():
         for b in sorted(all_bars, key=lambda x: x[0]):
             if b[0] not in seen_ts:
                 seen_ts.add(b[0]); merged.append(b)
-        bank_new[symbol] = merged   # B659
         days = split_days(merged)
         fut_days = {}   # B259: index-futures 1m candles + OI for the same days, so box F is scored on past data too
         f_bars, f_oi, f_ok = [], [], True
@@ -341,7 +351,6 @@ def main():
             next_day[symbol] = {"error": type(exc).__name__}
         time.sleep(1.2)
     report["days"].sort()
-    _bank = candle_bank_save(bank_new) if bank_new else None   # B659
     out = {"at": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"), "days": report["days"],
            "symbols": report["symbols"], "engine": report["engine"],
            "m_hit": finish(report["horizons"]), "m_by_window_30m": finish(report["windows"]),

@@ -25,7 +25,7 @@ PRIV = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private
 REPO = "vaishnavi596/4g-ai-memory"
 TOK = open("/etc/bot-king/backup-token").read().strip()
 RUNTIME = "/home/opc/botking-clone-v2-runtime"
-FILES = [("paper_state.json", RUNTIME), ("paper_state.json.auto.json", RUNTIME), ("signals-journal.jsonl", PRIV), ("doctor-log.json", PRIV), ("mem-profile.json", PRIV), ("market-flow.jsonl", PRIV), ("digest.json", PRIV), ("candles-idx.json", PRIV), ("morning-state.json", PRIV), ("morning-days.jsonl", PRIV), ("morning-card.json", PRIV), ("morning-vol16.json", PRIV), ("paper_state.json.m931.json", RUNTIME)]
+FILES = [("paper_state.json", RUNTIME), ("paper_state.json.auto.json", RUNTIME), ("signals-journal.jsonl", PRIV), ("doctor-log.json", PRIV), ("mem-profile.json", PRIV), ("market-flow.jsonl", PRIV), ("digest.json", PRIV), ("candles-idx.json", PRIV), ("morning-state.json", PRIV), ("morning-days.jsonl", PRIV), ("morning-card.json", PRIV), ("morning-vol16.json", PRIV), ("paper_state.json.m931.json", RUNTIME), ("paper_state.json.auto.json.tape.json", RUNTIME), ("ram-hist.jsonl", PRIV), ("chain-stalls.jsonl", PRIV)]
 def api(method, path, body=None):
     req = urllib.request.Request("https://api.github.com/repos/%s/contents/%s" % (REPO, path), method=method,
         data=json.dumps(body).encode() if body else None,
@@ -42,6 +42,8 @@ def put(name, raw):
     if c == 200: body["sha"] = j.get("sha")
     c, _ = api("PUT", path, body)
     print(("OK " if c in (200, 201) else "FAIL %s " % c) + name, len(data))
+import glob as _g  # B668: today's and yesterday's deep record
+FILES += [(os.path.basename(_p), RUNTIME) for _p in sorted(_g.glob(os.path.join(RUNTIME, 'deep-*.jsonl')))[-2:]]
 for f, d in FILES:
     p = os.path.join(d, f)
     if os.path.isfile(p): put(f, open(p, "rb").read())
