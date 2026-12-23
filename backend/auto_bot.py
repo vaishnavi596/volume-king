@@ -916,17 +916,24 @@ def move_lines(hist, names):
     return out
 
 
+def _n_open(ts):
+    """09:15 IST of that bar's day."""
+    d = datetime.fromtimestamp(ts, IST)
+    return d.replace(hour=9, minute=15, second=0, microsecond=0).timestamp()
+
+
 def night_eval(prev, daily, journal):
     """How did the previous A list do on the day after it was made? (range of that day and the bot's own P&L that day)"""
     if not prev or not prev.get("A"):
         return None
     pday = prev.get("day")
-    nxt = None
+    made = float(prev.get("at") or 0)   # B667: a day counts only when it opened AFTER the list was made. Before, the evening list still held yesterday's prices
+    nxt = None                          # and was judged on the day that was already over, so it praised itself (the "+4,683" of 21 Dec).
     rng = {}
     for name, d in (daily or {}).items():
         for b in d or []:
             try:
-                if _n_day(b[0]) > pday and b[4]:
+                if _n_day(b[0]) > pday and b[4] and _n_open(b[0]) > made:
                     nd = _n_day(b[0])
                     nxt = nd if nxt is None else min(nxt, nd)
             except Exception:
@@ -957,7 +964,7 @@ def night_eval(prev, daily, journal):
             continue
     if not ra or not rr:
         return None
-    return {"day": nxt, "A_range": round(sum(ra) / len(ra), 2), "rest_range": round(sum(rr) / len(rr), 2),
+    return {"v": 2, "day": nxt, "A_range": round(sum(ra) / len(ra), 2), "rest_range": round(sum(rr) / len(rr), 2),
             "A_net": round(net_a), "A_n": n_a, "rest_net": round(net_r), "rest_n": n_r}
 
 
@@ -1351,12 +1358,15 @@ class AutoBot:
         doc = night_scores(daily, mbars, journal, now)
         if not doc.get("rows"):
             return
-        hist = list(nt.get("history") or [])
+        hist = [h for h in (nt.get("history") or []) if h.get("v") == 2]   # B667: the older days were judged with hindsight, they go
         if nt.get("day") and nt.get("day") != doc["day"]:
-            ev = night_eval({"day": nt.get("day"), "A": nt.get("A")}, daily, journal)
+            fz = nt.get("frozen") or {}
+            ev = night_eval({"day": nt.get("day"), "A": fz.get("A") or nt.get("A"), "at": fz.get("at") or nt.get("at")}, daily, journal)
             if ev and not any(h.get("day") == ev["day"] for h in hist):
                 hist.append(ev)
         doc["history"] = hist[-20:]
+        same = nt.get("day") == doc["day"] and nt.get("frozen")   # B667: only the first list of a night is judged, later refreshes don't replace it
+        doc["frozen"] = nt["frozen"] if same else {"A": list(doc["A"]), "at": int(now)}
         try:   # B488: the per-name move history grows by the days it has not stored yet (never recomputed from scratch)
             self.state["mhist"] = move_hist_update(self.state.get("mhist"), mbars, daily)
         except Exception:
