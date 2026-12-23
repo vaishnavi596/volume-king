@@ -3,6 +3,8 @@
 
 NAMES = ("NSE के शेयर", "रोक वाले बाहर", "आज सबसे ज़्यादा पैसे का कारोबार", "1 साल का भाव, ₹20 से ऊपर, सर्किट नहीं", "6 महीने से बड़ा कारोबार", "सबसे मज़बूत")
 MONTHS = ("जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर")
+PAST = (("", "यह नियम", "NIFTY"), ("2006 से 2016, सालाना", "20%", "10%"), ("2017 से 2026, सालाना", "27%", "12%"),
+        ("सबसे बड़ी गिरावट 2008", "-77%", "-60%"), ("सबसे बड़ी गिरावट 2020", "-39%", "-36%"))   # test of 23 Dec 2026, after costs: momentum-plan-2026-12-23.md
 RULES = ("नंबर: 6 और 12 महीने की बढ़त, शेयर की उछल-कूद से भाग",
          "मार्च, जून, सितंबर, दिसंबर के आख़िर में बदलाव",
          "पहले 40 में रहे तो रखो, बाहर हुआ तो बेचो • बीच में स्टॉप नहीं",
@@ -112,12 +114,22 @@ def build(ft, c, txt, snap, fold):
         out.append(fold("mom_closed", "निकले शेयर (%d)" % len(done), [
             ft.Row([ft.Container(content=txt("%s • %s से %s" % (x.get("sym"), day_hi(x.get("d0")), day_hi(x.get("d1"))), 11, c["WHITE"]), expand=True),
                     txt(("+" if (x.get("net") or 0) > 0 else "") + inr(x.get("net")), 11, c[tone(x.get("net"))], True)]) for x in done]))
+    if snap.get("start"):
+        gone = snap.get("leave") or []
+        when = "%s की सूची में" % day_hi(snap.get("look"))
+        out.append(fold("mom_leave", "अगले बदलाव पर कौन निकल सकता है (%d)" % len(gone), [
+            txt("%s पहले 40 से बाहर: %s" % (when, ", ".join(gone)) if gone else "%s सब पहले 40 में हैं" % when, 11, c["WHITE"]),
+            txt("सूची हर महीने के आख़िर में दोबारा देखी जाती है, ख़रीद-बिक्री साल में 4 बार", 10, c["MUTED"])]))
     how = []
     if len(snap.get("funnel") or []) == len(NAMES):
         for n, name in zip(snap["funnel"], NAMES):
             how.append(ft.Row([ft.Container(content=txt(str(n), 13, c["WHITE"], True), width=54), ft.Container(content=txt(name, 11, c["MUTED"]), expand=True)], spacing=6))
         how.append(txt("सूची की तारीख़: " + day_hi(snap.get("last_scan")), 10, c["MUTED"]))
     how += [txt("• " + r, 11, c["MUTED"]) for r in RULES]
+    how.append(txt("पुराने हिसाब में (खर्च काटकर)", 11, c["WHITE"], True))
+    for a, b, n in PAST:
+        how.append(ft.Row([ft.Container(content=txt(a, 11, c["MUTED"]), expand=True), ft.Container(content=txt(b, 11, c["WHITE"], True), width=70),
+                           ft.Container(content=txt(n, 11, c["MUTED"]), width=52)], spacing=4))
     out.append(fold("mom_how", "कैसे चुना", how))
     out.append(txt("सिर्फ़ पेपर • रोज़ शाम के भाव • ख़रीदने की सलाह नहीं", 10, c["MUTED"]))
     return out

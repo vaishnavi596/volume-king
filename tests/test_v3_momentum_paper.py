@@ -107,7 +107,8 @@ class Evenings(unittest.TestCase):
             self.step()
         st = mp.load(self.p)
         self.assertEqual(st["last_scan"], w.day)
-        self.assertEqual(w.asked - asked, 1000)   # no history call on an ordinary evening
+        self.assertEqual((w.asked - asked) % 1000, 0)   # no history call on an ordinary evening
+        self.assertEqual((w.asked - asked) // 1000, 2)   # end of February (look only) and of March; the end of January came 16 days after the first list
         held = set(st["pos"])
         self.assertTrue(set(st["pending"]["stay"]) <= held and not set(st["pending"]["new"]) & held)
         w.k += 1
@@ -115,6 +116,23 @@ class Evenings(unittest.TestCase):
         st = mp.load(self.p)
         self.assertEqual(len(st["closed"]), len(held) - len(set(st["pos"]) & held))
         self.assertEqual(len(st["eq"]), len({e[0] for e in st["eq"]}))
+
+    def test_month_end_look_only_shows(self):
+        w = self.w
+        while w.day[5:7] != "02":
+            w.k += 1
+        self.step()
+        w.k += 1
+        self.step()
+        before = mp.load(self.p)
+        while w.next_day(w.day)[5:7] == "02":
+            w.k += 1
+            self.step()
+        st = mp.load(self.p)
+        self.assertEqual((st["last_scan"], st["last_look"], st["pending"], st["closed"]), (before["last_scan"], w.day, None, []))
+        self.assertEqual({s: p["q"] for s, p in st["pos"].items()}, {s: p["q"] for s, p in before["pos"].items()})
+        rank = {r["sid"]: r["r"] for r in st["list"]}
+        self.assertEqual(sorted(mp.view(st)["leave"]), sorted(p["sym"] for s, p in st["pos"].items() if rank.get(s, 999) > 40))
 
     def test_a_stop_in_the_middle_carries_on(self):
         self.w.boom = 430
@@ -290,7 +308,7 @@ class Card(unittest.TestCase):
         out = self.draw(s)
         t = words(out)
         self.assertEqual(sum(1 for x in t if re.match(r"\d+\. S\d", x)), 20)
-        for x in ("NIFTY में होता", "बचाव वाला", "कैसे चुना", "1000", "500"):
+        for x in ("NIFTY में होता", "बचाव वाला", "कैसे चुना", "1000", "500", "पुराने हिसाब में (खर्च काटकर)", "अगले बदलाव पर कौन निकल सकता है (%d)" % len(s["leave"])):
             self.assertIn(x, t)
         self.assertRegex(mc.title(s), r"^शेयर रखो  ₹[\d,]+  [+-][\d.]+%  \(NIFTY [+-][\d.]+%\)$")
 

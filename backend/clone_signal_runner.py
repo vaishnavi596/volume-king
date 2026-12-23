@@ -2953,8 +2953,8 @@ class MomentumIO:
 
 
 def momentum_loop(key):
-    """Momentum shares, PAPER ONLY (owner 23 Dec): one short step every 10 minutes on trading evenings (16:20-23:00); four evenings a year it
-    reads the 1000 most traded shares one by one (~25 minutes, saved every 50, so a restart carries on)."""
+    """Momentum shares, PAPER ONLY (owner 23 Dec): one short step every 10 minutes on trading evenings (16:20-23:00); on the last
+    evening of a month it reads the 1000 most traded shares one by one (~25 minutes, saved every 50, so a restart carries on)."""
     said = None
     while True:
         try:

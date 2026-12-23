@@ -1,4 +1,4 @@
-"""Momentum shares, PAPER ONLY (owner 23 Dec "कैश में शेयर खरीद के और वेट करके"): the 20 strongest of the 500 most traded NSE shares, equal money each, looked at four times a year.
+"""Momentum shares, PAPER ONLY (owner 23 Dec "कैश में शेयर खरीद के और वेट करके"): the 20 strongest of the 500 most traded NSE shares, equal money each, changed four times a year.
 
 Pure rules + one JSON file; no order route, no broker import. The signal runner calls day_job() on trading evenings after 16:20 IST; it never
 works between 09:00 and 15:45. Rule and 2006-2026 test: bot-king/momentum-plan-2026-12-23.md. Prices come once per evening: the list is made
@@ -149,7 +149,7 @@ def choose(ranked, held, slot, n=N, keep=KEEP):
 
 def new_state(now):
     return {"v": 1, "start": None, "cap": CAP, "cash": CAP, "pos": {}, "closed": [], "eq": [], "list": [], "funnel": [], "pending": None,
-            "scan": None, "last_scan": None, "marked": None, "done": None, "guard": {"on": True, "v": CAP, "m": ""}, "charges": 0.0, "div_note": 1, "at": int(now)}
+            "scan": None, "last_scan": None, "last_look": None, "marked": None, "done": None, "guard": {"on": True, "v": CAP, "m": ""}, "charges": 0.0, "div_note": 1, "at": int(now)}
 
 
 def value(st):
@@ -235,7 +235,7 @@ def mark(st, px, nifty, above200, day):
 
 def scan_due(st, day, next_day):
     """First list at once; then on the last trading evening of March, June, September and December (or the first evening after it when that one was missed)."""
-    if st.get("scan"):
+    if st.get("scan") and not st["scan"].get("look"):
         return True
     if (st.get("pending") or {}).get("new"):   # bought first; a sale that waits for a suspended share does not hold the next list back
         return False
@@ -260,11 +260,22 @@ def next_change(st):
     return d.isoformat()[:7]
 
 
+def look_due(st, day, next_day):
+    """The other month ends: the list is read again only to show which shares have dropped out of the first KEEP; nothing is bought or sold."""
+    sc = st.get("scan")
+    if sc and sc.get("look") and sc["d"] == day:
+        return True
+    if st.get("pending") or not st.get("last_scan") or next_day[:7] == day[:7]:
+        return False
+    seen = max(st["last_scan"], st.get("last_look") or "")
+    return (datetime.fromisoformat(day) - datetime.fromisoformat(seen)).days >= 20
+
+
 def view(st):
     """What the phone card needs, small (~5 KB)."""
     if not isinstance(st, dict) or st.get("v") != 1:
         return {"ok": False}
-    ranks = {r["sid"]: i + 1 for i, r in enumerate(st.get("list") or [])}
+    ranks = {r["sid"]: r["r"] for r in st.get("list") or []}
     rows = [{"s": p["sym"], "q": p["q"], "b": p["buy"], "p": p["px"], "d": p["d"], "r": ranks.get(sid), "g": round((p["q"] * p["px"] / p["cost"] - 1) * 100, 1),
              "old": p.get("stale", 0)} for sid, p in st["pos"].items()]
     rows.sort(key=lambda r: (r["r"] or 999, r["s"]))
@@ -277,8 +288,9 @@ def view(st):
     return {"ok": True, "at": st.get("at"), "start": st.get("start"), "cap": st["cap"], "v": round(v, 2), "cash": round(st["cash"], 2), "pct": round((v / st["cap"] - 1) * 100, 2),
             "nifty": None if nif is None else round(nif, 2), "guard": round((st["guard"]["v"] / st["cap"] - 1) * 100, 2) if eq else None, "guard_on": st["guard"]["on"],
             "rows": rows, "closed": st["closed"][-20:], "funnel": st.get("funnel") or [], "last_scan": st.get("last_scan"), "next": next_change(st),
+            "look": st.get("last_look"), "leave": [r["s"] for r in rows if (r["r"] or 999) > KEEP] if not pend else [],
             "wait": [names.get(s, s) for s in (pend or {}).get("new", [])], "out": [st["pos"][s]["sym"] for s in st["pos"] if pend and s not in pend["stay"]],
-            "scan": [sc.get("i", 0), len(sc.get("ids") or [])] if sc else None, "err": st.get("err"), "charges": round(st["charges"], 2),
+            "scan": [sc.get("i", 0), len(sc.get("ids") or [])] if sc and not sc.get("look") else None, "err": st.get("err"), "charges": round(st["charges"], 2),
             "worst": round(min([e[1] / max(x[1] for x in eq[:i + 1]) - 1 for i, e in enumerate(eq)] or [0]) * 100, 1)}
 
 
@@ -365,9 +377,10 @@ def day_job(io, now=None, p=None, sleep=time.sleep, budget_s=3000):
         st["marked"], st["at"] = day, int(now)
         save(st, p)
     nxt = io.next_day(day)
-    if scan_due(st, day, nxt):
+    trade = scan_due(st, day, nxt)
+    if trade or look_due(st, day, nxt):
         sc = st.get("scan")
-        if not sc or sc["d"] != day:   # a scan that did not end the same evening starts again on fresh prices
+        if not sc or sc["d"] != day or bool(sc.get("look")) == trade:   # a scan that did not end the same evening starts again on fresh prices
             seen, shares = io.shares()
             if len(shares) < 1200:
                 st["err"] = "सूची छोटी (%d)" % len(shares)
@@ -382,7 +395,7 @@ def day_job(io, now=None, p=None, sleep=time.sleep, budget_s=3000):
                 st["err"] = "भाव कम मिले (%d)" % len(ids)
                 save(st, p)
                 return "few-quotes"
-            sc = st["scan"] = {"d": day, "ids": ids, "names": {s: shares[s] for s in ids}, "q": {s: quotes[s] for s in ids}, "i": 0, "rows": [], "no": {}, "seen": seen, "eq": len(shares), "miss": []}
+            sc = st["scan"] = {"d": day, "look": not trade, "ids": ids, "names": {s: shares[s] for s in ids}, "q": {s: quotes[s] for s in ids}, "i": 0, "rows": [], "no": {}, "seen": seen, "eq": len(shares), "miss": []}
             save(st, p)
         t0 = time.time()
         while sc["i"] < len(sc["ids"]):
@@ -415,13 +428,14 @@ def day_job(io, now=None, p=None, sleep=time.sleep, budget_s=3000):
             save(st, p)
             return "scan-bad"
         ranked = rank(sc["rows"])
-        stay, new = choose(ranked, list(st["pos"]), value(st) / N)
         held = set(st["pos"])
-        st["list"] = [{"sid": r["sid"], "sym": r["sym"], "px": r["px"], "m6": round(r["m6"] * 100, 1), "m12": round(r["m12"] * 100, 1), "score": r["score"]}
+        st["list"] = [{"sid": r["sid"], "sym": r["sym"], "r": i + 1, "px": r["px"], "m6": round(r["m6"] * 100, 1), "m12": round(r["m12"] * 100, 1), "score": r["score"]}
                       for i, r in enumerate(ranked) if i < 3 * N or r["sid"] in held]
-        st["funnel"] = [sc["seen"], sc["eq"], len(sc["ids"]), len(sc["rows"]), len(ranked), len(stay) + len(new)]
-        st["no"] = sc["no"]
-        st["pending"], st["last_scan"], st["scan"], st["err"] = {"stay": stay, "new": new, "d": day}, day, None, None
+        st["no"], st["scan"], st["err"], st["last_look"] = sc["no"], None, None, day
+        if trade:
+            stay, new = choose(ranked, list(st["pos"]), value(st) / N)
+            st["funnel"] = [sc["seen"], sc["eq"], len(sc["ids"]), len(sc["rows"]), len(ranked), len(stay) + len(new)]
+            st["pending"], st["last_scan"] = {"stay": stay, "new": new, "d": day}, day
     st["done"], st["at"] = day, int(now)
     save(st, p)
     return "ok"
