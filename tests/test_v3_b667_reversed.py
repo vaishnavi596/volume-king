@@ -83,6 +83,37 @@ class Reversed(unittest.TestCase):
         d = self.bot.duel()
         self.assertEqual((d["o"]["n"], d["r"]["n"]), (1, 0))
 
+    def blocked(self, **flow):
+        """Two CALL trades run, the third signal (NIFTY CALL) is stopped by the direction rule."""
+        self.live |= {"a", "b"}
+        self.bot.state["day"] = ab.datetime.fromtimestamp(self.t[0], ab.IST).date().isoformat()
+        self.bot.state["taken"] = [{"id": k, "name": n, "side": "CE", "strike": 1, "t": self.t[0] - 60} for k, n in (("a", "SENSEX"), ("b", "BANKNIFTY"))]
+        for k, v in flow.items():
+            setattr(self.bot, k, v)
+        for _ in range(5):
+            self.bot.step()
+            self.t[0] += 20
+        self.assertEqual(self.opened, [])
+        return [w for w in self.bot.state["twins"] if w["kind"] in ("RD", "RX")]
+
+    def test_a_trade_the_direction_rule_stopped_is_written_down_once(self):
+        got = self.blocked()
+        self.assertEqual([(w["kind"], w["name"], w["side"], w["entry"], w["target"]) for w in got], [("RD", "NIFTY", "CE", 100.0, 105.0)])
+        self.assertEqual(got[0]["stop"], round(100 - ab.SIMPLE_STOP_PCT, 2))
+        self.assertEqual(self.bot.duel()["b"]["open"], 1)
+        self.assertEqual((self.bot.duel()["o"]["n"], self.bot.duel()["r"]["n"]), (0, 0))      # never mixed into the bot's own numbers
+        self.px["CE"] = 105.5
+        self.t[0] += 3
+        self.bot.fast_manage()
+        d = self.bot.duel()["b"]
+        self.assertEqual((d["n"], d["open"], d["w"], d["net"], d["tnet"]), (1, 0, 1, round(5 * got[0]["qty"] - 50), round(5 * got[0]["qty"] - 50)))
+        self.assertEqual(self.opened, [])
+
+    def test_a_trade_another_check_would_stop_too_is_marked(self):
+        got = self.blocked(_flow=lambda t, now: {"state": "ADVERSE", "s": -3, "t": now, "ev": {}})
+        self.assertEqual([(w["kind"], w["also"]) for w in got], [("RX", "flow")])
+        self.assertEqual(self.bot.duel()["b"]["n"], 0)
+
     def test_a_busy_day_does_not_push_a_running_record_out(self):
         w = self.enter()
         for k in range(450):
