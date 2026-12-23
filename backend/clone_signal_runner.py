@@ -2904,6 +2904,73 @@ def scanner_publish(now):
     return {"rows": len(rows), "top5": {k: len(v) for k, v in top.items()}, "super5": len(super5[:5])}
 
 
+class MomentumIO:
+    """What backend/momentum_paper.py needs from outside: prices through the gateway, the share list from Dhan's contract file."""
+
+    def __init__(self, key):
+        self.key = key
+
+    def nifty(self):
+        import momentum_paper as mp
+        now = time.time()
+        day = datetime.fromtimestamp(now, IST).date()
+        if regular_equity_day is not None and not regular_equity_day(datetime.fromtimestamp(now, IST)):
+            return []
+        bars = post("/clone-v2/market/daily", {"symbol": "NIFTY", "interval": 1, "from_date": (day - timedelta(days=399)).isoformat(),
+                                               "to_date": day.isoformat()}, self.key).get("bars") or []
+        if bars and mp.ist_day(bars[-1][0]) < day:
+            q = (post("/clone-v2/market/quotes", {"symbols": ["NIFTY", "BANKNIFTY", "SENSEX"]}, self.key).get("quotes") or {}).get("NIFTY") or {}
+            if q.get("ltp") and abs(q["ltp"] - bars[-1][4]) > 0.001:   # the same price as the last close = no session today
+                bars = mp.with_today(bars, [q["ltp"], 0], now)
+        return bars
+
+    def next_day(self, day):
+        d = datetime.fromisoformat(day).replace(tzinfo=IST)
+        for _i in range(12):
+            d += timedelta(days=1)
+            if regular_equity_day(d) if regular_equity_day is not None else d.weekday() < 5:
+                break
+        return d.date().isoformat()
+
+    def shares(self):
+        import momentum_paper as mp
+        tmp = LOT_FILE.parent / ("scrip-master-eq.%d.tmp" % os.getpid())
+        try:
+            master_download(tmp)
+            with open(tmp, encoding="utf-8", errors="replace", newline="") as fh:
+                return mp.shares_from_master(fh)
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    def quotes(self, ids):
+        return post("/clone-v2/market/eq-quotes", {"ids": ids}, self.key, timeout=40).get("quotes") or {}
+
+    def daily(self, sid):
+        return post("/clone-v2/market/eq-daily", {"ids": [sid]}, self.key).get("bars") or []
+
+
+def momentum_loop(key):
+    """Momentum shares, PAPER ONLY (owner 23 Dec): one short step every 10 minutes on trading evenings (16:20-23:00); four evenings a year it
+    reads the 1000 most traded shares one by one (~25 minutes, saved every 50, so a restart carries on)."""
+    said = None
+    while True:
+        try:
+            import momentum_paper as mp
+            if mp.quiet(time.time()):
+                word = mp.day_job(MomentumIO(key))
+                if word != said:
+                    said = word
+                    print("MOMENTUM", word, flush=True)
+        except Exception as exc:
+            if type(exc).__name__ != said:
+                said = type(exc).__name__
+                print("MOMENTUM failed", said, str(getattr(exc, "code", ""))[:4], flush=True)
+        time.sleep(600)
+
+
 def main():
     key = SSK_FILE.read_bytes().strip().decode("ascii")
     once = "--once" in sys.argv
@@ -2923,6 +2990,7 @@ def main():
         threading.Thread(target=ram_hist_loop, daemon=True).start()   # B576
         threading.Thread(target=move_study_loop, args=(key,), daemon=True).start()
         threading.Thread(target=telegram_loop, args=(key,), daemon=True).start()
+        threading.Thread(target=momentum_loop, args=(key,), daemon=True).start()
         if os.environ.get("BOTKING_SIM_ON") == "1" and os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim_bot.py")):   # B474 (owner 09 Dec): the simulator is OFF (it does not fit in 945 MB); live paper is the test
             threading.Thread(target=sim_loop, daemon=True).start()                     # B439
     previous, minute_index = None, 0

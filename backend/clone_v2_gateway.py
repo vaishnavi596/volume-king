@@ -2244,6 +2244,91 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         digest_write()   # always the newest numbers when the owner presses copy
         return paper_json(_dd.read(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")))
 
+    # ---- momentum shares, PAPER ONLY (owner 23 Dec): evening-only share prices for backend/momentum_paper.py; no order route ----
+    class EqIds(BaseModel):
+        ids: list = []
+    globals()['EqIds'] = EqIds
+
+    def _eq_evening(ids, most):
+        """Security ids of NSE shares, and never on a weekday 08:45-15:45: the four traded names own the Dhan budget then."""
+        n = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+        if n.weekday() < 5 and 8 * 60 + 45 <= n.hour * 60 + n.minute < 15 * 60 + 45:
+            raise HTTPException(423, "Evening only")
+        out = [str(x) for x in ids]
+        if not 1 <= len(out) <= most or len(set(out)) != len(out) or any(not (x.isascii() and x.isdecimal() and 0 < int(x) < 10 ** 9) for x in out):
+            raise HTTPException(422, "Invalid share ids")
+        return out
+
+    @app.post("/clone-v2/market/eq-quotes")
+    def market_eq_quotes(body: EqIds, x_botking_key: Optional[str] = Header(default=None)):
+        """Up to 1000 NSE shares in one quote call -> {id: [price, volume, open, high, low]}."""
+        authorized(x_botking_key)
+        ids = _eq_evening(body.ids, 1000)
+        with market_lock:
+            quota_guard()
+            remain = QUOTE_GAP - (time.monotonic() - last_request[0])
+            if 0 < remain <= QUOTE_GAP:
+                time.sleep(remain)
+            last_request[0] = time.monotonic()
+            dhan_count("qeq")
+            try:
+                raw = provider().batch_quote([("NSE_EQ", int(x)) for x in ids])
+            except HTTPException:
+                raise
+            except Exception as exc:
+                provider_read_error(exc, "Share quotes unavailable")
+        rows = ((raw or {}).get("data") or {}).get("NSE_EQ") if isinstance(raw, dict) and isinstance(raw.get("data"), dict) else None
+        out = {}
+        for x in ids:
+            r = rows.get(x) if isinstance(rows, dict) else None
+            if not isinstance(r, dict):
+                continue
+            o = r.get("ohlc") if isinstance(r.get("ohlc"), dict) else {}
+            v = [r.get("last_price"), r.get("volume"), o.get("open"), o.get("high"), o.get("low")]
+            v = [float(q) if type(q) in (int, float) and math.isfinite(q) and q >= 0 else 0.0 for q in v]
+            if v[0] > 0:
+                out[x] = v
+        return paper_json({"quotes": out})
+
+    @app.post("/clone-v2/market/eq-daily")
+    def market_eq_daily(body: EqIds, x_botking_key: Optional[str] = Header(default=None)):
+        """About one year of daily bars of one NSE share by security id (Dhan's daily list is adjusted for splits and bonuses). Not cached."""
+        authorized(x_botking_key)
+        sid = _eq_evening(body.ids, 1)[0]
+        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        quota_guard()
+        try:
+            r = provider().historical({"securityId": sid, "exchangeSegment": "NSE_EQ", "instrument": "EQUITY", "expiryCode": 0,
+                                       "fromDate": (today - timedelta(days=399)).isoformat(), "toDate": (today + timedelta(days=1)).isoformat()})
+        except HTTPException:
+            raise
+        except Exception as exc:
+            provider_read_error(exc, "Share history unavailable")
+        try:
+            cols = [r[k] for k in ("timestamp", "open", "high", "low", "close", "volume")]
+            if any(not isinstance(c, list) or len(c) != len(cols[0]) for c in cols) or len(cols[0]) > 600:
+                raise ValueError()
+            bars = [[int(b[0])] + [float(x) for x in b[1:]] for b in zip(*cols)]
+            if any(not all(math.isfinite(x) for x in b) or min(b[1:5]) <= 0 or b[5] < 0 for b in bars) or any(a[0] >= b[0] for a, b in zip(bars, bars[1:])):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise HTTPException(502, "Share history invalid") from None
+        return paper_json({"bars": bars})
+
+    @app.get("/clone-v2/snapshot/momentum")
+    def snapshot_momentum(key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
+        """The momentum card: holdings, value against NIFTY, how the list was made. Display only."""
+        authorized(key)
+        try:
+            try:
+                from . import momentum_paper as _mp
+            except ImportError:
+                import momentum_paper as _mp
+        except ImportError:
+            return paper_json({"ok": False, "reason": "NOT_INSTALLED"})
+        st = _mp.load()
+        return paper_json(_mp.view(st) if st else {"ok": False, "reason": "NOT_STARTED"})
+
     @app.get("/clone-v2/snapshot/shadow")
     def snapshot_shadow(key: Optional[str] = Header(default=None, alias="X-BotKing-Key")):
         """B512: today's shadow-measurement lines (ADX, time, strength vs NIFTY, gap, sector, VIX, OI, rank) for the phone card. Display only - never a vote."""
