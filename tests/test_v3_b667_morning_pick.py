@@ -148,15 +148,15 @@ class Market:
         self.stock = {n: {"ltp": 1000.0, "vol": 0, "open": 1000.0} for n in names}
         self.q, self.wants = {}, set()
         self.paper = PaperEngine(clock=lambda: self.now)
-        self.rec = PaperEngine(clock=lambda: self.now)
-        self.books = PaperBooks(self.paper, self.rec)
-        self.paper.quote_fn = self.rec.quote_fn = self.quote
+        self.m9book = PaperEngine(clock=lambda: self.now)
+        self.books = PaperBooks(self.paper, self.m9book)
+        self.paper.quote_fn = self.m9book.quote_fn = self.quote
         self.bot = mp.MorningBot(base, {
             "stock": lambda n: dict(self.stock[n], t=self.now) if n in self.stock else None, "chain": lambda n: {e: sorted(k) for e, k in mp.contracts_of(self.con, [n])[n].items()},
             "contract": lambda n, e, k, s: dict(zip(("seg", "sid", "lot"), self.con["%s|%s|%g|%s" % (n, e, k, s)])) if "%s|%s|%g|%s" % (n, e, k, s) in self.con else None,
             "quote": self.quote, "want": lambda a, b: self.wants.add(b), "alive": lambda t: True, "trading_day": lambda t: True, "open": self.open,
             "position": lambda i: next((dict(p) for p in self.paper.positions if p["id"] == i), None), "close": self.paper.close, "index": lambda n: 0.25, "vix": lambda: {"ltp": 11.0},
-            "old": lambda since: {"n": 0}}, clock=lambda: self.now)
+            "duel": lambda: {"since": D1, "o": {"n": 3, "tn": 9, "tnet": -40}, "r": {"n": 2}}}, clock=lambda: self.now)
 
     def quote(self, seg, sid):
         q = self.q.get(sid, (40.0, 40.2))
@@ -363,6 +363,7 @@ class Morning(unittest.TestCase):
         self.assertEqual(v["picks"][0]["n"], "N03")
         self.assertEqual(v["ready"]["n"], [12, 12, 11])
         self.assertEqual(v["idx"][0], ["NIFTY", 0.25])
+        self.assertEqual((v["both"]["m"]["n"], v["both"]["m"]["open"], v["both"]["o"]["tnet"], v["both"]["r"]["n"]), (1, 1, -40, 2))
         self.assertLess(len(json.dumps(v)), 20000)
 
     def test_sixty_bad_trades_stop_new_ones(self):

@@ -11,9 +11,8 @@ def data(cards):
 
 
 def on(cards):
-    """True while the 09:31 version is the one that trades on paper: the old pool board and pick board leave Home."""
-    v = data(cards)
-    return bool(v) and v.get("mode") == "morning"
+    """True when the server has the 09:31 version: Home shows the morning's names, the four fixed names sit on top of the Watchlist."""
+    return data(cards) is not None
 
 
 def num(v):
@@ -142,9 +141,10 @@ class Page:
 
     def paper_check(self, v):
         s, w = v.get("sum") or {}, (44, 44, 62, 52)
-        old_rec = v.get("mode") == "morning"
         rows = [self.cells([self.txt(" ", 11, self.MUTED)] + [self.txt(x, 11, self.MUTED) for x in ("सौदे", "जीत", "औसत", "खर्च")], w)]
-        for name, d, bold in (("सुबह वाला नियम (%s)" % ("पेपर" if old_rec else "सिर्फ़ रिकॉर्ड"), s.get("m") or {}, True), ("पुराने 4 (%s)" % ("सिर्फ़ रिकॉर्ड" if old_rec else "पेपर"), s.get("old") or {}, False)):
+        o = (v.get("both") or {}).get("o") or {}
+        old = {"n": o.get("tn") or 0, "w": o.get("tw") or 0, "avg": round(o["tnet"] / float(o["tn"])) if o.get("tn") else None}
+        for name, d, bold in (("सुबह वाला नियम", s.get("m") or {}, True), ("पुराना बोट", old, False)):
             n = d.get("n") or 0
             rows.append(self.cells([self.txt(name, 12, self.WHITE if bold else self.MUTED, bold), self.txt(n, 12, self.WHITE, bold), self.txt("%d%%" % round(100.0 * d["w"] / n) if n and num(d.get("w")) else "–", 12, self.WHITE, bold),
                                     self.txt(rs(d.get("avg")) if n else "–", 12, self.sgn_col(d.get("avg")) if n else self.MUTED, bold), self.txt(rs(d.get("cost"), False) if n and num(d.get("cost")) else "–", 12, self.MUTED, bold)], w))
@@ -159,6 +159,22 @@ class Page:
         if c.get("paused"):
             rows.append(self.txt("पहली जाँच में औसत बहुत कमज़ोर रहा, इसलिए नए सौदे रुके हैं, रिकॉर्ड चालू है", 11, self.RED, True))
         return [self.head("पेपर जाँच का हाल"), self.box(rows)]
+
+    # ---- the two bots side by side ----
+    def both(self, v):
+        """One table under the day's account: the old bot, the same trades the other way round (record only), the 09:31 version."""
+        b, w = v.get("both") or {}, (32, 50, 62, 66)
+        if not b.get("m"):
+            return []
+        rows = [self.cells([self.txt(" ", 11, self.MUTED)] + [self.txt(x, 11, self.MUTED) for x in ("सौदे", "जीत/हार", "आज नेट", "कुल नेट")], w)]
+        for name, k, bold in (("पुराना बोट", "o", True), ("उल्टा होता तो", "r", False), ("सुबह 09:31", "m", True)):
+            d = b.get(k) or {}
+            n, tn, col = d.get("n") or 0, d.get("tn") or 0, self.WHITE if bold else self.GOLD
+            rows.append(self.cells([self.txt(name, 12, col, bold), self.txt(n, 12, self.WHITE, bold), self.txt("%d/%d" % (d.get("w") or 0, d.get("l") or 0), 12, self.WHITE, bold),
+                                    self.txt(rs(d.get("net")) if n else "–", 12, self.sgn_col(d.get("net")) if n and num(d.get("net")) else self.MUTED, bold),
+                                    self.txt(rs(d.get("tnet")) if tn else "–", 12, self.sgn_col(d.get("tnet")) if tn and num(d.get("tnet")) else self.MUTED, bold)], w))
+        rows.append(self.txt("उल्टा: वही सौदे दूसरी तरफ़, स्टॉप 5% टारगेट 5%, सिर्फ़ रिकॉर्ड", 10, self.MUTED))
+        return [self.head("दोनों बोट, अलग-अलग", "पेपर • खर्च काटकर"), self.box(rows)]
 
     # ---- hedge record ----
     def hedge_title(self, v):
@@ -243,24 +259,17 @@ class Page:
 
     # ---- all of it ----
     def home(self, v, today, act):
-        """act: go_watch(e), ask_skip(name, on), ask_mode(mode), ask_close(id, name)."""
+        """act: go_watch(e), ask_skip(name, on), ask_close(id, name)."""
         ft = self.ft
-        out = [self.market(v, act["go_watch"])]
-        if v.get("mode") != "morning":
-            out = [self.txt("सुबह वाला रूप अभी सिर्फ़ रिकॉर्ड पर है, पेपर में पुराने 4 चल रहे हैं", 11, self.GOLD, True)]
+        out = self.both(v) + [self.market(v, act["go_watch"])]
         out += self.chosen(v, act.get("ask_close"))
         out.append(self.fold("m9_hedge", self.hedge_title(v), self.hedge(v), True))
         out += self.paper_check(v)
         d = (v.get("ready") or {}).get("for")
         title = "आज की तैयार सूची (कल की शाम 7 बजे के बाद)" if d == today else "अगले दिन की तैयार सूची" if d and d > today else "कल की तैयार सूची (शाम 7 बजे के बाद)"
         out.append(self.fold("m9_ready", title, self.ready(v, today, act["ask_skip"])))
-        if v.get("mode") == "morning":
-            out.append(ft.Container(content=self.pair(self.txt("वॉचलिस्ट: 3 इंडेक्स + %d शेयर" % ((v.get("ready") or {}).get("n") or [36])[0], 13, self.ORANGE, True), self.txt("›", 14, self.MUTED)), bgcolor=self.PANEL, padding=9,
+        out.append(ft.Container(content=self.pair(self.txt("वॉचलिस्ट: 3 इंडेक्स + %d शेयर" % ((v.get("ready") or {}).get("n") or [36])[0], 13, self.ORANGE, True), self.txt("›", 14, self.MUTED)), bgcolor=self.PANEL, padding=9,
                                     border_radius=10, border=ft.border.all(1, self.BORDER), on_click=act["go_watch"]))
-        to = "old4" if v.get("mode") == "morning" else "morning"
-        out.append(self.fold("m9_mode", "कौन सा बोट पेपर में चले", [
-            self.txt("अभी: %s" % ("सुबह 09:31 वाला नियम। पुराने 4 नाम का बोट सिर्फ़ रिकॉर्ड लिखता है।" if to == "old4" else "पुराने 4 नाम का बोट। सुबह वाला नियम सिर्फ़ रिकॉर्ड लिखता है।"), 11, self.WHITE),
-            ft.OutlinedButton("पुराने 4 को वापस पेपर में लाएँ" if to == "old4" else "सुबह वाले नियम को पेपर में लाएँ", on_click=lambda e: act["ask_mode"](to), height=34)]))
         if v.get("err"):
             out.append(self.txt("सुबह वाले हिस्से में गड़बड़: " + str(v["err"])[:60], 10, self.RED))
         return ft.Column(out, spacing=4)

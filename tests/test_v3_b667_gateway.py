@@ -1,4 +1,4 @@
-"""B667: the gateway glue of the 09:31 version - books, mode switch, endpoints. Runs in its own process because the paper threads start with it."""
+"""B667: the gateway glue of the 09:31 version - the two paper books, endpoints. Runs in its own process because the paper threads start with it."""
 import importlib.util
 import json
 import os
@@ -22,29 +22,32 @@ key = b"k" * 40
 app = g.create_app(key_bytes=key, market_feed_factory=lambda: None, market_registry={"BSE": ("NSE_EQ", 1), "INFY": ("NSE_EQ", 2)})
 c = TestClient(app)
 h = {"X-BotKing-Key": key.decode()}
-bot, paper, rec, out = app.state.morning_bot, app.state.paper_engine, app.state.paper_rec, {}
+bot, paper, m9, out = app.state.morning_bot, app.state.paper_engine, app.state.paper_m9, {}
 bot.load_ready()
 out["chain"] = bot.deps["chain"]("BSE")
 ct = bot.deps["contract"]("BSE", "2026-12-29", 2500.0, "CE")
 p = bot.deps["open"]("BSE", "2026-12-29", 2500.0, "CE", ct, 100.0, 75.0, [99.5, 100.0])
-out["lane"] = c.get("/clone-v2/paper/book", headers=h).json()["lane"]
-q = rec.open_option("INFY 1500 CE 29Dec26", {"seg": "NSE_FNO", "sid": 900}, 400, 1, 20, 18, 22)
-out["lane2"] = c.get("/clone-v2/paper/book", headers=h).json()["lane"]
-rec.close(q["id"], 21)
-out["main"] = [(x["symbol"], x["src"], x["carry"], x["target"]) for x in paper.open_positions()]
+paper.set_settings(100, True)
+q = paper.open_option("BSE 2500 CE 29Dec26", {"seg": "NSE_FNO", "sid": 104}, 375, 1, 100, 93, 105)   # the old bot in the same option: neither sees the other
+app.state.books.observe({"BSE 2500 CE 29Dec26": 92.0})
+out["both"] = (len(paper.open_positions()), len(m9.open_positions()), paper.orders()["orders"][0]["reason"])
+try:
+    paper.open_option("BSE 2500 CE 29Dec26", {"seg": "NSE_FNO", "sid": 104}, 375, 1, 100, 93, 105)
+    out["limit"] = "open"
+except ValueError:
+    out["limit"] = "stopped"
+p2 = bot.deps["open"]("BSE", "2026-12-29", 2600.0, "CE", bot.deps["contract"]("BSE", "2026-12-29", 2600.0, "CE"), 50.0, 37.5, [49.5, 50.0])
+m9.last_price["BSE 2600 CE 29Dec26"] = 55.0
+out["hand"] = c.post("/clone-v2/paper/close", headers=h, json={"id": p2["id"]}).json()["position"]["status"]
+out["main"] = [(x["symbol"], x["src"], x["carry"], x["target"]) for x in m9.open_positions()]
 bot.deps["close"](p["id"], 110.0, "TIME_1514")
 out["closed"] = (bot.deps["position"](p["id"])["status"], bot.deps["position"](p["id"])["net_pnl"])
 v = c.get("/clone-v2/paper/cards", headers=h).json()
-out["cards"] = (v["morning"]["mode"], v["morning"]["ready"]["n"], v["live_orders_enabled"])
-b = c.get("/clone-v2/paper/book", headers=h).json()["orders"]
-out["bot"] = [x["bot"] for x in b]
+out["cards"] = (v["morning"]["both"]["m"]["n"], v["morning"]["ready"]["n"], v["live_orders_enabled"])
 out["skip"] = c.post("/clone-v2/morning/skip", headers=h, json={"name": "BSE", "on": True}).json()["skip"]
 out["bad"] = c.post("/clone-v2/morning/skip", headers=h, json={"name": "XX", "on": True}).status_code
-out["mode"] = c.post("/clone-v2/morning/mode", headers=h, json={"mode": "old4"}).json()["mode"]
-bot.deps["open"]("BSE", "2026-12-29", 2500.0, "CE", ct, 100.0, 75.0, [99.5, 100.0])
-out["rec"] = (len(paper.open_positions()), len(rec.open_positions()))
-out["badmode"] = c.post("/clone-v2/morning/mode", headers=h, json={"mode": "live"}).status_code
-out["noauth"] = c.post("/clone-v2/morning/mode", json={"mode": "morning"}).status_code
+out["noauth"] = c.post("/clone-v2/morning/skip", json={"name": "BSE"}).status_code
+out["nomode"] = c.post("/clone-v2/morning/mode", headers=h, json={"mode": "old4"}).status_code
 out["files"] = sorted(f for f in os.listdir(os.path.dirname(os.environ["BOTKING_PAPER_STATE_FILE"])) if "paper" in f)
 print("OUT" + json.dumps(out))
 sys.stdout.flush()
@@ -54,7 +57,7 @@ os._exit(0)
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi") and importlib.util.find_spec("httpx"), "fastapi is not installed here")
 class Gateway(unittest.TestCase):
-    def test_books_mode_and_routes(self):
+    def test_two_books_and_routes(self):
         with tempfile.TemporaryDirectory() as d:
             env = dict(os.environ, BOTKING_PRIVATE_DIR=d, BOTKING_PAPER_POLL="1", BOTKING_PAPER_STATE_FILE=os.path.join(d, "paper.json"), BOTKING_OPTION_CONTRACTS=os.path.join(d, "option-contracts.json"),
                        BOTKING_CLONE_DEVICES_FILE=os.path.join(d, "devices.json"), BOTKING_PIN_FILE=os.path.join(d, "pin.json"), BOTKING_BRAIN_FILE=os.path.join(d, "brain.sqlite3"))
@@ -64,13 +67,13 @@ class Gateway(unittest.TestCase):
         o = json.loads(line[3:])
         self.assertEqual(o["chain"], {"2026-12-29": [2400.0, 2500.0, 2600.0, 2700.0, 2800.0]})
         self.assertEqual(o["main"], [["BSE 2500 CE 29Dec26", "M931", False, None]])
-        self.assertEqual((o["lane"], o["lane2"]), ([], ["INFY"]))
+        self.assertEqual(o["both"], [0, 1, "STOP_LOSS"])
+        self.assertEqual((o["limit"], o["hand"]), ("stopped", "CLOSED"))      # the old bot's day limit is reached, the 09:31 version still opened one
         self.assertEqual(o["closed"], ["CLOSED", 3700.0])
-        self.assertEqual(o["cards"], ["morning", [2, 2, 1], False])
-        self.assertEqual((o["bot"], o["skip"], o["bad"], o["mode"]), ([True], ["BSE"], 422, "old4"))
-        self.assertEqual((o["rec"], o["badmode"]), ([0, 1], 422))
+        self.assertEqual(o["cards"], [0, [2, 2, 1], False])
+        self.assertEqual((o["skip"], o["bad"], o["nomode"]), (["BSE"], 422, 404))
         self.assertIn(o["noauth"], (401, 403))
-        self.assertIn("paper.json.rec.json", o["files"])
+        self.assertIn("paper.json.m931.json", o["files"])
 
 
 if __name__ == "__main__":

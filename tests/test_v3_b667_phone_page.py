@@ -54,9 +54,10 @@ def pick(n, s, **k):
     return d
 
 
-V = {"v": 1, "mode": "morning", "day": "2026-12-24", "st": "picked", "vol_x": 3.0, "idx": [["NIFTY", -0.2], ["BANKNIFTY", 0.1], ["SENSEX", None]],
+V = {"v": 1, "both": {"m": {"n": 1, "open": 1, "w": 0, "l": 0, "net": 1930, "tn": 4, "tw": 1, "tnet": -480}, "o": {"n": 12, "open": 1, "w": 5, "l": 6, "net": -1210, "tn": 40, "tw": 20, "tnet": -3000},
+     "r": {"n": 11, "open": 0, "w": 7, "l": 4, "net": 640, "tn": 38, "tw": 19, "tnet": 900}}, "day": "2026-12-24", "st": "picked", "vol_x": 3.0, "idx": [["NIFTY", -0.2], ["BANKNIFTY", 0.1], ["SENSEX", None]],
      "picks": [pick("BSE", "CE"), pick("INFY", "PE", id=None, miss="ख़रीद-बिक्री का फ़र्क़ बड़ा", net=-850)],
-     "sum": {"m": {"n": 4, "w": 1, "avg": -120, "cost": 90, "worst": -900}, "old": {"n": 0}, "buy": {"n": 4, "w": 1, "avg": -120, "worst": -900}, "hedge": {"n": 4, "w": 2, "avg": 40, "worst": -300}},
+     "sum": {"m": {"n": 4, "w": 1, "avg": -120, "cost": 90, "worst": -900}, "buy": {"n": 4, "w": 1, "avg": -120, "worst": -900}, "hedge": {"n": 4, "w": 2, "avg": 40, "worst": -300}},
      "check": {"n": 4, "of": 60, "paused": False}, "card": [3, 2.6, 1.8],
      "ready": {"for": "2026-12-24", "data": "2026-12-23", "n": [36, 35, 31], "top": [{"n": "BSE", "rng": 3.1, "m15": 0.21, "cost": 20200, "spr": 0.5}], "ok": ["TCS"], "out": [["ADANIENT", "लॉट महँगा"]], "skip": ["TCS"]}}
 
@@ -64,7 +65,7 @@ V = {"v": 1, "mode": "morning", "day": "2026-12-24", "st": "picked", "vol_x": 3.
 class Phone(unittest.TestCase):
     def home(self, **k):
         self.asked = []
-        act = {"go_watch": None, "ask_skip": lambda *a: self.asked.append(a), "ask_mode": lambda *a: self.asked.append(a), "ask_close": lambda *a: self.asked.append(a)}
+        act = {"go_watch": None, "ask_skip": lambda *a: self.asked.append(a), "ask_close": lambda *a: self.asked.append(a)}
         return page().home(dict(V, **k), "2026-12-24", act).text()
 
     def test_home_after_0931(self):
@@ -72,6 +73,13 @@ class Phone(unittest.TestCase):
         for s in ("NIFTY ▼0.2%", "BANKNIFTY ▲0.1%", "SENSEX –", "आज के चुने नाम: 1", "+₹1,930 (+16%)", "₹41.0 → ₹47.6", "स्टॉप -25%", "टारगेट नहीं, 15:14 पर बंद", "सुबह वॉल्यूम 3.8 गुना",
                   "सिर्फ़ रिकॉर्ड: ख़रीद-बिक्री का फ़र्क़ बड़ा", "बाकी 34 शेयर: वॉल्यूम 3 गुना से कम, सौदा नहीं", "पेपर जाँच का हाल", "4 / 60", "वॉचलिस्ट: 3 इंडेक्स + 36 शेयर"):
             self.assertIn(s, t)
+
+    def test_both_bots_side_by_side(self):
+        t = self.home()
+        for s in ("दोनों बोट, अलग-अलग", "पुराना बोट", "-₹1,210", "-₹3,000", "5/6", "उल्टा होता तो", "7/4", "+₹640", "+₹900", "सुबह 09:31", "-₹480", "स्टॉप 5% टारगेट 5%, सिर्फ़ रिकॉर्ड", "-₹75"):
+            self.assertIn(s, t)
+        t = self.home(both={"m": {"n": 0, "net": 0}, "o": None, "r": None})
+        self.assertIn("0/0", t)
 
     def test_second_try_has_its_own_place(self):
         t = self.home(picks=V["picks"] + [pick("BSE", "PE", id=None, two=1, miss="स्टॉप के बाद दूसरा, सिर्फ़ रिकॉर्ड")], sum=dict(V["sum"], two={"n": 2, "w": 1, "avg": 150}))
@@ -92,21 +100,21 @@ class Phone(unittest.TestCase):
         self.assertIn("आज सौदा नहीं", self.home(st="none", picks=[]))
         self.assertIn("0 से 5 नाम", self.home(st="wait", picks=[]))
         self.assertIn("तैयार सूची नहीं बनी थी", self.home(st="noready", picks=[], ready=None))
-        self.assertIn("पुराने 4 चल रहे हैं", self.home(mode="old4"))
+        self.assertNotIn("दोनों बोट", self.home(both={}))
         self.assertIn("भाव नहीं मिला", self.home(picks=[pick("BSE", "CE", h={"no": "noquote"})]))
         self.assertIn("शुरू" if False else "भाव का इंतज़ार", self.home(picks=[pick("BSE", "CE", net=None, pct=None, px=None, h=None)]))
 
     def test_old_server_changes_nothing(self):
         self.assertIsNone(mpg.data({"board": {}}))
         self.assertFalse(mpg.on(None))
-        self.assertFalse(mpg.on({"morning": dict(V, mode="old4")}))
+        self.assertTrue(mpg.on({"morning": V}))
 
     def test_wiring(self):
         src = open(os.path.join(ROOT, "src", "main.py"), encoding="utf-8").read()
         self.assertIn('desk_host("morning",morning_home)', src)
         self.assertIn("watch_index_board(),", src)
         gw = open(os.path.join(ROOT, "src", "clone_v2_gateway.py"), encoding="utf-8").read()
-        self.assertIn('"morning/skip","morning/mode"', gw)
+        self.assertIn('"morning/skip"', gw)
 
 
 @unittest.skipUnless(importlib.util.find_spec("flet"), "flet is not installed here")
@@ -116,8 +124,8 @@ class RealFlet(unittest.TestCase):
         ui = {k: "#112233" for k in ("WHITE", "GOLD", "GREEN", "RED", "MUTED", "BORDER", "PANEL", "PANEL2", "BG", "CALL", "PUT", "NAME", "ORANGE", "LIVE")}
         ui.update(txt=lambda s, size=12, color=None, bold=False: ft.Text(str(s), size=size, color=color), ctxt=lambda parts, *a: ft.Text(spans=[ft.TextSpan(str(x)) for x, _c in parts]),
                   sgn_col=lambda v: "#112233", fold=lambda key, title, controls, default_open=False: ft.ExpansionTile(title=ft.Text(title), controls=list(controls)))
-        act = {"go_watch": lambda e: None, "ask_skip": lambda *a: None, "ask_mode": lambda *a: None, "ask_close": lambda *a: None}
-        for k in ({}, {"st": "wait", "picks": []}, {"mode": "old4"}, {"ready": None}, {"picks": [pick("BSE", "CE", net=None, pct=None, px=None, h=None)]}):
+        act = {"go_watch": lambda e: None, "ask_skip": lambda *a: None, "ask_close": lambda *a: None}
+        for k in ({}, {"st": "wait", "picks": []}, {"both": {"m": {"n": 0}, "o": None, "r": None}}, {"ready": None}, {"picks": [pick("BSE", "CE", net=None, pct=None, px=None, h=None)]}):
             def walk(c):
                 c.before_update() if hasattr(c, "before_update") else None
                 for x in c._get_children() or []:

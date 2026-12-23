@@ -6998,7 +6998,7 @@ def app_main(page:ft.Page):
             ab_status.controls.append(note("बोट की स्थिति आ रही है…"));return
         if not st.get("ok",True) and not st.get("names"):
             ab_status.controls.append(note("स्थिति नहीं मिली"));return
-        ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"चालू" if st.get("enabled") else "बंद")+(" • सिर्फ़ रिकॉर्ड, पेपर में सुबह 09:31 वाला नियम है" if v3_morning_page.on(desk_cache.get("cards")) else ""),12,NAME_COL,True))   # B667
+        ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"चालू" if st.get("enabled") else "बंद"),12,NAME_COL,True))
         ab_summary[0]=(bool(st.get("enabled")),st.get("trades_today",0),st.get("max_day","?"))
         for nm,v in (st.get("names") or {}).items():
             ab_status.controls.append(txt("%s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s"%(nm,v.get("box","—"),v.get("filter","—"),v.get("cats","—"),v.get("why","")),11,MUTED))
@@ -12031,8 +12031,6 @@ console.log('BOT KING Lightweight Charts ready');
         page.open(dlg)
     def morning_ask_skip(name,on):
         morning_ask(("%s हटाएँ?" if on else "%s वापस लाएँ?")%name,"अगली सुबह 09:31 पर यह नाम "+("नहीं चुना जाएगा, सिर्फ़ रिकॉर्ड होगा।" if on else "फिर से चुना जा सकेगा।"),"morning_skip",name,on)
-    def morning_ask_mode(mode):
-        morning_ask("बोट बदलें?",("पुराने 4 नाम का बोट फिर पेपर में सौदे करेगा, सुबह वाला नियम सिर्फ़ रिकॉर्ड लिखेगा।" if mode=="old4" else "सुबह 09:31 वाला नियम पेपर में सौदे करेगा, पुराने 4 सिर्फ़ रिकॉर्ड होंगे।")+" खुले सौदे अपनी जगह चलते रहेंगे।","morning_mode",mode)
     def morning_ask_close(pid,name):
         def yes(e):
             page.close(dlg);page.run_task(paper_server_close,pid);request_desk_refresh(True)
@@ -12042,7 +12040,7 @@ console.log('BOT KING Lightweight Charts ready');
     def morning_home():
         v=v3_morning_page.data(desk_cache.get("cards"))
         if not v:return ft.Container()   # an old server: Home stays as it was
-        try:return card(morning_ui().home(v,time.strftime("%Y-%m-%d",time.gmtime(time.time()+19800)),{"go_watch":lambda e:navigate_to(4),"ask_skip":morning_ask_skip,"ask_mode":morning_ask_mode,"ask_close":morning_ask_close}))
+        try:return card(morning_ui().home(v,time.strftime("%Y-%m-%d",time.gmtime(time.time()+19800)),{"go_watch":lambda e:navigate_to(4),"ask_skip":morning_ask_skip,"ask_close":morning_ask_close}))
         except Exception as exc:
             log_error("morning_home",exc);return card(txt("सुबह वाला हिस्सा नहीं बन सका: "+type(exc).__name__,11,RED))
     def watch_index_board():
@@ -12050,7 +12048,7 @@ console.log('BOT KING Lightweight Charts ready');
         def build():
             rows=pool_board_rows() if morning_on() else None
             if not rows:return ft.Container()
-            return remembered_fold("watch_idx","NIFTY, BANKNIFTY, SENSEX, BSE • पुराना बोट सिर्फ़ रिकॉर्ड पर",[pool_board_view(rows)],True)
+            return remembered_fold("watch_idx","NIFTY, BANKNIFTY, SENSEX, BSE • पुराना बोट",[pool_board_view(rows)],True)
         return desk_host("board_watch",build)
     def picks_card():
         """B359: the 11-row board is rebuilt only when the server's board changed (it is ~100 controls; rebuilding it on every Home paint caused 1-3 s stalls)."""
@@ -13113,7 +13111,6 @@ console.log('BOT KING Lightweight Charts ready');
         book=desk_cache.get("book") or {}
         orders=book.get("orders") or []
         opens=[o for o in orders if o.get("status")=="OPEN"]
-        _m9=[o for o in opens if o.get("src")=="M931"] if v3_morning_page.data(desk_cache.get("cards")) else []   # B667: shown as cards of their own right below; here only in the totals
         # B320 (owner 02 Dec): after the phone was locked for 1-2 minutes the server link drops for a moment; the heading must NOT vanish
         # (that shifted the page so Home looked scrolled to Super Five). Keep the last known book and say it is reconnecting.
         _reconnecting=not clone_v2_gateway.connected
@@ -13166,7 +13163,7 @@ console.log('BOT KING Lightweight Charts ready');
             if _cl:out.append(closed_tile("कटे सौदे (आज) %d"%len(_cl),_cl))   # B366: folded by default
             if time.time()-ab_last[0]>20:
                 ab_last[0]=time.time();page.run_task(ab_load)   # the auto-bot status is read from the server here too (not only on the Options page)
-            if not morning_on():out.extend(bot_lines())   # copies, never the Options card's own controls
+            out.extend(bot_lines())   # copies, never the Options card's own controls
             return out
         if not opens:
             _rows=day_rows()   # B320 (owner 02 Dec): the heading is fixed - it shows even before any order (zero result + auto-bot status)
@@ -13204,8 +13201,6 @@ console.log('BOT KING Lightweight Charts ready');
                 len(_man),format(_mi,",.0f"),"+" if _mf>=0 else "-",format(abs(_mf),",.0f"),len(_bot),format(_bi,",.0f"),"+" if _bf>=0 else "-",format(abs(_bf),",.0f")),11,MUTED))
         if _unk:rows.append(txt("⚠ सर्वर अपडेट बाक़ी: मैनुअल/ऑटो का निशान अभी नहीं आ रहा (%d सौदे)"%len(_unk),11,GOLD,True))
         rows.extend(waiting_block())   # B374
-        _bot=[x for x in _bot if x not in _m9]   # B667
-        if _m9 and not (_bot or _man or _unk):rows.append(note("आज के %d सौदे नीचे \"आज के चुने नाम\" में हैं"%len(_m9)))
         _sorted_opens=sorted(_unk[:12],key=lambda x:x.get("opened_at") or 0)+sorted(_man[:12],key=lambda x:x.get("opened_at") or 0)+sorted(_bot[:12],key=lambda x:x.get("opened_at") or 0)
         _last_grp=[None]
         for _i,o in enumerate(_sorted_opens,1):

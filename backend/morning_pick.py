@@ -47,8 +47,8 @@ CHECK_AVG_PCT = -8.0
 OPEN_M, PICK_M, PICK_LAST_M, TRY_LAST_M, OUT_M = 9 * 60 + 15, 9 * 60 + 31, 9 * 60 + 34, 9 * 60 + 37, 15 * 60 + 14
 SECOND_WAIT_S, SECOND_LAST_M, SECOND_TRY_M = 300, 14 * 60 + 30, 5
 READY_FROM_M, READY_LAST_M = 19 * 60 + 10, 8 * 60 + 58
-READY_FILE, VOL_FILE, SPREAD_FILE, STATE_FILE, MODE_FILE, DAYS_FILE, CARD_FILE = (
-    "morning-ready.json", "morning-vol16.json", "morning-spread.json", "morning-state.json", "morning-mode.json", "morning-days.jsonl", "morning-card.json")
+READY_FILE, VOL_FILE, SPREAD_FILE, STATE_FILE, DAYS_FILE, CARD_FILE = (
+    "morning-ready.json", "morning-vol16.json", "morning-spread.json", "morning-state.json", "morning-days.jsonl", "morning-card.json")
 WHY = {"day": "आज का भाव नहीं आया", "bars": "कैंडल अधूरी", "vol": "वॉल्यूम का इतिहास कम", "contract": "ऑप्शन की सूची में नहीं", "costly": "लॉट महँगा", "cheap": "लॉट बहुत सस्ता",
        "spread": "ख़रीद-बिक्री का फ़र्क़ बड़ा", "skip": "आपने हटाया", "side": "एक तरफ़ 3 पहले से", "max": "5 पहले से", "noquote": "ऑप्शन का भाव नहीं मिला",
        "engine": "पेपर इंजन ने मना किया", "paused": "पहली जाँच में रुका", "ready": "तैयार सूची से बाहर",
@@ -92,12 +92,6 @@ def write_json(path, doc):
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, separators=(",", ":"), ensure_ascii=False)
     os.replace(tmp, path)
-
-
-def mode_of(base):
-    """"morning" = the 09:31 version trades in the paper book and the old four-name bot is only recorded; "old4" = the other way round."""
-    m = read_json(os.path.join(base, MODE_FILE)).get("mode")
-    return m if m in ("morning", "old4") else "morning"
 
 
 # ---------------- evening side (signal runner) ----------------
@@ -488,15 +482,6 @@ class MorningBot:
                 self.ready, self.ready_mt = d, mt
         return self.ready
 
-    def mode(self):
-        return mode_of(self.base) if self.base else "morning"
-
-    def set_mode(self, mode):
-        if mode not in ("morning", "old4"):
-            raise ValueError("mode")
-        write_json(self.path(MODE_FILE), {"mode": mode, "at": int(self.clock())})
-        return mode
-
     def set_skip(self, name, on):
         """The owner takes one name off the list of the coming morning (or puts it back). No effect once that morning's picks are made."""
         with self.lock:
@@ -841,11 +826,22 @@ class MorningBot:
                "buy": self._stat([(x["d"], x["net"]) for x in pair]), "hedge": self._stat([(x["d"], x["h"]) for x in pair])}
         if real:
             out["m"]["cost"] = round(sum(x["cost"] for x in real) / float(len(real)))
-        try:
-            out["old"] = self.deps["old"](self.s.get("since"))
-        except Exception:
-            out["old"] = {"n": 0}
         return out
+
+    def today(self, day):
+        """The 09:31 version's own trades of the day (running ones at their price now) and since the start, for the table beside the old bot."""
+        t = [x for x in day.get("trades") or [] if x.get("id") and x.get("d") == day.get("d")]
+        done, tot = [x["net"] for x in t if x["st"] == "out"], self._stat([(x["d"], x["net"]) for x in self.s["closed"] if x.get("real")])
+        return {"n": len(t), "open": len(t) - len(done), "w": sum(1 for v in done if v > 0), "l": sum(1 for v in done if v <= 0),
+                "net": sum(x["net"] for x in t if num(x.get("net"))), "tn": tot["n"], "tw": tot.get("w", 0), "tnet": tot.get("sum", 0)}
+
+    def both(self, day):
+        """{"m": the 09:31 version, "o": the old bot, "r": the old bot's trades the other way round (record only)}"""
+        try:
+            d = self.deps["duel"]() or {}
+        except Exception:
+            d = {}
+        return {"m": self.today(day), "o": d.get("o"), "r": d.get("r"), "since": d.get("since")}
 
     def _show(self, t):
         h = t.get("h") or {}
@@ -866,9 +862,9 @@ class MorningBot:
             day = self.s["day"] if self.s["day"].get("d") == day_of(now) else {}
             rows = r.get("rows") or {}
             card = [v for _k, v in sorted((read_json(self.path(CARD_FILE)).get("days") or {}).items())] if self.base else []
-            pub = {"v": 1, "at": int(now), "mode": self.mode(), "day": day.get("d"), "st": day.get("st") or "wait", "pick_at": day.get("at"),
+            pub = {"v": 1, "at": int(now), "day": day.get("d"), "st": day.get("st") or "wait", "pick_at": day.get("at"),
                    "picks": [self._show(t) for t in day.get("trades") or [] if t["d"] == day.get("d") or t["st"] == "open"],
-                   "idx": [[n, self.deps["index"](n)] for n in ("NIFTY", "BANKNIFTY", "SENSEX")], "sum": self.totals(), "check": self.check(), "vol_x": VOL_X, "err": self.err,
+                   "idx": [[n, self.deps["index"](n)] for n in ("NIFTY", "BANKNIFTY", "SENSEX")], "sum": self.totals(), "both": self.both(day), "check": self.check(), "vol_x": VOL_X, "err": self.err,
                    "ready": {"for": r.get("for"), "data": r.get("data"), "made": r.get("made"), "n": r.get("n"),
                              "top": [dict(n=n, **{k: rows[n].get(k) for k in ("rng", "m15", "cost", "est", "spr")}) for n in r.get("top") or [] if n in rows],
                              "ok": [n for n in rows if rows[n].get("ok") and n not in (r.get("top") or [])],
@@ -889,7 +885,7 @@ def report_lines(base, now):
     day = s.get("day") or {}
     hm = lambda x: ist(x).strftime("%H:%M") if x else "-"
     out = ["M9|%s|सूची %s के लिए, डेटा %s, बनी %s, तैयार %s|आज %s %s @%s%s" % (
-        "09:31 पेपर में, पुराने 4 सिर्फ़ रिकॉर्ड" if mode_of(base) == "morning" else "पुराने 4 पेपर में, 09:31 सिर्फ़ रिकॉर्ड", str(r.get("for") or "-")[5:], str(r.get("data") or "-")[5:],
+        "09:31 और पुराना बोट, दोनों पेपर में", str(r.get("for") or "-")[5:], str(r.get("data") or "-")[5:],
         hm(r.get("made")), "/".join(str(x) for x in reversed(r.get("n") or [])) or "-", str(day.get("d") or "-")[5:],
         {"wait": "इंतज़ार", "picked": "चुने", "none": "कोई नहीं", "nodata": "डेटा नहीं मिला", "noready": "सूची नहीं थी", "done": "पूरा"}.get(day.get("st"), "-"), hm(day.get("at")), "")]
     for t in (day.get("trades") or [])[:12]:

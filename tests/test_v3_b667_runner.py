@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "src")]
@@ -44,14 +43,6 @@ class Runner(unittest.TestCase):
         self.assertFalse(rn.daily_evening_due(ts(2026, 12, 23, 20, 0), ts(2026, 12, 23, 19, 2)))
         self.assertFalse(rn.daily_evening_due(ts(2026, 12, 25, 20, 0), old))   # holiday
 
-    def test_the_0931_trades_get_no_extra_candle_calls(self):
-        book = {"orders": [{"status": "OPEN", "symbol": "TCS 4000 CE 29Dec26"}], "lane": ["NIFTY"]}
-        with mock.patch.object(rn, "gateway_get", lambda *a, **k: book):
-            self.assertEqual(rn.open_order_names("k", {"TCS", "NIFTY"}), ["NIFTY"])
-        book.pop("lane")
-        with mock.patch.object(rn, "gateway_get", lambda *a, **k: book):
-            self.assertEqual(rn.open_order_names("k", {"TCS", "NIFTY"}), ["TCS"])   # an older gateway
-
     def test_the_contract_list_is_marked_for_two_expiries(self):
         src = (ROOT / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")
         self.assertEqual(rn.STOCK_EXPIRIES, 2)
@@ -66,10 +57,12 @@ class Runner(unittest.TestCase):
             now = ts(2026, 12, 24, 16, 0)
             self.assertEqual(sr._m9_lines(base, now)[0], "M9|09:31 वाला रूप: अभी सूची नहीं बनी")
             mp.write_json(str(base / mp.READY_FILE), {"for": "2026-12-24", "data": "2026-12-23", "made": ts(2026, 12, 23, 19, 10), "n": [36, 35, 31], "rows": {}})
-            (rt / "paper_state.json.rec.json").write_text(json.dumps({"positions": [{"status": "CLOSED", "closed_at": now, "net_pnl": -200.0, "spread_cost": 40.0}]}))
+            (rt / "paper_state.json.m931.json").write_text(json.dumps({"positions": [{"status": "CLOSED", "closed_at": now, "net_pnl": -200.0, "spread_cost": 40.0}]}))
+            (rt / "paper_state.json.auto.json").write_text(json.dumps({"duel": {"since": "2026-12-24", "d": "2026-12-24", "o": {"a": -400.0, "b": 250.0, "c": None}, "r": {"a": 300.0}, "tot": {"o": [2, 1, 10.0], "r": [2, 0, -90.0]}}}))
             out = sr._m9_lines(base, now)
+            self.assertIn("M9D|12-24|सीधा n2 w1 -150 कुल n4 w2 -140|उल्टा5/5 n1 w1 +300 कुल n3 w1 +210|12-24 से", out)
             self.assertIn("तैयार 31/35/36", out[0])
-            self.assertIn("M9R|रिकॉर्ड-किताब आज n1 w0 नेट -200|भाव-फ़र्क़ का खर्च औसत ₹40 (1 नापे)", out)
+            self.assertIn("M9R|09:31-किताब आज n1 w0 नेट -200|भाव-फ़र्क़ का खर्च औसत ₹40 (1 नापे)", out)
 
 
 if __name__ == "__main__":

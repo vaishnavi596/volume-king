@@ -1498,22 +1498,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         from server_paper_positions import PaperBooks, PaperEngine, scenarios as paper_scenarios
         import morning_pick as mpick
     paper = PaperEngine(os.environ.get("BOTKING_PAPER_STATE_FILE"))
-    # B667 (owner 23 Dec): the record book beside the paper book. While the 09:31 version trades (mode "morning") the old four-name bot runs on
-    # unchanged but opens here; mode "old4" swaps the two. Hand trades and board taps always go to the paper book.
-    paper_rec = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".rec.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)
-    books = PaperBooks(paper, paper_rec)
+    # B667 (owner 23 Dec 12:59 "हाँ, जोड़ दो"): the 09:31 version trades in a paper book of its own, beside the old four-name bot. Two books, so an open
+    # trade, a limit or a loss of one never stops the other, and the two results never mix. Hand trades and board taps are in the first book as always.
+    paper_m9 = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".m931.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)
+    books = PaperBooks(paper, paper_m9)
     m9 = {"bot": None}
 
     def m9_base():
         return os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
-
-    def m9_mode():
-        return mpick.mode_of(m9_base()) if os.environ.get("BOTKING_PAPER_POLL") == "1" and os.environ.get("BOTKING_M931", "1") != "0" else "old4"
-
-    def m9_ids():
-        """Paper positions the 09:31 version opened (they count as bot trades: no hand-trade protection, no money guard)."""
-        with paper.lock:
-            return {p["id"] for p in paper.positions[-300:] if p.get("src") == mpick.SRC}
 
     class PaperOpen(BaseModel):
         symbol: str
@@ -1554,15 +1546,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _ids = set(app.state.auto_bot.taken_ids())   # B644: never waits > 2 s for the bot's lock (phone TIMEOUTs 10:49-12:09)
             for _o in (book.get("orders") or []):
                 if isinstance(_o, dict):
-                    _o["bot"] = _o.get("id") in _ids or _o.get("src") == mpick.SRC
-        except Exception:
-            pass
-        try:   # B667: names whose candles the runner keeps extra fresh: the old bot's recorded trades still need it, the 09:31 trades never do (no extra Dhan call)
-            _lane = []
-            for _b in books.all():
-                with _b.lock:
-                    _lane += [str(_p["symbol"]).split()[0] for _p in _b.open_positions() if _p.get("src") != mpick.SRC]
-            book["lane"] = sorted(set(_lane))
+                    _o["bot"] = _o.get("id") in _ids
         except Exception:
             pass
         return paper_json(book)
@@ -1599,7 +1583,6 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _bot_ids = app.state.auto_bot.taken_ids()   # B644
         except Exception:
             _bot_ids = []
-        _bot_ids = set(_bot_ids or ()) | m9_ids()   # B667
         payload = _sc.build(paper.orders(), time.time(), paper.price_age(), _bot_ids)
         try:   # B327: the live pool board rides along with the cards the phone already fetches (no new route, no new poller)
             payload["board"] = app.state.auto_bot.board()
@@ -1621,10 +1604,6 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         on: bool = True
     globals()['MorningSkipIn'] = MorningSkipIn
 
-    class MorningModeIn(BaseModel):
-        mode: str
-    globals()['MorningModeIn'] = MorningModeIn
-
     @app.get("/clone-v2/morning/status")
     def morning_status(x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
@@ -1640,18 +1619,6 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return paper_json({"skip": m9["bot"].set_skip(body.name, body.on), "morning": m9["bot"].view()})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-
-    @app.post("/clone-v2/morning/mode")
-    def morning_mode(body: MorningModeIn, x_botking_key: Optional[str] = Header(default=None)):
-        """B667: which of the two trades on paper ("morning" / "old4"); the other one is only recorded. Open trades stay in the book they are in."""
-        authorized(x_botking_key)
-        if m9["bot"] is None:
-            raise HTTPException(409, "MORNING_OFF")
-        try:
-            m9["bot"].set_mode(body.mode)
-        except ValueError:
-            raise HTTPException(422, "mode must be morning or old4") from None
-        return paper_json({"mode": body.mode, "morning": m9["bot"].view()})
 
     @app.get("/clone-v2/paper/study")
     def paper_study(x_botking_key: Optional[str] = Header(default=None)):
@@ -1933,7 +1900,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def paper_close(body: PaperClose, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         try:
-            pos = paper.close(body.id, body.price)
+            pos = books.of(body.id).close(body.id, body.price)   # B667: also a 09:31 trade closed by hand
         except KeyError:
             raise HTTPException(404, "Open paper position not found") from None
         except ValueError as exc:
@@ -2148,9 +2115,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 raise HTTPException(422, "प्रतीक्षा-भाव मौजूदा प्रीमियम (%.2f) से नीचे रखें; तुरंत खरीदना हो तो खाली छोड़ें" % entry)
             entry = float(body.limit)
         label = "%s %g %s %s" % (body.underlying, body.strike, body.side, body.expiry.strftime("%d%b%y"))
-        _book = paper_rec if getattr(quote_mode, "v", "") == "bot" and not getattr(quote_mode, "hand", False) and m9_mode() == "morning" else paper   # B667
         try:
-            pos = _book.open_option(label, {"seg": contract["seg"], "sid": contract["sid"]},
+            pos = paper.open_option(label, {"seg": contract["seg"], "sid": contract["sid"]},
                                     contract["lot"], body.lots, entry, body.stop, body.target,
                                     [lv.dict() for lv in body.levels], body.target_avg,
                                     option_levels_expiry(), body.stop_avg, pending, body.partial_pct)
@@ -2593,8 +2559,6 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     _l = _ab.taken_ids(strict=True)   # B644: never blocks the advice call > 2 s; a busy bot = skip this protect round
                     _known = _l is not None
                     bot_ids = set(_l or [])
-                if pos.get("src") == mpick.SRC:   # B667
-                    bot_ids.add(pos["id"])
                 ch = advisor.auto_protect_changes(pos, item) if (_known and pos["id"] not in bot_ids and os.environ.get("BOTKING_MANUAL_AUTOPROTECT", "1") != "0") else {}
                 if ch:
                     paper.edit_levels(pos["id"], ch)
@@ -2613,7 +2577,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                         _l2 = _ab2.taken_ids(strict=True)   # B644: busy bot = skip this guard round (counted again next round)
                         _known2 = _l2 is not None
                         _bot_ids2 = set(_l2 or [])
-                    if _known2 and pos["id"] not in _bot_ids2 and pos.get("src") != mpick.SRC:
+                    if _known2 and pos["id"] not in _bot_ids2:
                         _gs = advice_state.setdefault("guard", {})
                         _g = _gs.setdefault(pos["id"], {"n": 0, "t": 0})
                         _ev = mflow.flow(auto_flow(name), now)
@@ -2808,7 +2772,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             else:
                 bot_ids = set()
             with paper.lock:
-                mine = [dict(p) for p in paper.open_positions() if p.get("id") not in bot_ids and p.get("src") != mpick.SRC]
+                mine = [dict(p) for p in paper.open_positions() if p.get("id") not in bot_ids]
             for p in mine:
                 nm = str(p["symbol"]).split()[0] if p.get("kind") == "OPTION" else p["symbol"]
                 if p.get("kind") != "OPTION":
@@ -3387,7 +3351,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             except Exception:
                 pass
             try:
-                pnl = (paper_rec if m9_mode() == "morning" else paper)._today_net()   # B667: the money of the same bot whose trades are counted above
+                pnl = paper._today_net()
             except Exception:
                 pnl = None
             try:
@@ -3764,16 +3728,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             quote_mode.v = ""
         return json.loads(res.body.decode("utf-8"))["position"]
 
-    def auto_position(pos_id):   # B667: here and below the bot's trade is looked up in the book it was opened in (books.of)
-        eng = books.of(pos_id)
-        with eng.lock:
-            p = next((dict(x) for x in eng.open_positions() if x["id"] == pos_id), None)
-            return p, (eng.last_price.get(p["symbol"]) if p else None)
+    def auto_position(pos_id):
+        with paper.lock:
+            p = next((dict(x) for x in paper.open_positions() if x["id"] == pos_id), None)
+            return p, (paper.last_price.get(p["symbol"]) if p else None)
 
     def auto_post_watch(pos_id):   # B518
-        eng = books.of(pos_id)
-        with eng.lock:
-            p = next((x for x in eng.positions if x.get("id") == pos_id), None)
+        with paper.lock:
+            p = next((x for x in paper.positions if x.get("id") == pos_id), None)
         ins = (p or {}).get("instrument")
         if isinstance(ins, dict) and ins.get("seg") is not None and ins.get("sid") is not None:
             app_post_watch[pos_id] = (str(ins["seg"]), str(ins["sid"]), time.time() + 3900)
@@ -3806,9 +3768,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def auto_px_src(pos_id):
         """B553: where the open trade's price came from: ("tick" | "rest", seconds ago) or None."""
-        eng = books.of(pos_id)
-        with eng.lock:
-            p = next((x for x in eng.open_positions() if x.get("id") == pos_id), None)
+        with paper.lock:
+            p = next((x for x in paper.open_positions() if x.get("id") == pos_id), None)
         hit = px_src_seen.get(p["symbol"]) if p else None
         return (hit[0], round(time.time() - hit[1], 1)) if hit else None
 
@@ -3817,25 +3778,24 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def auto_advice(pos_id):
         """B346: the SAME live opinion the order book shows (advisor.assess) - the bot acts on it too."""
-        eng = books.of(pos_id)
-        with eng.lock:
-            p = next((dict(x) for x in eng.open_positions() if x["id"] == pos_id), None)
+        with paper.lock:
+            p = next((dict(x) for x in paper.open_positions() if x["id"] == pos_id), None)
         if not p:
             return None
         name = str(p["symbol"]).split()[0] if p.get("kind") == "OPTION" else p["symbol"]
         ctx = advice_context(name)
         if not ctx:
             return None
-        return advisor.assess(p, ctx, time.time(), eng.last_price.get(p["symbol"]))
+        return advisor.assess(p, ctx, time.time(), paper.last_price.get(p["symbol"]))
 
     def auto_tag(pos_id, tag):   # B498
-        books.of(pos_id).set_tag(pos_id, tag)
+        paper.set_tag(pos_id, tag)
 
     def auto_edit_stop(pos_id, stop):
-        books.of(pos_id).edit_levels(pos_id, {"stop": stop})
+        paper.edit_levels(pos_id, {"stop": stop})
 
     def auto_drop_levels(pos_id):
-        books.of(pos_id).edit_levels(pos_id, {"levels": []})   # B377: the bot cancels its not-yet-filled averaging level when the picture turns
+        paper.edit_levels(pos_id, {"levels": []})   # B377: the bot cancels its not-yet-filled averaging level when the picture turns
 
     _study_cache = {"t": 0.0, "doc": {}}
 
@@ -3880,16 +3840,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return {"expiry": r.get("expiry"), "rows": rows} if rows else None
 
     def auto_pending(pos_id):   # B383: a waiting order's own price and the live premium
-        eng = books.of(pos_id)
-        with eng.lock:
-            p = next((x for x in eng.pending_positions() if x["id"] == pos_id), None)
-            return ({"limit": p.get("limit"), "ltp": eng.last_price.get(p["symbol"])} if p else None)
+        with paper.lock:
+            p = next((x for x in paper.pending_positions() if x["id"] == pos_id), None)
+            return ({"limit": p.get("limit"), "ltp": paper.last_price.get(p["symbol"])} if p else None)
 
     def auto_reprice(pos_id, limit):
-        return books.of(pos_id).set_limit(pos_id, limit)
+        return paper.set_limit(pos_id, limit)
 
     def auto_close(pos_id, price, reason="MANUAL"):
-        books.of(pos_id).close(pos_id, price, reason)
+        paper.close(pos_id, price, reason)
 
     def auto_vix():
         try:
@@ -3902,9 +3861,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     def auto_result(pos_id):
         """Net P&L of a CLOSED paper position; None while it is still open/pending or unknown."""
-        eng = books.of(pos_id)
-        with eng.lock:
-            p = next((x for x in eng.positions if x["id"] == pos_id), None)
+        with paper.lock:
+            p = next((x for x in paper.positions if x["id"] == pos_id), None)
             if not p or p.get("status") != "CLOSED":
                 return None
             v = p.get("net_pnl") if isinstance(p.get("net_pnl"), (int, float)) else p.get("pnl")
@@ -3919,16 +3877,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return {n: mpick.daily_with_today(d, minute.get(n), day) for n, d in daily.items()}, minute   # B667: with today's bar (it was a day behind every evening)
 
     def auto_closed_info(pos_id):
-        eng = books.of(pos_id)
-        with eng.lock:
-            p = next((x for x in eng.positions if x["id"] == pos_id), None)
+        with paper.lock:
+            p = next((x for x in paper.positions if x["id"] == pos_id), None)
             if not p or p.get("status") not in ("CLOSED", "CANCELLED"):
                 return None
             v = p.get("net_pnl") if isinstance(p.get("net_pnl"), (int, float)) else p.get("pnl")
             return {"reason": p.get("reason"), "exit": p.get("exit"), "pnl": v, "closed_at": p.get("closed_at")}
 
     def auto_open_ids():
-        return books.open_ids()
+        with paper.lock:
+            return {p["id"] for p in paper.positions if p.get("status") in ("OPEN", "PENDING")}
 
     def auto_last_price(name):
         """B328: last known price for the pool board when the quote lane is quiet (market closed): the quote table row (any age), else the last 1-minute close."""
@@ -3964,7 +3922,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "tag": auto_tag, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
-                    "edit_stop": auto_edit_stop, "edit_levels": lambda pid, ch: books.of(pid).edit_levels(pid, ch), "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "sig_px": paper.set_sig, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
+                    "edit_stop": auto_edit_stop, "edit_levels": lambda pid, ch: paper.edit_levels(pid, ch), "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "sig_px": paper.set_sig, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
                     "fresh": auto_fresh, "want_fresh": auto_want, "px_src": auto_px_src, "delta": auto_delta,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
 
@@ -4006,15 +3964,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     @app.post("/clone-v2/auto/take")
     def auto_take(body: AutoTakeIn, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
-        quote_mode.hand = True   # B667: the owner's own tap trades in the paper book in either mode
         try:
             return paper_json(auto.take_pick(body.name, body.mode if body.mode in ("now", "wait") else None))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from None
-        finally:
-            quote_mode.hand = False
 
     # ---- B667: the 09:31 version (paper only) ----
     def m9_row(seg, sid):
@@ -4042,17 +3997,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return _m9_ch["by"].get(name)
 
     def m9_open(name, exp, strike, side, contract, entry, stop, ba):
-        eng = paper if m9_mode() == "morning" else paper_rec
-        pos = eng.open_option("%s %g %s %s" % (name, strike, side, date.fromisoformat(exp).strftime("%d%b%y")),
+        pos = paper_m9.open_option("%s %g %s %s" % (name, strike, side, date.fromisoformat(exp).strftime("%d%b%y")),
                               {"seg": contract["seg"], "sid": contract["sid"]}, contract["lot"], 1, entry, stop, None)
-        eng.set_carry(pos["id"], False)   # if this module ever misses 15:14, the engine's own 15:15 square-off closes it
-        eng.mark(pos["id"], src=mpick.SRC, at_bid=True, ba=ba, tag="सुबह 09:31")
+        paper_m9.set_carry(pos["id"], False)   # if this module ever misses 15:14, the engine's own 15:15 square-off closes it
+        paper_m9.mark(pos["id"], src=mpick.SRC, at_bid=True, ba=ba, tag="सुबह 09:31")
         return pos
 
     def m9_position(pos_id):
-        eng = books.of(pos_id)
-        with eng.lock:
-            return next((dict(x) for x in eng.positions if x["id"] == pos_id), None)
+        with paper_m9.lock:
+            return next((dict(x) for x in paper_m9.positions if x["id"] == pos_id), None)
 
     def m9_index(name):
         k = known.get(name)
@@ -4065,17 +4018,6 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except (KeyError, TypeError, ValueError):
             return None
 
-    def m9_old(since):
-        """The old four-name bot over the same days, trade by trade: its record book (and the paper book for the days it traded there)."""
-        ids = set(auto.taken_ids() or [])
-        rows = []
-        for b in books.all():
-            with b.lock:
-                rows += [(mpick.day_of(p["closed_at"]), p["net_pnl"]) for p in b.positions
-                         if p.get("status") == "CLOSED" and p.get("src") != mpick.SRC and (b is paper_rec or p["id"] in ids) and type(p.get("net_pnl")) in (int, float)
-                         and since and mpick.day_of(p["closed_at"]) >= since]
-        return mpick.MorningBot._stat(rows)
-
     def m9_trading_day(now):
         d = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
         return d.weekday() < 5 and not (known_trading_holiday is not None and known_trading_holiday(d))
@@ -4083,12 +4025,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def m9_want(seg, sid):
         bank_want[(str(seg), str(sid))] = time.time() + 600
 
-    paper.quote_fn = paper_rec.quote_fn = m9_row
+    paper.quote_fn = paper_m9.quote_fn = m9_row
     if os.environ.get("BOTKING_PAPER_POLL") == "1" and os.environ.get("BOTKING_M931", "1") != "0":
         m9["bot"] = mpick.MorningBot(m9_base(), {
             "stock": m9_stock, "chain": m9_chain, "contract": option_contract, "quote": m9_row, "want": m9_want, "position": m9_position, "open": m9_open,
             "alive": lambda now: ws_feed.get("obj") is not None and _ws_alive(ws_feed["obj"], now), "trading_day": m9_trading_day,
-            "close": lambda pid, px, why: books.of(pid).close(pid, px, why), "index": m9_index, "vix": auto_vix, "old": m9_old})
+            "close": paper_m9.close, "index": m9_index, "vix": auto_vix, "duel": auto.duel})
 
     def m9_loop():
         while True:
@@ -4172,7 +4114,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     app.state.paper_engine = paper
     app.state.auto_bot = auto
     app.state.morning_bot = m9["bot"]
-    app.state.paper_rec = paper_rec
+    app.state.paper_m9, app.state.books = paper_m9, books
     app.state.brain_memory = brain
     app.state.paper_poll_once = paper_poll_once
     app.state.paper_fast_once = paper_fast_once

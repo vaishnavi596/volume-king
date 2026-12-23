@@ -964,34 +964,34 @@ def scenarios(entry, lots, lot_size, levels, stop, target, target_avg, stop_avg=
 
 
 class PaperBooks:
-    """B667: the paper book plus the record book, seen as one by the price loops and by the bot. The record book holds what is only written down (the old
-    four-name bot while the 09:31 version trades, or the other way round); the app's money figures, limits and order list read the paper book alone."""
+    """B667: the paper book (old bot, hand trades) and the 09:31 version's own paper book, seen as one by the price loops only. Money, limits and order
+    lists stay apart, so nothing in one book can stop a trade in the other."""
 
-    def __init__(self, main, rec):
-        self.main, self.rec = main, rec
-        rec.get_settings = main.get_settings      # same square-off rule; the record is never cut short by the day's loss limit of the other book
-        rec.daily_loss_limit = lambda: None
+    def __init__(self, main, m9):
+        self.main, self.m9 = main, m9
+        m9.get_settings = main.get_settings      # same square-off rule; the day's loss limit counts the first book alone
+        m9.daily_loss_limit = lambda: None
 
     def all(self):
-        return (self.main, self.rec)
+        return (self.main, self.m9)
 
     def of(self, pos_id):
         """The book that holds this position (the paper book when nobody knows it)."""
-        with self.rec.lock:
-            if any(p.get("id") == pos_id for p in reversed(self.rec.positions)):
-                return self.rec
+        with self.m9.lock:
+            if any(p.get("id") == pos_id for p in reversed(self.m9.positions)):
+                return self.m9
         return self.main
 
     def open_instruments(self):
-        out = dict(self.rec.open_instruments())
+        out = dict(self.m9.open_instruments())
         out.update(self.main.open_instruments())
         return out
 
     def open_symbols(self):
-        return list(dict.fromkeys(list(self.main.heartbeat()["open_symbols"]) + sorted(self.rec.open_instruments())))
+        return list(dict.fromkeys(list(self.main.heartbeat()["open_symbols"]) + sorted(self.m9.open_instruments())))
 
     def pending_positions(self):
-        return self.main.pending_positions() + self.rec.pending_positions()
+        return self.main.pending_positions() + self.m9.pending_positions()
 
     def observe(self, prices, lows=None):
         out = []
@@ -1005,11 +1005,4 @@ class PaperBooks:
         return out
 
     def expire_due(self):
-        return self.main.expire_due() + self.rec.expire_due()
-
-    def open_ids(self):
-        ids = set()
-        for b in self.all():
-            with b.lock:
-                ids |= {p["id"] for p in b.positions if p.get("status") in ("OPEN", "PENDING")}
-        return ids
+        return self.main.expire_due() + self.m9.expire_due()
