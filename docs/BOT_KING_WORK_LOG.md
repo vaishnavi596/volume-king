@@ -3706,3 +3706,10 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 ## B665 (23 Dec 2026, owner "जिस हिसाब से वॉच लिस्ट में है उसी हिसाब से डैशबोर्ड में भी") - phone only
 - Home pool board: the direction badge ("▲ तेज़ी 75%", "▼ मंदी 80%", plain "• उलझा" / "• वोट कम" / "• वोट नहीं") and the box line (only the stronger side of each box, 50/50 when equal, — when empty, "n/4 बॉक्स") are the watchlist card's own code (side_pill, watch_box_line).
 - Left out: x/4 filter groups beside the badge (a different count from n/4 boxes). Price, day trend word, strip, reason line and the tap to Options are unchanged. No server or trading change.
+
+## B666 (23 Dec 2026) - Home stall place + old-report label (owner 10:28 "जोड़ दो", 10:45 "दोनों जारी करो": ship after 15:45), phone only
+- New src/v3_freeze_watch.py (FreezeBook). The watchdog samples the loop from 0.6 s of a stall (tick 0.25 s); the beat after a stall of 1.5-8 s writes seconds, page and place. Before, the place was looked for only after 1.5 s on a 0.5 s tick, so the 1.5-1.7 s stalls had none.
+- A gap while the app is off the screen or within 4 s of a hide / pause / resume is counted apart ("पीछे N"): 23 Dec 09:42:42 came 2 s after hide.
+- FZ|n = stalls since the app was opened (it was the length of a list capped at 12), then "पीछे N", the places by count, the last 3 stalls.
+- Copied report: when the server answers with its last report (its "note": RAM low / new one being built) line 2 says so with the time and age, and the message after copying says it too (23 Dec: the 10:25 copy held the 10:19 report).
+- No trading rule, no server file. Tests: test_v3_b666_freeze_place.py (real stalled loop), test_v3_b666_old_report_label.py; b659 pin updated.

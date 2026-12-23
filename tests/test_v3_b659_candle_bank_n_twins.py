@@ -93,7 +93,7 @@ class DoctorAndOps(unittest.TestCase):
 
     def test_freeze_names_thread_and_report_kinds(self):
         src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn(' धागा (पेज %s, %.1fs): %s', src)
+        self.assertIn('where="धागा "+" | ".join(_busy[:2])', src)   # B666: the busy thread is now the stall's place, written by the beat after it
         self.assertIn('fetched=time.monotonic()', src)
         self.assertIn('"P8", "N1", "N2")', (ROOT / "backend" / "auto_bot.py").read_text(encoding="utf-8"))
 

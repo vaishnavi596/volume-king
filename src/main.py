@@ -54,6 +54,7 @@ import v3_server_desk as desk
 import v3_doctor_summary as doctor_sum
 import v3_doctor_guard
 import v3_tree_patch
+from v3_freeze_watch import FreezeBook
 import v3_server_candles
 import v3_capital
 import v3_inline_advice as inadv
@@ -12608,6 +12609,7 @@ console.log('BOT KING Lightweight Charts ready');
         return desk_tile("report","सर्वर रिपोर्ट • कॉपी करें",desk_report_body,None,False)
     # ---- B279: smart Doctor (one scan, errors first) + server control (whitelisted actions) ----
     freeze_log=[]   # B320: filled by the freeze watchdog (defined below, near the pollers)
+    freeze_book=FreezeBook()   # B666: count + place of every stall, pauses of an app off the screen kept apart
     freeze_file=Path(str(STATE)).parent/"freeze.log"   # B326: kept on disk, so a stall is still there after the app is closed and reopened
     def freeze_save(line):
         try:
@@ -13507,6 +13509,12 @@ console.log('BOT KING Lightweight Charts ready');
             code=await desk_fetch("server_report","code")   # B582 (owner 15 Dec): ONE coded report (BK1 day lines, BK2, server, day totals, orders, checks) instead of three long word reports + a separate short button
             if isinstance(code,dict) and code.get("kind")=="code" and code.get("text"):
                 parts=["BOT KING V3 • पूरी रिपोर्ट (कोड) • "+stamp+" • ऐप "+str(APP_VERSION),str(code.get("text")).strip()]
+                _old_rep=None
+                try:   # B666: the server's own "this is the last report, not a new one" goes on top of the copy
+                    import v3_report_codes as _rc_old
+                    _old_rep=_rc_old.old_line(code,time.time())
+                    if _old_rep:parts.insert(1,_old_rep)
+                except Exception as exc:log_error("report_old_line",exc)
                 r=doctor_cache.get("result") or {}
                 _dr=[f for f in (r.get("errors") or [])+(r.get("warnings") or []) if isinstance(f,dict)]
                 if not desk_cache.get("shadow") and clone_v2_gateway.connected:desk_cache["shadow"]=await desk_keep("server_shadow") or desk_cache.get("shadow")
@@ -13529,7 +13537,7 @@ console.log('BOT KING Lightweight Charts ready');
                         _ph.append("HP|"+"|".join(_hp))
                     except Exception as exc:log_error("report_hp",exc)
                     _fz=(["पिछली "+x for x in freeze_prev[-2:]]+list(freeze_log))[-3:]
-                    _ph.append("FZ|n%d"%len(freeze_log)+("|"+"|".join(str(x)[:(140 if " धागा " in str(x) or " अटका " in str(x) else 70)] for x in _fz) if _fz else ""))   # B659: the thread / place of a freeze needs more room
+                    _ph.append("FZ|n%d"%freeze_book.n+freeze_book.tail()+("|"+"|".join(str(x)[:150] for x in _fz) if _fz else ""))   # B666: n = stalls since the app was opened (it was the list's cap of 12), then the places
                     try:   # B617 fix 14: DS = phone copy of every page - restored keys / age at open, saves, fails, last save
                         _ds=desk_disk_stat
                         _ph.append("DS|खुला:%s%s|सेव %d|फ़ेल %d|आख़िरी %s|%s"%(_ds.get("restored","-"),(" %dमि पुराना"%(_ds["age"]//60)) if isinstance(_ds.get("age"),int) else "",
@@ -13550,7 +13558,7 @@ console.log('BOT KING Lightweight Charts ready');
                 text="\n".join(parts)
                 page.set_clipboard(text)
                 prefs["report_copied_at"]=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M");save()   # B601: Home shows the last copy time
-                page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))));return
+                page.open(ft.SnackBar(content=ft.Text("कॉपी हो गई, पर "+_old_rep.lstrip("⚠ ").replace("|"," • ") if _old_rep else "पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))));return
             parts=["BOT KING V3 • पूरी रिपोर्ट • "+stamp+" • ऐप "+str(APP_VERSION)]   # an older server without the coded report: the old word report
             parts.append("== हिसाब ==\n"+("\n".join(desk_period_lines()) or "—"))
             seen_lines=set()   # B549: the three server reports share most lines; each line is copied once (the 20:47 copy was 131k chars, 3x the same)
@@ -15831,8 +15839,9 @@ console.log('BOT KING Lightweight Charts ready');
                 try:
                     diagnostics.append(time.strftime("%H:%M:%S")+" लूप %d सेकंड मरा रहा (ऐप सक्रिय माना गया, पेज %s)"%(_gap,current[0]));del diagnostics[:-60]
                 except Exception:pass
-            if 1.5<_gap<=8.0:   # B322: a longer gap is the phone being asleep / app suspended, not a freeze
-                freeze_log.append(time.strftime("%H:%M:%S")+" लूप %.1f सेकंड रुका था (पेज %s)"%(_gap,current[0]));del freeze_log[:-12];freeze_save(freeze_log[-1])
+            _fz_hit=freeze_book.beat(_gap,_now,bool(lifecycle_background[0] or not app_active[0]))   # B322: a gap over 8 s is the phone being asleep; B666: with its place, and none while the app is off the screen
+            if _fz_hit:
+                freeze_log.append(time.strftime("%H:%M:%S")+" %.1f सेकंड रुका (पेज %s): %s"%(_fz_hit[0],current[0],_fz_hit[1]));del freeze_log[:-12];freeze_save(freeze_log[-1])
             await asyncio.sleep(0.25)
     def freeze_watchdog():
         import threading as _th,sys as _sys,os as _os
@@ -15840,7 +15849,7 @@ console.log('BOT KING Lightweight Charts ready');
         _tick=_th.Event()   # Event.wait, not time.sleep: tests that patch time.sleep must not see this thread
         _prev=[time.monotonic()]
         while True:
-            _tick.wait(0.5)
+            _tick.wait(0.25)   # B666: was 0.5
             _t=time.monotonic();_overshoot=_t-_prev[0];_prev[0]=_t
             if _overshoot>3.0:   # B325: the watchdog thread itself was frozen = the phone/app was suspended; the loop stall is not a bug
                 reported[0]=freeze_beat[0];continue
@@ -15848,8 +15857,7 @@ console.log('BOT KING Lightweight Charts ready');
                 last=freeze_beat[0];tid=freeze_beat[1]
                 if not tid or not app_active[0] or lifecycle_background[0]:continue
                 stalled=time.monotonic()-last
-                if stalled>1.5 and reported[0]!=last:
-                    reported[0]=last
+                if stalled>0.6 and reported[0]!=last:   # B666: note the place from 0.6 s on; the beat after the stall writes it down
                     fr=_sys._current_frames().get(tid)
                     stack=traceback.extract_stack(fr)[-6:] if fr is not None else []
                     where=" ← ".join("%s:%s %s"%(_os.path.basename(f.filename),f.lineno,f.name) for f in reversed(stack)) or "?"
@@ -15864,8 +15872,10 @@ console.log('BOT KING Lightweight Charts ready');
                             _nm=next((t_.name for t_ in _th.enumerate() if t_.ident==_id),"?")[:14]
                             _busy.append("%s %s"%(_nm," ← ".join("%s:%s %s"%(_os.path.basename(f.filename),f.lineno,f.name) for f in reversed(_st))))
                         if not _busy:continue
-                        freeze_log.append(time.strftime("%H:%M:%S")+" धागा (पेज %s, %.1fs): %s"%(current[0],stalled," | ".join(_busy[:2])));del freeze_log[:-12]
-                        freeze_save(freeze_log[-1]);continue
+                        where="धागा "+" | ".join(_busy[:2])
+                    freeze_book.sample(stalled,where)
+                    if stalled<=4.0:continue
+                    reported[0]=last   # a hang this long may never beat again: write it now
                     freeze_log.append(time.strftime("%H:%M:%S")+" अटका (पेज %s, %.1f सेकंड से): %s"%(current[0],stalled,where));del freeze_log[:-12]
                     diagnostics.append(freeze_log[-1]);freeze_save(freeze_log[-1])
             except Exception:pass
@@ -16123,6 +16133,7 @@ console.log('BOT KING Lightweight Charts ready');
         try:   # B520 (owner 11 Dec): name the freeze after a return from the background - every lifecycle event goes to the Doctor list with its time
             diagnostics.append(time.strftime("%H:%M:%S")+" जीवनचक्र: %s (सक्रिय=%s, पीछे=%s)"%(state[:24],app_active[0],lifecycle_background[0]));del diagnostics[:-60]
         except Exception:pass
+        if state!="inactive" and not state.endswith(".inactive"):freeze_book.life(time.monotonic())   # B666
         # Only known background states pause tasks. Unknown events are ignored
         # rather than leaving the scanner disabled or recording a false crash.
         if state in ("resumed","resume","show") or state.endswith(".resumed") or state.endswith(".resume") or state.endswith(".show"):   # B631 (owner 20 Dec): Flet 0.25 sends "resume"/"show" - the old names never matched, so a return never refreshed the page
