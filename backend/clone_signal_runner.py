@@ -1512,6 +1512,8 @@ def open_order_names(key, names):
     except Exception:
         return []
     out = []
+    if isinstance((book or {}).get("lane"), list):   # B667: the server's own list (the 09:31 trades stay out of it)
+        return [n for n in dict.fromkeys(book["lane"]) if n in names]
     for o in (book or {}).get("orders") or []:
         if isinstance(o, dict) and o.get("status") == "OPEN":
             nm = str(o.get("symbol") or "").split()[0]

@@ -1557,6 +1557,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     _o["bot"] = _o.get("id") in _ids or _o.get("src") == mpick.SRC
         except Exception:
             pass
+        try:   # B667: names whose candles the runner keeps extra fresh: the old bot's recorded trades still need it, the 09:31 trades never do (no extra Dhan call)
+            _lane = []
+            for _b in books.all():
+                with _b.lock:
+                    _lane += [str(_p["symbol"]).split()[0] for _p in _b.open_positions() if _p.get("src") != mpick.SRC]
+            book["lane"] = sorted(set(_lane))
+        except Exception:
+            pass
         return paper_json(book)
 
     @app.get("/clone-v2/paper/review")

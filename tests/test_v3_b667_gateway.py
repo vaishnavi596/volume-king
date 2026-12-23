@@ -27,6 +27,10 @@ bot.load_ready()
 out["chain"] = bot.deps["chain"]("BSE")
 ct = bot.deps["contract"]("BSE", "2026-12-29", 2500.0, "CE")
 p = bot.deps["open"]("BSE", "2026-12-29", 2500.0, "CE", ct, 100.0, 75.0, [99.5, 100.0])
+out["lane"] = c.get("/clone-v2/paper/book", headers=h).json()["lane"]
+q = rec.open_option("INFY 1500 CE 29Dec26", {"seg": "NSE_FNO", "sid": 900}, 400, 1, 20, 18, 22)
+out["lane2"] = c.get("/clone-v2/paper/book", headers=h).json()["lane"]
+rec.close(q["id"], 21)
 out["main"] = [(x["symbol"], x["src"], x["carry"], x["target"]) for x in paper.open_positions()]
 bot.deps["close"](p["id"], 110.0, "TIME_1514")
 out["closed"] = (bot.deps["position"](p["id"])["status"], bot.deps["position"](p["id"])["net_pnl"])
@@ -60,6 +64,7 @@ class Gateway(unittest.TestCase):
         o = json.loads(line[3:])
         self.assertEqual(o["chain"], {"2026-12-29": [2400.0, 2500.0, 2600.0, 2700.0, 2800.0]})
         self.assertEqual(o["main"], [["BSE 2500 CE 29Dec26", "M931", False, None]])
+        self.assertEqual((o["lane"], o["lane2"]), ([], ["INFY"]))
         self.assertEqual(o["closed"], ["CLOSED", 3700.0])
         self.assertEqual(o["cards"], ["morning", [2, 2, 1], False])
         self.assertEqual((o["bot"], o["skip"], o["bad"], o["mode"]), ([True], ["BSE"], 422, "old4"))
