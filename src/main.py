@@ -6998,7 +6998,7 @@ def app_main(page:ft.Page):
             ab_status.controls.append(note("बोट की स्थिति आ रही है…"));return
         if not st.get("ok",True) and not st.get("names"):
             ab_status.controls.append(note("स्थिति नहीं मिली"));return
-        ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"चालू" if st.get("enabled") else "बंद"),12,NAME_COL,True))
+        ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"चालू" if st.get("enabled") else "बंद")+(" • सिर्फ़ रिकॉर्ड, पेपर में सुबह 09:31 वाला नियम है" if v3_morning_page.on(desk_cache.get("cards")) else ""),12,NAME_COL,True))   # B667
         ab_summary[0]=(bool(st.get("enabled")),st.get("trades_today",0),st.get("max_day","?"))
         for nm,v in (st.get("names") or {}).items():
             ab_status.controls.append(txt("%s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s"%(nm,v.get("box","—"),v.get("filter","—"),v.get("cats","—"),v.get("why","")),11,MUTED))
