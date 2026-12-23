@@ -1,4 +1,5 @@
 """B667: the 09:31 version on the phone's Home - every text of the two approved pictures, from the server's own block."""
+import importlib.util
 import os
 import sys
 import unittest
@@ -101,6 +102,22 @@ class Phone(unittest.TestCase):
         self.assertIn("watch_index_board(),", src)
         gw = open(os.path.join(ROOT, "src", "clone_v2_gateway.py"), encoding="utf-8").read()
         self.assertIn('"morning/skip","morning/mode"', gw)
+
+
+@unittest.skipUnless(importlib.util.find_spec("flet"), "flet is not installed here")
+class RealFlet(unittest.TestCase):
+    def test_every_state_builds_with_the_real_controls(self):
+        import flet as ft
+        ui = {k: "#112233" for k in ("WHITE", "GOLD", "GREEN", "RED", "MUTED", "BORDER", "PANEL", "PANEL2", "BG", "CALL", "PUT", "NAME", "ORANGE", "LIVE")}
+        ui.update(txt=lambda s, size=12, color=None, bold=False: ft.Text(str(s), size=size, color=color), ctxt=lambda parts, *a: ft.Text(spans=[ft.TextSpan(str(x)) for x, _c in parts]),
+                  sgn_col=lambda v: "#112233", fold=lambda key, title, controls, default_open=False: ft.ExpansionTile(title=ft.Text(title), controls=list(controls)))
+        act = {"go_watch": lambda e: None, "ask_skip": lambda *a: None, "ask_mode": lambda *a: None, "ask_close": lambda *a: None}
+        for k in ({}, {"st": "wait", "picks": []}, {"mode": "old4"}, {"ready": None}, {"picks": [pick("BSE", "CE", net=None, pct=None, px=None, h=None)]}):
+            def walk(c):
+                c.before_update() if hasattr(c, "before_update") else None
+                for x in c._get_children() or []:
+                    walk(x)
+            walk(mpg.Page(ft, ui).home(dict(V, **k), "2026-12-24", act))
 
 
 if __name__ == "__main__":
