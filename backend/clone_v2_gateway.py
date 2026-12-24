@@ -1923,6 +1923,28 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         action: str = ""
     globals()['CryptoCmd'] = CryptoCmd
 
+    def _settings_log(folder, old, new, who):
+        """B679 (owner 24 Dec: paper range changed, no record of when): every settings save adds one line - time, what changed,
+        old and new value - to an append-only settings-log.jsonl beside settings.json (never trimmed, in the nightly backup)."""
+        def flat(x, pre=""):
+            out = {}
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    out.update(flat(v, "%s%s." % (pre, k)))
+            else:
+                out[pre[:-1]] = x
+            return out
+        try:
+            a, b = flat(old if isinstance(old, dict) else {}), flat(new if isinstance(new, dict) else {})
+            ch = {k: [a.get(k), b.get(k)] for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)}
+            if not ch:
+                return
+            with open(os.path.join(folder, "settings-log.jsonl"), "a") as fh:
+                fh.write(json.dumps({"t": int(time.time()), "at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()), "who": who,
+                                     "changed": ch}, ensure_ascii=False, separators=(",", ":")) + "\n")
+        except Exception:
+            pass   # the log never blocks a save
+
     @app.get("/clone-v2/crypto/state")
     def crypto_state(track: Optional[str] = None, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
@@ -1940,6 +1962,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         ce = _crypto_mod()
         clean = ce.clean_settings(body.settings)
+        _settings_log(_crypto_dir(), ce._read(os.path.join(_crypto_dir(), "settings.json")), clean, "phone")
         ce._write(os.path.join(_crypto_dir(), "settings.json"), clean)
         return paper_json({"ok": True, "settings": clean})
 
@@ -2004,6 +2027,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         dm = _demo_mod()
         clean = dm.clean_settings(body.settings)
+        _settings_log(_demo_dir(), dm._read(os.path.join(_demo_dir(), "settings.json")), clean, "phone")
         dm._write(os.path.join(_demo_dir(), "settings.json"), clean)
         return paper_json({"ok": True, "settings": clean})
 
