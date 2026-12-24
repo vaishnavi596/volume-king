@@ -4,6 +4,9 @@ Home after 09:31: a thin market line, today's chosen names, the hedge record, ho
 The server does everything; this file only turns the "morning" part of the cards answer into controls. No clock, no network, no order here."""
 
 
+LATE_LINES, LATE_FROM, LATE_TEXT = ("p", "q", "x", "f"), 1798396200, "28 दिसं से"   # B677: lines whose first day is Monday 28 Dec 2026 (00:00 IST, against the server's own time in the block)
+
+
 def data(cards):
     """The server's morning block, or None (old server, or nothing yet)."""
     v = cards.get("morning") if isinstance(cards, dict) else None
@@ -211,6 +214,9 @@ class Page:
         for name, k, bold in (("पुराना बोट", "o", True), ("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("स्टॉप 10 / टारगेट 5", "p", False), ("स्टॉप 10 / टारगेट 7", "q", False), ("5 मिनट पर निकलना", "x", False)) + morning:
             d = b.get(k) or {}
             n, tn, col = d.get("n") or 0, d.get("tn") or 0, self.WHITE if bold else self.GOLD
+            if k in LATE_LINES and not n and not tn and num(v.get("at")) and v["at"] < LATE_FROM:   # B677 (24 Dec): a line that has not begun shows its first day, never a 0 that reads like a result
+                rows.append(self.cells([self.txt(name, 12 if bold else 11, col, bold)] + [self.txt(x, 11, self.MUTED) for x in ("–", "–", "–", LATE_TEXT)], w))
+                continue
             rows.append(self.cells([self.txt(name, 12 if bold else 11, col, bold), self.txt(n, 12, self.WHITE, bold), self.txt("%d/%d" % (d.get("w") or 0, d.get("l") or 0), 12, self.WHITE, bold),
                                     self.txt(rs(d.get("net")) if n else "–", 12, self.sgn_col(d.get("net")) if n and num(d.get("net")) else self.MUTED, bold),
                                     self.txt(rs(d.get("tnet")) if tn else "–", 12, self.sgn_col(d.get("tnet")) if tn and num(d.get("tnet")) else self.MUTED, bold)], w))

@@ -84,6 +84,16 @@ class Phone(unittest.TestCase):
         t = self.home(both={"m": {"n": 0, "net": 0}, "o": None, "r": None})
         self.assertIn("0/0", t)
 
+    def test_a_line_that_has_not_begun_shows_its_first_day(self):
+        z = {"n": 0, "open": 0, "w": 0, "l": 0, "net": 0, "tn": 0, "tw": 0, "tnet": 0}
+        both = dict(V["both"], p=dict(z), q=dict(z), x=dict(z), b=dict(z))
+        t = self.home(both=both, at=1798103764)
+        self.assertEqual(t.count("28 दिसं से"), 3)
+        self.assertIn("0/0", t)   # the rule that stopped nothing keeps its real 0
+        self.assertNotIn("28 दिसं से", self.home(both=both, at=1798396200))
+        self.assertNotIn("28 दिसं से", self.home(both=both, at=None))
+        self.assertNotIn("28 दिसं से", self.home(at=1798103764))   # with trades the figures show
+
     def test_second_try_has_its_own_place(self):
         t = self.home(picks=V["picks"] + [pick("BSE", "PE", id=None, two=1, miss="स्टॉप के बाद दूसरा, सिर्फ़ रिकॉर्ड")], sum=dict(V["sum"], two={"n": 2, "w": 1, "avg": 150}))
         for s in ("आज के चुने नाम: 1", "बाकी 34 शेयर", "स्टॉप के बाद दूसरा सौदा: 1, सिर्फ़ रिकॉर्ड", "स्टॉप के बाद दूसरा (सिर्फ़ रिकॉर्ड)", "+₹150"):

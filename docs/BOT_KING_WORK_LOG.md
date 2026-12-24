@@ -3788,3 +3788,7 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - backup-last.json (also sent): files ok / failed / held / missing, the last good run, free disk and memory; the report's BG line shows it.
 - Audit 24 Dec: 23 Dec 63/63 trades and all 507 shadows in the deep record; B668 files and the candle file (2-23 Dec) in the 23:43 backup; nothing on the server is deleted. Table: bot-king/records-keep-audit-2026-12-24.md (project files).
 - No vote, trade, data call or exit changed. Tests: test_v3_b676_keep.py.
+
+## B677 (24 Dec 2026): Home table, a line that has not begun shows its first day
+- "10/5", "10/7", "5 मिनट" and "रोज़ के 5" show "28 दिसं से" with dashes until Monday 28 Dec 00:00 IST (the server's own time), not a 0 that reads like a result. "नियम ने रोके" keeps its real 0. Phone page only.
+- Check of 24 Dec (read only): 40 trades, never more than 2 open on one side (6 times 2 PUTs, 19 minutes in all); in those minutes the other names were stopped by other rules first, so the 0 is right. 15/5 = +5,051 (34/6) and reversed = -7,500 (16/24) agree with the 80 written records, nothing open at the close.
