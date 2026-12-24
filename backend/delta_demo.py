@@ -38,6 +38,7 @@ RANGES = (5, 10, 15, 20, 25, 30, 35)
 AVGS = (3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 MAINT = 0.005
 FEE_TAKER, FEE_MAKER = 0.0005, 0.0002   # Delta India futures (support article "Fees on Options and Futures Trading")
+P5_CF = {"on": True, "lev": 5, "range": 30, "max_avg": 10, "base": 15.0, "avg": 11.0, "mult": 1.1, "tp": 1.6}   # record-only paper line
 SIDE_DEFAULT = {"on": True, "lev": 15, "range": 10, "max_avg": 10, "base": 15.0, "avg": 11.0, "mult": 1.1, "tp": 1.6}
 DEFAULTS = {"demo_on": False, "rest_avg": 2, "day_loss": 40.0, "ceiling": 600.0, "close_mode": "manual", "cooldown": 15,
             "sides": {"L": dict(SIDE_DEFAULT), "S": dict(SIDE_DEFAULT)}}
@@ -293,6 +294,11 @@ class Demo:
         self.events = list(st.get("events") or [])[-40:]
         self.started_at = st.get("started_at") or 0
         self.cmp = st.get("cmp") or {}
+        # B672: second record-only paper line, fixed 5x / 30 % / 10 averages (user's yes 24 Dec 12:07), runs from its own start
+        self.p5 = st.get("p5") or {}
+        self.p5_since = st.get("p5_since") or 0
+        self.p5_worst = float(st.get("p5_worst") or 0.0)
+        self.fslot = st.get("fslot") or {}
         self.demo_on = bool(st.get("demo_on", False))
         self.close_mode = st.get("close_mode") or "manual"
         self.settings = clean_settings(_read(os.path.join(self.dir, "settings.json"), {}))
@@ -324,13 +330,17 @@ class Demo:
     def need_total(self):
         return sum(ladder_cap(self.cf(s)) for s in ("L", "S") if self.cf(s)["on"])
 
-    def real_px(self):
-        """the real SOL price from the paper engine's state file (shared feed) - for the record-only comparison line"""
+    def real_row(self):
+        """the real SOL row (price, funding, spread) from the paper engine's state file (shared feed) - for the record-only lines"""
         st = _read(self.price_file, {}) if self.price_file else {}
         for r in (st or {}).get("coins") or []:
             if isinstance(r, dict) and r.get("coin") == COIN and r.get("px"):
-                return float(r["px"])
+                return r
         return None
+
+    def real_px(self):
+        r = self.real_row()
+        return float(r["px"]) if r else None
 
     # -- commands from the phone
     def take_cmd(self):
@@ -542,20 +552,45 @@ class Demo:
         return not sd["block"]
 
     # -- the record-only paper line (same settings, real price, same start time)
-    def cmp_step(self):
-        if not self.started_at:
-            return
-        px = self.real_px()
-        if not px:
-            return
-        t = self.now()
+    def paper_line(self, key, book, cfs, row, may_open):
+        """advance one record-only paper line on the real price: fees, half the live spread, and 8-hourly funding all counted"""
+        t, px = self.now(), float(row["px"])
+        try:
+            fr = float(row.get("fund")) if row.get("fund") is not None else None
+        except (TypeError, ValueError):
+            fr = None
+        slot = int(t // 28800)
+        pay_fund = fr is not None and self.fslot.get(key) not in (None, slot)
+        if self.fslot.get(key) != slot:
+            self.fslot[key] = slot
+        try:
+            slip = min(0.5, float(row.get("spread") or 0.0))
+        except (TypeError, ValueError):
+            slip = 0.0
         for s in ("L", "S"):
-            cf = self.cf(s)
-            sd = self.cmp.setdefault(s, ce.new_side(s, 650.0))
+            cf = cfs[s]
+            sd = book.setdefault(s, ce.new_side(s, 650.0))
+            if pay_fund and sd.get("qty"):
+                pay = sd["qty"] * px * fr / 100 * (1 if s == "L" else -1)
+                sd["wallet"] -= pay
+                sd["fund"] = sd.get("fund", 0.0) - pay
+                sd["pnl"] -= pay
             cfg = {"lev": cf["lev"], "base": cf["base"], "avg": cf["avg"], "mult": cf["mult"], "max_avg": cf["max_avg"], "steps": [step_pct(cf)],
                    "tp_floor": cf["tp"], "tp_target": cf["tp"], "part_tp": 0.0, "cooldown": self.settings["cooldown"], "guard": False,
                    "stop_pct": cf["range"], "fee_pct": 0.059, "wallet_side": 650.0, "fixed_tp": True}
-            ce.step_side(sd, px, t, cfg, {"may_open": cf["on"] and self.demo_on, "slip": 0.0}, [], COIN, "demo_cmp")
+            ce.step_side(sd, px, t, cfg, {"may_open": cf.get("on", True) and may_open, "slip": slip}, [], COIN, key)
+
+    def cmp_step(self):
+        row = self.real_row()
+        if not row:
+            return
+        px = float(row["px"])
+        if self.started_at:
+            self.paper_line("demo_cmp", self.cmp, {s: self.cf(s) for s in ("L", "S")}, row, self.demo_on)
+        if not self.p5_since:
+            self.p5_since = int(self.now())
+        self.paper_line("p5", self.p5, {"L": P5_CF, "S": P5_CF}, row, True)
+        self.p5_worst = min(self.p5_worst, sum(ce.side_net(sd, px) for sd in self.p5.values()))
         self.cmp_px = px
 
     # -- one loop
@@ -620,11 +655,23 @@ class Demo:
         return {"ver": 1, "demo_only": True, "net": "testnet", "at": int(self.now()), "demo_on": self.demo_on, "close_mode": self.close_mode,
                 "px": self.px, "ms": self.ms, "err": self.err, "settings": self.settings, "sides": rows, "day": self.day,
                 "day_hit": self.day_hit(), "need_total": round(self.need_total(), 2), "trades": self.trades[-20:], "events": self.events[-15:],
-                "started_at": self.started_at, "cmp": cmp, "cmp_px": cpx}
+                "started_at": self.started_at, "cmp": cmp, "cmp_px": cpx, "p5": self.p5_state(cpx)}
+
+    def p5_state(self, px):
+        if not self.p5_since or not px:
+            return {"since": self.p5_since}
+        sides = {s: {"net": round(ce.side_net(sd, px), 2), "open": bool(sd.get("qty")), "n": sd.get("n", 0),
+                     "margin": round(sd.get("margin", 0.0), 2) if sd.get("qty") else 0.0} for s, sd in self.p5.items()}
+        vals = list(self.p5.values())
+        return {"since": self.p5_since, "cf": P5_CF, "sides": sides, "net": round(sum(x["net"] for x in sides.values()), 2),
+                "open_margin": round(sum(x["margin"] for x in sides.values()), 2), "worst": round(self.p5_worst, 2),
+                "tp": sum(v.get("tp", 0) for v in vals), "stops": sum(v.get("stops", 0) for v in vals),
+                "fees": round(sum(v.get("fees", 0) for v in vals), 2), "fund": round(sum(v.get("fund", 0) for v in vals), 2)}
 
     def save(self):
         _write(os.path.join(self.dir, "demo.json"), {"sides": self.sides, "trades": self.trades, "day": self.day, "events": self.events,
                                                     "started_at": self.started_at, "cmp": self.cmp, "demo_on": self.demo_on,
+                                                    "p5": self.p5, "p5_since": self.p5_since, "p5_worst": self.p5_worst, "fslot": self.fslot,
                                                     "close_mode": self.close_mode, "hist": self.hist[-1500:]})
         _write(os.path.join(self.dir, "state.json"), self.state())
 

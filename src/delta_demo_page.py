@@ -196,6 +196,7 @@ class DemoPanel:
         for s in ("L", "S"):
             rows.append(self.side_card(st, s))
         rows.append(self.compare_line(st))
+        rows.append(self.p5_line(st))
         day = st.get("day") or {}
         dsum = float(day.get("L") or 0) + float(day.get("S") or 0)
         lim = (st.get("settings") or {}).get("day_loss", 40)
@@ -291,6 +292,16 @@ class DemoPanel:
             return self.t("paper से तुलना: Demo चालू होने के बाद, उसी समय से, उन्हीं सेटिंग पर", 12, c["MUTED"])
         since = time.strftime("%d %b %H:%M", time.localtime(st["started_at"]))
         return self.t("paper से तुलना (%s से, वही सेटिंग): Demo %s • paper %s • फ़र्क़ %s (फ़ीस, फिसलन, testnet भाव)" % (since, _m(demo), _m(paper), _m(demo - paper)), 12, c["WHITE"])
+
+    def p5_line(self, st):
+        """B672: record-only paper line 5x / 30 % / 10 averages, both sides (fees, spread, funding counted)"""
+        c, p = self.c, st.get("p5") or {}
+        if not p.get("since") or "net" not in p:
+            return self.t("paper 5x/30%: शुरू होने का इंतज़ार (असली SOL भाव पर, सिर्फ़ रिकॉर्ड)", 12, c["MUTED"])
+        since = time.strftime("%d %b %H:%M", time.localtime(p["since"]))
+        return self.t("paper 5x/30%%/10 (%s से, दोनों तरफ़): कुल %s • खुले में बँधा $%.0f • सबसे बुरी गिरावट %s • TP %d स्टॉप %d (फ़ीस $%.1f, funding %s)" % (
+            since, _m(p["net"]), p.get("open_margin", 0), _m(p.get("worst", 0)), p.get("tp", 0), p.get("stops", 0), p.get("fees", 0), _m(p.get("fund", 0))),
+            12, c["WHITE"])
 
     # ---------- settings with the before-apply check
     def settings_box(self, st):
