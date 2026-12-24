@@ -1281,22 +1281,6 @@ def app_main(page:ft.Page):
     def close_help(dialog):
         if hasattr(page,"close"):page.close(dialog)
         else:dialog.open=False;page.update()
-    def show_signal_bell():
-        """B254: the bell lists the newest server-recorded signal changes (no push service needed)."""
-        sig_=paper_hb_cache.get("signals") or {}
-        evs=[e for e in sig_.get("events",[]) if isinstance(e,dict)][-20:]
-        rows=[]
-        for e in reversed(evs):
-            try:when=datetime.fromtimestamp(int(e.get("t")),timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M")
-            except Exception:when="?"
-            rows.append(note(when+" IST • "+str(e.get("symbol"))+" "+str(e.get("frame"))+" • "+str(e.get("from") or "—")+" → "+str(e.get("to"))+
-                             (" • B"+str(e.get("bullish"))+"/S"+str(e.get("bearish")) if e.get("bullish") is not None else "")))
-        if not rows:
-            rows=[note("अभी कोई बदलाव दर्ज नहीं • सर्वर बाज़ार खुलने पर हर बार बदलाव यहाँ जोड़ता है" if sig_ else "सर्वर से कनेक्ट नहीं • Settings में SSK जोड़ें")]
-        dialog=ft.AlertDialog(title=txt("🔔 सिग्नल बदलाव",16,GOLD,True),content=ft.Column(rows,spacing=3,scroll=ft.ScrollMode.AUTO,height=320),
-                              actions=[ft.TextButton("बंद करें",on_click=lambda e:close_help(dialog))])
-        if hasattr(page,"open"):page.open(dialog)
-        else:page.dialog=dialog;dialog.open=True;page.update()
     def help_fields(root):
         """B663: (label, field) of every input inside a card, for the heading's ⓘ."""
         out=[];stack=[root];seen=0
@@ -12782,8 +12766,8 @@ console.log('BOT KING Lightweight Charts ready');
             prev=doctor_cache["prev_errors"]
             doctor_cache["result"]=result;doctor_cache["at"]=stamp;doctor_cache["msg"]=""
             try:   # B622d (owner 19 Dec): the last check is kept on the phone, so a reopened app shows it at once instead of "अभी जाँच नहीं हुई"
-                _e,_w,_h=result["counts"];_dl={"e":int(_e),"w":int(_w),"at":stamp};_old=prefs.get("doctor_last") or {}
-                if (_old.get("e"),_old.get("w"))!=(_dl["e"],_dl["w"]) or time.time()-float(_old.get("t") or 0)>600:
+                _e,_w,_h=result["counts"];_dl={"e":int(_e),"w":int(_w),"at":stamp,"n":doctor_sum.names(result)};_old=prefs.get("doctor_last") or {}
+                if (_old.get("e"),_old.get("w"),_old.get("n") and [x[1] for x in _old["n"]])!=(_dl["e"],_dl["w"],_dl["n"] and [x[1] for x in _dl["n"]]) or time.time()-float(_old.get("t") or 0)>600:
                     _dl["t"]=time.time();prefs["doctor_last"]=_dl;save()
             except Exception as exc:log_error("doctor_last",exc)
             n=len(result["errors"])
@@ -12962,7 +12946,9 @@ console.log('BOT KING Lightweight Charts ready');
         def build():
             text,color=doctor_status_text()
             at=doctor_cache.get("at") or (None if doctor_cache.get("result") else (prefs.get("doctor_last") or {}).get("at"))
-            row=ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt(" • "+at if at else " • अपने-आप जाँच",10,MUTED)],spacing=0,wrap=False))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
+            _nm=doctor_sum.names(doctor_cache["result"]) if doctor_cache.get("result") else [x for x in ((prefs.get("doctor_last") or {}).get("n") or []) if isinstance(x,(list,tuple)) and len(x)==3]
+            _op=bool(doctor_cache.get("home_open"))
+            row=ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt((" • "+at if at else " • अपने-आप जाँच")+((" ▾" if _op else " ›") if _nm else ""),10,MUTED)],spacing=0,wrap=False))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
             # B619 (owner 18 Dec): the temporary ARM line (B552) is gone; the data-age and feed lines always keep their own fixed slot,
             # so Home never moves when they come or go
             da=paper_hb_cache.get("data_age") or {}
@@ -12974,9 +12960,15 @@ console.log('BOT KING Lightweight Charts ready');
             arm=paper_hb_cache.get("arm") or {}   # B671 (owner 23 Dec): only when the free ARM machine is made, asking has stopped or there is a fault; else nothing
             arm_s=str(arm.get("home") or "")[:160] if isinstance(arm,dict) else ""
             arm_rows=[txt(arm_s,11,GREEN if arm.get("got") else GOLD,True)] if arm_s else []
-            body=ft.Column([row]+arm_rows+([ft.Container(content=feed_t if da.get("feed") else age_t)] if _has else []),spacing=1)   # B622e: no fixed height   # B622 (owner 19 Dec): no empty band when there is no data-age line   # B620: one fixed slot - a feed warning takes the data-age line's place
+            # B678 (owner 24 Dec): a tap opens each error / warning by name, so none can hide behind a number
+            name_rows=[txt(("❌ " if lv=="error" else "⚠ ")+wh+(" • "+wy if wy else ""),11,RED if lv=="error" else GOLD) for lv,wh,wy in _nm] if _op else []
+            def tapped(e):
+                doctor_cache["home_open"]=not doctor_cache.get("home_open")
+                desk_hosts_refresh("doctor_strip")
+                if doctor_cache["home_open"]:page.run_task(doctor_scan)
+            body=ft.Column([row]+name_rows+arm_rows+([ft.Container(content=feed_t if da.get("feed") else age_t)] if _has else []),spacing=1)   # B622e: no fixed height   # B622 (owner 19 Dec): no empty band when there is no data-age line   # B620: one fixed slot - a feed warning takes the data-age line's place
             return ft.Container(content=body,
-                bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=8,vertical=3),border_radius=8,on_click=lambda e:page.run_task(doctor_scan))   # B606: tap = check now (the Settings doctor card is gone)
+                bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=8,vertical=3),border_radius=8,on_click=tapped)   # B606: tap = check now (the Settings doctor card is gone)
         return desk_host("doctor_strip",build)
     def doctor_fix_run(fix):
         def run(e):
@@ -14053,9 +14045,7 @@ console.log('BOT KING Lightweight Charts ready');
             ft.Row([txt("BOT KING",13,GOLD,True),txt("v"+str(APP_VERSION)+(ota_boot.label() if ota_boot else ""),10,MUTED),
                     ft.Container(content=txt("MASTER" if BUILD_ROLE=="master" else "CLONE",9,BG,True),
                         bgcolor=GOLD if BUILD_ROLE=="master" else MUTED,border_radius=5,padding=ft.padding.symmetric(horizontal=5,vertical=0))],spacing=6,wrap=False),
-            ft.Container(expand=True),
-            ft.IconButton(icon=ft.Icons.NOTIFICATIONS_NONE,icon_color=GOLD,icon_size=18,tooltip="सिग्नल बदलाव (सर्वर)",padding=0,
-                          style=ft.ButtonStyle(padding=0),on_click=lambda e:show_signal_bell())
+            ft.Container(expand=True)   # B678: the signal bell is gone - its list had been empty/old since 07 Dec
         ],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER),
         height=HEADER_H,padding=ft.padding.only(left=10,right=6,top=0,bottom=0),bgcolor=ft.Colors.with_opacity(0.85,BG),left=0,right=0,top=0,clip_behavior=ft.ClipBehavior.HARD_EDGE)
     sel_copy_fab=ft.Container(content=ft.ElevatedButton("कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,on_click=copy_selected),
