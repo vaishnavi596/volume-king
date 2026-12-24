@@ -85,15 +85,28 @@ class DemoPanel:
         size = max(9, size + int(self.c.get("SCALE", 0) or 0))
         return self.ft.Text(str(text), size=size, color=color or self.c["WHITE"], weight=self.ft.FontWeight.BOLD if bold else None)
 
+    def safe(self, fn, *a):
+        """B677 hotfix: one card that cannot be built never takes the page with it - a small fixed-height line instead"""
+        try:
+            return fn(*a)
+        except Exception:
+            return self.ft.Container(content=self.t("यह हिस्सा नहीं दिख पाया", 12, self.c["GOLD"]), height=24)
+
+    def safe_list(self, fn, *a):
+        try:
+            return list(fn(*a))
+        except Exception:
+            return [self.safe(lambda: 1 / 0)]
+
     def box(self, controls, pad=6, border=None):
         return self.ft.Container(content=self.ft.Column(controls, spacing=2), bgcolor=self.c["PANEL"], border_radius=8, padding=pad,
                                  border=self.ft.border.all(*(border or (1, self.c["BORDER"]))))
 
-    def btn(self, label, fn, strong=False, color=None):
+    def btn(self, label, fn, strong=False, color=None, expand=True):
         ft, c = self.ft, self.c
         return ft.Container(content=self.t(label, 14, color or (c["BG"] if strong else c["WHITE"]), True), alignment=ft.alignment.center,
                             bgcolor=(color and None) or (c["WHITE"] if strong else c["PANEL2"]), border=ft.border.all(2, color or c["WHITE"]),
-                            border_radius=8, padding=ft.padding.symmetric(horizontal=10, vertical=8), on_click=lambda _e: fn(), expand=True)
+                            border_radius=8, padding=ft.padding.symmetric(horizontal=10, vertical=8), on_click=lambda _e: fn(), expand=expand or None)   # B677 hotfix: expand only inside a plain Row (in a Column or a wrap it draws the grey error box)
 
     def chip(self, label, on, fn, bad=False):
         ft, c = self.ft, self.c
@@ -184,7 +197,7 @@ class DemoPanel:
             why = st.get("reason") or "डेटा आ रहा है"
             msg = {"DISCONNECTED": "सर्वर से जुड़ा नहीं • Settings में जोड़ें", "DEMO_NOT_RUNNING": "Demo सेवा अभी शुरू नहीं हुई • आज रात के सर्वर अपडेट के बाद",
                    "HTTP_404": "सर्वर पर Demo अभी नहीं पहुँचा • आज रात के अपडेट के बाद"}.get(why, "Demo: " + str(why))
-            rows += [self.t(msg, 14, c["MUTED"])] + self.keys_box(st)
+            rows += [self.t(msg, 14, c["MUTED"])] + self.safe_list(self.keys_box, st)
             self.live.controls = rows
             return
         on = bool(st.get("demo_on"))
@@ -195,12 +208,12 @@ class DemoPanel:
             rows.append(self.t("सर्वर का ताज़ा जवाब नहीं आया (%s) • पुराने अंक" % st["stale_reason"], 12, c["GOLD"]))
         if st.get("err") and st.get("err") != "NO_KEY":
             rows.append(self.t("Delta से गड़बड़: %s" % st["err"], 12, c["RED"]))
-        rows.append(self.money_box(st))
-        rows.append(self.mode_row(st))
+        rows.append(self.safe(self.money_box, st))
+        rows.append(self.safe(self.mode_row, st))
         for s in ("L", "S"):
-            rows.append(self.side_card(st, s))
-        rows.append(self.compare_line(st))
-        rows.append(self.p5_line(st))
+            rows.append(self.safe(self.side_card, st, s))
+        rows.append(self.safe(self.compare_line, st))
+        rows.append(self.safe(self.p5_line, st))
         day = st.get("day") or {}
         dsum = float(day.get("L") or 0) + float(day.get("S") or 0)
         lim = (st.get("settings") or {}).get("day_loss", 40)
@@ -208,8 +221,8 @@ class DemoPanel:
                            c["RED"] if st.get("day_hit") else c["WHITE"]))
         rows.append(ft.Row([self.btn("Demo बंद करो" if on else "Demo चालू करो", self.ask_onoff),
                             self.btn("सब बंद करो", self.ask_close_all, strong=True)], spacing=6))
-        rows += self.settings_box(st)
-        rows += self.keys_box(st)
+        rows += self.safe_list(self.settings_box, st)
+        rows += self.safe_list(self.keys_box, st)
         ev = st.get("events") or []
         if ev:
             rows.append(ft.ExpansionTile(title=self.t("Demo की घटनाएँ", 13, c["GOLD"], True), controls=[self.t(x, 12, c["MUTED"]) for x in reversed(ev[-10:])],
@@ -259,7 +272,7 @@ class DemoPanel:
         bal = d.get("bal") or {}
         rows = [ft.Row([ft.Container(content=self.t(name, 12, c["BG"], True), bgcolor=col, border_radius=12, padding=ft.padding.symmetric(horizontal=7, vertical=3)),
                         self.t("%sx • रेंज %s%% • %s औसत" % (cf.get("lev", "—"), cf.get("range", "—"), cf.get("max_avg", "—")), 14, None, True),
-                        ft.Container(expand=True), self.t("कुल", 11, c["MUTED"]), self.t(_m(d.get("pnl")), 15, g(d.get("pnl")), True),
+                        self.t("कुल", 11, c["MUTED"]), self.t(_m(d.get("pnl")), 15, g(d.get("pnl")), True),
                         self.t("अभी खुला", 11, c["MUTED"]), self.t(_m(d.get("upnl")) if d.get("open") else "—", 15, g(d.get("upnl")) if d.get("open") else c["MUTED"], True)],
                        spacing=5, wrap=True),
                 self.t("खाते में $%.0f • चाहिए $%.0f • %s" % (float(bal.get("total") or 0), float(d.get("need") or 0),
@@ -285,7 +298,7 @@ class DemoPanel:
                 self.t("क्यों: " + " • ".join(w["why"]), 12, c["WHITE"]),
                 self.t("अभी काटें तो %s (%s) • स्टॉप तक रुकें तो %s (%s)" % (_m(d.get("upnl")), _r(d.get("upnl")), _m(d.get("at_stop")), _r(d.get("at_stop"))), 13, c["WHITE"], True),
                 self.t("चलाते रहने में और बँधेगा: $%.0f (%s)" % (extra, _r(extra)), 12, c["MUTED"]),
-                self.btn("यह तरफ़ अभी काटो", lambda s=s: self.ask_close(s), color=c["RED"])], spacing=3),
+                self.btn("यह तरफ़ अभी काटो", lambda s=s: self.ask_close(s), color=c["RED"], expand=False)], spacing=3),
                 border=ft.border.all(2, c["RED"]), border_radius=8, padding=6))
         return self.box(rows, border=(2, col))
 
@@ -466,7 +479,7 @@ class DemoPanel:
                      ft.TextField(label="%s secret" % ("LONG" if s == "L" else "SHORT"), password=True, can_reveal_password=False, dense=True, autocorrect=False,
                                   enable_suggestions=False, color=c["WHITE"], border_color=c["BORDER"]))
                 self.key_fields[s] = f
-            rows += [f[0], f[1], self.btn("%s key भेजें" % ("LONG" if s == "L" else "SHORT"), lambda s=s: self.ask_keys(s))]
+            rows += [f[0], f[1], self.btn("%s key भेजें" % ("LONG" if s == "L" else "SHORT"), lambda s=s: self.ask_keys(s), expand=False)]
         return [ft.ExpansionTile(title=self.t("Demo key जोड़ें", 14, c["GOLD"], True), controls=[self.box(rows)], tile_padding=0,
                                  initially_expanded=not (have.get("L") and have.get("S")), maintain_state=True)]
 

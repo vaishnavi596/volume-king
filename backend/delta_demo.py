@@ -361,11 +361,19 @@ class Demo:
 
     def real_row(self):
         """the real SOL row (price, funding, spread) from the paper engine's state file (shared feed) - for the record-only lines"""
-        st = _read(self.price_file, {}) if self.price_file else {}
-        for r in (st or {}).get("coins") or []:
-            if isinstance(r, dict) and r.get("coin") == COIN and r.get("px"):
-                return r
-        return None
+        if not self.price_file:
+            return None
+        try:   # B677 hotfix: read (and parse) the shared file only when it changed - small memory and CPU while idle
+            mt = os.stat(self.price_file).st_mtime
+        except OSError:
+            return None
+        if getattr(self, "_row_mt", None) == mt:
+            return self._row
+        st = _read(self.price_file, {})
+        row = next((r for r in (st or {}).get("coins") or [] if isinstance(r, dict) and r.get("coin") == COIN and r.get("px")), None)
+        del st
+        self._row_mt, self._row = mt, row
+        return row
 
     def real_px(self):
         r = self.real_row()
@@ -758,7 +766,9 @@ def main():
     d.note("सेवा शुरू (Demo, testnet)")
     while True:
         d.tick()
-        time.sleep(3 if d.demo_on or any(x["open"] for x in d.sides.values()) else 10)
+        busy = d.demo_on or any(x["open"] for x in d.sides.values())
+        keyed = any(c and c.ok() for c in d.clients.values())
+        time.sleep(3 if busy else (10 if keyed else 30))   # B677 hotfix: with no key and nothing open, look every 30 s (the paper 5x/30% line steps each minute)
 
 
 if __name__ == "__main__":

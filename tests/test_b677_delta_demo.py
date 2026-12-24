@@ -500,3 +500,77 @@ class B677PageTests(unittest.TestCase):
         self.assertIn("5x पर सुरक्षित", j)
         self.assertIn("लीवरेज 10x → 15x (खुला सौदा अपना रखेगा)", j)
         self.assertIn("LONG अभी से: स्टॉप 15% → 20% (पहली entry से)", j)
+
+
+def _layout_faults(ft, ctrl):
+    """Flutter draws its grey error box (no end, in a release build) when an expanding child sits in a Column or a wrapping Row.
+    Expand is only safe as a direct child of a plain (non-wrapping) Row."""
+    out = []
+
+    def walk(c, path):
+        is_row = isinstance(c, ft.Row)
+        wrap = is_row and bool(getattr(c, "wrap", False))
+        for k in c._get_children():
+            if getattr(k, "expand", None) and (not is_row or wrap):
+                out.append("%s/%s%s>%s" % (path, type(c).__name__, "(wrap)" if wrap else "", type(k).__name__))
+            walk(k, path + "/" + type(c).__name__)
+    walk(ctrl, "")
+    return out
+
+
+class B677HotfixPageStates(B677PageTests):
+    """B677 hotfix (24 Dec, phone 1385): the LONG card drew one endless grey block with no key and no trade."""
+
+    def _panel(self, st):
+        sys.path.insert(0, os.path.join(ROOT, "src"))
+        import flet as ft
+        import delta_demo_page as dp
+
+        class Page:
+            def run_task(self, *a):
+                pass
+
+            def open(self, *a):
+                pass
+        cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER", "CALL", "PUT")}
+        p = dp.DemoPanel(ft, Page(), object(), cols, lambda: False, cache={"demo_state": st})
+        p.paint()
+        return ft, p
+
+    def _states(self):
+        side = lambda **k: dict({"cf": {"lev": 15, "range": 10, "max_avg": 10}, "bal": {"total": 0}, "need": 129.5, "spare": -129.5, "open": False}, **k)
+        nokey = {"demo_on": False, "keys": {"L": False, "S": False}, "age": 7, "err": "NO_KEY", "settings": {}, "sides": {"L": side(), "S": side()}}
+        one = json.loads(json.dumps(nokey)); one["keys"]["L"] = True; one["sides"]["L"]["bal"] = {"total": 100.0}
+        both_k = json.loads(json.dumps(nokey)); both_k["keys"] = {"L": True, "S": True}; both_k["demo_on"] = True
+        open_one = self._state()
+        stale = {"sides": {"L": {"cf": None, "bal": None, "need": None, "spare": None, "open": True, "n": None, "warn": {"why": ["x"]}}, "S": None}, "stale_reason": "timeout"}
+        return {"empty": {}, "reason_only": {"reason": "DEMO_NOT_RUNNING"}, "no_key": nokey, "one_key": one, "keys_no_trade": both_k,
+                "one_side_open_with_warning": open_one, "stale_or_missing_fields": stale}
+
+    def test_no_card_can_draw_the_endless_grey_box(self):
+        for name, st in self._states().items():
+            ft, p = self._panel(st)
+            self.assertEqual(_layout_faults(ft, p.control), [], name)
+
+    def test_no_key_page_reaches_the_short_card_and_key_box(self):
+        st = self._states()["no_key"]
+        j, fields, _p = self._page_texts(st)
+        for w in ("LONG", "SHORT", "अभी कोई सौदा खुला नहीं", "Demo key जोड़ें", "LONG key भेजें", "SHORT key भेजें", "Demo चालू करो"):
+            self.assertIn(w, j)
+        self.assertEqual(len(fields), 4)
+
+    def test_a_card_that_fails_shows_one_small_line(self):
+        st = self._states()["no_key"]
+        ft, p = self._panel(st)
+        p.side_card = lambda *_a: (_ for _ in ()).throw(ValueError("x"))
+        p.paint()
+        texts = []
+
+        def walk(c):
+            if isinstance(c, ft.Text):
+                texts.append(c.value)
+            for k in c._get_children():
+                walk(k)
+        walk(p.control)
+        self.assertEqual(texts.count("यह हिस्सा नहीं दिख पाया"), 2)
+        self.assertIn("Demo key जोड़ें", texts)
