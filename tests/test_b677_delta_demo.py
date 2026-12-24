@@ -745,7 +745,7 @@ class B677PageTests(unittest.TestCase):
         st = self._state()
         j, fields, p = self._page_texts(st)
         for w in ("DEMO • SOL हेज", "नक़ली पैसा", "खाते में (Delta)", "औसत भरने को चाहिए", "बुरे दौर", "paper 5x/30%", "चालू: DEMO (नक़ली पैसा)", "LIVE (असली पैसा): बंद, ताला लगा", "पैसा मत डालें, काट देना बेहतर", "अभी काटें तो",
-                  "स्टॉप तक रुकें तो", "यह तरफ़ अभी काटो", "हाथ से", "अपने-आप", "LONG: जुड़ी ✓ • SHORT: नहीं", "paper से तुलना",
+                  "स्टॉप तक रुकें तो", "यह तरफ़ अभी काटो", "हाथ से", "अपने-आप", "LONG key: चल रही ✓", "SHORT key: नहीं", "key हटाओ", "paper से तुलना",
                   "सुरक्षित ✓", "एक सौदे की घाटा सीमा", "कुल घाटा सीमा"):
             self.assertIn(w, j)
         self.assertTrue(fields and all(f.password for f in fields))
@@ -917,3 +917,73 @@ class B681KeyBoxStaysOpen(B677HotfixPageStates):
         p2 = dp.DemoPanel(ft, p.page, object(), p.c, lambda: False, cache=p.cache)
         p2.paint()
         self.assertTrue(p2.folds["settings"].initially_expanded)
+
+
+class B684KeyState(unittest.TestCase):
+    """B684 (owner 24 Dec 20:23 "दोनों की डिलीट कर दी है, तब भी दोनों की दिखा रहा है"): the page shows each key's real state"""
+
+    def test_refused_key_drops_old_id_and_money(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            bl = L.balance
+            L.balance = lambda: dict(bl(), uid="555")
+            d.tick()
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertEqual((st["sides"]["L"]["key_state"], st["sides"]["L"]["uid"]), ("ok", "555"))
+            def gone():
+                raise dd.DeltaError("HTTP_401 invalid_api_key")   # the user deleted the key on Delta
+            L.balance = gone
+            clock.t += 10
+            d.tick()
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertEqual(st["sides"]["L"]["key_state"], "refused")
+            self.assertIsNone(st["sides"]["L"]["uid"])
+            self.assertIsNone(st["sides"]["L"]["bal"])
+            self.assertEqual(st["sides"]["S"]["key_state"], "ok")
+
+    def test_no_key_and_silent_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            d.clients["S"] = None
+            d.tick()
+            self.assertEqual((d.key_state("L"), d.key_state("S")), ("ok", "none"))
+            clock.t += 300   # no answer for 5 minutes
+            self.assertEqual(d.key_state("L"), "wait")
+
+    def test_page_words(self):
+        sys.path.insert(0, os.path.join(ROOT, "src"))
+        import delta_demo_page as dp
+        w = dp.DemoPanel.key_word
+        st = {"keys": {"L": True, "S": False}, "sides": {"L": {"key_state": "refused"}, "S": {"key_state": "ok"}}}
+        self.assertEqual(w(None, st, "L"), "सहेजी है, पर Delta नहीं मान रहा")
+        self.assertEqual(w(None, st, "S"), "नहीं")   # key file has none any more
+        self.assertTrue(w(None, {"keys": {"L": True}, "sides": {"L": {"key_state": "ok"}}}, "L").startswith("चल रही ✓"))
+        self.assertEqual(w(None, {"keys": {"L": True}, "sides": {"L": {}}}, "L"), "सहेजी है, Delta के जवाब का इंतज़ार")
+
+    def test_key_helper_removes_one_side_only(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("keymove", os.path.join(ROOT, "ops", "delta_demo_keymove.py"))
+        km = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(km)
+        with tempfile.TemporaryDirectory() as tmp:
+            km.INBOX, km.ETC = tmp, os.path.join(tmp, "etc")
+            km.ENV = os.path.join(km.ETC, "keys.env")
+            os.makedirs(km.ETC)
+            with open(km.ENV, "w") as f:
+                f.write("DELTA_DEMO_L_KEY=aaaaaaaa1\nDELTA_DEMO_L_SECRET=bbbbbbbb1\nDELTA_DEMO_S_KEY=cccccccc1\nDELTA_DEMO_S_SECRET=dddddddd1\n")
+            with open(os.path.join(tmp, "inbox-L.json"), "w") as f:
+                json.dump({"side": "L", "remove": True}, f)
+            calls = []
+            real_chown, real_run = km.os.chown, km.subprocess.run
+            km.os.chown = lambda *a: None
+            km.subprocess.run = lambda *a, **k: calls.append(a)
+            try:
+                km.main()
+            finally:
+                km.os.chown, km.subprocess.run = real_chown, real_run
+            env = open(km.ENV).read()
+            self.assertNotIn("DELTA_DEMO_L_", env)
+            self.assertIn("DELTA_DEMO_S_KEY=cccccccc1", env)
+            self.assertFalse(os.path.exists(os.path.join(tmp, "inbox-L.json")))
+            self.assertEqual(json.load(open(os.path.join(tmp, "keys-flag.json")))["L"], False)
+            self.assertTrue(calls)   # Demo service restarted so it drops the key

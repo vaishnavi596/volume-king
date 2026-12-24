@@ -447,6 +447,7 @@ class Demo:
         self.p5_worst = float(st.get("p5_worst") or 0.0)
         self.fslot = st.get("fslot") or {}
         self.key_err = {"L": None, "S": None}
+        self.key_ok_at = {"L": 0, "S": 0}   # B684: when Delta last answered this side's key (its wallet read worked)
         self.synced = {"L": False, "S": False}   # B681: after a (re)start no new entry until that side was read and matched once
         self.px_age, self.spread = None, None
         self.demo_on = bool(st.get("demo_on", False))
@@ -937,9 +938,12 @@ class Demo:
                     if c and c.ok() and not same:
                         try:
                             self.bal[s] = c.balance()
+                            self.key_ok_at[s] = int(self.now())
                         except DeltaError as exc:
                             self.key_err[s] = key_problem(str(exc))
-                            if not self.key_err[s]:
+                            if self.key_err[s]:   # B684: a key Delta refuses shows no old account id or money
+                                self.bal[s], self.key_ok_at[s] = None, 0
+                            else:
                                 raise
                 ul, us = (self.bal.get("L") or {}).get("uid"), (self.bal.get("S") or {}).get("uid")
                 one = bool(ul and ul == us)
@@ -989,6 +993,7 @@ class Demo:
                        "warn": sd.get("warn"), "warn_since": sd.get("warn_since") or 0, "block": sd.get("block", ""), "mismatch": sd.get("mismatch", ""),
                        "pnl": round(sd["pnl"], 2), "cycles": sd["cycles"], "tp_n": sd["tp"], "stops": sd["stops"], "manual": sd["manual"],
                        "key": bool(self.clients.get(s) and self.clients[s].ok()), "key_err": self.key_err.get(s), "uid": (bal or {}).get("uid"),
+                       "key_state": self.key_state(s),
                        "run_lev": sd.get("lev") if sd["open"] else None, "run_range": sd.get("range_now") if sd["open"] else None,
                        "widened": int(sd.get("widened") or 0), "margin_added": float(sd.get("margin_added") or 0), "short": float(sd.get("short") or 0),
                        "hold_why": sd.get("hold_why") or "", "loss_cap_line": ladder_loss(cf)["loss"],
@@ -1003,6 +1008,15 @@ class Demo:
                 "px": self.px, "ms": self.ms, "err": self.err, "settings": self.settings, "sides": rows, "day": self.day,
                 "day_hit": self.day_hit(), "need_total": round(self.need_total(), 2), "trades": self.trades[-20:], "events": self.events[-15:],
                 "started_at": self.started_at, "cmp": cmp, "cmp_px": cpx, "p5": self.p5_state(cpx), "safety": self.safety(rows)}
+
+    def key_state(self, s):
+        """B684: none = no key saved; ok = Delta answered this key in the last 2 minutes; refused = Delta says no; wait = saved, no answer yet"""
+        c = self.clients.get(s)
+        if not (c and c.ok()):
+            return "none"
+        if self.key_err.get(s):
+            return "refused"
+        return "ok" if self.key_ok_at.get(s) and self.now() - self.key_ok_at[s] < 120 else "wait"
 
     def safety(self, rows):
         """B681: one line at the top - empty list = safe; else what is wrong, most urgent first"""

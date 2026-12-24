@@ -2063,6 +2063,25 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         del key, secret
         return paper_json({"ok": True, "side": side, "saved": True})
 
+    @app.post("/clone-v2/delta-demo/keys-remove")
+    def demo_keys_remove(body: DemoCmd, x_botking_key: Optional[str] = Header(default=None)):
+        """B684 (owner 24 Dec "दोनों की डिलीट कर दी है, तब भी दोनों की दिखा रहा है"): remove one side's saved key from the server
+        (the root helper takes it out of the key file), refused while that side has an open Demo trade or an order on Delta"""
+        authorized(x_botking_key)
+        side = str(body.action or "")
+        if side not in ("L", "S"):
+            raise HTTPException(422, "side must be L or S")
+        st = _crypto_mod()._read(os.path.join(_demo_dir(), "state.json")) or {}
+        sd = (st.get("sides") or {}).get(side) or {}
+        if sd.get("open") or int(sd.get("orders") or 0) > 0:
+            return paper_json({"ok": False, "reason": "OPEN_TRADE", "side": side})
+        p = os.path.join(_demo_dir(), "inbox-%s.json" % side)
+        fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"side": side, "remove": True, "at": int(time.time())}, f)
+        os.replace(p + ".tmp", p)
+        return paper_json({"ok": True, "side": side, "removed": True})
+
     @app.post("/clone-v2/paper/open")
     def paper_open(body: PaperOpen, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)

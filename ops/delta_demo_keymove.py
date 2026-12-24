@@ -40,7 +40,11 @@ def main():
         finally:
             pass
         k, s = str(d.get("key") or ""), str(d.get("secret") or "")
-        if d.get("side") == side and OK.match(k) and OK.match(s):
+        if d.get("side") == side and d.get("remove") is True:   # B684: the owner removed this side's key from the phone
+            cur.pop("DELTA_DEMO_%s_KEY" % side, None)
+            cur.pop("DELTA_DEMO_%s_SECRET" % side, None)
+            moved.append(side + "-")
+        elif d.get("side") == side and OK.match(k) and OK.match(s):
             cur["DELTA_DEMO_%s_KEY" % side] = k
             cur["DELTA_DEMO_%s_SECRET" % side] = s
             moved.append(side)
@@ -66,7 +70,7 @@ def main():
     except OSError:
         pass
     subprocess.run(["systemctl", "try-restart", "botking-delta-demo.service"], check=False)
-    print("DEMO_KEY_MOVED sides=%s" % ",".join(moved))
+    print("DEMO_KEY_MOVED sides=%s" % ",".join(moved))   # "L-" = removed
     return 0
 
 

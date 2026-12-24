@@ -124,7 +124,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","morning/skip","crypto/state","crypto/settings","crypto/cmd","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B677: Delta TESTNET demo
+        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","morning/skip","crypto/state","crypto/settings","crypto/cmd","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys","delta-demo/keys-remove")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B677: Delta TESTNET demo
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -307,6 +307,10 @@ class CloneV2Gateway:
         if not str(self._origin).startswith("https://"):
             return {"ok":False,"reason":"NOT_HTTPS"}
         return self._paper_call("POST","delta-demo/keys",body={"side":str(side),"key":str(key),"secret":str(secret)},timeout=15)
+
+    def demo_keys_remove(self, side):
+        """B684: remove one side's saved Demo key from the server (refused there while that side has a trade or order)."""
+        return self._paper_call("POST","delta-demo/keys-remove",body={"action":str(side)},timeout=15)
 
     def server_filter18(self):
         """B299: today's 9:20 18-filter lock (3 indices); display only, never a vote."""
