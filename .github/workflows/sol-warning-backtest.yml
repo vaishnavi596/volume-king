@@ -1,0 +1,23 @@
+name: SOL warning backtest (read only, no key)
+on:
+  push:
+    branches: [sol-backtest-20261224]
+    paths:
+      - ops/sol_warning_backtest.py
+      - .github/workflows/sol-warning-backtest.yml
+permissions:
+  contents: read
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python ops/sol_warning_backtest.py 730
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sol-warning-backtest
+          path: sol_warning_backtest.json
