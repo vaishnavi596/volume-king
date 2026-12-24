@@ -351,6 +351,23 @@ class B677DemoTests(unittest.TestCase):
             d2 = dd.Demo(tmp, {"L": None, "S": None}, now=clock, price_file=pf)   # kept across a restart
             self.assertEqual(d2.p5_since, p["since"])
 
+    def test_backup_patch_adds_records_never_keys(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "ops"))
+        import backup_b676_patch as b6
+        import backup_b677_patch as b7
+        base = ('import glob as _g\nFILES = []\nPRIV = "/p"\nRUNTIME = "/r"\n'
+                'def put(name, raw):\n    c = 200\n    data = raw\n    print(("OK " if c in (200, 201) else "FAIL %s " % c) + name, len(data))\n'
+                'for f, d in FILES:\n    p = os.path.join(d, f)\n    if os.path.isfile(p): put(f, open(p, "rb").read())\n    else: print("MISSING", p)\n')
+        s6 = b6.patch(base)
+        self.assertIsNotNone(s6)
+        s7 = b7.patch(s6)
+        self.assertIn("delta-demo/trades.jsonl", s7)
+        self.assertNotIn("keys", s7.split(b7.MARK)[1].split("\n")[1])
+        self.assertNotIn("inbox", s7)
+        compile(s7, "x", "exec")
+        self.assertIsNone(b7.patch(s7))          # applied once
+        self.assertIsNone(b7.patch(base))        # unknown shape: no change
+
     def test_no_key_never_crashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = dd.Demo(tmp, {"L": None, "S": None})
