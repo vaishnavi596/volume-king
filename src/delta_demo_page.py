@@ -360,6 +360,7 @@ class DemoPanel:
                 row.append(self.t("पैसा कम: $%.0f • यह रेंज अभी नहीं लगेगी" % (ll["need"] - have), 12, c["RED"], True))
             if ll["loss"] > float(self.draft.get("trade_loss_cap") or 150):
                 row.append(self.t("स्टॉप घाटा आपकी सौदा-सीमा $%.0f से ज़्यादा: लगाने पर दूसरी बार पूछेगा" % float(self.draft.get("trade_loss_cap") or 150), 12, c["GOLD"]))
+            row += self.plan_rows(st, s, cf)
             out.append(self.box(row))
         more = ft.Row([self.t("Delta पर पहले से औसत", 12, c["MUTED"])] + [self.chip(str(k), self.draft.get("rest_avg") == k, lambda k=k: self.set_top("rest_avg", k)) for k in (1, 2, 3)],
                       wrap=True, spacing=4)
@@ -377,6 +378,46 @@ class DemoPanel:
         return [ft.ExpansionTile(title=self.t("सेटिंग: लीवरेज, रेंज, औसत, सीमाएँ", 14, c["GOLD"], True), controls=out, tile_padding=0,
                                  initially_expanded=bool(self.cache.get("demo_set_open")), maintain_state=True,
                                  on_change=lambda e: self.cache.__setitem__("demo_set_open", str(getattr(e, "data", "")).lower() == "true"))]
+
+    def plan_rows(self, st, s, cf):
+        """B681 (owner 24 Dec 15:09-15:10): a wider range on a RUNNING side - four ways, each with its money; a way the money cannot
+        carry is greyed out with how much is short. A choice is sent only on its own button and a confirm with its figures."""
+        ft, c = self.ft, self.c
+        d = (st.get("sides") or {}).get(s) or {}
+        ch = (d.get("choices") or {}).get(str(cf.get("range")))
+        if not d.get("open") or not ch:
+            return []
+        name = "LONG" if s == "L" else "SHORT"
+        rows = [self.t("%s चलता सौदा: दायरा %s%% → %s%% • चार रास्ते" % (name, d.get("run_range"), cf.get("range")), 13, c["GOLD"], True)]
+        titles = {"A": "A • जैसा है", "B": "B • कम पैसे में", "C": "C • 5 और औसत", "D": "D • कुछ हिस्सा काटकर आगे"}
+        for k in ("A", "B", "C", "D"):
+            x = ch.get(k) or {}
+            if x.get("na"):
+                rows.append(self.t("%s: %s" % (titles[k], x["na"]), 12, c["MUTED"]))
+                continue
+            line = "%s: %s • चाहिए $%.0f • खाते में $%.0f • स्टॉप पर घाटा $%.0f • नया औसत %s • बराबर होने को %s%%" % (
+                titles[k], x.get("text", ""), x["need"], x["money"], x["loss"], x["avg"], x.get("be_pct"))
+            if k == "D":
+                line += " • अभी पक्का घाटा %s • %d contract रहेंगे" % (_m(x.get("booked")), x.get("keep", 0))
+            ok = bool(x.get("fits"))
+            rows.append(self.t(line + ("" if ok else " • पैसा कम: $%.0f" % x.get("short", 0)), 12, c["WHITE"] if ok else c["MUTED"]))
+            if ok:
+                rows.append(self.btn("%s चुनें" % titles[k].split(" • ")[0], lambda k=k, x=x: self.ask_plan(s, int(cf["range"]), k, x)))
+        return [self.box(rows)]
+
+    def ask_plan(self, s, rng, k, x):
+        name = "LONG" if s == "L" else "SHORT"
+        text = "%s: दायरा %d%% • %s\nचाहिए $%.0f, खाते में $%.0f • स्टॉप पर घाटा $%.0f • नया औसत %s" % (name, rng, x.get("text", ""), x["need"], x["money"], x["loss"], x["avg"])
+        act = "plan_%s_%d_%s" % (s, rng, k) + ("_%d" % int(x.get("part") or 0) if k == "D" else "")
+        if k == "D":
+            text += "\nपहले %d%% हिस्सा market पर कटेगा: अभी पक्का घाटा %s। फिर नया स्टॉप, फिर पुराना हटेगा।" % (x.get("part", 0), _m(x.get("booked")))
+        cap = float(((self.state or {}).get("settings") or {}).get("trade_loss_cap") or 150)
+        if x.get("loss", 0) > cap:
+            self.confirm("Demo: दायरा-योजना %s?" % k, text, lambda: self.confirm(
+                "दूसरी हाँ: घाटा सीमा से ऊपर", "स्टॉप पर घाटा $%.0f आपकी सौदा-सीमा $%.0f से ज़्यादा होगा। फिर भी?" % (x["loss"], cap),
+                lambda: self.page.run_task(self.send, act + "_cap", "योजना भेजी")))
+            return
+        self.confirm("Demo: दायरा-योजना %s?" % k, text, lambda: self.page.run_task(self.send, act, "योजना भेजी"))
 
     def changes(self, st):
         """what the change does: now (running trade) and from the next trade"""

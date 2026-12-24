@@ -595,6 +595,89 @@ class B677DemoTests(unittest.TestCase):
         compile(s, "x", "exec")
         self.assertIsNone(b9.patch(s))
 
+    # ---------- B681: four ways to widen a running side
+    def test_b681_choice_numbers_at_demo_size(self):
+        cf = dd.clean_side({"lev": 15, "range": 10, "max_avg": 10})
+        # all 10 averages filled at the 10 % spacing, SOL at 100 -> price now 91, widen to 35 %
+        q, cost, last = 0.0, 0.0, 100.0
+        st = 10 / 10.5
+        q, cost = 10 * 15 / 100.0, 10 * 15.0
+        for i in range(10):
+            p = last * (1 - st / 100)
+            m = 7.5 * 1.1 ** i
+            q, cost, last = q + m * 15 / p, cost + m * 15, p
+        pos = {"side": "L", "contracts": q, "cv": 1.0, "avg": cost / q, "first": 100.0, "n": 10, "lev": 15, "placed_margin": 130.0}
+        ch = dd.range_choices(pos, cf, 91.0, 1000.0, 35, cap=150)
+        self.assertAlmostEqual(ch["A"]["need"], 616, delta=15)       # coordinator guessed ~$400: it is ~$610
+        self.assertIn("na", ch["B"])                                  # all filled: B cannot lower it
+        self.assertGreater(ch["C"]["need"], ch["A"]["need"])          # 5 more averages need more
+        self.assertTrue(ch["D"]["fits"] and ch["D"]["part"] == 5)     # $1000 already carries it: smallest part
+        tight = dd.range_choices(pos, cf, 91.0, 300.0, 35, cap=150)
+        self.assertFalse(tight["A"]["fits"])
+        self.assertGreater(tight["A"]["short"], 250)
+        self.assertTrue(tight["D"]["fits"])
+        self.assertLess(tight["D"]["keep"], q)
+        self.assertLess(tight["D"]["booked"], 0)                      # a loss booked now
+        self.assertTrue(tight["A"]["over_cap"])
+
+    def test_b681_b_fewer_averages_fit_the_money(self):
+        cf = dd.clean_side({"lev": 15, "range": 10, "max_avg": 10})
+        pos = {"side": "L", "contracts": 4, "cv": 1.0, "avg": 99.0, "first": 100.0, "n": 3, "lev": 15, "placed_margin": 27.0}
+        ch = dd.range_choices(pos, cf, 97.0, 170.0, 35)
+        self.assertFalse(ch["A"]["fits"])
+        self.assertTrue(ch["B"]["fits"])
+        self.assertLess(ch["B"]["avgs"], 10)
+        self.assertIn("na", ch["C"])                                  # C only when all are filled
+
+    def test_b681_part_close_reduces_first_and_failure_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=10), "S": dict(lev=10, range=10, on=False)}, "trade_loss_cap": 5000})
+            cmd(tmp, "demo_on")
+            d.tick()
+            for px in (99, 98, 97, 96, 95, 94, 93, 92.5):
+                clock.t += 5
+                both(d, L, S, px)
+            size0 = L.size
+            self.assertGreater(size0, 2)
+            ch = d.choices_for("L")
+            self.assertIn(35, ch)
+            # a broken reduce: nothing changes, the old stop stays
+            real = L.place
+
+            def bad(pid, size, side, order_type="limit_order", **k):
+                if k.get("tag") == "bk-part":
+                    raise dd.DeltaError("HTTP_400 reduce_failed")
+                return real(pid, size, side, order_type=order_type, **k)
+            L.place = bad
+            cmd(tmp, "plan_L_35_D_50")
+            clock.t += 5
+            both(d, L, S, 92.5)
+            self.assertEqual(L.size, size0)
+            self.assertEqual(json.load(open(os.path.join(tmp, "settings.json")))["sides"]["L"]["range"], 10)
+            self.assertAlmostEqual(float([o for o in L.orders_ if o.get("stop_order_type")][0]["stop_price"]), 90.0, places=1)
+            # working reduce: smaller size first, then one stop for the new size at the new range, then the averages
+            L.place = real
+            cmd(tmp, "plan_L_35_D_50")
+            clock.t += 5
+            both(d, L, S, 92.5)
+            clock.t += 5
+            both(d, L, S, 92.5)
+            self.assertLess(L.size, size0)
+            stops = [o for o in L.orders_ if o.get("stop_order_type")]
+            self.assertEqual(len(stops), 1)
+            self.assertEqual(int(stops[0]["size"]), L.size)
+            self.assertAlmostEqual(float(stops[0]["stop_price"]), 65.0, places=1)
+            self.assertFalse([o for o in L.orders_ if not o.get("reduce_only") and not o.get("stop_order_type")])   # no new averages
+            log = [json.loads(x) for x in open(os.path.join(tmp, "settings-log.jsonl"))]
+            self.assertEqual(log[-1]["plan"], "D")
+
+    def test_b681_plan_command_is_validated(self):
+        self.assertEqual(dd.clean_cmd({"action": "plan_S_30_B"})["action"], "plan_S_30_B")
+        self.assertEqual(dd.clean_cmd({"action": "plan_L_35_D_25_cap"})["action"], "plan_L_35_D_25_cap")
+        for bad in ("plan_L_40_A", "plan_X_30_A", "plan_L_30_E", "plan_L_30_A;rm"):
+            with self.assertRaises(ValueError):
+                dd.clean_cmd({"action": bad})
+
     def test_no_key_never_crashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = dd.Demo(tmp, {"L": None, "S": None})
@@ -662,6 +745,27 @@ class B677PageTests(unittest.TestCase):
                   "सुरक्षित ✓", "एक सौदे की घाटा सीमा", "कुल घाटा सीमा"):
             self.assertIn(w, j)
         self.assertTrue(fields and all(f.password for f in fields))
+
+    def test_b681_page_shows_four_ways_and_greys_the_short_one(self):
+        st = self._state()
+        st["sides"]["L"]["open"] = True
+        st["sides"]["L"]["run_range"] = 15
+        st["sides"]["L"]["choices"] = {"35": {
+            "A": {"need": 616, "money": 300, "short": 316, "loss": 609, "avg": 94.6, "be_pct": 3.9, "fits": False, "text": "सारे बचे 0 औसत"},
+            "B": {"na": "सारे औसत भर चुके: बदलाव से पैसा नहीं घटता, D देखें"},
+            "C": {"need": 869, "money": 300, "short": 569, "loss": 854, "avg": 84.2, "be_pct": -7.4, "fits": False, "text": "5 और औसत"},
+            "D": {"need": 280, "money": 290, "short": 0, "loss": 275, "avg": 94.6, "be_pct": 3.9, "fits": True, "part": 55, "keep": 5, "booked": -9.5,
+                  "text": "55% काटें (6 contract), 5 रखें"}}}
+        draft = {"sides": {"L": {"lev": 10, "range": 35, "max_avg": 10}, "S": {"lev": 10, "range": 15, "max_avg": 10}}, "rest_avg": 2, "day_loss": 40, "ceiling": 600}
+        j, _f, p = self._page_texts(st, draft)
+        self.assertIn("चार रास्ते", j)
+        self.assertIn("A • जैसा है", j)
+        self.assertIn("पैसा कम: $316", j)
+        self.assertIn("सारे औसत भर चुके", j)
+        self.assertIn("D • कुछ हिस्सा काटकर आगे", j)
+        self.assertIn("अभी पक्का घाटा -$9.50", j)
+        self.assertIn("D चुनें", j)
+        self.assertNotIn("A चुनें", j)
 
     def test_range_the_account_cannot_carry_is_red(self):
         st = self._state()
