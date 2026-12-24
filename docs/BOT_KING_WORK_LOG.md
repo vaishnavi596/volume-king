@@ -3807,3 +3807,11 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Fix: no expanding child outside a plain Row (spacer removed, Column buttons not expanding); each card is built behind a guard, so a card that cannot be built shows one small fixed-height line "यह हिस्सा नहीं दिख पाया" and the rest of the page stays.
 - Demo service while idle: with no key and nothing open it looks every 30 s (was 10 s), and reads the shared price file only when it changed (about 22 MB here with no key; its cap stays 40 MB).
 - Tests: layout rule checked on every page state (empty, service not running, no key, one key, keys and no trade, one side open with warning, stale or missing fields); no-key page reaches the SHORT card, key boxes and start button; a failing card leaves one small line.
+
+## B678 (24 Dec 2026, owner 13:15 "हाँ, हटा दो") - old index signal check, empty bell and the phone Doctor's obsolete checks removed
+- Runner: the 1m/5m "qualified" verdict of NIFTY / BANKNIFTY / SENSEX is off (BOTKING_OLD_SIGNAL_LANE=1 brings it back). It asked for Dhan's last-trade-time mark, which prices do not carry since the live tick feed (B440, 07 Dec 17:00), so the log said "UNQUALIFIED candles/quote did not meet liv..." every minute. No trade, box, tape or report total read it. Its 5m index candle call is gone too; the 1m candles (M lean, futures lean) stay. signals-journal.jsonl stays on the disk untouched.
+- The runner's minute line now says: price, newest candle time, F / O count of the three indices, and a real error by name.
+- Phone: the bell (list without a new row since 07 Dec) is gone.
+- Phone Doctor: WATCHLIST_FAIR_REFRESH, CONTINUOUS_QUOTE_AND_CANDLE_FRESHNESS, HISTORICAL_INDICATOR_RUNTIME, HISTORICAL_INDEX_WORKER and QUOTE_TIMESTAMP_OBSERVATION (the same old time mark) are not counted while the server feeds the app and the phone's own scan is off; with status ERROR they still show. All server checks and the price-coverage, connection, app-error checks stay.
+- Home: a tap on the Doctor line opens every error / warning by name (kept with the last check, so a reopened app shows them too).
+- No vote, trade, stop, target or record changed. Tests: test_v3_b678_old_signal_lane.py, test_v3_b678_doctor_names.py.

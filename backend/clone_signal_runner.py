@@ -60,6 +60,10 @@ LEDGER_EVERY_S = 300
 LEDGER_HORIZON_S = 1200
 SYMBOLS = ("NIFTY", "BANKNIFTY", "SENSEX")
 FRAMES = (("1m", 1), ("5m", 5))
+# B678 (owner 24 Dec: the runner log said "UNQUALIFIED candles/quote did not meet liv..." every minute): the old three-index signal lane.
+# It asks for Dhan's own last-trade time with the price; since B440 (07 Dec 17:00) prices come from live ticks, so it could never qualify again.
+# No trade, box, tape or report total reads it. OFF: no verdict, no 5m candle call for it, no journal row. 1 = the old lane back.
+OLD_SIGNAL_LANE = os.environ.get("BOTKING_OLD_SIGNAL_LANE", "0") == "1"
 OI_EXPIRY_CACHE = {}
 NEWS_STATE = {"at": 0.0, "cue": {}}
 NEWS_EVERY_S = 600
@@ -681,6 +685,8 @@ def cycle(key, now, minute_index, previous):
     for symbol in SYMBOLS:
         out["symbols"][symbol] = {}
         for frame, interval in FRAMES:
+            if interval != 1 and not OLD_SIGNAL_LANE:   # B678: the 5m candles were read for the old lane only
+                continue
             if interval == 5 and minute_index % 5 != 0 and previous:
                 kept = (previous.get("symbols", {}).get(symbol, {}) or {}).get(frame)
                 if kept:
@@ -692,6 +698,8 @@ def cycle(key, now, minute_index, previous):
                     "from_date": today, "to_date": today}, key))
                 if interval == 1:
                     idx_bars[symbol] = response.get("bars")
+                    if response.get("bars"):   # B678: for the log line - the newest index candle the cycle really got
+                        out.setdefault("idx_bar_t", {})[symbol] = int(response["bars"][-1][0])
                     lean = m_lean(response.get("bars"))
                     ltp = (quotes.get(symbol) or {}).get("ltp")
                     if lean and type(ltp) in (int, float):
@@ -701,11 +709,16 @@ def cycle(key, now, minute_index, previous):
                         for hz, hl in m_leans(response.get("bars")).items():
                             if hz != "20" and hl:
                                 out.setdefault("m_horizons", {}).setdefault(symbol, {})[hz] = dict(hl, ltp=float(ltp), mv=min_move(response.get("bars"), ltp, int(hz)))
-                out["symbols"][symbol][frame] = evaluate(symbol, frame, response, quotes.get(symbol), now)
+                if OLD_SIGNAL_LANE:
+                    out["symbols"][symbol][frame] = evaluate(symbol, frame, response, quotes.get(symbol), now)
             except urllib.error.HTTPError as exc:
-                out["symbols"][symbol][frame] = {"state": "ERROR", "reason": "HTTP %s" % exc.code}
+                out.setdefault("idx_err", {})[symbol] = "HTTP %s" % exc.code
+                if OLD_SIGNAL_LANE:
+                    out["symbols"][symbol][frame] = {"state": "ERROR", "reason": "HTTP %s" % exc.code}
             except Exception as exc:  # keep the loop alive; never print payloads
-                out["symbols"][symbol][frame] = {"state": "ERROR", "reason": type(exc).__name__}
+                out.setdefault("idx_err", {})[symbol] = type(exc).__name__
+                if OLD_SIGNAL_LANE:
+                    out["symbols"][symbol][frame] = {"state": "ERROR", "reason": type(exc).__name__}
     try:
         carried_f = {k: v for k, v in ((previous or {}).get("fut_lean") or {}).items() if k in SYMBOLS}   # B260: share leans are merged later
         if minute_index % 5 == 0 or not carried_f:
@@ -1004,6 +1017,16 @@ def ledger_summary(ledger):
 
 
 def summary(out):
+    if not OLD_SIGNAL_LANE and out.get("market_open"):
+        # B678: what the minute cycle really brought, short enough for the log's cut: price, newest candle (IST), a real error by name
+        parts = []
+        for s in SYMBOLS:
+            px, bt = (out.get("spot") or {}).get(s), (out.get("idx_bar_t") or {}).get(s)
+            err = (out.get("idx_err") or {}).get(s)
+            parts.append("%s %s c%s%s" % (s, "NO-PRICE" if px is None else round(px, 1),
+                                          datetime.fromtimestamp(bt, IST).strftime("%H:%M") if bt else "none", " ERR " + err if err else ""))
+        tail = "F%d O%d" % tuple(sum(s in (out.get(k) or {}) for s in SYMBOLS) for k in ("fut_lean", "oi_lean"))
+        return "market_open=True | %s | %s%s" % (" ; ".join(parts), tail, " quotes ERR " + out["quote_err"] if out.get("quote_err") else "")
     parts = []
     for symbol, frames in out.get("symbols", {}).items():
         for frame, row in frames.items():
