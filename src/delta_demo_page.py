@@ -64,6 +64,22 @@ def plan(cf):
             "ok_levs": [lv for lv in LEVS if lv != int(lev) and walk(float(lv))[0]]}
 
 
+def ladder_loss(cf):
+    """B678: same as the server (delta_demo.ladder_loss): loss at the stop with every average filled, the margin the position must
+    hold there, and the money needed = the larger of the order margins and that hold (spare money is added as margin)."""
+    lev, base, am, mult, n, rng = float(cf["lev"]), float(cf.get("base", 10)), float(cf.get("avg", 7.5)), float(cf.get("mult", 1.1)), int(cf["max_avg"]), float(cf["range"])
+    st = rng / (n + 0.5)
+    q, cost, mg, last = base * lev / 100.0, base * lev, base, 100.0
+    for i in range(n):
+        p = last * (1 - st / 100)
+        m = am * mult ** i
+        q, cost, mg, last = q + m * lev / p, cost + m * lev, mg + m, p
+    stop = 100 - rng
+    loss = cost - q * stop + (cost + q * stop) * 0.0005
+    hold = loss + MAINT * q * stop
+    return {"loss": loss, "extra": max(0.0, hold - mg), "need": max(mg, hold), "orders": mg}
+
+
 class DemoPanel:
     def __init__(self, ft, page, gw, colors, visible, log_error=None, cache=None):
         self.ft, self.page, self.gw, self.c = ft, page, gw, colors
@@ -179,7 +195,10 @@ class DemoPanel:
         mode = ft.Row([self.t("चालू: DEMO (नक़ली पैसा)", 12, c["WHITE"], True),
                        self.t("LIVE (असली पैसा): बंद, ताला लगा • अलग फ़ैसले के बाद ही", 12, c["MUTED"])],
                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)
+        safety = st.get("safety")
         rows = [head, mode]
+        if st.get("sides") is not None and safety is not None:   # B678: one line - safe, or what is wrong
+            rows.append(self.t("सुरक्षित ✓" if not safety else "⚠ " + " • ".join(safety), 13, c["GREEN"] if not safety else c["RED"], True))
         if not st.get("sides"):
             why = st.get("reason") or "डेटा आ रहा है"
             msg = {"DISCONNECTED": "सर्वर से जुड़ा नहीं • Settings में जोड़ें", "DEMO_NOT_RUNNING": "Demo सेवा अभी शुरू नहीं हुई • आज रात के सर्वर अपडेट के बाद",
@@ -272,6 +291,12 @@ class DemoPanel:
             rows.append(self.t("Delta पर लगे ऑर्डर: %s • स्टॉप और TP हमेशा" % d.get("orders", 0), 12, c["MUTED"]))
         else:
             rows.append(self.t("अभी कोई सौदा खुला नहीं", 12, c["MUTED"]))
+        if d.get("open") and (d.get("widened") or d.get("margin_added")):
+            rows.append(self.t("चलते सौदे में: %sx • रेंज %s%% • रेंज बढ़ाई %d बार • margin जोड़ा $%.2f" % (d.get("run_lev"), d.get("run_range"), d.get("widened", 0), d.get("margin_added", 0)), 12, c["WHITE"]))
+        if d.get("short"):
+            rows.append(self.t("पैसा कम: $%.0f • स्टॉप से पहले liq आ सकता है • पैसा डालें या रेंज घटाएँ" % d["short"], 13, c["RED"], True))
+        if d.get("hold_why"):
+            rows.append(self.t(d["hold_why"], 12, c["GOLD"]))
         if d.get("unfunded"):
             rows.append(self.t("पैसा कम: औसत %s Delta पर नहीं लगे • स्टॉप और TP लगे हैं • पैसा डालें या औसत घटाएँ" % ", ".join(str(x) for x in d["unfunded"]), 12, c["RED"]))
         for k in ("mismatch", "block"):
@@ -316,7 +341,8 @@ class DemoPanel:
         sides_cur = cur.get("sides") or {}
         if not self.draft.get("sides"):
             self.draft.update({"sides": {s: dict(sides_cur.get(s) or {"lev": 15, "range": 10, "max_avg": 10}) for s in ("L", "S")},
-                               "rest_avg": cur.get("rest_avg", 2), "day_loss": cur.get("day_loss", 40), "ceiling": cur.get("ceiling", 600)})
+                               "rest_avg": cur.get("rest_avg", 2), "day_loss": cur.get("day_loss", 40), "ceiling": cur.get("ceiling", 600),
+                               "trade_loss_cap": cur.get("trade_loss_cap", 150), "total_loss": cur.get("total_loss", 200)})
         out = []
         for s in ("L", "S"):
             cf = self.draft["sides"][s]
@@ -325,14 +351,15 @@ class DemoPanel:
             row = [self.t("%s की सेटिंग (बदलें, फिर नीचे लगाओ)" % name, 13, c["GOLD"], True),
                    ft.Row([self.t("लीवरेज", 12, c["MUTED"])] + [self.chip("%dx" % lv, cf.get("lev") == lv, lambda s=s, lv=lv: self.set_draft(s, "lev", lv)) for lv in LEVS], wrap=True, spacing=4),
                    ft.Row([self.t("रेंज", 12, c["MUTED"])] + [self.chip("%d%%" % x, cf.get("range") == x, lambda s=s, x=x: self.set_draft(s, "range", x),
-                                                                       bad=not plan(dict(cf, range=x))["safe"]) for x in RANGES], wrap=True, spacing=4),
+                                                                       bad=self.money(st, s) < ladder_loss(dict(cf, range=x))["need"]) for x in RANGES], wrap=True, spacing=4),
                    ft.Row([self.t("औसत", 12, c["MUTED"])] + [self.chip(str(n), cf.get("max_avg") == n, lambda s=s, n=n: self.set_draft(s, "max_avg", n)) for n in AVGS], wrap=True, spacing=4)]
-            if p["safe"]:
-                row.append(self.t("औसत भरने को $%.0f (%s) • स्टॉप पर घाटा करीब $%.0f (%s) • liq %.1f%% दूर (स्टॉप %d%% पर)" % (p["need"], _r(p["need"]), p["loss"], _r(p["loss"]), p["liq"], cf["range"]),
-                                  12, c["WHITE"]))
-            else:
-                row.append(self.t("✕ liq स्टॉप से पहले (%.1f%% पर, %d औसत के बाद) • यह जोड़ी नहीं चलेगी%s" % (
-                    p["liq"], p["filled"], (" • %s पर सुरक्षित" % "/".join("%dx" % x for x in p["ok_levs"])) if p["ok_levs"] else ""), 12, c["RED"], True))
+            ll, have = ladder_loss(cf), self.money(st, s)
+            row.append(self.t("औसत भरने को $%.0f • स्टॉप पर घाटा $%.0f (%s) • चाहिए कुल $%.0f%s • खाते में $%.0f" % (
+                ll["orders"], ll["loss"], _r(ll["loss"]), ll["need"], (" (margin +$%.0f जुड़ेगा)" % ll["extra"]) if ll["extra"] > 0.5 else "", have), 12, c["WHITE"]))
+            if have < ll["need"]:
+                row.append(self.t("पैसा कम: $%.0f • यह रेंज अभी नहीं लगेगी" % (ll["need"] - have), 12, c["RED"], True))
+            if ll["loss"] > float(self.draft.get("trade_loss_cap") or 150):
+                row.append(self.t("स्टॉप घाटा आपकी सौदा-सीमा $%.0f से ज़्यादा: लगाने पर दूसरी बार पूछेगा" % float(self.draft.get("trade_loss_cap") or 150), 12, c["GOLD"]))
             out.append(self.box(row))
         more = ft.Row([self.t("Delta पर पहले से औसत", 12, c["MUTED"])] + [self.chip(str(k), self.draft.get("rest_avg") == k, lambda k=k: self.set_top("rest_avg", k)) for k in (1, 2, 3)],
                       wrap=True, spacing=4)
@@ -340,8 +367,12 @@ class DemoPanel:
                     wrap=True, spacing=4)
         cl = ft.Row([self.t("कुल पैसे की सीमा", 12, c["MUTED"])] + [self.chip("$%d" % k, self.draft.get("ceiling") == k, lambda k=k: self.set_top("ceiling", k)) for k in (400, 600, 800, 1000, 1500)],
                     wrap=True, spacing=4)
+        tc = ft.Row([self.t("एक सौदे की घाटा सीमा", 12, c["MUTED"])] + [self.chip("$%d" % k, self.draft.get("trade_loss_cap") == k, lambda k=k: self.set_top("trade_loss_cap", k)) for k in (100, 150, 250, 400, 600)],
+                    wrap=True, spacing=4)
+        tl = ft.Row([self.t("कुल घाटा सीमा", 12, c["MUTED"])] + [self.chip("$%d" % k, self.draft.get("total_loss") == k, lambda k=k: self.set_top("total_loss", k)) for k in (100, 200, 400, 800)],
+                    wrap=True, spacing=4)
         changed = self.changes(st)
-        out.append(self.box([more, dl, cl] + [self.t(x, 12, c["GOLD"]) for x in changed] +
+        out.append(self.box([more, dl, cl, tc, tl] + [self.t(x, 12, c["GOLD"]) for x in changed] +
                             [ft.Row([self.btn("बदलाव लगाओ", self.ask_apply), self.btn("वापस पहले जैसा", self.reset_draft)], spacing=6)]))
         return [ft.ExpansionTile(title=self.t("सेटिंग: लीवरेज, रेंज, औसत, सीमाएँ", 14, c["GOLD"], True), controls=out, tile_padding=0,
                                  initially_expanded=bool(self.cache.get("demo_set_open")), maintain_state=True,
@@ -396,19 +427,39 @@ class DemoPanel:
         except Exception:
             pass
 
+    def money(self, st, s):
+        """B678: money in that side's Delta account (what a range must fit in)"""
+        try:
+            return float((((st.get("sides") or {}).get(s) or {}).get("bal") or {}).get("total") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
     def ask_apply(self):
-        bad = [("LONG" if s == "L" else "SHORT") for s in ("L", "S") if not plan(self.draft["sides"][s])["safe"]]
-        if bad:
-            self.snack("%s: liq स्टॉप से पहले आएगा • लीवरेज घटाएँ या रेंज छोटी करें" % ", ".join(bad))
+        st = self.state or {}
+        short = [("LONG" if s == "L" else "SHORT") for s in ("L", "S")
+                 if (st.get("sides") or {}).get(s, {}).get("key") and self.money(st, s) < ladder_loss(self.draft["sides"][s])["need"]]
+        if short:
+            self.snack("%s: पैसा कम • पैसा डालें या रेंज/औसत घटाएँ" % ", ".join(short))
             return
-        need = sum(plan(self.draft["sides"][s])["need"] for s in ("L", "S"))
+        cap = float(self.draft.get("trade_loss_cap") or 150)
+        over = [("LONG" if s == "L" else "SHORT") for s in ("L", "S") if ladder_loss(self.draft["sides"][s])["loss"] > cap]
+        self.draft["cap_ok"] = False
+        if over:
+            def second():
+                self.draft["cap_ok"] = True
+                self.confirm("दूसरी हाँ: घाटा सीमा से ऊपर", "%s: स्टॉप पर घाटा आपकी सौदा-सीमा $%.0f से ज़्यादा होगा। फिर भी लगाएँ?" % (", ".join(over), cap),
+                             lambda: self.page.run_task(self.save_settings))
+            self.confirm("Demo सेटिंग लगाएँ?", "\n".join(self.changes(st) or ["कोई बड़ा बदलाव नहीं"]), second)
+            return
+        need = sum(ladder_loss(self.draft["sides"][s])["need"] for s in ("L", "S"))
         lines = self.changes(self.state or {}) or ["कोई बड़ा बदलाव नहीं"]
         text = "\n".join(lines) + "\n\nदोनों तरफ़ सारे औसत पर चाहिए: $%.0f (%s)%s" % (need, _r(need), " • ⚠ आपकी सीमा से ज़्यादा" if need > float(self.draft.get("ceiling") or 0) else "")
         self.confirm("Demo सेटिंग लगाएँ?", text, lambda: self.page.run_task(self.save_settings))
 
     async def save_settings(self):
         body = {"sides": self.draft["sides"], "rest_avg": self.draft.get("rest_avg", 2), "day_loss": self.draft.get("day_loss", 40),
-                "ceiling": self.draft.get("ceiling", 600), "close_mode": (self.state or {}).get("close_mode", "manual")}
+                "ceiling": self.draft.get("ceiling", 600), "close_mode": (self.state or {}).get("close_mode", "manual"),
+                "trade_loss_cap": self.draft.get("trade_loss_cap", 150), "total_loss": self.draft.get("total_loss", 200), "cap_ok": bool(self.draft.get("cap_ok"))}
         out = await asyncio.to_thread(self.gw.demo_settings_save, body)
         self.snack("सेटिंग लग गई" if out.get("ok") else "सेटिंग नहीं लगी: %s" % (out.get("reason") or "?"))
         if out.get("ok"):

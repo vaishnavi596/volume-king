@@ -442,6 +442,16 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
     avgp = side_avg(sd)
     gain = (px / avgp - 1) * 100 * (1 if long_ else -1)
     sd["dd"] = min(sd["dd"], gain)
+    # B678 (opt-in, the Demo's record lines): like the Demo, spare wallet money is moved into the position so the stop comes first
+    if cfg.get("topup") and cfg.get("stop_pct") and sd["first"]:
+        sp = sd["first"] * (1 - cfg["stop_pct"] / 100.0) if long_ else sd["first"] * (1 + cfg["stop_pct"] / 100.0)
+        hold = abs(avgp - sp) * sd["qty"] + (MAINT + 0.01) * sd["qty"] * sp
+        add = hold - side_margin(sd, cfg["lev"])
+        free = sd["wallet"] - side_margin(sd, cfg["lev"])
+        if add > 0.01 and free > 0:
+            add = min(add, free)
+            sd["margin"] = side_margin(sd, cfg["lev"]) + add
+            sd["topup"] = sd.get("topup", 0.0) + add
     # B638 (owner 20 Dec "liq असली Delta जैसा"): isolated margin - only the money put into THIS position can be lost
     if side_margin(sd, cfg["lev"]) + side_upnl(sd, px) <= MAINT * sd["qty"] * px:
         _close(sd, px, 1.0, fee, "liq", t, out, coin, track, gap, sl)

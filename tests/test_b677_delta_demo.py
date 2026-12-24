@@ -15,6 +15,7 @@ class FakeDelta:
     def __init__(self, side, px=100.0, bal=1000.0):
         self.side, self.px, self.bal = side, px, bal
         self.size, self.cost, self.orders_, self.oid, self.fills = 0, 0.0, [], 0, []
+        self.fail_stop = False
 
     def ok(self):
         return True
@@ -27,8 +28,18 @@ class FakeDelta:
     def ticker(self):
         return {"mark_price": str(self.px)}
 
+    lev, added, margin_calls = 10, 0.0, 0
+    model_margin = False
+
     def position(self, pid):
-        return {"size": self.size, "entry": (self.cost / abs(self.size)) if self.size else None, "liq": None, "margin": 0}
+        mg = (self.cost / self.lev + self.added) if (self.size and self.model_margin) else 0
+        return {"size": self.size, "entry": (self.cost / abs(self.size)) if self.size else None, "liq": None, "margin": mg}
+
+    def change_margin(self, pid, delta):
+        self.added += float(delta)
+        self.bal -= 0   # the money stays in the account, only moves into the position
+        self.margin_calls += 1
+        return {}
 
     def orders(self, pid):
         return [dict(o) for o in self.orders_]
@@ -54,6 +65,8 @@ class FakeDelta:
         self.fills.append((side, size, px))
 
     def place(self, pid, size, side, order_type="limit_order", limit_price=None, stop_price=None, stop_type=None, reduce_only=False, tag=""):
+        if stop_type and self.fail_stop:
+            raise dd.DeltaError("HTTP_400 invalid_stop_price")
         if order_type == "market_order" and not stop_type:
             self._fill(side, size if not reduce_only else min(size, abs(self.size)), self.px)
             return {}
@@ -270,7 +283,7 @@ class B677DemoTests(unittest.TestCase):
             cmd(tmp, "demo_on")
             d.tick()
             self.assertEqual(L.size, 0)
-            self.assertIn("liq", d.sides["L"]["block"])
+            self.assertIn("घाटा", d.sides["L"]["block"])   # B678: 15x/20% is no longer refused for liquidation, only for the loss cap
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp)
             L.bal = S.bal = 100.0   # less than the $190 the 10 averages need
@@ -425,6 +438,127 @@ class B677DemoTests(unittest.TestCase):
             self.assertEqual(st["sides"]["S"]["uid"], "777")
             self.assertIsNone(st["sides"]["L"]["key_err"])
 
+    # ---------- B678: range on a running trade + safety
+    def test_b678_money_based_wide_range_adds_margin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=15, range=20), "S": dict(lev=15, range=20, on=False)}, "trade_loss_cap": 500})
+            L.model_margin, L.lev = True, 15
+            cmd(tmp, "demo_on")
+            d.tick()
+            self.assertGreater(L.size, 0)                       # $1000 in the account carries 15x / 20 %
+            for px in (98, 96, 94, 92, 90, 88, 86, 84):
+                clock.t += 5
+                both(d, L, S, px)
+            self.assertGreater(L.margin_calls, 0)               # spare money moved into the position so the stop comes first
+            self.assertGreater(d.sides["L"]["margin_added"], 0)
+            self.assertTrue(any(o.get("stop_order_type") for o in L.orders_))
+
+    def test_b678_range_change_on_running_trade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=15), "S": dict(lev=10, range=15, on=False)}, "trade_loss_cap": 500})
+            cmd(tmp, "demo_on")
+            d.tick()
+            n0 = L.size
+            settings = json.load(open(os.path.join(tmp, "settings.json")))
+            settings["sides"]["L"].update(range=25, lev=15)     # wider range and a new leverage while the trade runs
+            json.dump(settings, open(os.path.join(tmp, "settings.json"), "w"))
+            clock.t += 5
+            both(d, L, S, 100)
+            stops = [o for o in L.orders_ if o.get("stop_order_type")]
+            self.assertEqual(len(stops), 1)
+            self.assertAlmostEqual(float(stops[0]["stop_price"]), 75.0, places=2)   # new stop from the first entry, one only
+            self.assertEqual(d.sides["L"]["lev"], 10)            # leverage of the running trade unchanged
+            self.assertEqual(d.sides["L"]["widened"], 1)
+            self.assertEqual(L.size, n0)
+            # narrowing past the price: the owner confirmed on the page, the side closes at once
+            settings["sides"]["L"].update(range=5)
+            json.dump(settings, open(os.path.join(tmp, "settings.json"), "w"))
+            clock.t += 5
+            both(d, L, S, 94)
+            clock.t += 5
+            both(d, L, S, 94)
+            self.assertEqual(L.size, 0)
+
+    def test_b678_widening_past_the_loss_cap_waits_for_second_yes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=10), "S": dict(lev=10, range=10, on=False)}, "trade_loss_cap": 100})
+            cmd(tmp, "demo_on")
+            d.tick()
+            settings = json.load(open(os.path.join(tmp, "settings.json")))
+            settings["sides"]["L"].update(range=30)
+            json.dump(settings, open(os.path.join(tmp, "settings.json"), "w"))
+            clock.t += 5
+            both(d, L, S, 100)
+            self.assertEqual(d.sides["L"]["range_now"], 10)
+            self.assertIn("दूसरी हाँ", d.sides["L"]["hold_why"])
+            settings["cap_ok"] = True
+            json.dump(settings, open(os.path.join(tmp, "settings.json"), "w"))
+            clock.t += 5
+            both(d, L, S, 100)
+            self.assertEqual(d.sides["L"]["range_now"], 30)
+
+    def test_b678_stop_that_cannot_be_placed_closes_the_side(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            L.fail_stop = True
+            cmd(tmp, "demo_on")
+            d.tick()
+            clock.t += 5
+            both(d, L, S, 100)
+            self.assertEqual(L.size, 0)
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertTrue(any("स्टॉप नहीं लगा" in e[1] if isinstance(e, (list, tuple)) else "स्टॉप नहीं लगा" in str(e) for e in st["events"]))
+
+    def test_b678_doubled_stop_is_removed_and_stale_price_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            cmd(tmp, "demo_on")
+            d.tick()
+            st0 = [o for o in L.orders_ if o.get("stop_order_type")][0]
+            L.orders_.append(dict(st0, id=999))
+            clock.t += 5
+            both(d, L, S, 100)
+            self.assertEqual(len([o for o in L.orders_ if o.get("stop_order_type")]), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            L.ticker = S.ticker = lambda: {"mark_price": "100", "timestamp": str(int((clock.t - 600) * 1e6))}
+            cmd(tmp, "demo_on")
+            d.tick()
+            self.assertEqual(L.size, 0)
+            self.assertIn("पुराना", d.sides["L"]["block"])
+
+    def test_b678_total_loss_limit_stops_new_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp, {"total_loss": 50})
+            d.sides["L"]["pnl"], d.sides["S"]["pnl"] = -30.0, -25.0
+            cmd(tmp, "demo_on")
+            d.tick()
+            self.assertEqual((L.size, S.size), (0, 0))
+            self.assertIn("कुल घाटा", d.sides["L"]["block"])
+
+    def test_b678_ladder_loss_numbers(self):
+        anm = dd.clean_side({"lev": 15, "range": 35, "max_avg": 10, "base": 15, "avg": 11})
+        self.assertAlmostEqual(dd.ladder_loss(anm)["loss"], 587, delta=3)
+        self.assertGreater(dd.ladder_loss(anm)["extra"], 0)
+        self.assertEqual(dd.ladder_loss(dd.clean_side({"lev": 15, "range": 10, "max_avg": 10}))["extra"], 0)
+
+    def test_b678_paper_topup_keeps_stop_before_liquidation(self):
+        import crypto_engine as ce
+        cfg = {"lev": 15, "base": 15.0, "avg": 11.0, "mult": 1.1, "max_avg": 10, "steps": [30 / 10.5], "tp_floor": 1.6, "tp_target": 1.6,
+               "part_tp": 0.0, "cooldown": 15, "guard": False, "stop_pct": 30, "fee_pct": 0.059, "wallet_side": 650.0, "fixed_tp": True}
+        res = {}
+        for topup in (False, True):
+            sd, t = ce.new_side("L", 650.0), 1000
+            out = []
+            for i in range(400):
+                px = 100 * (1 - 0.29 * i / 399)
+                ce.step_side(sd, px, t, dict(cfg, topup=topup), {"may_open": i == 0, "slip": 0.0}, out, "SOL", "x")
+                t += 60
+            res[topup] = (sd["liq"], sd.get("topup", 0.0))
+        self.assertEqual(res[False][0], 1)        # without: liquidated before the 30 % stop
+        self.assertEqual(res[True][0], 0)         # with spare money moved in: still open, the stop decides
+        self.assertGreater(res[True][1], 0)
+
     def test_no_key_never_crashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = dd.Demo(tmp, {"L": None, "S": None})
@@ -488,15 +622,23 @@ class B677PageTests(unittest.TestCase):
         st = self._state()
         j, fields, p = self._page_texts(st)
         for w in ("DEMO • SOL हेज", "नक़ली पैसा", "खाते में (Delta)", "औसत भरने को चाहिए", "बुरे दौर", "paper 5x/30%", "चालू: DEMO (नक़ली पैसा)", "LIVE (असली पैसा): बंद, ताला लगा", "पैसा मत डालें, काट देना बेहतर", "अभी काटें तो",
-                  "स्टॉप तक रुकें तो", "यह तरफ़ अभी काटो", "हाथ से", "अपने-आप", "LONG: जुड़ी ✓ • SHORT: नहीं", "paper से तुलना"):
+                  "स्टॉप तक रुकें तो", "यह तरफ़ अभी काटो", "हाथ से", "अपने-आप", "LONG: जुड़ी ✓ • SHORT: नहीं", "paper से तुलना",
+                  "सुरक्षित ✓", "एक सौदे की घाटा सीमा", "कुल घाटा सीमा"):
             self.assertIn(w, j)
         self.assertTrue(fields and all(f.password for f in fields))
 
-    def test_unsafe_pair_is_red_and_says_which_leverage(self):
+    def test_range_the_account_cannot_carry_is_red(self):
+        st = self._state()
+        st["sides"]["L"]["bal"] = {"total": 150.0, "avail": 150.0}
+        draft = {"sides": {"L": {"lev": 15, "range": 30, "max_avg": 10}, "S": {"lev": 10, "range": 15, "max_avg": 10}}, "rest_avg": 2, "day_loss": 40, "ceiling": 600}
+        j, _f, p = self._page_texts(st, draft)
+        self.assertIn("पैसा कम: $187", j)
+
+    def test_wide_pair_shows_money_margin_and_cap(self):
         st = self._state()
         draft = {"sides": {"L": {"lev": 15, "range": 20, "max_avg": 10}, "S": {"lev": 10, "range": 15, "max_avg": 10}}, "rest_avg": 2, "day_loss": 40, "ceiling": 600}
         j, _f, p = self._page_texts(st, draft)
-        self.assertIn("liq स्टॉप से पहले", j)
-        self.assertIn("5x पर सुरक्षित", j)
+        self.assertIn("margin +$83 जुड़ेगा", j)               # B678: 15x/20% runs when the account carries it
+        self.assertIn("दूसरी बार पूछेगा", j)                  # loss at the stop above the per-trade cap
         self.assertIn("लीवरेज 10x → 15x (खुला सौदा अपना रखेगा)", j)
         self.assertIn("LONG अभी से: स्टॉप 15% → 20% (पहली entry से)", j)

@@ -42,6 +42,7 @@ INR_PER_USD = 85.0   # Delta India's own rupee rate for the wallet
 P5_CF = {"on": True, "lev": 5, "range": 30, "max_avg": 10, "base": 15.0, "avg": 11.0, "mult": 1.1, "tp": 1.6}   # record-only paper line
 SIDE_DEFAULT = {"on": True, "lev": 15, "range": 10, "max_avg": 10, "base": 10.0, "avg": 7.5, "mult": 1.1, "tp": 1.6}   # B677: 2/3 of the Anmol sizes so all 10 averages fit about $150 a side
 DEFAULTS = {"demo_on": False, "rest_avg": 2, "day_loss": 40.0, "ceiling": 600.0, "close_mode": "manual", "cooldown": 15,
+            "trade_loss_cap": 150.0, "total_loss": 200.0, "cap_ok": False,   # B678 safety limits (owner can change on the page)
             "sides": {"L": dict(SIDE_DEFAULT), "S": dict(SIDE_DEFAULT)}}
 CMDS = ("demo_on", "demo_off", "close_L", "close_S", "close_all", "mode_manual", "mode_auto", "warn_ok_L", "warn_ok_S")
 WARN_USED = 60.0   # % of the range used
@@ -98,6 +99,9 @@ def clean_settings(s):
             "rest_avg": _pick(s.get("rest_avg"), (1, 2, 3, 4, 5, 10, 15), DEFAULTS["rest_avg"]),
             "day_loss": _num(s.get("day_loss"), 5, 1000, DEFAULTS["day_loss"]), "ceiling": _num(s.get("ceiling"), 50, 20000, DEFAULTS["ceiling"]),
             "close_mode": "auto" if s.get("close_mode") == "auto" else "manual", "cooldown": int(_num(s.get("cooldown"), 5, 3600, DEFAULTS["cooldown"])),
+            "trade_loss_cap": _num(s.get("trade_loss_cap"), 10, 5000, DEFAULTS["trade_loss_cap"]),
+            "total_loss": _num(s.get("total_loss"), 10, 20000, DEFAULTS["total_loss"]),
+            "cap_ok": bool(s.get("cap_ok")),   # the owner's second yes: a running trade may widen past the loss cap
             "sides": {k: clean_side(sides.get(k)) for k in ("L", "S")}}
 
 
@@ -150,6 +154,24 @@ def plan_check(cf):
     safe_levs = [lv for lv in LEVS if lv != cf["lev"] and plan_check_lev(cf, lv)]
     return {"need": round(ladder_cap(cf), 2), "stop_loss": round(loss, 2), "liq_pct": liq_at if liq_at is not None else round(100 - liq, 1),
             "filled_before_liq": filled if liq_at is not None else n, "safe": bool(safe), "safe_levs": safe_levs}
+
+
+def ladder_loss(cf, n=None):
+    """B678: loss at the stop with the first entry and n averages filled (all when n is None), fees in - liquidation ignored,
+    because spare money is added to the position as margin (isolated) so the stop comes first. Also the margin the position must
+    hold at the stop so it is not liquidated there, and how much has to be added on top of the order margins. Price 100."""
+    lev, n = float(cf["lev"]), int(cf["max_avg"] if n is None else n)
+    q, cost, mg, last = cf["base"] * lev / 100.0, cf["base"] * lev, cf["base"], 100.0
+    st = step_pct(cf)
+    for i in range(n):
+        p = last * (1 - st / 100)
+        m = cf["avg"] * cf["mult"] ** i
+        q, cost, mg, last = q + m * lev / p, cost + m * lev, mg + m, p
+    stop = 100 - cf["range"]
+    loss = cost - q * stop + cost * FEE_TAKER + q * stop * FEE_TAKER
+    hold = loss + MAINT * q * stop
+    return {"loss": round(loss, 2), "hold": round(hold, 2), "order_margin": round(mg, 2), "extra": round(max(0.0, hold - mg), 2),
+            "need": round(max(mg, hold), 2)}
 
 
 def plan_check_lev(cf, lev):
@@ -230,6 +252,11 @@ class Client:
 
     def ticker(self):
         return self.request("GET", "/v2/tickers/%s" % SYMBOL, auth=False)
+
+    def change_margin(self, pid, delta):
+        """B678: add (or remove, negative) margin on the open isolated position - moves its liquidation price away.
+        Delta's 'Add/Remove position margin'; testnet only like every other call."""
+        return self.request("POST", "/v2/positions/change_margin", body={"product_id": pid, "delta_margin": "%.4f" % float(delta)})
 
     def position(self, pid):
         r = self.request("GET", "/v2/positions", {"product_id": pid})
@@ -328,6 +355,8 @@ class Demo:
         self.p5_worst = float(st.get("p5_worst") or 0.0)
         self.fslot = st.get("fslot") or {}
         self.key_err = {"L": None, "S": None}
+        self.synced = {"L": False, "S": False}   # B678: after a (re)start no new entry until that side was read and matched once
+        self.px_age, self.spread = None, None
         self.demo_on = bool(st.get("demo_on", False))
         self.close_mode = st.get("close_mode") or "manual"
         self.settings = clean_settings(_read(os.path.join(self.dir, "settings.json"), {}))
@@ -356,8 +385,11 @@ class Demo:
     def day_hit(self):
         return (self.day.get("L", 0.0) + self.day.get("S", 0.0)) <= -abs(self.settings["day_loss"])
 
+    def total_hit(self):
+        return sum(self.sides[k]["pnl"] for k in ("L", "S")) <= -abs(self.settings["total_loss"])
+
     def need_total(self):
-        return sum(ladder_cap(self.cf(s)) for s in ("L", "S") if self.cf(s)["on"])
+        return sum(ladder_loss(self.cf(s))["need"] for s in ("L", "S") if self.cf(s)["on"])
 
     def real_row(self):
         """the real SOL row (price, funding, spread) from the paper engine's state file (shared feed) - for the record-only lines"""
@@ -450,6 +482,7 @@ class Demo:
         pos, ords = c.position(pid), c.orders(pid)
         self.pos[s], self.ords[s] = pos, ords
         self.bal[s] = c.balance()
+        self.synced[s] = True   # B678: this side was read from Delta at least once since the start
         size = abs(pos["size"])
         wrong_way = (pos["size"] < 0 and s == "L") or (pos["size"] > 0 and s == "S")
         if wrong_way:
@@ -491,7 +524,8 @@ class Demo:
             c.set_leverage(pid, cf["lev"])
             sd["bal_open"] = self.bal[s]["total"] if self.bal[s] else None
             c.place(pid, n0, buy, order_type="market_order", tag="bk-open")
-            sd.update(open=True, first=None, n=0, n0=n0, opened_at=self.now(), last_size=0, mismatch="")
+            sd.update(open=True, first=None, n=0, n0=n0, opened_at=self.now(), last_size=0, mismatch="", lev=cf["lev"], range_now=cf["range"],
+                      placed={}, widened=0, margin_added=0.0, short=0.0, no_stop=0)
             self.note("%s खुला: %d contract, %dx, रेंज %d%%" % ("LONG" if s == "L" else "SHORT", n0, cf["lev"], cf["range"]))
             pos, ords = c.position(pid), c.orders(pid)   # put the stop on at once, in the same loop
             self.pos[s], self.ords[s] = pos, ords
@@ -504,19 +538,70 @@ class Demo:
             sd["bal_open"] = sd["bal_open"] if sd["bal_open"] is not None else (self.bal[s]["total"] if self.bal[s] else None)
         if not sd["first"]:
             sd["first"] = pos["entry"]
-        sd["n"] = self.avg_count(size, sd, cf, s, cv)
+        # B678: the running trade keeps the leverage it opened with; the range may change while it runs (owner 24 Dec), but a
+        # widening whose loss at the stop passes the owner's cap waits for the second yes (cap_ok)
+        sd.setdefault("lev", cf["lev"])
+        sd.setdefault("range_now", cf["range"])
+        sd.setdefault("placed", {})
+        want_rng = cf["range"]
+        if want_rng != sd["range_now"]:
+            trial = dict(cf, lev=sd["lev"], range=want_rng)
+            if want_rng > sd["range_now"] and ladder_loss(trial)["loss"] > self.settings["trade_loss_cap"] and not self.settings.get("cap_ok"):
+                sd["hold_why"] = "रेंज %d%% पर स्टॉप घाटा $%.0f > आपकी सीमा $%.0f: दूसरी हाँ बाकी, पुरानी रेंज %d%% चालू" % (
+                    want_rng, ladder_loss(trial)["loss"], self.settings["trade_loss_cap"], sd["range_now"])
+            else:
+                if want_rng > sd["range_now"]:
+                    sd["widened"] = int(sd.get("widened") or 0) + 1
+                self.note("%s रेंज %d%% → %d%% (चलता सौदा)" % ("LONG" if s == "L" else "SHORT", sd["range_now"], want_rng))
+                sd["range_now"], sd["hold_why"] = want_rng, ""
+        rcf = dict(cf, lev=sd["lev"], range=sd["range_now"])
+        sd["n"] = self.avg_count(size, sd, rcf, s, cv)
         sd["last_size"] = size
         avg = pos["entry"] or sd["first"]
         stops = [o for o in ords if o.get("stop_order_type") == "stop_loss_order"]
         tps = [o for o in ords if o.get("reduce_only") and o.get("order_type") == "limit_order" and not o.get("stop_order_type")]
         avgs = [o for o in ords if not o.get("reduce_only") and not o.get("stop_order_type")]
-        # 1. the stop: always there, sized to the whole position, price fixed from the first entry
-        sp = _round_tick(stop_price(sd["first"], cf, s), tick)
+        # 0. price already past the (new) stop: the owner confirmed the change on the page, so close now at market
+        sp = _round_tick(stop_price(sd["first"], rcf, s), tick)
+        if self.px and ((s == "L" and self.px <= sp) or (s == "S" and self.px >= sp)):
+            self.close_side(s, "stop")
+            return
+        # 1. the stop: always there, sized to the whole position, price fixed from the first entry; exactly one
         good = [o for o in stops if int(float(o.get("size") or 0)) == size and abs(float(o.get("stop_price") or 0) - sp) <= float(tick)]
         if not good:
-            c.place(pid, size, sell, order_type="market_order", stop_price=sp, stop_type="stop_loss_order", reduce_only=True, tag="bk-stop")
+            try:
+                c.place(pid, size, sell, order_type="market_order", stop_price=sp, stop_type="stop_loss_order", reduce_only=True, tag="bk-stop")
+                sd["no_stop"] = 0
+            except DeltaError as exc:   # B678: a position must never stand without a stop - two failed tries close it
+                sd["no_stop"] = int(sd.get("no_stop") or 0) + 1
+                self.note("⚠ %s स्टॉप नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
+                if sd["no_stop"] >= 2 and not stops:
+                    self.close_side(s, "no_stop")
+                return
             for o in stops:
                 c.cancel(pid, o["id"])
+        else:
+            for o in [o for o in stops if o is not good[0]]:   # a doubled stop is removed
+                c.cancel(pid, o["id"])
+        # 1b. margin: the position must hold enough so the stop comes before liquidation (spare money is added, isolated)
+        notional_stop = size * cv * sp
+        loss_stop = abs(avg - sp) * size * cv + notional_stop * FEE_TAKER
+        hold = loss_stop + MAINT * notional_stop + 0.01 * notional_stop
+        mg_now = float(pos.get("margin") or 0)
+        sd["short"] = 0.0
+        if mg_now and hold - mg_now > 0.5:
+            add = hold - mg_now
+            free = (self.bal[s] or {}).get("avail") or 0.0
+            if free >= add:
+                try:
+                    c.change_margin(pid, add)
+                    sd["margin_added"] = round(float(sd.get("margin_added") or 0) + add, 2)
+                    self.note("%s margin +$%.2f (स्टॉप से पहले liq न आए)" % ("LONG" if s == "L" else "SHORT", add))
+                except DeltaError as exc:
+                    sd["short"] = round(add, 2)
+                    self.note("⚠ %s margin नहीं जुड़ा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
+            else:
+                sd["short"] = round(add - free, 2)
         # 2. the take-profit: limit at tp % from the average, whole position
         tpp = _round_tick(avg * (1 + cf["tp"] / 100.0) if s == "L" else avg * (1 - cf["tp"] / 100.0), tick)
         good = [o for o in tps if int(float(o.get("size") or 0)) == size and abs(float(o.get("limit_price") or 0) - tpp) <= float(tick)]
@@ -524,23 +609,28 @@ class Demo:
             c.place(pid, size, sell, limit_price=tpp, reduce_only=True, tag="bk-tp")
             for o in tps:
                 c.cancel(pid, o["id"])
-        # 3. the next averages: only the next `rest_avg` levels rest on Delta, and only those the money in the account covers
+        else:
+            for o in [o for o in tps if o is not good[0]]:
+                c.cancel(pid, o["id"])
+        # 3. the next averages: only the next `rest_avg` levels rest on Delta, and only those the money in the account covers;
+        # Delta's available balance already has the margin of the averages resting now taken out - add it back; real contract sizes
         want = []
-        # B677: Delta's available balance already has the margin of the averages resting now taken out - add it back,
-        # and count each average at its real contract size (whole contracts), so a resting order is never judged short by itself
         avail = (self.bal[s] or {}).get("avail") or 0.0
-        avail += sum(float(o.get("size") or 0) * float(o.get("limit_price") or 0) * cv / float(cf["lev"]) for o in avgs)
+        avail += sum(float(o.get("size") or 0) * float(o.get("limit_price") or 0) * cv / float(sd["lev"]) for o in avgs)
         sd["unfunded"] = []
-        for i in range(sd["n"] + 1, min(cf["max_avg"], sd["n"] + self.settings["rest_avg"]) + 1):
-            m = cf["avg"] * cf["mult"] ** (i - 1)
-            lp = _round_tick(level_price(sd["first"], cf, s, i), tick)
-            q = contracts(m, cf["lev"], lp, cv)
-            need = q * lp * cv / float(cf["lev"]) * (1 + FEE_TAKER)
+        for i in range(sd["n"] + 1, min(rcf["max_avg"], sd["n"] + self.settings["rest_avg"]) + 1):
+            m = rcf["avg"] * rcf["mult"] ** (i - 1)
+            lp = _round_tick(level_price(sd["first"], rcf, s, i), tick)
+            if (s == "L" and lp <= sp) or (s == "S" and lp >= sp):
+                break   # never an average at or past the stop
+            q = contracts(m, sd["lev"], lp, cv)
+            need = q * lp * cv / float(sd["lev"]) * (1 + FEE_TAKER)
             if need > avail:
                 sd["unfunded"].append(i)
                 continue
             avail -= need
             want.append((lp, q))
+            sd["placed"][str(i)] = q
         have = {(round(float(o.get("limit_price") or 0), 6), int(float(o.get("size") or 0))): o for o in avgs}
         for lp, q in want:
             if (round(lp, 6), q) not in have:
@@ -562,9 +652,13 @@ class Demo:
     def avg_count(self, size, sd, cf, s, cv):
         """how many averages the position size holds: the first order's contracts + each level's contracts, in order"""
         tot, n = int(sd.get("n0") or size), 0
+        placed = sd.get("placed") or {}
         for i in range(1, int(cf["max_avg"]) + 1):
-            lp = level_price(sd["first"], cf, s, i)
-            tot += contracts(cf["avg"] * cf["mult"] ** (i - 1), cf["lev"], lp, cv)
+            if str(i) in placed:   # B678: the size actually placed for that level (a range change moves the levels, not the fills)
+                tot += int(placed[str(i)])
+            else:
+                lp = level_price(sd["first"], cf, s, i)
+                tot += contracts(cf["avg"] * cf["mult"] ** (i - 1), cf["lev"], lp, cv)
             if tot > size:
                 break
             n = i
@@ -581,14 +675,22 @@ class Demo:
             sd["block"] = sd["mismatch"]
         elif self.now() < sd.get("pause_until", 0):
             sd["block"] = "स्टॉप/काटने के बाद %d मिनट रुकेगा" % max(1, int((sd["pause_until"] - self.now()) / 60))
-        elif not plan_check(cf)["safe"]:
-            sd["block"] = "liq स्टॉप से पहले: यह जोड़ी नहीं चलेगी"
+        elif not self.synced.get(s):
+            sd["block"] = "शुरू होने के बाद Delta से मिलान बाकी"
+        elif self.px_age is not None and self.px_age > 60:
+            sd["block"] = "भाव पुराना (%d सेकंड): नया सौदा नहीं" % self.px_age
+        elif self.spread is not None and self.spread > 0.3:
+            sd["block"] = "bid-ask फ़ासला %.2f%%: नया सौदा नहीं" % self.spread
+        elif ladder_loss(cf)["loss"] > self.settings["trade_loss_cap"]:
+            sd["block"] = "स्टॉप पर घाटा $%.0f, आपकी सीमा $%.0f से ज़्यादा" % (ladder_loss(cf)["loss"], self.settings["trade_loss_cap"])
+        elif self.total_hit():
+            sd["block"] = "कुल घाटा सीमा $%.0f पूरी" % self.settings["total_loss"]
         elif self.need_total() > self.settings["ceiling"]:
             sd["block"] = "आपकी सीमा $%.0f से ज़्यादा चाहिए" % self.settings["ceiling"]
         elif self.day_hit():
             sd["block"] = "आज की घाटा सीमा पूरी"
-        elif (self.bal[s] or {}).get("avail", 0) < ladder_cap(cf):
-            sd["block"] = "खाते में पैसा कम: $%.0f चाहिए" % ladder_cap(cf)
+        elif (self.bal[s] or {}).get("avail", 0) < ladder_loss(cf)["need"]:
+            sd["block"] = "पैसा कम: $%.0f चाहिए (औसत + स्टॉप तक margin)" % ladder_loss(cf)["need"]
         return not sd["block"]
 
     # -- the record-only paper line (same settings, real price, same start time)
@@ -617,7 +719,7 @@ class Demo:
                 sd["pnl"] -= pay
             cfg = {"lev": cf["lev"], "base": cf["base"], "avg": cf["avg"], "mult": cf["mult"], "max_avg": cf["max_avg"], "steps": [step_pct(cf)],
                    "tp_floor": cf["tp"], "tp_target": cf["tp"], "part_tp": 0.0, "cooldown": self.settings["cooldown"], "guard": False,
-                   "stop_pct": cf["range"], "fee_pct": 0.059, "wallet_side": 650.0, "fixed_tp": True}
+                   "stop_pct": cf["range"], "fee_pct": 0.059, "wallet_side": 650.0, "fixed_tp": True, "topup": True}
             out = []
             ce.step_side(sd, px, t, cfg, {"may_open": cf.get("on", True) and may_open, "slip": slip}, out, COIN, key)
             for ev in out:
@@ -651,6 +753,14 @@ class Demo:
                     self.product = any_c.product()
                 tk = any_c.ticker()
                 self.px = float(tk.get("mark_price") or tk.get("close") or 0) or None
+                try:   # B678: no new entry on a stale price or a wide spread
+                    ts = float(tk.get("timestamp") or 0)
+                    self.px_age = max(0.0, self.now() - (ts / 1e6 if ts > 1e12 else ts)) if ts else None
+                    qd = tk.get("quotes") or {}
+                    bid, ask = float(qd.get("best_bid") or 0), float(qd.get("best_ask") or 0)
+                    self.spread = (ask - bid) / ((ask + bid) / 2) * 100 if 0 < bid < ask else None
+                except (TypeError, ValueError):
+                    self.px_age, self.spread = None, None
                 self.ms = any_c.last_ms
                 if self.px and (not self.hist or self.now() - self.hist[-1][0] >= 60):
                     self.hist.append((int(self.now()), self.px))
@@ -698,7 +808,7 @@ class Demo:
         for s in ("L", "S"):
             sd, cf = self.sides[s], self.cf(s)
             pos, bal = self.pos[s] or {}, self.bal[s]
-            need = ladder_cap(cf)
+            need = ladder_loss(cf)["need"]
             cv = float((self.product or {}).get("contract_value") or 0)
             sz, ent = abs(pos.get("size") or 0), pos.get("entry")
             upnl = round((self.px - ent) * sz * cv * (1 if s == "L" else -1), 2) if sz and ent and self.px and cv else 0.0
@@ -713,7 +823,10 @@ class Demo:
                        "spare": round((bal or {}).get("total", 0) - need, 2) if bal else None, "unfunded": sd.get("unfunded") or [],
                        "warn": sd.get("warn"), "warn_since": sd.get("warn_since") or 0, "block": sd.get("block", ""), "mismatch": sd.get("mismatch", ""),
                        "pnl": round(sd["pnl"], 2), "cycles": sd["cycles"], "tp_n": sd["tp"], "stops": sd["stops"], "manual": sd["manual"],
-                       "key": bool(self.clients.get(s) and self.clients[s].ok()), "key_err": self.key_err.get(s), "uid": (bal or {}).get("uid")}
+                       "key": bool(self.clients.get(s) and self.clients[s].ok()), "key_err": self.key_err.get(s), "uid": (bal or {}).get("uid"),
+                       "run_lev": sd.get("lev") if sd["open"] else None, "run_range": sd.get("range_now") if sd["open"] else None,
+                       "widened": int(sd.get("widened") or 0), "margin_added": float(sd.get("margin_added") or 0), "short": float(sd.get("short") or 0),
+                       "hold_why": sd.get("hold_why") or "", "loss_cap_line": ladder_loss(cf)["loss"]}
         cmp = {}
         cpx = getattr(self, "cmp_px", None)
         for s, sd in (self.cmp or {}).items():
@@ -722,7 +835,30 @@ class Demo:
         return {"ver": 1, "demo_only": True, "net": "testnet", "at": int(self.now()), "demo_on": self.demo_on, "close_mode": self.close_mode,
                 "px": self.px, "ms": self.ms, "err": self.err, "settings": self.settings, "sides": rows, "day": self.day,
                 "day_hit": self.day_hit(), "need_total": round(self.need_total(), 2), "trades": self.trades[-20:], "events": self.events[-15:],
-                "started_at": self.started_at, "cmp": cmp, "cmp_px": cpx, "p5": self.p5_state(cpx)}
+                "started_at": self.started_at, "cmp": cmp, "cmp_px": cpx, "p5": self.p5_state(cpx), "safety": self.safety(rows)}
+
+    def safety(self, rows):
+        """B678: one line at the top - empty list = safe; else what is wrong, most urgent first"""
+        out = []
+        for s in ("L", "S"):
+            r, sd, name = rows.get(s) or {}, self.sides[s], "LONG" if s == "L" else "SHORT"
+            if r.get("key_err"):
+                out.append("%s: key" % name)
+            if sd["open"] and sd.get("no_stop"):
+                out.append("%s: स्टॉप नहीं" % name)
+            if sd.get("short"):
+                out.append("%s: पैसा कम $%.0f" % (name, sd["short"]))
+            if sd.get("mismatch"):
+                out.append("%s: हिसाब नहीं मिला" % name)
+        if self.err and self.err != "NO_KEY":
+            out.append("Delta से गड़बड़")
+        if self.px_age is not None and self.px_age > 60:
+            out.append("भाव पुराना")
+        if self.day_hit():
+            out.append("आज की घाटा सीमा")
+        if self.total_hit():
+            out.append("कुल घाटा सीमा")
+        return out
 
     def p5_state(self, px):
         if not self.p5_since or not px:
