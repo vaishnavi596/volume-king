@@ -3176,6 +3176,20 @@ class AutoBot:
         finally:
             self.lock.release()
 
+    def _eod_when_off(self, minute, now):
+        """B679: switching the bot off stops NEW trades only. A trade it had already opened still ends at 15:15 by the same rules as with the
+        bot on (before, step() returned first and the trade stayed open overnight). Stop and target always run in the paper engine."""
+        if not (15 * 60 + 15 <= minute < 15 * 60 + 35) or not self.state.get("taken"):
+            return
+        try:
+            open_ids = set(self.deps["open_ids"]())
+            mine_open = [t for t in self.state["taken"] if t["id"] in open_ids]
+            if mine_open:
+                self._eod_exit(mine_open, minute, now)
+                self._save()
+        except Exception:
+            return
+
     def _eod_exit(self, mine_open, minute, now):
         """B388: with carry-forward OFF the bot's own trades never stay overnight - from 15:15 every open one is closed at the last price,
         and a trade carried over from an earlier day is closed at the first cycle of the next session. With carry-forward ON (default) only waiting orders are dropped."""
@@ -3474,6 +3488,8 @@ class AutoBot:
                     self._pool_step(now, ist.hour * 60 + ist.minute, self._open_mine())
             except Exception:
                 pass
+            if not self.cfg["enabled"] and ist.weekday() < 5:
+                self._eod_when_off(ist.hour * 60 + ist.minute, now)
             if not self.cfg["enabled"] or ist.weekday() >= 5:
                 return
             minute = ist.hour * 60 + ist.minute

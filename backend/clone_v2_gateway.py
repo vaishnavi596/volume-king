@@ -3855,6 +3855,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return names
 
     IDX_NEXT_EXP = os.environ.get("BOTKING_IDX_NEXT_EXP", "1") != "0"   # B568: BOTKING_IDX_NEXT_EXP=0 goes back to the nearest expiry
+    BSE_NEXT_EXP = os.environ.get("BOTKING_BSE_NEXT_EXP", "1") != "0"   # B679 (scan of 24 Dec): the BSE share option follows the same last-two-days rule; =0 keeps its nearest expiry
 
     def auto_strikes(name, nearest=False):
         option_contract(name, "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
@@ -3871,7 +3872,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return None
         exps = sorted(by_expiry)
         expiry = exps[0]
-        if not nearest and IDX_NEXT_EXP and name in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY") and len(exps) > 1 \
+        if not nearest and IDX_NEXT_EXP and (name in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY") or (BSE_NEXT_EXP and name == "BSE")) and len(exps) > 1 \
                 and (date.fromisoformat(expiry) - date.fromisoformat(today)).days <= 1:
             expiry = exps[1]   # B568 (owner 14 Dec item 13): index options with 0-1 day left won 44% (16 trades) vs 59% - take the next expiry
         return expiry, sorted(by_expiry[expiry])
