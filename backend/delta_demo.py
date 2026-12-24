@@ -69,6 +69,15 @@ def key_problem(msg):
     return None
 
 
+def _b36(n):
+    n, out = int(abs(n)), ""
+    while True:
+        n, r = divmod(n, 36)
+        out = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + out
+        if not n:
+            return out
+
+
 class DeltaError(Exception):
     pass
 
@@ -561,7 +570,7 @@ class Demo:
                 self.note("%s: हिस्सा नहीं कटा (आकार)" % name)
                 return
             try:
-                c.place(pid, cut, "sell" if s == "L" else "buy", order_type="market_order", reduce_only=True, tag="bk-part")
+                self.send(s, "part", pid, cut, "sell" if s == "L" else "buy", order_type="market_order", reduce_only=True, price_key=int(self.now()))
             except DeltaError as exc:
                 self.note("⚠ %s: हिस्सा नहीं कटा (%s) • पुराना स्टॉप लगा है, कुछ नहीं बदला" % (name, str(exc)[:40]))
                 return
@@ -610,7 +619,7 @@ class Demo:
                 return
             pos = c.position(pid)
             if pos["size"]:
-                c.place(pid, abs(pos["size"]), "sell" if pos["size"] > 0 else "buy", order_type="market_order", reduce_only=True, tag="bk-close")
+                self.send(s, "close", pid, abs(pos["size"]), "sell" if pos["size"] > 0 else "buy", order_type="market_order", reduce_only=True, price_key=int(self.now()))
             self.sides[s]["close_why"] = why
             self.note("%s बंद (%s)" % ("LONG" if s == "L" else "SHORT", "आपने" if why == "manual" else "चेतावनी पर अपने-आप"))
         except DeltaError as exc:
@@ -632,6 +641,28 @@ class Demo:
         if mv24 is not None and mv24 > cf["range"] / 2.0:
             why.append("24 घंटे में %.1f%% उल्टा" % mv24)
         return {"used": round(used, 1), "mv24": round(mv24, 2) if mv24 is not None else None, "why": why}
+
+    def coid(self, s, kind, price=None, size=None, extra=""):
+        """B685 (24 Dec: Delta refused the second average with duplicate_client_order_id - every order had the same id per kind):
+        one id per order, the same for a retry of the SAME request (so a lost reply cannot double an order); 32 characters at most"""
+        trade = int(self.sides[s].get("opened_at") or 0)
+        h = hashlib.sha1(("%s|%s|%s|%s|%s" % (kind, trade, price, size, extra)).encode()).hexdigest()[:10]
+        return ("bk%s%s%s%s" % (kind[:2], s, _b36(trade), h))[:32]
+
+    def send(self, s, kind, pid, size, side, price_key=None, **k):
+        """place one order with its own id; a reply 'duplicate id' means Delta may already have this very order (a retry): if an
+        open order carries that id it is fine, else one fresh id is tried"""
+        c = self.clients[s]
+        pk = price_key if price_key is not None else (k.get("limit_price") if k.get("limit_price") is not None else k.get("stop_price"))
+        tag = self.coid(s, kind, pk, size)
+        try:
+            return c.place(pid, size, side, tag=tag, **k)
+        except DeltaError as exc:
+            if "duplicate_client_order_id" not in str(exc):
+                raise
+            if any(str(o.get("client_order_id") or "") == tag for o in c.orders(pid)):
+                return {}
+            return c.place(pid, size, side, tag=self.coid(s, kind, pk, size, extra="r%d" % int(self.now())), **k)
 
     def same_key(self):
         a, b = self.clients.get("L"), self.clients.get("S")
@@ -686,8 +717,9 @@ class Demo:
             n0 = contracts(cf["base"], cf["lev"], px, cv)
             c.set_leverage(pid, cf["lev"])
             sd["bal_open"] = self.bal[s]["total"] if self.bal[s] else None
-            c.place(pid, n0, buy, order_type="market_order", tag="bk-open")
-            sd.update(open=True, first=None, n=0, n0=n0, opened_at=self.now(), last_size=0, mismatch="", lev=cf["lev"], range_now=cf["range"],
+            sd["opened_at"] = self.now()   # B685: the trade's own mark is in every order id of this trade
+            self.send(s, "open", pid, n0, buy, order_type="market_order", price_key="open")
+            sd.update(open=True, first=None, n=0, n0=n0, opened_at=sd["opened_at"], last_size=0, mismatch="", lev=cf["lev"], range_now=cf["range"],
                       placed={}, widened=0, margin_added=0.0, short=0.0, no_stop=0, plan_max=None, plan_scale=1.0, n_lock=None)
             self.note("%s खुला: %d contract, %dx, रेंज %d%%" % ("LONG" if s == "L" else "SHORT", n0, cf["lev"], cf["range"]))
             pos, ords = c.position(pid), c.orders(pid)   # put the stop on at once, in the same loop
@@ -732,18 +764,25 @@ class Demo:
             return
         # 1. the stop: always there, sized to the whole position, price fixed from the first entry; exactly one
         good = [o for o in stops if int(float(o.get("size") or 0)) == size and abs(float(o.get("stop_price") or 0) - sp) <= float(tick)]
+        sd["stop_part"] = ""
         if not good:
-            try:
-                c.place(pid, size, sell, order_type="market_order", stop_price=sp, stop_type="stop_loss_order", reduce_only=True, tag="bk-stop")
+            try:   # the new stop for the WHOLE position goes on first; only then the old (smaller) one comes off
+                self.send(s, "stop", pid, size, sell, order_type="market_order", stop_price=sp, stop_type="stop_loss_order", reduce_only=True)
                 sd["no_stop"] = 0
-            except DeltaError as exc:   # B681: a position must never stand without a stop - two failed tries close it
+            except DeltaError as exc:   # B681: a position must never stand without a stop - two failed tries with no stop at all close it
                 sd["no_stop"] = int(sd.get("no_stop") or 0) + 1
                 self.note("⚠ %s स्टॉप नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
-                if sd["no_stop"] >= 2 and not stops:
+                if stops:   # B685: the old stop stays; no new averages until the stop covers the whole position
+                    sd["stop_part"] = "स्टॉप अभी पुराने आकार (%s contract) पर, पूरे %d पर लगाने की कोशिश जारी • नया औसत नहीं" % (
+                        int(float(stops[0].get("size") or 0)), size)
+                elif sd["no_stop"] >= 2:
                     self.close_side(s, "no_stop")
                 return
             for o in stops:
-                c.cancel(pid, o["id"])
+                try:
+                    c.cancel(pid, o["id"])
+                except DeltaError:
+                    pass
         else:
             for o in [o for o in stops if o is not good[0]]:   # a doubled stop is removed
                 c.cancel(pid, o["id"])
@@ -770,9 +809,12 @@ class Demo:
         tpp = _round_tick(avg * (1 + cf["tp"] / 100.0) if s == "L" else avg * (1 - cf["tp"] / 100.0), tick)
         good = [o for o in tps if int(float(o.get("size") or 0)) == size and abs(float(o.get("limit_price") or 0) - tpp) <= float(tick)]
         if not good:
-            c.place(pid, size, sell, limit_price=tpp, reduce_only=True, tag="bk-tp")
-            for o in tps:
-                c.cancel(pid, o["id"])
+            try:
+                self.send(s, "tp", pid, size, sell, limit_price=tpp, reduce_only=True)
+                for o in tps:
+                    c.cancel(pid, o["id"])
+            except DeltaError as exc:   # B685: a refused TP never stops the stop, the averages or the other side
+                self.note("⚠ %s TP नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
         else:
             for o in [o for o in tps if o is not good[0]]:
                 c.cancel(pid, o["id"])
@@ -795,11 +837,15 @@ class Demo:
             avail -= need
             want.append((lp, q))
             sd["placed"][str(i)] = q
-        have = {(round(float(o.get("limit_price") or 0), 6), int(float(o.get("size") or 0))): o for o in avgs}
+        # B685: an average is matched by its price - a partly filled one rests with a smaller size and must not be replaced (that would overfill)
+        have = {round(float(o.get("limit_price") or 0), 6): o for o in avgs}
         for lp, q in want:
-            if (round(lp, 6), q) not in have:
-                c.place(pid, q, buy, limit_price=lp, tag="bk-avg")
-        keep = {(round(lp, 6), q) for lp, q in want}
+            if round(lp, 6) not in have:
+                try:
+                    self.send(s, "avg", pid, q, buy, limit_price=lp)
+                except DeltaError as exc:   # B685: one refused average never stops the next one or the other side
+                    self.note("⚠ %s औसत %s नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", lp, str(exc)[:40]))
+        keep = {round(lp, 6) for lp, q in want}
         for k, o in have.items():
             if k not in keep:
                 c.cancel(pid, o["id"])
@@ -958,10 +1004,12 @@ class Demo:
                     if c and c.ok() and self.px and not self.key_err[s]:
                         try:   # one side's bad key never stops the other side
                             self.manage(s)
+                            self.sides[s]["order_err"] = ""
                         except DeltaError as exc:
                             self.key_err[s] = key_problem(str(exc))
-                            if not self.key_err[s]:
-                                raise
+                            if not self.key_err[s]:   # B685: an order Delta refuses stops only that step of that side, never the other side
+                                self.sides[s]["order_err"] = str(exc)[:80]
+                                self.err = self.err or "%s: %s" % ("LONG" if s == "L" else "SHORT", str(exc)[:60])
         except DeltaError as exc:
             self.err = str(exc)[:80]
         except Exception as exc:   # never die on one bad reply; the stop on Delta keeps guarding

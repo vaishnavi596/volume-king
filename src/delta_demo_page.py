@@ -325,8 +325,7 @@ class DemoPanel:
         rows += self.safe_list(self.keys_box, st)
         ev = st.get("events") or []
         if ev:
-            rows.append(ft.ExpansionTile(title=self.t("Demo की घटनाएँ", 13, c["GOLD"], True), controls=[self.t(x, 12, c["MUTED"]) for x in reversed(ev[-10:])],
-                                         tile_padding=0, initially_expanded=False))
+            rows.append(self.fold("events", "Demo की घटनाएँ", [self.t(x, 12, c["MUTED"]) for x in reversed(ev[-10:])]))   # B685: made once, stays open
         self.live.controls = rows
 
     def money_box(self, st):

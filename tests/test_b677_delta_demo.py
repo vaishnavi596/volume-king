@@ -64,14 +64,22 @@ class FakeDelta:
             self.bal -= px * size * 0.0005
         self.fills.append((side, size, px))
 
+    strict_ids = True   # B685: like Delta, an order id may be used once
+    partial = False     # B685: a resting average fills in two halves
+
     def place(self, pid, size, side, order_type="limit_order", limit_price=None, stop_price=None, stop_type=None, reduce_only=False, tag=""):
         if stop_type and self.fail_stop:
             raise dd.DeltaError("HTTP_400 invalid_stop_price")
+        if tag and self.strict_ids:
+            used = self.__dict__.setdefault("used_ids", set())
+            if tag in used:
+                raise dd.DeltaError("HTTP_400 duplicate_client_order_id")
+            used.add(tag)
         if order_type == "market_order" and not stop_type:
             self._fill(side, size if not reduce_only else min(size, abs(self.size)), self.px)
             return {}
         self.oid += 1
-        o = {"id": self.oid, "size": size, "side": side, "order_type": order_type, "reduce_only": reduce_only}
+        o = {"id": self.oid, "size": size, "side": side, "order_type": order_type, "reduce_only": reduce_only, "client_order_id": tag}
         if limit_price is not None:
             o["limit_price"] = str(limit_price)
         if stop_type:
@@ -102,6 +110,11 @@ class FakeDelta:
                 hit = (px <= lp) if buy else (px >= lp)
                 if hit:
                     if o["reduce_only"] and not self.size:
+                        continue
+                    if self.partial and not o["reduce_only"] and int(o["size"]) > 1 and not o.get("half"):
+                        q = int(o["size"]) // 2
+                        o["size"], o["half"] = int(o["size"]) - q, True
+                        self._fill(o["side"], q, lp)
                         continue
                     self.orders_.remove(o)
                     self._fill(o["side"], int(o["size"]), lp)
@@ -649,7 +662,7 @@ class B677DemoTests(unittest.TestCase):
             real = L.place
 
             def bad(pid, size, side, order_type="limit_order", **k):
-                if k.get("tag") == "bk-part":
+                if str(k.get("tag") or "").startswith("bkpa"):   # B685: own id per order
                     raise dd.DeltaError("HTTP_400 reduce_failed")
                 return real(pid, size, side, order_type=order_type, **k)
             L.place = bad
@@ -1141,3 +1154,155 @@ class B685RestartWithOpenTrade(unittest.TestCase):
             self.assertTrue(set(orders) & {o["id"] for o in L.orders_})   # the resting stop / TP / averages are kept, not all redone
             self.assertEqual(sum(1 for o in L.orders_ if o.get("stop_order_type")), 1)   # still exactly one stop
             self.assertTrue(d2.demo_on)
+
+
+class B685OrderIds(unittest.TestCase):
+    """B685 (24 Dec 20:41, Demo page: "HTTP_400 duplicate_client_order_id"; LONG 3 orders, SHORT never opened)"""
+
+    def _run(self, path, cfg=None, partial=False):
+        tmp = tempfile.mkdtemp()
+        d, L, S, clock = make(tmp, dict({"sides": {"L": dict(lev=15, range=10, max_avg=8), "S": dict(lev=15, range=10, max_avg=8)}, "rest_avg": 2}, **(cfg or {})))
+        L.partial = S.partial = partial
+        cmd(tmp, "demo_on")
+        d.tick()
+        seen = []
+        for px in path:
+            clock.t += 30
+            both(d, L, S, px)
+            seen.append(self._check(d, L))
+        return d, L, S, clock, tmp, seen
+
+    def _check(self, d, L):
+        stops = [o for o in L.orders_ if o.get("stop_order_type")]
+        if L.size:
+            self.assertEqual(len(stops), 1, "exactly one stop")
+            self.assertEqual(int(stops[0]["size"]), abs(L.size), "the stop covers the whole position")
+        ids = [o["client_order_id"] for o in L.orders_]
+        self.assertEqual(len(ids), len(set(ids)))
+        return d.sides["L"]["n"]
+
+    def test_fills_of_one_two_and_eight_averages_keep_one_full_stop(self):
+        d, L, S, clock, tmp, seen = self._run([99.5, 98.8, 98.0, 97.6, 96.5, 95.3, 94.2, 93.1, 92.0, 90.9])
+        self.assertGreaterEqual(max(seen), 1)
+        self.assertIn(1, seen)
+        self.assertIn(2, seen)
+        self.assertEqual(max(seen), 8)
+        self.assertTrue(S.size < 0)   # SHORT opened in the very first loop too
+        self.assertFalse(d.sides["L"].get("order_err"))
+
+    def test_partial_fills(self):
+        d, L, S, clock, tmp, seen = self._run([98.8, 98.8, 97.6, 97.6, 96.5, 96.5], partial=True)
+        self.assertGreaterEqual(max(seen), 2)
+        levels = sorted(float(o["limit_price"]) for o in L.orders_ if not o.get("reduce_only") and not o.get("stop_order_type"))
+        self.assertEqual(len(levels), len(set(levels)))   # never two orders on one level (no overfill)
+
+    def test_tp_then_a_new_trade_gets_new_ids(self):
+        d, L, S, clock, tmp, seen = self._run([99.3, 101.5, 102.5])
+        self.assertGreaterEqual(d.sides["L"]["tp"], 1)
+        clock.t += 400   # past the cooldown
+        both(d, L, S, 102.5)
+        clock.t += 30
+        both(d, L, S, 102.4)
+        self.assertTrue(L.size > 0)   # the second trade opened (its open order had its own id)
+        self._check(d, L)
+
+    def test_one_refused_average_never_stops_the_rest_or_the_other_side(self):
+        tmp = tempfile.mkdtemp()
+        d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=15, range=10, max_avg=8), "S": dict(lev=15, range=10, max_avg=8)}, "rest_avg": 2})
+        real = L.place
+        n = {"k": 0}
+
+        def picky(pid, size, side, order_type="limit_order", limit_price=None, **k):
+            if limit_price is not None and not k.get("reduce_only") and not k.get("stop_type"):
+                n["k"] += 1
+                if n["k"] == 1:
+                    raise dd.DeltaError("HTTP_400 some_order_error")
+            return real(pid, size, side, order_type=order_type, limit_price=limit_price, **k)
+        L.place = picky
+        cmd(tmp, "demo_on")
+        d.tick()
+        self.assertTrue(L.size > 0 and S.size < 0)
+        self.assertEqual(sum(1 for o in L.orders_ if o.get("stop_order_type")), 1)
+        self.assertTrue(any("औसत" in e and "नहीं लगा" in e for e in d.events))
+        clock.t += 30
+        both(d, L, S, 100.0)
+        self.assertEqual(len([o for o in L.orders_ if not o.get("reduce_only") and not o.get("stop_order_type")]), 2)   # retried next loop
+
+    def test_refused_bigger_stop_keeps_the_old_one_and_adds_no_average(self):
+        d, L, S, clock, tmp, seen = self._run([99.3])
+        size0 = L.size
+        L.fail_stop = True
+        clock.t += 30
+        both(d, L, S, 98.6)   # an average fills: the bigger stop is refused
+        stops = [o for o in L.orders_ if o.get("stop_order_type")]
+        self.assertEqual(len(stops), 1)
+        self.assertLess(int(stops[0]["size"]), L.size)   # the old one stays
+        self.assertIn("नया औसत नहीं", d.sides["L"]["stop_part"])
+        self.assertTrue(L.size > size0)
+        st = json.load(open(os.path.join(tmp, "state.json")))
+        self.assertEqual(L.size, abs(L.size))
+        L.fail_stop = False
+        clock.t += 30
+        both(d, L, S, 98.6)
+        self._check(d, L)
+        self.assertEqual(d.sides["L"]["stop_part"], "")
+
+    def test_install_takes_over_an_open_trade_from_the_old_ids(self):
+        tmp = tempfile.mkdtemp()
+        d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=15, range=10, max_avg=8), "S": dict(lev=15, range=10, max_avg=8)}, "rest_avg": 2})
+        L.strict_ids = S.strict_ids = False
+        cmd(tmp, "demo_on")
+        d.tick()
+        for o in L.orders_:   # the orders the released build left on Delta: one id per kind
+            o["client_order_id"] = {"stop_loss_order": "bk-stop"}.get(o.get("stop_order_type"), "bk-tp" if o.get("reduce_only") else "bk-avg")
+        L.orders_ = [o for o in L.orders_ if o["client_order_id"] != "bk-avg"][:2] + [o for o in L.orders_ if o["client_order_id"] == "bk-avg"][:1]
+        L.used_ids = {"bk-open", "bk-stop", "bk-tp", "bk-avg"}
+        L.strict_ids = S.strict_ids = True
+        size = L.size
+        d2 = dd.Demo(tmp, {"L": L, "S": S}, now=clock)   # the new build starts
+        clock.t += 5
+        both(d2, L, S, 100.0)
+        self.assertEqual(L.size, size)   # not closed
+        self._check(d2, L)
+        self.assertEqual(len([o for o in L.orders_ if not o.get("reduce_only") and not o.get("stop_order_type")]), 2)   # the missing average added
+
+
+
+class B685EveryFoldStaysOpen(B677HotfixPageStates):
+    def test_every_demo_fold_open_three_repaints(self):
+        st = self._state()   # has events, an open side
+        ft, p = self._panel(st)
+        names = sorted(p.folds)
+        self.assertEqual(names, ["events", "keys", "settings"])
+        for n in names:
+            p.folds[n].on_change(type("E", (), {"data": "true"})())
+        tiles = dict(p.folds)
+        for _ in range(3):
+            p.paint()
+        for n in names:
+            self.assertIs(p.folds[n], tiles[n], n)
+            self.assertIn(tiles[n], [x for x in p.live.controls], n)
+            self.assertTrue(p.cache["demo_fold_" + n], n)
+        src = open(os.path.join(ROOT, "src", "delta_demo_page.py"), encoding="utf-8").read()
+        self.assertEqual(src.count("ExpansionTile("), 1)   # only inside fold()
+
+    def test_every_crypto_fold_open_three_repaints(self):
+        import flet as ft
+        import crypto_page
+        import test_b623_crypto as t623
+        _ft, _p, st = t623.B629Tests()._panel({})
+        cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER", "LIVE", "STALE")}
+        for kind in ("dash", "hedge", "filter", "metal"):
+            cache = {"state": st}
+            p = crypto_page.CryptoPanel(ft, object(), object(), cols, lambda: False, cache=cache, kind=kind)
+            p.paint()
+            for n, tile in list(p.folds.items()):
+                tile.on_change(type("E", (), {"data": "true"})())
+            tiles = dict(p.folds)
+            for _ in range(3):
+                p.paint()
+            for n, tile in tiles.items():
+                self.assertIs(p.folds[n], tile, (kind, n))
+                self.assertTrue(cache.get("fold_" + n), (kind, n))
+        src = open(os.path.join(ROOT, "src", "crypto_page.py"), encoding="utf-8").read()
+        self.assertEqual(src.count("ExpansionTile("), 1)   # only inside fold()
