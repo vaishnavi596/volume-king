@@ -38,7 +38,7 @@ RANGES = (5, 10, 15, 20, 25, 30, 35)
 AVGS = (3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 MAINT = 0.005
 FEE_TAKER, FEE_MAKER = 0.0005, 0.0002   # Delta India futures (support article "Fees on Options and Futures Trading")
-SIDE_DEFAULT = {"on": True, "lev": 10, "range": 15, "max_avg": 10, "base": 15.0, "avg": 11.0, "mult": 1.1, "tp": 1.6}
+SIDE_DEFAULT = {"on": True, "lev": 15, "range": 10, "max_avg": 10, "base": 15.0, "avg": 11.0, "mult": 1.1, "tp": 1.6}
 DEFAULTS = {"demo_on": False, "rest_avg": 2, "day_loss": 40.0, "ceiling": 600.0, "close_mode": "manual", "cooldown": 15,
             "sides": {"L": dict(SIDE_DEFAULT), "S": dict(SIDE_DEFAULT)}}
 CMDS = ("demo_on", "demo_off", "close_L", "close_S", "close_all", "mode_manual", "mode_auto", "warn_ok_L", "warn_ok_S")
