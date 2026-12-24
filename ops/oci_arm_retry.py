@@ -76,7 +76,9 @@ def count(kind, now=None):
     hours[key] = row
     hours = {k: v for k, v in hours.items() if int(k) > now // 3600 - 192}
     first = d.get("bad_since")
-    _save(STATS, {"h": hours, "bad_since": None if kind in ("cap", "made") else (first or now)})
+    today = datetime.fromtimestamp(now, IST).date().isoformat()   # B680: today's tries for the Home caption (the hour rows are UTC hours, IST midnight falls inside one)
+    day = d.get("day") if isinstance(d.get("day"), list) and len(d["day"]) == 2 and d["day"][0] == today else [today, 0]
+    _save(STATS, {"h": hours, "bad_since": None if kind in ("cap", "made") else (first or now), "day": [today, int(day[1]) + 1]})
 
 
 def log(*a, **k):

@@ -12957,9 +12957,12 @@ console.log('BOT KING Lightweight Charts ready');
             feed_t=txt(str(da.get("feed") or "")[:150],11,RED,True)
             feed_t.max_lines=1;feed_t.overflow=ft.TextOverflow.ELLIPSIS
             _has=bool(da.get("feed") or da.get("line"))
-            arm=paper_hb_cache.get("arm") or {}   # B671 (owner 23 Dec): only when the free ARM machine is made, asking has stopped or there is a fault; else nothing
-            arm_s=str(arm.get("home") or "")[:160] if isinstance(arm,dict) else ""
-            arm_rows=[txt(arm_s,11,GREEN if arm.get("got") else GOLD,True)] if arm_s else []
+            arm=paper_hb_cache.get("arm") or {}   # B680 (owner 24 Dec): the free ARM machine's line is always here - small and quiet while the ask runs or pauses, bold when it is made, stopped or at fault
+            arm=arm if isinstance(arm,dict) else {}
+            arm_s=str(arm.get("home") or arm.get("cap") or "")[:160]
+            arm_t=txt(arm_s,11,GREEN if arm.get("got") else GOLD,True) if arm.get("home") else txt(arm_s,10,MUTED)
+            if not arm.get("home"):arm_t.max_lines=1;arm_t.overflow=ft.TextOverflow.ELLIPSIS
+            arm_rows=[arm_t] if arm_s else []
             # B678 (owner 24 Dec): a tap opens each error / warning by name, so none can hide behind a number
             name_rows=[txt(("❌ " if lv=="error" else "⚠ ")+wh+(" • "+wy if wy else ""),11,RED if lv=="error" else GOLD) for lv,wh,wy in _nm] if _op else []
             def tapped(e):
