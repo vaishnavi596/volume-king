@@ -35,6 +35,7 @@ PRESETS = {
 }
 FILTER_TRACK = "filter_bot"   # B630 (owner 20 Dec "हाँ, दोनों बनाओ"): NIFTY-style paper bot - trades only when 3 of 4 vote groups agree
 TRACKS = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop", FILTER_TRACK]   # B625: + Anmol with the trend guard (no stop)
+RECENT_PER_TRACK = 15   # B684: closed trades every method always keeps in the short list the phone shows
 GROUPS = {"T": ("T1", "T4"), "C": ("M15",), "F": ("ADX", "BTC"), "O": ("FUND", "OI")}   # B660 (owner 22 Dec "ओके"): VOL (32% right) no longer votes - still measured in the shadow
 GROUP_NEED = 4   # B660: all 4 groups the same way (was 3) - fewer, better auto bot trades
 F3_TRACK = "filter3_rec"   # B681 (coordinator, 24 Dec: the auto bot took no trade 22 Dec 19:58 - 24 Dec 11:45): record-only twin of the auto bot
@@ -675,7 +676,7 @@ class Engine:
         self.last_save = 0
         self.beat = time.time()
         self.events = deque(st.get("events") or [], maxlen=20)
-        self.recent = deque(st.get("recent") or [], maxlen=120)
+        self.recent = keep_recent(seed_recent(st.get("recent") or [], os.path.join(self.dir, "ledger.jsonl")), 120)
         if st.get("ver", 1) < 2:   # B625 (owner 19 Dec): paper wallet per side 500 -> 600, so a 35 % move can be measured
             if self.settings["wallet_side"] == 500.0:
                 self.settings["wallet_side"] = 600.0
@@ -898,7 +899,8 @@ class Engine:
                 self.day_pnl(bot, r.get("coin"))
                 k = "%s|%s" % (bot, r.get("coin"))
                 self.day["pnl"][k] = round(self.day["pnl"].get(k, 0.0) + float(r.get("pnl") or 0), 4)
-        self.recent.extend(out)
+        if out:
+            self.recent = keep_recent(self.recent + list(out), 120)   # B684
         with open(os.path.join(self.dir, "ledger.jsonl"), "a", encoding="utf-8") as fh:
             for r in out:
                 fh.write(json.dumps(r, separators=(",", ":")) + "\n")
@@ -1086,7 +1088,7 @@ class Engine:
               "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
               "coins": coins, "tracks": tracks, "mine": mine, "filter3": f3, "shadow": acc, "settings": self.settings, "events": list(self.events), "live_orders": False,
-              "recent": list(self.recent)[-60:], "pause": self.pause_info}
+              "recent": keep_recent(self.recent, 60), "pause": self.pause_info}
         st["lines"] = report_lines(st)
         return st
 
@@ -1163,6 +1165,50 @@ class Engine:
         return 5 if self.mode == "FULL" else 10   # B628: prices every 5 s (10 s in NSE hours / low RAM)
 
 
+def recent_group(r):
+    """B684: one method's list; gold and silver apart, because they have their own page (B681)."""
+    return r.get("track"), r.get("coin") in METALS
+
+
+def keep_recent(rows, total, per=RECENT_PER_TRACK):
+    """B684 (owner's page of 24 Dec: the auto bot had 104 closed trades and an empty list): the newest `total` rows of all methods together plus
+    each method's own newest `per` (gold / silver counted apart), so a busy ladder no longer pushes a quiet bot out. Order (old -> new) stays."""
+    seen, out = {}, []
+    for i, r in enumerate(reversed([x for x in rows if isinstance(x, dict)])):
+        k = recent_group(r)
+        seen[k] = seen.get(k, 0) + 1
+        if i < total or seen[k] <= per:
+            out.append(r)
+    return out[::-1]
+
+
+def seed_recent(rows, path, per=RECENT_PER_TRACK, max_bytes=2_000_000):
+    """B684: once at start - a method with fewer than `per` rows in the short list gets its older ones from the end of the ledger (read only, line by line)."""
+    rows = [x for x in rows if isinstance(x, dict)]
+    have = {(tr, m): sum(1 for r in rows if recent_group(r) == (tr, m)) for tr in TRACKS for m in (False, True)}
+    need = {k: deque(maxlen=per) for k, n in have.items() if n < per}
+    if not need:
+        return rows
+    known = {json.dumps(r, separators=(",", ":")) for r in rows if recent_group(r) in need}
+    try:
+        with open(path, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+                fh.readline()   # the cut line
+            for raw in fh:
+                try:
+                    r = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and recent_group(r) in need and isinstance(r.get("t"), (int, float)):
+                    need[recent_group(r)].append(r)
+    except OSError:
+        return rows
+    old = [r for q in need.values() for r in q if json.dumps(r, separators=(",", ":")) not in known]
+    return sorted(old + rows, key=lambda r: r.get("t") or 0) if old else rows
+
+
 def trim_state(st, track):
     """B636 (owner 20 Dec): keep one track's per-coin ladders (the one on the phone's screen); every track's totals, report lines and settings stay."""
     track = str(track or "")
@@ -1182,7 +1228,8 @@ def trim_state(st, track):
     out["coins"] = rows
     mine_tr = {r.get("coin"): (r.get("mine") or {}).get("track") for r in rows}
     out["recent"] = [x for x in (st.get("recent") or []) if isinstance(x, dict) and (x.get("track") in (None, track) or
-                     (track == "mine" and x.get("track") in (FILTER_TRACK, mine_tr.get(x.get("coin")))))][-30:]
+                     (track == "mine" and x.get("track") in (FILTER_TRACK, mine_tr.get(x.get("coin")))))]
+    out["recent"] = keep_recent(out["recent"], 30)   # B684: with "mine" the auto bot keeps its 15 beside the hedge bots
     out["trimmed"] = track
     return out
 

@@ -2258,7 +2258,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         contract = option_contract(body.underlying, body.expiry.isoformat(), body.strike, body.side)
         if contract is None:
-            raise HTTPException(422, "Contract not found in server list (strike/expiry)")
+            raise HTTPException(422, NO_CONTRACT)
         result = paper_scenarios(body.entry, body.lots, contract["lot"],
                                  [lv.dict() for lv in body.levels], body.stop, body.target, body.target_avg, body.stop_avg)
         return paper_json(dict(result, lot_size=contract["lot"], source="server"))
@@ -2309,6 +2309,35 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             raise HTTPException(404, "Open paper position not found") from None
         return paper_json({"position": pos})
 
+    NO_CONTRACT = "यह स्ट्राइक या एक्सपायरी सर्वर की सूची में नहीं • नाम, एक्सपायरी और स्ट्राइक देखें"
+
+    def strike_refusal(underlying, strike, side, label):
+        """B684 (owner 24 Dec "हाँ, जोड़ दो"): Hindi reason when a hand / board order's strike is more than STRIKE_MAX_PCT from the name's price, else None.
+        The bot's own entries are never checked, and neither is one more buy of a contract that is already open (averaging)."""
+        try:
+            pct = float(os.environ.get("BOTKING_STRIKE_MAX_PCT", "15"))   # 0 = off
+        except ValueError:
+            pct = 15.0
+        if not pct > 0 or (getattr(quote_mode, "v", "") == "bot" and not getattr(quote_mode, "tap", False)):
+            return None
+        if any(p.get("symbol") == label for p in paper.open_positions()):
+            return None
+        px = (server_quote_price(underlying, 120) or (None,))[0]
+        if px is None and underlying not in known and underlying in option_known:   # FINNIFTY has no lane of its own: one paced price call, never a guess
+            _k = option_known[underlying]
+            try:
+                px = quote_one(*_k)
+            except HTTPException:
+                px = None
+            bank_want.pop((str(_k[0]), str(_k[1])), None)   # an index is not an option strike: keep it off the options connection
+        if type(px) not in (int, float) or not math.isfinite(px) or px <= 0:
+            return "%s का ताज़ा भाव सर्वर पर अभी नहीं है, स्ट्राइक जाँची नहीं जा सकी • कुछ सेकंड बाद फिर दबाएँ" % underlying
+        off = abs(float(strike) / px - 1.0) * 100.0
+        if off <= pct + 1e-9:
+            return None
+        return "%s %g %s मना: भाव ₹%s है, स्ट्राइक %.1f%% दूर (सीमा %g%%) • पास का स्ट्राइक चुनें" % (
+            underlying, strike, side, format(px, ",.0f" if px >= 100 else ",.2f"), off, pct)
+
     @app.post("/clone-v2/paper/open-option")
     def paper_open_option(body: PaperOpenOption, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
@@ -2318,14 +2347,17 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             raise HTTPException(409, "Market closed: option paper entry needs a live premium")
         contract = option_contract(body.underlying, body.expiry.isoformat(), body.strike, body.side)
         if contract is None:
-            raise HTTPException(422, "Contract not found in server list (strike/expiry)")
+            raise HTTPException(422, NO_CONTRACT)
+        label = "%s %g %s %s" % (body.underlying, body.strike, body.side, body.expiry.strftime("%d%b%y"))
+        _far = strike_refusal(body.underlying, body.strike, body.side, label)   # B684: before any price call
+        if _far:
+            raise HTTPException(422, _far)
         entry = quote_one(contract["seg"], contract["sid"])
         pending = body.limit is not None
         if pending:   # B303: waiting entry; the price must be BELOW the current premium, otherwise it would simply be a buy-now
             if not (type(body.limit) in (int, float) and math.isfinite(body.limit) and 0 < body.limit < entry):
                 raise HTTPException(422, "प्रतीक्षा-भाव मौजूदा प्रीमियम (%.2f) से नीचे रखें; तुरंत खरीदना हो तो खाली छोड़ें" % entry)
             entry = float(body.limit)
-        label = "%s %g %s %s" % (body.underlying, body.strike, body.side, body.expiry.strftime("%d%b%y"))
         try:
             pos = paper.open_option(label, {"seg": contract["seg"], "sid": contract["sid"]},
                                     contract["lot"], body.lots, entry, body.stop, body.target,
@@ -2886,7 +2918,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             raise HTTPException(422, "Unsupported option underlying or side")
         contract = option_contract(underlying, expiry.isoformat(), strike, side) if use_contract else None
         if use_contract and contract is None:
-            raise HTTPException(422, "Contract not found in server list (strike/expiry)")
+            raise HTTPException(422, NO_CONTRACT)
         ctx = advice_context(underlying)
         if not ctx:
             return paper_json({"ok": False, "reason": "अंडरलाइंग का कैंडल इतिहास अभी उपलब्ध नहीं"})
@@ -4190,12 +4222,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     @app.post("/clone-v2/auto/take")
     def auto_take(body: AutoTakeIn, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
+        quote_mode.tap = True   # B684: a tap on the board is the owner's order (15% strike limit), though the bot sizes and opens it
         try:
             return paper_json(auto.take_pick(body.name, body.mode if body.mode in ("now", "wait") else None))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from None
+        finally:
+            quote_mode.tap = False
 
     # ---- B667: the 09:31 version (paper only) ----
     def m9_row(seg, sid):

@@ -377,11 +377,16 @@ class CryptoPanel:
         else:
             pick = lambda y: y.get("track") == view
         closed = [self.trade_line(x, self.kind == "dash") for x in list(reversed([y for y in (st.get("recent") or []) if pick(y)]))[:15]]
+        if not closed:   # B684: nothing in the short list is not the same as nothing closed
+            _cy = lambda vw: sum(int(((self.sides_of(r, vw) or {}).get(x) or {}).get("cycles") or 0) for r in st.get("coins") or [] for x in ("L", "S"))   # this page's coins only
+            _n = _cy("mine") if self.kind in ("hedge", "metal") else int((tr.get("filter_bot") or {}).get("cycles") or 0) if view == "filter_bot" else \
+                int((st.get("mine") or {}).get("cycles") or 0) + int((tr.get("filter_bot") or {}).get("cycles") or 0) if self.kind == "dash" else int((tr.get(view) or {}).get("cycles") or 0)
+            closed = [self.t("हाल की सूची में नहीं • कुल %d सौदे बंद हुए" % _n if _n else "अभी कोई बंद सौदा नहीं", 13, c["MUTED"])]
         sh = st.get("shadow") or {}
         acc = " • ".join("%s %s%%/%s" % (k, v.get("pct") if v.get("pct") is not None else "—", v.get("n")) for k, v in sh.items()) or "अभी नमूना नहीं (60 मिनट बाद)"
         folds = self.fold("closed", self.t({"dash": "बंद सौदे (हेज + ऑटो) और फ़िल्टर जाँच", "hedge": "बंद सौदे (हेज बोट) और फ़िल्टर जाँच",
                                             "filter": "बंद सौदे (ऑटो बोट) और फ़िल्टर जाँच"}.get(self.kind, "बंद सौदे और फ़िल्टर जाँच"), 14, c["GOLD"], True), [
-            self.box(closed or [self.t("अभी कोई बंद सौदा नहीं", 13, c["MUTED"])], pad=8),
+            self.box(closed, pad=8),
             self.box([self.t("फ़िल्टर सही % (शैडो): " + acc, 13), self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 12, c["MUTED"])], pad=8)])
         top = [head, buttons]
         stale = []
@@ -597,7 +602,7 @@ class CryptoPanel:
         vt = sides.get("track") if view == "mine" else view
         last = [y for y in (st.get("recent") or []) if y.get("coin") == r["coin"] and y.get("track") in (None, vt)]
         out.append(self.t("आख़िरी 5 बंद सौदे", 13, c["GOLD"], True))
-        out += [self.trade_line(x) for x in list(reversed(last))[:5]] or [self.t("अभी कोई नहीं", 12, c["MUTED"])]
+        out += [self.trade_line(x) for x in list(reversed(last))[:5]] or [self.t("हाल की सूची में नहीं" if any((d or {}).get("cycles") for d in sides.values() if isinstance(d, dict)) else "अभी कोई नहीं", 12, c["MUTED"])]
         return ft.Container(content=ft.Column(out, spacing=4), padding=6, border_radius=8, border=self.ft.border.all(1, c["GOLD"]))
 
     def avg_boxes(self, d, s, px, view, st, coin=None):

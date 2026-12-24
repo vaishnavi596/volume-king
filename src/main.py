@@ -5435,6 +5435,7 @@ def app_main(page:ft.Page):
                 if eligible(d):result.append(d)
                 if len(result)>=2:break
         return result
+    strike_follow=[lambda:None]   # B684: set below, once the ticket's boxes exist
     def refresh_option_expiry(e=None):
         if option_expiry_choice.value=="Manual":
             expiry.read_only=False
@@ -5443,6 +5444,7 @@ def app_main(page:ft.Page):
             # Never show calculated calendar dates as broker-listed contracts.
             expiry.value=""
             option_expiry_note.value=("Dhan से एक्सपायरी आ रही है • "+str(chain_symbol.value)) if dhan_feed.connected else "एक्सपायरी सर्वर की चेन से • फ़ोन खुद Dhan से नहीं जुड़ता"   # B622d
+        if e is not None:strike_follow[0]()   # B684: another name or expiry -> the old strike and its price go
         prefs.update(option_symbol=chain_symbol.value,option_expiry_choice=option_expiry_choice.value,option_expiry=expiry.value or "")
         save()
         if e is not None:
@@ -5480,6 +5482,9 @@ def app_main(page:ft.Page):
         strategy_choice[0]=v
         prefs["option_strategy"]=v;save()
         select(1)
+    _keep_strike,_strike_who=option_ticket.strike_owner(prefs.get("option_strike_for"),chain_symbol.value,option_expiry_choice.value,expiry.value)
+    if not _keep_strike:prefs["option_strike"]=""   # B684: a saved strike of another name (or of no known name) does not come back at app start
+    prefs["option_strike_for"]=_strike_who
     option_strike=ft.TextField(label="Strike price",value=prefs.get("option_strike",""),hint_text="जैसे 25000",keyboard_type=ft.KeyboardType.NUMBER)
     option_side=ft.Dropdown(label="Contract",value=prefs.get("option_side","CE"),options=[ft.dropdown.Option("CE"),ft.dropdown.Option("PE")])
     # B354 (owner 03 Dec): Strike / Contract (CE-PE) had NO on_change, so the phone never told Python what was chosen - the next page rebuild put
@@ -5487,9 +5492,11 @@ def app_main(page:ft.Page):
     tk_edit_until=[0.0]
     def tk_editing(e=None):
         tk_edit_until[0]=time.monotonic()+20
+    def strike_who():
+        return [str(chain_symbol.value or ""),str(option_expiry_choice.value or ""),str(expiry.value or "")]
     def option_pair_changed(e=None):
         tk_editing()
-        try:prefs.update(option_strike=option_strike.value,option_side=option_side.value);save()
+        try:prefs.update(option_strike=option_strike.value,option_side=option_side.value,option_strike_for=strike_who());save()   # B684: the strike is saved with its name and expiry
         except Exception as exc:log_error("option_pair_changed",exc)
     option_strike.on_change=option_pair_changed;option_side.on_change=option_pair_changed
     option_strike.on_focus=tk_editing;option_side.on_focus=tk_editing
@@ -5788,10 +5795,27 @@ def app_main(page:ft.Page):
             else:tk["lot_from"]="हाथ से भरें"
         except Exception as exc:
             log_error("ticket_lot",exc);tk["lot_from"]="हाथ से भरें"
+        try:prefs.update(option_strike=option_strike.value,option_side=option_side.value,option_strike_for=strike_who());save()   # B684: a chain tap is remembered like a typed strike
+        except Exception as exc:log_error("ticket_pick_save",exc)
         tk_recalc("sl_pct");tk_note.value=""
         if tk_autofill("pick"):
             tk_recalc(None);tk_note.value="अपने-आप भरा: औसत 1/2, SL, टार्गेट ("+str(tk.get("auto_basis",""))+") • सब बदल सकते हैं"
         request_view_refresh(current[0])
+    def strike_follow_now():
+        """B684 (the BSE ticket kept another name's strike, 24 Dec): when the name or the expiry changes, the strike, its price and the levels made
+        from that price are emptied. A reload of the same name and expiry changes nothing."""
+        try:
+            keep,who=option_ticket.strike_owner(prefs.get("option_strike_for"),chain_symbol.value,option_expiry_choice.value,expiry.value)
+            prefs["option_strike_for"]=who
+            if keep or not (str(option_strike.value or "").strip() or tk["prem"]):return
+            option_strike.value="";prefs["option_strike"]="";tk["prem"]=""
+            tk["auto_done"]=False;tk["auto_vals"]=None;tk["sl_touched"]=False
+            for _c in (tk_lv1_price,tk_lv1_lots,tk_lv2_price,tk_lv2_lots,tk_tga_price,tk_sla_price,tk_limit,tk_sl_price,tk_tg_price,tk_tg_pct):_c.value=""
+            tk_sl_pct.value=tk["sl_pct"]
+            tk_recalc(None)
+            tk_note.value="नाम या एक्सपायरी बदली • पुराना स्ट्राइक हटाया, चेन में CE/PE भाव पर टैप करें"
+        except Exception as exc:log_error("strike_follow",exc)
+    strike_follow[0]=strike_follow_now
     def ticket_expiry(choice):
         option_expiry_choice.value=choice;refresh_option_expiry(object())
         page.update()
@@ -5991,7 +6015,7 @@ def app_main(page:ft.Page):
         old_day=bool((got or {}).get("slow") is True and open_now and 300<age<=10*86400)   # B662: a share the bot does not trade: its full chain is read once, in the evening -> shown with its date, never counted in a vote
         if not (old_day or 0<=age<=(300 if open_now else 10*86400)) or not option_chain_display_context(m).get("available"):return False   # B316: after the close show the server's LAST chain (labelled), not an endless 'loading'
         if generation!=provider_generation[0] or sym!=chain_symbol.value or option_expiry_choice.value!="Nearest":return False
-        expiry.value=chosen;expiry.read_only=True;prefs["option_expiry"]=chosen;save()
+        expiry.value=chosen;expiry.read_only=True;prefs["option_expiry"]=chosen;strike_follow[0]();save()
         option_expiry_note.value="सर्वर की चेन • "+chosen
         data=dict(m);data["observed_at"]=float(t);data["symbol"]=sym;data["expiry"]=chosen   # B317: the preview matches on symbol+expiry
         try:data["server_label"]=("सर्वर की चेन • %d सेकंड पुरानी • संकेत: रुकें"%age if age<600 else
@@ -6088,7 +6112,7 @@ def app_main(page:ft.Page):
                 index=1 if choice=="Next" else 0
                 if index>=len(dates):raise FeedError("Next broker-listed expiry unavailable")
                 chosen=dates[index]
-            expiry.value=chosen
+            expiry.value=chosen;strike_follow[0]()
             expiry.read_only=choice!="Manual"
             prefs["option_expiry"]=chosen
             save()
@@ -11994,7 +12018,7 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception as exc:res={"ok":False,"reason":type(exc).__name__}
         if isinstance(res,dict) and res.get("ok") and res.get("strike"):
             msg="ऑटो-बॉट ने लिया: %s %g %s • %s लॉट • SL %s • टार्गेट %s • अब बॉट ही संभालेगा और निकलेगा"%(name,res["strike"],res.get("side"),res.get("lots"),res.get("stop"),res.get("target"))
-        else:msg="नहीं लिया: "+str((res or {}).get("reason") or (res or {}).get("detail") or "सर्वर ने मना किया")
+        else:msg="नहीं लिया: "+str((res or {}).get("detail") or (res or {}).get("reason") or "सर्वर ने मना किया")   # B684: the server's own words, not "HTTP_422"
         try:page.open(ft.SnackBar(content=ft.Text(msg)))
         except Exception as exc:log_error("pick_take_msg",exc)
     def pick_dialog(r):

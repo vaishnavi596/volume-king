@@ -118,3 +118,17 @@ def averaging_scenarios(entry, lots, unit, levels, stop, target, target_avg, sto
         cost += p * k * u
         rows.append(row("स्तर %d के बाद (₹%g)" % (i, p), n_lots, qty, cost, ta if ta else t, sa if sa is not None else s))
     return rows
+
+
+def strike_owner(owner, name, choice, date):
+    """B684: does the strike in the ticket still belong to this name and expiry? -> (keep, new owner to store).
+    owner = [name, expiry choice, expiry date] saved with the strike. An expiry date that is not loaded yet ("") is compared by the
+    choice (Nearest / Next / Manual), so a plain reload of the same name never empties the box; a strike without an owner is not kept."""
+    now = [str(name or ""), str(choice or ""), str(date or "")]
+    if not (isinstance(owner, (list, tuple)) and len(owner) == 3) or owner[0] != now[0]:
+        return False, now
+    if owner[2] and now[2]:
+        return owner[2] == now[2], now
+    if owner[1] != now[1]:
+        return False, now
+    return True, [now[0], now[1], now[2] or str(owner[2] or "")]

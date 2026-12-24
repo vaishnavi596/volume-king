@@ -6,7 +6,7 @@ from help_content import describe,EN_HELP
 
 class LanguageTests(unittest.TestCase):
     def test_language_persists_and_does_not_change_contract_values(self):
-        page,v=start({'scanner_live':False,'option_symbol':'BANKNIFTY','option_strike':'24000'})
+        page,v=start({'scanner_live':False,'option_symbol':'BANKNIFTY','option_strike':'24000','option_strike_for':['BANKNIFTY','Nearest','']})
         v['select'](2);picker=v['body'].controls[0].controls[0].content
         picker.value='हिंदी';picker.on_change(event(picker))
         self.assertEqual(page.client_storage.get('bot_king_preferences')['language'],'हिंदी')

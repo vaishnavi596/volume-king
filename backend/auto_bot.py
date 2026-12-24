@@ -1655,7 +1655,9 @@ class AutoBot:
                 elif bd or fd:
                     row["d"], row["pct"] = 0, round(max(bp, fp))
                     arrow = lambda d: "▲" if d > 0 else "▼" if d < 0 else "="
-                    row["why"] = "बॉक्स %s%d%% • फ़िल्टर %s%d%%%s" % (arrow(bd), round(bp), arrow(fd), round(fp), (" (बराबर)" if fp else " (सिर्फ़ %d वोट, चाहिए %d)" % (_fn, MIN_VOTES)) if not fd else "")   # B370: say WHY the filter side is empty
+                    _ftxt = ("बराबर (%d ऊपर, %d नीचे)" % (_fn // 2, _fn // 2) if not fd and _fn >= MIN_VOTES else   # B684: 2-2 is a tie, not "too few votes"
+                             "%s%d%%%s" % (arrow(fd), round(fp), "" if fd else " (बराबर)" if fp else " (सिर्फ़ %d वोट, चाहिए %d)" % (_fn, MIN_VOTES)))   # B370: say WHY the filter side is empty
+                    row["why"] = "बॉक्स %s%d%% • फ़िल्टर %s" % (arrow(bd), round(bp), _ftxt)
                 if wv_engine.on(now) and isinstance(last.get("wv"), (int, float)) and isinstance(last.get("at"), (int, float)) and now - last["at"] < 600:
                     # B617 (owner 18 Dec, fix 15): from 21 Dec the board shows the weighted score (share of the leading side) and the name's day trend
                     row["d"], row["pct"], row["tl"] = int(last.get("wvd") or 0), round(last["wv"]), last.get("tl") or "-"

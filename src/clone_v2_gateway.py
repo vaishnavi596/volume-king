@@ -155,7 +155,7 @@ class CloneV2Gateway:
             return dict(out,ok=True)
         except HTTPError as exc:
             detail=""
-            try:detail=json.loads(exc.read(512).decode("utf-8")).get("detail","")
+            try:detail=json.loads(exc.read(2048).decode("utf-8")).get("detail","")
             except Exception:pass
             return {"ok":False,"reason":"HTTP_"+str(exc.code),"detail":str(detail)[:120]}
         except (OSError,URLError,ValueError,UnicodeError,RecursionError) as exc:
