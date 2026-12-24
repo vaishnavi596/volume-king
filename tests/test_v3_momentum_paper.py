@@ -389,14 +389,14 @@ class Card(unittest.TestCase):
         t = " ".join(words(self.top(s)))
         for x in ("अभी सिर्फ़ 20 नाम चुने गए हैं, ख़रीदे नहीं", "ऐप %s के बंद भाव पर पेपर में ख़ुद ख़रीदेगी" % mc.day_hi(s["on"]), "हर शेयर में करीब ₹5,000", "आपको हाथ से कुछ नहीं ख़रीदना"):
             self.assertIn(x, t)
-        self.assertEqual([mc.buy_day({"on": "2026-12-28"}, d) for d in ("2026-12-24", "2026-12-28", "2026-12-29")], ["28 दिसंबर के", "आज, 28 दिसंबर के", "अगले कारोबारी दिन के"])
+        self.assertEqual([mc.buy_day({"on": "2026-12-28"}, d) for d in ("2026-12-24", "2026-12-28", "2026-12-29")], ["28 दिसंबर के", "आज (28 दिसंबर) के", "अगले कारोबारी दिन के"])
         self.assertIn("अगले कारोबारी दिन के बंद भाव पर", " ".join(words(self.top(dict(s, on=None)))))   # the list of 23 Dec has no date in it
         w.k += 1
         mp.day_job(w, now=w.now(), p=p, sleep=lambda s: None)
         s = mp.view(mp.load(p))
         t = " ".join(words(self.top(s)))
         self.assertNotIn("ख़रीदे नहीं", t)
-        self.assertIn("अगली शाम से दिखेगा", t)
+        self.assertRegex(t, r"शुरू के ₹\d+ ख़रीद का खर्च है • ऊपर-नीचे वाले शेयर अगली शाम से दिखेंगे")
         t = " ".join(words(self.top(dict(s, wait=["A", "B"], out=["C"], on="2027-07-01"))))
         self.assertIn("1 बिकेंगे, 2 आएँगे", t)
         self.assertIn("ऐप 1 जुलाई के बंद भाव पर पेपर में ख़ुद बदलेगी", t)

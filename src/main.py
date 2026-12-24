@@ -12394,9 +12394,9 @@ console.log('BOT KING Lightweight Charts ready');
         try:
             import momentum_card as mc
             snap=desk_cache.get("momentum")
-            opened=bool((prefs.get("fold_open") or {}).get("home_momentum")) and mc.ready(snap)
+            opened=bool((prefs.get("fold_open") or {}).get("home_mom20")) and mc.ready(snap)
             def tap(e):   # the 20 shares are built only while the card is open, so a shut card costs Home little
-                f=prefs.setdefault("fold_open",{});f["home_momentum"]=not f.get("home_momentum");save();desk_hosts_refresh("momentum")
+                f=prefs.setdefault("fold_open",{});f["home_mom20"]=not f.get("home_mom20");save();desk_hosts_refresh("momentum")
             colours={"WHITE":WHITE,"MUTED":MUTED,"GREEN":GREEN,"RED":RED,"GOLD":GOLD,"ORANGE":ORANGE,"PANEL2":PANEL2,"BORDER":BORDER}
             return card(mc.summary(ft,colours,txt,snap,opened,tap),*(mc.build(ft,colours,txt,snap,remembered_fold) if opened else []))
         except Exception as exc:

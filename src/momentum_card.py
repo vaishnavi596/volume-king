@@ -31,7 +31,7 @@ def inr(x):
 
 
 def pct(x):
-    return "—" if not isinstance(x, (int, float)) else "%+.1f%%" % x
+    return "—" if not isinstance(x, (int, float)) else "0.0%" if abs(x) < 0.05 else "%+.1f%%" % x
 
 
 def tone(x):
@@ -66,7 +66,7 @@ def buy_day(snap, today=None):
     on, today = snap.get("on"), today or time.strftime("%Y-%m-%d", time.gmtime(time.time() + 19800))
     if not on or on < today:
         return "अगले कारोबारी दिन के"
-    return ("आज, " if on == today else "") + day_hi(on) + " के"
+    return "आज (%s) के" % day_hi(on) if on == today else day_hi(on) + " के"
 
 
 def ends(rows, most=3):
@@ -137,7 +137,7 @@ def summary(ft, c, txt, snap, opened, tap):
         if not opened and top:
             out.append(ft.Row([side("सबसे ऊपर", top), side("सबसे नीचे", low)], spacing=4))
         elif not opened and rows:
-            out.append(txt("कौन ऊपर, कौन नीचे: ख़रीद के बाद वाली अगली शाम से दिखेगा", 11, c["MUTED"]))
+            out.append(txt(("शुरू के %s ख़रीद का खर्च है • " % inr(cap - v) if v < cap else "") + "ऊपर-नीचे वाले शेयर अगली शाम से दिखेंगे", 11, c["MUTED"]))
     plan = plan_text(snap) if have else None
     if plan:
         out += [txt(plan[0], 13, c["WHITE"], True), txt(plan[1], 12, c["GOLD"])]
