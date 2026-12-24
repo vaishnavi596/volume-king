@@ -3881,3 +3881,10 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Crypto: every method keeps its own last 15 closed trades (gold and silver counted apart, for their own page) in the short list (was the last 60 of all together, where the auto bot had none); at start the missing ones are read from the end of ledger.jsonl (read only, last 2 MB). An empty list with closed trades says how many were closed.
 - Vote board: a live 2-2 filter vote reads "बराबर (2 ऊपर, 2 नीचे)"; "सिर्फ़ N वोट" only under 4 votes. Text only.
 - Tests: test_v3_b684_strike_limit.py, test_v3_b684_phone.py.
+
+## B688 (24 Dec 2026, owner 23:14 "हाँ, बनाकर भेज दो"): the five a day come from all 36 shares
+- Why: the list for 28 Dec had 9 ready shares of 36. The December options end on 29 Dec, so Monday's trade is in January: the evening's lot price was a guess (too high) against 25,000 and the usual gap was that of the December option.
+- The five a day (paper only) now rank every share with clean data by the 09:31 volume alone. The live January price decides: lot up to 40,000 (BOTKING_TOP5_LOT_MAX), gap up to 1%, at the end of the two-minute wait up to 2% (BOTKING_TOP5_GAP_LAST). A name that takes a free place after 09:33 gets 2% at once and one minute, so a bad day still looks at more than 20 names by 09:38. The floor of 5,000 a lot stays. The gap is written with each trade.
+- Lot guess: working days from the day of the prices (was calendar days from the day the list is for). 1,521 real cases: 27% too high before, 12% too low now; typical miss 14%. The list for 28 Dec is made again once with it (the old one goes to keep/morning-ready-replaced.jsonl), which gives the 3-times rule more shares too. That rule keeps 25,000, 1% and the evening's gap mark; the old bot is untouched.
+- Phone: "सभी 36 शेयरों में से 5", the new limits, every share can be taken off with a tap, "आज 5 की जगह 3 सौदे" on a thin day; lines that begin on 28 Dec say so instead of 0.
+- Calls: no Dhan request, only the open live feed follows the options of ten names instead of seven. Tests: test_v3_b688_all_shares.py with the real October prices of 25 Sep 2026.

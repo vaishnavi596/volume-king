@@ -4,6 +4,9 @@ Home after 09:31: a thin market line, today's chosen names, the hedge record, ho
 The server does everything; this file only turns the "morning" part of the cards answer into controls. No clock, no network, no order here."""
 
 
+LATE_LINES, LATE_FROM, LATE_TEXT = ("s", "s2", "f2", "m4", "m6", "p", "q", "x", "f"), 1798396200, "28 दिसं से"   # B688: lines whose first day is Monday 28 Dec 2026 (00:00 IST, against the server's own time in the block)
+
+
 def data(cards):
     """The server's morning block, or None (old server, or nothing yet)."""
     v = cards.get("morning") if isinstance(cards, dict) else None
@@ -155,13 +158,21 @@ class Page:
         out += [self.pick(t, ask_close, big) for t in real] + [self.pick(t, None, big) for t in wait]
         if st == "wait":
             a, b = "सुबह 09:31 पर चुने जाएँगे, रोज़ पक्के %d" % of, "पहले 16 मिनट का वॉल्यूम अपने आम दिन के मुक़ाबले सबसे ज़्यादा हो"
+            pool = (v.get("ready") or {}).get("all")
+            if f.get("all") and pool:
+                a = "सुबह 09:31 पर चुने जाएँगे, सभी %d शेयरों में से %d" % (len(pool), of)
         elif st in ("noready", "nodata"):
             a, b = "आज सौदा नहीं", "आज के लिए तैयार सूची नहीं बनी थी" if st == "noready" else "09:31 पर लाइव डेटा पूरा नहीं था"
         else:
             a, b = "दिशा: CALL %d, PUT %d" % (sp[0], sp[1]), "हर नाम में दिन का एक सौदा, सुनहरा वॉल्यूम = %g गुना से ऊपर" % big
         rows = [self.txt(a, 12, self.WHITE, True), self.txt(b, 11, self.MUTED)]
-        for n, why in (f.get("miss") or [])[:4]:
-            rows.append(self.txt("%s की जगह अगला नाम आया: %s" % (n, why), 11, self.MUTED))
+        miss = f.get("miss") or []
+        if st in ("picked", "done") and not wait and len(real) < of:
+            rows.append(self.txt("आज %d की जगह %d सौदे: बाकी शेयरों का ऑप्शन ख़रीदने लायक नहीं मिला" % (of, len(real)), 11, self.GOLD, True))
+        for n, why in miss[:4]:
+            rows.append(self.txt("%s नहीं लिया, अगला नाम देखा: %s" % (n, why), 11, self.MUTED))
+        if len(miss) > 4:
+            rows.append(self.txt("और %d नाम भी नहीं लिए: %s" % (len(miss) - 4, ", ".join(n for n, _w in miss[4:12])), 11, self.MUTED))
         if f.get("left"):
             rows.append(self.txt("वॉल्यूम ज़्यादा था पर नहीं लिए: " + ", ".join("%s (%s)" % (n, why) for n, _x, why in f["left"][:4]), 11, self.MUTED))
         out.append(self.box(rows))
@@ -217,6 +228,9 @@ class Page:
             label = self.txt(name, 12 if bold else 11, col, bold)
             if k in ("s", "s2", "f2", "m4", "m6"):   # B683: each line's worst day under its name
                 label = self.ft.Column([label, self.txt("बुरा दिन %s" % (rs(d.get("worst")) if num(d.get("worst")) else "–"), 9, self.MUTED)], spacing=0)
+            if k in LATE_LINES and not n and not tn and num(v.get("at")) and v["at"] < LATE_FROM:   # a line that has not begun shows its first day, never a 0 that reads like a result
+                rows.append(self.cells([self.txt(name, 12 if bold else 11, col, bold)] + [self.txt(x, 11, self.MUTED) for x in ("–", "–", "–", LATE_TEXT)], w))
+                continue
             rows.append(self.cells([label, self.txt(n, 12, self.WHITE, bold), self.txt("%d/%d" % (d.get("w") or 0, d.get("l") or 0), 12, self.WHITE, bold),
                                     self.txt(rs(d.get("net")) if n else "–", 12, self.sgn_col(d.get("net")) if n and num(d.get("net")) else self.MUTED, bold),
                                     self.txt(rs(d.get("tnet")) if tn else "–", 12, self.sgn_col(d.get("tnet")) if tn and num(d.get("tnet")) else self.MUTED, bold)], w))
@@ -288,9 +302,11 @@ class Page:
         if not r:
             return [self.txt("सूची शाम 7 बजे के बाद बनती है", 11, self.MUTED)]
         ft, n, skip = self.ft, list(r.get("n") or [36, 0, 0]), set(r.get("skip") or [])
+        f = five(v) or {}
+        pool = [k for k in r.get("all") or []] if f.get("all") else []      # B688: the five a day come from every share with clean data
         cell = lambda a, b: ft.Column([self.txt(a, 16, self.WHITE, True), self.txt(b, 10, self.MUTED)], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
         out = [self.txt("%s के लिए • डेटा: %s के बंद तक" % (day_words(r.get("for"), today), day_words(r.get("data"), None)), 11, self.MUTED),
-               self.box([ft.Row([cell(n[0], "कुल शेयर"), self.txt("›", 14, self.MUTED), cell(n[1], "डेटा साफ़"), self.txt("›", 14, self.MUTED), cell(n[2], "ऑप्शन ठीक"), self.txt("›", 14, self.MUTED), cell(five(v).get("of") or 5 if five(v) else "0-5", "सुबह 09:31 पर")],
+               self.box([ft.Row([cell(n[0], "कुल शेयर"), self.txt("›", 14, self.MUTED), cell(n[1], "डेटा साफ़"), self.txt("›", 14, self.MUTED), cell(len(pool), "इनमें से चुनाव") if pool else cell(n[2], "ऑप्शन ठीक"), self.txt("›", 14, self.MUTED), cell(five(v).get("of") or 5 if five(v) else "0-5", "सुबह 09:31 पर")],
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN)]),
                self.head("सबसे ज़्यादा चलने वाले %d" % len(r.get("top") or []), "नज़र रखें, दिशा सुबह")]
         small = lambda a, b: ft.Container(content=ft.Column([self.txt(a, 10, self.MUTED), self.txt(b, 12, self.WHITE, True)], spacing=0), expand=True)
@@ -302,22 +318,27 @@ class Page:
                                        small("1 लॉट करीब", rs(t.get("cost"), False)), small("डेटा, ऑप्शन", "✓ ✓")], spacing=2)])
             b.on_click = lambda e, k=t["n"], g=gone: ask_skip(k, not g)
             out.append(b)
-        ok = r.get("ok") or []
+        top = [t["n"] for t in r.get("top") or []]
+        ok = [k for k in pool if k not in top] if pool else r.get("ok") or []
         chips = [ft.Container(content=self.txt(k + (" ✕" if k in skip else ""), 11, self.RED if k in skip else self.NAME, True), padding=ft.padding.symmetric(horizontal=8, vertical=3), border_radius=8,
                               border=ft.border.all(1, self.BORDER), on_click=lambda e, k=k: ask_skip(k, k not in skip)) for k in ok]
-        out.append(self.fold("m9_rest", "बाकी %d तैयार शेयर" % len(ok), [ft.Row(chips, wrap=True, spacing=4, run_spacing=4)]))
+        out.append(self.fold("m9_rest", ("बाकी %d शेयर, ये भी चुने जा सकते हैं" if pool else "बाकी %d तैयार शेयर") % len(ok), [ft.Row(chips, wrap=True, spacing=4, run_spacing=4)]))
         out.append(self.txt("सुबह 09:31 पर कौन चुना जाएगा", 13, self.ORANGE, True))
         big = v.get("vol_x") or 3
         rules = ("पहले 16 मिनट का वॉल्यूम आम दिन से %g गुना से ज़्यादा" % big, "खुलने से भाव ऊपर तो CALL, नीचे तो PUT", "सबसे बड़ी चाल वाले पहले, ज़्यादा से ज़्यादा 5, एक तरफ़ 3", "ऑप्शन में ख़रीद-बिक्री का फ़र्क़ 1% तक")
         if five(v):
             rules = ("पहले 16 मिनट का वॉल्यूम आम दिन के मुक़ाबले सबसे ज़्यादा, रोज़ पक्के %d" % (five(v).get("of") or 5), rules[1], rules[3] + ", नहीं तो अगला नाम", "%g गुना से ऊपर वाला नियम साथ में, हिसाब अलग (एक तरफ़ 3 तक)" % big)
+        if pool:
+            g = f.get("gaps") or [1, 2]
+            rules = ("सभी %d शेयरों में से, पहले 16 मिनट का वॉल्यूम आम दिन के मुक़ाबले सबसे ज़्यादा, रोज़ %d" % (len(pool), f.get("of") or 5), rules[1],
+                     "ऑप्शन का असली भाव 09:31 पर: 1 लॉट %s तक" % rs(f.get("lot_max") or 40000, False), "ख़रीद-बिक्री का फ़र्क़ पहले %g%% तक, 2 मिनट में न मिले तो %g%% तक, नहीं तो अगला नाम" % tuple(g), rules[3])
         for i, s in enumerate(rules, 1):
             out.append(self.txt("%d.  %s" % (i, s), 12, self.WHITE))
         bad = {}
         for k, why in r.get("out") or []:
             bad.setdefault(why, []).append(k)
         if bad:
-            out.append(self.txt("क्यों बाहर रहे", 13, self.ORANGE, True))
+            out.append(self.txt("शाम के निशान, सिर्फ़ %g गुना वाले नियम के लिए" % big if pool else "क्यों बाहर रहे", 13, self.ORANGE, True))
             for why, ks in sorted(bad.items(), key=lambda x: -len(x[1])):
                 out.append(self.ctxt([(why + ": ", self.WHITE), (", ".join(ks), self.MUTED)], 11, False))
         c = v.get("card")

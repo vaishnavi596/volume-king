@@ -38,6 +38,10 @@ SPREAD_MAX = _env("BOTKING_M931_SPREAD", 1.0)       # % between bid and ask at t
 SPREAD_EVENING = _env("BOTKING_M931_SPREAD_EVE", 2.0)   # the day's usual gap above this keeps a name off the ready list
 LOT_MIN = _env("BOTKING_M931_LOT_MIN", 5000)
 LOT_MAX = _env("BOTKING_M931_LOT_MAX", 25000)
+FIVE_LOT_MAX = _env("BOTKING_TOP5_LOT_MAX", 40000)      # B688 (owner 24 Dec 23:14 "हाँ, बनाकर भेज दो"): the five a day buy a lot up to this (the 3-times rule keeps LOT_MAX)
+FIVE_GAP_LAST = _env("BOTKING_TOP5_GAP_LAST", 2.0)      # ... and at the end of the two-minute wait take a gap up to this; before that SPREAD_MAX
+HARD_OUT = ("day", "bars", "vol", "contract")           # only these evening marks keep a share out of the five: no clean data, or no option at all
+CALC = 2                                                # how the evening list reckons a lot; a list made with an older reckoning is made again before its day opens
 ROLL_DAYS = int(_env("BOTKING_M931_ROLL_DAYS", 3))  # this many calendar days or fewer to expiry: the next month's option
 HEDGE_STEPS = 2
 EXPOSURE = 0.035                                    # rough extra margin on the sold leg (share of the contract value); shown as an estimate
@@ -172,9 +176,18 @@ def contracts_of(contracts, names):
     return out
 
 
-def lot_cost(px, by_exp, exp, chain, day):
+def workdays(a, b):
+    """Mondays to Fridays after `a`, up to and including `b` (iso dates)."""
+    a, b = (datetime.strptime(x, "%Y-%m-%d").date() for x in (a, b))
+    return sum(1 for i in range(1, (b - a).days + 1) if (a + timedelta(days=i)).weekday() < 5)
+
+
+def lot_cost(px, by_exp, exp, chain, data_day):
     """(rupees of one ATM lot, estimated?) from the evening chain. The chain is of the nearest expiry; for another one the premium grows with the
-    square root of the days left. (None, False) without a chain."""
+    square root of the working days left, counted from the day the prices are of. (None, False) without a chain or on the chain's own last day.
+    B688: the days were calendar days from the day the list is FOR. On 1,521 real cases (NSE closing files Mar 2025 - Oct 2026, 0-3 days before the
+    last days of a month's option) that was 27% too high in the middle and 48% off on the last day; this is 14% off either way, rather low than high -
+    a share let through by mistake is stopped by the live price at 09:31, one kept out by mistake is lost."""
     rows = (((chain or {}).get("metrics") or {}).get("atm_window") or {}).get("rows") or []
     best = None
     for r in rows:
@@ -192,11 +205,12 @@ def lot_cost(px, by_exp, exp, chain, day):
     ce = str((chain or {}).get("expiry") or "")
     if ce != exp and ce:
         try:
-            d0 = datetime.strptime(day, "%Y-%m-%d").date()
-            a, b = ((datetime.strptime(x, "%Y-%m-%d").date() - d0).days + 0.5 for x in (ce, exp))
-            prem, est = prem * math.sqrt(b / max(a, 0.5)), True
+            a, b = workdays(data_day, ce), workdays(data_day, exp)
         except ValueError:
             return None, False
+        if a < 1 or b < 1:
+            return None, False
+        prem, est = prem * math.sqrt(b / float(a)), True
     return prem * lot, est
 
 
@@ -223,7 +237,7 @@ def build_ready(now, for_day, data_day, names, daily, minute, vols, chains, cont
         if exp is None:
             why.append("contract")
         elif px:
-            cost, est = lot_cost(px, con.get(n), exp, (chains or {}).get(n), for_day)
+            cost, est = lot_cost(px, con.get(n), exp, (chains or {}).get(n), data_day)
             if cost is not None and cost > LOT_MAX:
                 why.append("costly")
             elif cost is not None and cost < LOT_MIN:
@@ -239,7 +253,7 @@ def build_ready(now, for_day, data_day, names, daily, minute, vols, chains, cont
     good = [n for n in names if rows[n]["ok"]]
     clean = [n for n in names if not set(rows[n]["why"]) & {"day", "bars", "vol"}]
     top = sorted((n for n in good if rows[n]["rng"] is not None), key=lambda n: -rows[n]["rng"])[:5]
-    return {"v": 1, "for": for_day, "data": data_day, "made": int(now), "rows": rows, "top": top,
+    return {"v": 1, "calc": CALC, "for": for_day, "data": data_day, "made": int(now), "rows": rows, "top": top,
             "n": [len(names), len(clean), len(good)], "whole": len(clean) >= 0.9 * len(names)}
 
 
@@ -249,8 +263,15 @@ def freeze_ready(base, doc, now):
         return False
     p = os.path.join(base, READY_FILE)
     old = read_json(p)
-    if old.get("for") == doc["for"] and (old.get("whole") or not doc.get("whole")):
-        return False
+    if old.get("for") == doc["for"]:
+        if not doc.get("whole") or (old.get("whole") and old.get("calc", 1) >= doc.get("calc", 1)):
+            return False
+        try:   # B688: the list that is replaced stays on file, one line each
+            os.makedirs(os.path.join(base, "keep"), exist_ok=True)
+            with open(os.path.join(base, "keep", "morning-ready-replaced.jsonl"), "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(old, separators=(",", ":"), ensure_ascii=False) + "\n")
+        except OSError:
+            return False
     write_json(os.path.join(base, "morning-ready-%s.json" % doc["for"]), doc)
     write_json(p, doc)
     try:
@@ -296,6 +317,7 @@ class EveningJob:
     def __init__(self, base, names, deps, sleep=time.sleep):
         self.base, self.names, self.deps, self.sleep = base, names, deps, sleep
         self.next_try = 0.0
+        self.again = {}                             # B688: day -> how often its list was reckoned again (an older reckoning found)
 
     def days_for(self, now):
         """(data day, day of the list) or None while the list is not due: 19:10 of a trading day to 08:58 of the next one, all day on holidays."""
@@ -368,7 +390,9 @@ class EveningJob:
         data_day, for_day = due
         old = read_json(os.path.join(self.base, READY_FILE))
         if old.get("for") == for_day and old.get("whole"):
-            return None
+            if old.get("calc", 1) >= CALC or self.again.get(for_day, 0) >= 3:
+                return None
+            self.again[for_day] = self.again.get(for_day, 0) + 1
         self.next_try = now + 600
         minute = self.deps["bars"]()
         minute = {n: list(minute.get(n) or []) for n in self.names}
@@ -447,6 +471,7 @@ class MorningBot:
 
     state_file, days_file, day_keys = STATE_FILE, DAYS_FILE, ("d", "at", "st", "rows", "snap", "trades")
     five = None                                     # FiveBot, when it runs beside this one
+    lot_max, gap_last = LOT_MAX, SPREAD_MAX         # B688: the most one lot may cost; the widest gap taken at the end of the wait
 
     def __init__(self, base, deps, clock=time.time):
         self.base, self.deps, self.clock = base, deps, clock
@@ -659,11 +684,15 @@ class MorningBot:
             return
         gap, cost = spread_pct(q), q["ask"] * t["lot"]
         if not t.get("miss"):
-            if cost > LOT_MAX:
+            late = last or bool(t.get("late"))      # B688: a name that takes a free place after the wait gets the wider limit at once
+            wide = gap > (self.gap_last if late else SPREAD_MAX)
+            if cost > self.lot_max:
+                if wide and not last and self.gap_last > SPREAD_MAX:
+                    return                          # a far-off seller's price says nothing about the lot yet
                 t["miss"] = "costly"
             elif cost < LOT_MIN:
                 t["miss"] = "cheap"
-            elif gap > SPREAD_MAX:
+            elif wide:
                 if not last:
                     return
                 t["miss"] = "spread"
@@ -890,6 +919,7 @@ class MorningBot:
                              "top": [dict(n=n, **{k: rows[n].get(k) for k in ("rng", "m15", "cost", "est", "spr")}) for n in r.get("top") or [] if n in rows],
                              "ok": [n for n in rows if rows[n].get("ok") and n not in (r.get("top") or [])],
                              "out": [[n, WHY.get((rows[n].get("why") or ["?"])[0], "?")] for n in rows if not rows[n].get("ok")],
+                             "all": [n for n in rows if not set(rows[n].get("why") or ()) & set(HARD_OUT)],   # B688: the shares the five a day may take
                              "skip": self.s["skip"].get(r.get("for")) or []} if rows else None,
                    "card": [len(card), round(sum(v[0] for v in card) / len(card), 2), round(sum(v[1] for v in card) / len(card), 2)] if card else None}
             if self.five is not None:
@@ -903,9 +933,13 @@ class FiveBot(MorningBot):
     """B675 (owner 24 Dec "5 शेयर चुनेंगे जिसमें सबसे ज़्यादा हो और उसी में अपना वो ट्रेड करे"): five shares EVERY day, PAPER ONLY - at 09:31 the five with the most
     first-16-minute volume against their own 20-day average, whether or not that is above 3 times; CALL above the day's open, PUT below, one ATM lot, one trade
     per name, the same exits as the 3-times version. A name whose option cannot be bought (gap, lot price, no quote) makes room for the next one of the ranking.
+    B688 (owner 24 Dec 23:14): every share with clean data is ranked, by volume alone. The evening's marks "lot too dear" and "gap too wide" do not count here
+    (near an expiry they are guesses about another month's option, and left 9 shares of 36 for 28 Dec); the live price of the option itself decides at 09:31:
+    a lot up to FIVE_LOT_MAX, a gap up to SPREAD_MAX, at the end of the two-minute wait up to FIVE_GAP_LAST. The gap is written down with every trade.
     All five may be on one side; the split is kept. Paper book, state and result are its own, so the 3-times version counts exactly as before - a share both
     of them take is bought once in each book. The numbers of the morning are the 3-times version's own: one measurement for both."""
     state_file, days_file, day_keys = "top5-state.json", "top5-days.jsonl", ("d", "at", "st", "rank", "left", "trades")
+    lot_max, gap_last = FIVE_LOT_MAX, FIVE_GAP_LAST
 
     def __init__(self, base, deps, main, clock=time.time):
         MorningBot.__init__(self, base, deps, clock)
@@ -919,11 +953,12 @@ class FiveBot(MorningBot):
         return dict(MorningBot.check(self), paused=False)       # five every day is the owner's wish: the first check is shown, it stops nothing
 
     def _rank(self, rows, r, day):
-        """([[name, x, % since the open]] most volume first, only names with a usable option; [[name, x, why]] the ones left out)."""
+        """([[name, x, % since the open]] most volume first, every share with clean data; [[name, x, why]] the ones left out)."""
         skip, ok, left = self.main.s["skip"].get(day) or (), [], []
         for n in sorted((n for n, x in rows.items() if num(x.get("x"))), key=lambda n: (-rows[n]["x"], n)):
             rr, x = (r.get("rows") or {}).get(n) or {}, rows[n]
-            why = "skip" if n in skip else (rr.get("why") or ["ready"])[0] if not rr.get("ok") else "flat" if not num(x.get("mv")) or x["mv"] == 0 else None
+            hard = [w for w in rr.get("why") or () if w in HARD_OUT] or ([] if rr.get("ok") or rr.get("why") else ["ready"])
+            why = "skip" if n in skip else hard[0] if hard else "flat" if not num(x.get("mv")) or x["mv"] == 0 else None
             if why:
                 left.append([n, x["x"], why])
             else:
@@ -937,7 +972,7 @@ class FiveBot(MorningBot):
         if m < PICK_M:
             if r.get("for") == day["d"] and now - self.want_at >= 20:   # the likely options get on the live feed a few minutes early
                 self.want_at = now
-                for n, _x, mv, px in self._rank(self.main._measure(now, md, r), r, day["d"])[0][:FIVE + 2]:
+                for n, _x, mv, px in self._rank(self.main._measure(now, md, r), r, day["d"])[0][:2 * FIVE]:
                     self._legs({"n": n, "s": "CE" if mv > 0 else "PE"}, px, day["d"])
             return
         if md["st"] == "wait":
@@ -949,7 +984,7 @@ class FiveBot(MorningBot):
         else:
             rank, left = self._rank(md.get("rows") or {}, r, day["d"])
             self.s["since"] = self.s.get("since") or day["d"]
-            day["rank"], day["next"] = rank[:20], 0
+            day["rank"], day["next"] = rank[:40], 0
             day["left"] = [x for x in left if len(rank) < FIVE or x[1] > rank[FIVE - 1][1]]     # more volume than the fifth name, but no usable option
             day["st"] = "picked" if rank else "none"
             for _ in range(FIVE):
@@ -963,7 +998,7 @@ class FiveBot(MorningBot):
             return
         day["next"] = i + 1
         n, x, mv, px = day["rank"][i]
-        day["trades"].append({"n": n, "s": "CE" if mv > 0 else "PE", "d": day["d"], "st": "try", "miss": None, "x": x, "mv": mv, "spot": px, "dl": m + 2,
+        day["trades"].append({"n": n, "s": "CE" if mv > 0 else "PE", "d": day["d"], "st": "try", "miss": None, "x": x, "mv": mv, "spot": px, "dl": m + (1 if m >= PICK_M + 2 else 2), "late": int(m >= PICK_M + 2),
                               "nf": self.deps["index"]("NIFTY"), "vix": (self.deps["vix"]() or {}).get("ltp")})
 
     def _try(self, t, now, m):
@@ -988,7 +1023,7 @@ class FiveBot(MorningBot):
             day = self.s["day"] if self.s["day"].get("d") == day_of(self.clock()) else {}
             t = [x for x in day.get("trades") or [] if x["d"] == day.get("d") or x["st"] == "open"]
             real = [x for x in t if x.get("id")]
-            return {"st": day.get("st") or "wait", "pick_at": day.get("at"), "of": FIVE, "picks": [self._show(x) for x in t if x["st"] != "miss"], "today": self.today(day),
+            return {"st": day.get("st") or "wait", "pick_at": day.get("at"), "of": FIVE, "all": 1, "lot_max": self.lot_max, "gaps": [SPREAD_MAX, self.gap_last], "picks": [self._show(x) for x in t if x["st"] != "miss"], "today": self.today(day),
                     "miss": [[x["n"], WHY.get(x.get("miss"), x.get("miss"))] for x in t if x["st"] == "miss" and not x.get("two")],
                     "left": [[n, x, WHY.get(w, w)] for n, x, w in day.get("left") or []], "split": [sum(1 for x in real if x["s"] == s) for s in ("CE", "PE")],
                     "sum": self.totals(), "check": self.check(), "since": self.s.get("since"), "err": self.err}

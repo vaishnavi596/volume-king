@@ -47,10 +47,10 @@ class Five(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         self.names = ["N%02d" % i for i in range(12)]
         rows = {n: {"ok": True, "why": [], "v16": 10000, "rng": 2.0} for n in self.names}
-        rows["N11"] = {"ok": False, "why": ["costly"], "v16": 10000}
+        rows["N11"] = {"ok": False, "why": ["bars"], "v16": 10000}      # B688: only a share without clean data (or without any option) stays out
         mp.write_json(os.path.join(self.dir.name, mp.READY_FILE), {"v": 1, "for": D1, "data": D0, "made": ts(D0, 19, 10), "rows": rows, "top": self.names[:5], "n": [12, 12, 11], "whole": True})
         self.m = Two(self.dir.name, self.names)
-        for i, n in enumerate(self.names):                  # N00 0.5 times ... N10 1.5 times, N11 (option too dear) 9 times; all up
+        for i, n in enumerate(self.names):                  # N00 0.5 times ... N10 1.5 times, N11 (its candles were not whole) 9 times; all up
             self.move(n, 0.5 + 0.1 * i, 1.0 + 0.01 * i)
         self.move("N11", 9.0, 2.0)
 
@@ -72,7 +72,7 @@ class Five(unittest.TestCase):
         self.assertEqual(self.m.got(), ["N10", "N09", "N08", "N07", "N06"])
         self.assertEqual(len(self.m.book5.open_positions()), 5)
         b = self.m.five.block()
-        self.assertEqual((b["split"], b["left"], b["today"]["n"], b["of"]), ([5, 0], [["N11", 8.99, "लॉट महँगा"]], 5, 5))
+        self.assertEqual((b["split"], b["left"], b["today"]["n"], b["of"]), ([5, 0], [["N11", 8.99, "कैंडल अधूरी"]], 5, 5))
         self.m.at(12, 0)
         self.m.at(15, 14, 1)
         self.m.at(15, 15, 5)
@@ -125,7 +125,7 @@ class Five(unittest.TestCase):
         self.m.stock.pop("N08")
         self.go()
         self.assertEqual(self.m.got(), ["N07", "N06", "N05", "N04", "N03"])
-        self.assertEqual({n: w for n, _x, w in self.m.five.s["day"]["left"]}, {"N10": "skip", "N09": "flat", "N11": "costly"})
+        self.assertEqual({n: w for n, _x, w in self.m.five.s["day"]["left"]}, {"N10": "skip", "N09": "flat", "N11": "bars"})
 
     def test_no_list_no_data_and_a_server_that_was_off_buy_nothing(self):
         d = mp.read_json(os.path.join(self.dir.name, mp.READY_FILE))
@@ -173,7 +173,7 @@ class Five(unittest.TestCase):
         self.m.at(15, 15, 5)
         o = mp.five_lines(self.dir.name)
         self.assertIn("सौदे 5 (CALL 4 PUT 1)", o[0])
-        self.assertIn("N11 x8.99:costly", o[0])
+        self.assertIn("N11 x8.99:bars", o[0])
         self.assertEqual(len([x for x in o if x.startswith("M5T|")]), 5)
         self.assertRegex(o[-1], r"कुल n5 .*3 गुना से ऊपर n1 .*नीचे n4 .*CALL n4 .*PUT n1 ")
 
@@ -181,7 +181,7 @@ class Five(unittest.TestCase):
         self.go()
         v = dict(P.V, five=self.m.five.block())
         t = P.page().home(v, D1, {"go_watch": None, "ask_skip": None, "ask_close": None}).text()
-        for s in ("आज के 5 नाम", "N10", "N06", "दिशा: CALL 5, PUT 0", "वॉल्यूम ज़्यादा था पर नहीं लिए: N11 (लॉट महँगा)", "3 गुना वाला नियम, अलग हिसाब: आज 1 सौदे", "आज के चुने नाम: 1", "BSE",
+        for s in ("आज के 5 नाम", "N10", "N06", "दिशा: CALL 5, PUT 0", "वॉल्यूम ज़्यादा था पर नहीं लिए: N11 (कैंडल अधूरी)", "3 गुना वाला नियम, अलग हिसाब: आज 1 सौदे", "आज के चुने नाम: 1", "BSE",
                   "रोज़ के 5 (09:31)", "3 गुना वाला (09:31)", "रोज़ के 5 की पहली जाँच 60 सौदों पर", "सबसे ज़्यादा, रोज़ पक्के 5", "नहीं तो अगला नाम", "पुराना बोट"):
             self.assertIn(s, t)
         self.assertNotIn("सुबह 09:31 | ", t)
