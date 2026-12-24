@@ -378,7 +378,7 @@ class WiringTests(unittest.TestCase):
         main = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
         dash = main[main.index("    def dashboard():"):main.index("    search=ft.TextField(")]
         self.assertNotIn("segment_bar", dash)   # B624: crypto is its own tab now
-        self.assertIn("NAV_ORDER=(0,1,4,2,7,8,9,10)", main)   # B677
+        self.assertIn("NAV_ORDER=(0,1,4,2,7,8,11,9,10)", main)   # B680
         self.assertIn("lambda:current[0]==pid and crypto_gen[0]==gen", main)
         self.assertIn("market_board_card(),", dash)
         cl = (ROOT / "src" / "clone_v2_gateway.py").read_text(encoding="utf-8")
@@ -759,7 +759,7 @@ class B637CoinOwnBotTests(unittest.TestCase):
 
     def test_three_crypto_pages(self):
         main = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn('CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter",10:"demo"}', main)   # B677
+        self.assertIn('CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter",10:"demo",11:"metal"}', main)   # B680
         src = (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8")
         self.assertIn("def coin_bot_box", src)
         self.assertIn('new = dict((self.state or {}).get("settings") or {})', src)   # the general save keeps every coin's settings
