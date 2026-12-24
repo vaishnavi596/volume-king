@@ -76,7 +76,7 @@ class B547Tests(unittest.TestCase):
         self.assertEqual([parts(s) for s in ("HDFCBANK", "TCS", "SBIN")], [[50, 50], [66, 34], [20, 80]])
         grey = v["server_bar"]("ADANIPORTS", 3)
         self.assertIsInstance(grey, ft.Container)
-        self.assertEqual((grey.height, grey.bgcolor), (3, v["BORDER"]))
+        self.assertEqual((grey.height, grey.bgcolor), (3, v["side_pill"](0, 0).bgcolor))
         self.assertEqual([v["server_lean"](s)[0] for s in ("HDFCBANK", "ADANIPORTS")], ["WAIT", "WAIT"])   # sorting, filters and counts stay as they were
         self.assertIn('([server_bar(sym,3)] if _lean else [])', MAIN)
 
