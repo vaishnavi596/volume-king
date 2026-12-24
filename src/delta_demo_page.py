@@ -175,7 +175,11 @@ class DemoPanel:
         ft, c, st = self.ft, self.c, self.state or {}
         head = ft.Row([self.t("DEMO • SOL हेज", 18, c["WHITE"], True), self.t("नक़ली पैसा (Delta testnet)", 12, c["GOLD"], True)],
                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)
-        rows = [head]
+        # B677: the mode row - Demo is the only mode this page can run; Live is shown locked (no key box, no switch, no real address)
+        mode = ft.Row([self.t("चालू: DEMO (नक़ली पैसा)", 12, c["WHITE"], True),
+                       self.t("LIVE (असली पैसा): बंद, ताला लगा • अलग फ़ैसले के बाद ही", 12, c["MUTED"])],
+                      alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)
+        rows = [head, mode]
         if not st.get("sides"):
             why = st.get("reason") or "डेटा आ रहा है"
             msg = {"DISCONNECTED": "सर्वर से जुड़ा नहीं • Settings में जोड़ें", "DEMO_NOT_RUNNING": "Demo सेवा अभी शुरू नहीं हुई • आज रात के सर्वर अपडेट के बाद",

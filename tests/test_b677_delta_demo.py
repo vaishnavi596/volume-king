@@ -430,7 +430,7 @@ class B677PageTests(unittest.TestCase):
     def test_page_shows_money_warning_and_hidden_key_boxes(self):
         st = self._state()
         j, fields, p = self._page_texts(st)
-        for w in ("DEMO • SOL हेज", "नक़ली पैसा", "खाते में (Delta)", "औसत भरने को चाहिए", "बुरे दौर", "paper 5x/30%", "पैसा मत डालें, काट देना बेहतर", "अभी काटें तो",
+        for w in ("DEMO • SOL हेज", "नक़ली पैसा", "खाते में (Delta)", "औसत भरने को चाहिए", "बुरे दौर", "paper 5x/30%", "चालू: DEMO (नक़ली पैसा)", "LIVE (असली पैसा): बंद, ताला लगा", "पैसा मत डालें, काट देना बेहतर", "अभी काटें तो",
                   "स्टॉप तक रुकें तो", "यह तरफ़ अभी काटो", "हाथ से", "अपने-आप", "LONG: जुड़ी ✓ • SHORT: नहीं", "paper से तुलना"):
             self.assertIn(w, j)
         self.assertTrue(fields and all(f.password for f in fields))
