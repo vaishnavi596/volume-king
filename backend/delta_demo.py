@@ -48,6 +48,20 @@ STOP_PAUSE = 1800  # B660-like: 30 min pause on a side after a stop or a cut
 WARN_HOLD = 60     # seconds a warning must hold before auto mode closes the side
 
 
+def key_problem(msg):
+    """B677: a Delta error about the key put in plain Hindi for the page; None when it is not about the key"""
+    m = str(msg or "").lower()
+    if "ip" in m.split("_") or "ip_" in m or "whitelist" in m:
+        return "IP मना: key में सर्वर IP 130.210.80.24 डालें"
+    if "invalid_api_key" in m or "api_key" in m or m.startswith("http_401"):
+        return "key ग़लत या Demo की नहीं (असली खाते की key यहाँ नहीं चलती)"
+    if "unauthorized" in m or "permission" in m or m.startswith("http_403"):
+        return "key में Trading की अनुमति नहीं: नई key बनाते समय Trading चुनें"
+    if "signature" in m:
+        return "secret ग़लत लगता है: key और secret फिर से डालें"
+    return None
+
+
 class DeltaError(Exception):
     pass
 
@@ -308,6 +322,7 @@ class Demo:
         self.p5_since = st.get("p5_since") or 0
         self.p5_worst = float(st.get("p5_worst") or 0.0)
         self.fslot = st.get("fslot") or {}
+        self.key_err = {"L": None, "S": None}
         self.demo_on = bool(st.get("demo_on", False))
         self.close_mode = st.get("close_mode") or "manual"
         self.settings = clean_settings(_read(os.path.join(self.dir, "settings.json"), {}))
@@ -417,6 +432,11 @@ class Demo:
         if mv24 is not None and mv24 > cf["range"] / 2.0:
             why.append("24 घंटे में %.1f%% उल्टा" % mv24)
         return {"used": round(used, 1), "mv24": round(mv24, 2) if mv24 is not None else None, "why": why}
+
+    def same_key(self):
+        a, b = self.clients.get("L"), self.clients.get("S")
+        ka, kb = getattr(a, "_key", None), getattr(b, "_key", None)
+        return bool(a and b and a.ok() and b.ok() and ka and ka == kb)
 
     def manage(self, s):
         c, sd, cf = self.clients.get(s), self.sides[s], self.cf(s)
@@ -625,10 +645,20 @@ class Demo:
                 if self.px and (not self.hist or self.now() - self.hist[-1][0] >= 60):
                     self.hist.append((int(self.now()), self.px))
                     self.hist = self.hist[-1500:]
+                same = self.same_key()
                 for s in ("L", "S"):
                     c = self.clients.get(s)
+                    self.key_err[s] = None
+                    if same:
+                        self.key_err[s] = "LONG और SHORT में एक ही key: हर तरफ़ अलग सब-अकाउंट या अलग Demo खाता चाहिए"
+                        continue
                     if c and c.ok() and self.px:
-                        self.manage(s)
+                        try:   # B677: one side's bad key never stops the other side
+                            self.manage(s)
+                        except DeltaError as exc:
+                            self.key_err[s] = key_problem(str(exc))
+                            if not self.key_err[s]:
+                                raise
         except DeltaError as exc:
             self.err = str(exc)[:80]
         except Exception as exc:   # never die on one bad reply; the stop on Delta keeps guarding
@@ -659,7 +689,7 @@ class Demo:
                        "spare": round((bal or {}).get("total", 0) - need, 2) if bal else None, "unfunded": sd.get("unfunded") or [],
                        "warn": sd.get("warn"), "warn_since": sd.get("warn_since") or 0, "block": sd.get("block", ""), "mismatch": sd.get("mismatch", ""),
                        "pnl": round(sd["pnl"], 2), "cycles": sd["cycles"], "tp_n": sd["tp"], "stops": sd["stops"], "manual": sd["manual"],
-                       "key": bool(self.clients.get(s) and self.clients[s].ok())}
+                       "key": bool(self.clients.get(s) and self.clients[s].ok()), "key_err": self.key_err.get(s)}
         cmp = {}
         cpx = getattr(self, "cmp_px", None)
         for s, sd in (self.cmp or {}).items():
