@@ -862,7 +862,7 @@ class MorningBot:
             d = self.deps["duel"]() or {}
         except Exception:
             d = {}
-        return {"m": self.today(day), "o": d.get("o"), "r": d.get("r"), "b": d.get("b"), "w": d.get("w"), "x": d.get("x"), "p": d.get("p"), "q": d.get("q"), "since": d.get("since")}
+        return {"m": self.today(day), "o": d.get("o"), "r": d.get("r"), "b": d.get("b"), "w": d.get("w"), "x": d.get("x"), "p": d.get("p"), "q": d.get("q"), "s": d.get("s"), "since": d.get("since")}
 
     def _show(self, t):
         h = t.get("h") or {}

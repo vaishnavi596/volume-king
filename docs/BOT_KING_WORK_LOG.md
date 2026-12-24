@@ -3788,3 +3788,9 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - backup-last.json (also sent): files ok / failed / held / missing, the last good run, free disk and memory; the report's BG line shows it.
 - Audit 24 Dec: 23 Dec 63/63 trades and all 507 shadows in the deep record; B668 files and the candle file (2-23 Dec) in the 23:43 backup; nothing on the server is deleted. Table: bot-king/records-keep-audit-2026-12-24.md (project files).
 - No vote, trade, data call or exit changed. Tests: test_v3_b676_keep.py.
+
+## B680 (24 Dec 2026, owner 14:57 "हाँ, डाल दो" to the picture) - record line "₹500 पर रुकता तो" and the option price of stopped signals (records only, on B676)
+- Home, "दोनों बोट, अलग-अलग": a gold, bold line right under the old bot - the old bot's own trades, no NEW trade once the day's closed net reaches DAY_STOP_RS (500, env BOTKING_DAY_STOP_RS, one place); trades open at that moment with their real result; a note says when it would have stopped today. Total from the same first day as the old bot, worked out once from the stored trades (hand-picked board trades never count). New duel key "s" (rolls into the totals like the others). The bot itself trades all day.
+- Data-gaps item 4: a signal with a direction that a rule stopped writes its ATM option (same side, from the chain window already stored, no new data call) now and 15 / 30 minutes later to the deep record as "bp" (code, side, strike, p0 with bid/ask, p15, p30). Only the last 40 minutes stay in memory (at most 400 rows, a few KB); about 1,000 lines a day in the deep file.
+- Checked 24 Dec (backup 11:45): none of the 84 trades of 23-24 Dec went past its target or stop without closing.
+- Tests: test_v3_b680_day_stop.py.

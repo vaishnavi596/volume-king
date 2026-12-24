@@ -252,7 +252,8 @@ SIG_LIMIT = os.environ.get("BOTKING_SIG_LIMIT", "0") == "1"   # B653 (owner 22 D
 SIG_OFF_RS = float(os.environ.get("BOTKING_SIG_OFF_RS", "2") or 2)   # B651: rupees under the signal premium
 SIG_WAIT_S = int(float(os.environ.get("BOTKING_SIG_WAIT_S", "600") or 600))   # B651: an unfilled order is cancelled after this long (or earlier when the money turns against it) and recorded as missed (K|MS)
 LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minutes)
-DUEL_KEYS = ("o", "r", "b", "w", "x", "p", "q")
+DUEL_KEYS = ("o", "r", "b", "w", "x", "p", "q", "s")
+DAY_STOP_RS = float(os.environ.get("BOTKING_DAY_STOP_RS", "500") or 500)   # B680 (owner 24 Dec "हाँ, डाल दो"): the record line "₹500 पर रुकता तो" - the level, in one place
 WIDE_STOP, WIDE_MARKS = 15.0, (-7, -10, -12, -15, 5)   # B667 (owner 23 Dec 14:38 "सीधा 15% और 5%"): the wide-stop record and the levels whose first touch is kept
 FIVE_S, FIVE_FRESH_S, FIVE_NO_BID_S = 300, 5.0, 30   # B673 (owner 24 Dec 11:34 "हाँ, रिकॉर्ड में जोड़ो"): the X5 record leaves 5 minutes after the entry; a quote older than 5 s is not taken; no buyer's price for 30 s more -> the last traded price
 TEN_STOP, TEN_TARGET, TEN_MARKS = 10.0, 7.0, (-7, 5, 7)   # B674 (owner 24 Dec 11:50 "दोनों रिकॉर्ड करो"): one followed record (S10) gives two lines - stop 10 / target 7, and stop 10 / target 5 from its first +5% touch
@@ -1292,6 +1293,56 @@ class AutoBot:
                           **({"tn": 1} if st.get("tgn") == int(now) else {}),
                           **({"ew": str(st.get("why") or "").split(":", 1)[-1].strip()[:24]} if code in ("error", "refused") else {})})   # B588 33d: the old NIFTY trend rule would have blocked this pass
         del self.tape[:-TAPE_KEEP]
+        if not taken and fresh:
+            self._blocked_prem(name, st, code, spot, now)
+
+    def _blocked_prem(self, name, st, code, spot, now):
+        """B680 (data-gaps item 4): a signal with a direction that a rule stopped - the ATM option of that side from the chain window already
+        stored (no new data call), now and 15 / 30 minutes later, written to the deep record as "bp" (record only). Only the last 40 minutes stay in memory."""
+        try:
+            d = st.get("box_dir") or st.get("filter_dir")
+            cr = self.deps.get("chain_rows")
+            if not d or not cr or not isinstance(spot, (int, float)):
+                return
+            ch = cr(name)
+            rows = (ch or {}).get("rows") if isinstance(ch, dict) else None
+            if not rows:
+                return
+            k = float(min(rows, key=lambda r: abs(float(r.get("strike") or 0) - spot)).get("strike"))
+            side = "CE" if d > 0 else "PE"
+            q = deep_record.leg_quote(ch, k, side) or {}
+            if not isinstance(q.get("ltp"), (int, float)):
+                return
+            bp = self.__dict__.setdefault("_bp", [])
+            bp.append({"t0": int(now), "n": name, "c": str(code)[:16], "side": side, "k": k, "p0": q["ltp"], "b0": q.get("bid"), "a0": q.get("ask")})
+            del bp[:-400]
+        except Exception:
+            pass
+
+    def _bp_resolve(self, now):
+        """B680: fills the 15 / 30 minute prices of the stopped signals, writes each finished one to the deep record once."""
+        bp = getattr(self, "_bp", None)
+        if not bp:
+            return
+        cr = self.deps.get("chain_rows")
+        keep = []
+        for r in bp:
+            age = now - r["t0"]
+            try:
+                for key, lo in (("p15", 900), ("p30", 1800)):
+                    if key not in r and age >= lo and cr:
+                        q = deep_record.leg_quote(cr(r["n"]), r["k"], r["side"]) or {}
+                        r[key] = q.get("ltp") if isinstance(q.get("ltp"), (int, float)) else None
+            except Exception:
+                pass
+            if "p30" in r or age > 2400:
+                try:
+                    self.deep.write("bp", r, now)
+                except Exception:
+                    pass
+            else:
+                keep.append(r)
+        self._bp = keep
 
     def _tape_resolve(self, prices, now):
         for r in self.tape:
@@ -2002,6 +2053,8 @@ class AutoBot:
         du = self.state.get("duel")
         if not isinstance(du, dict) or not isinstance(du.get("tot"), dict):
             du = self.state["duel"] = {"since": day, "d": day, "o": {}, "r": {}, "tot": {}}
+        if "s" not in du["tot"]:   # B680: the new line counts from the same first day as the old bot, worked out once from the stored trades
+            du["tot"]["s"], du["s"] = self._day_stop_back(du.get("since") or day, day), {}
         for k in DUEL_KEYS:
             du.setdefault(k, {})
             du["tot"].setdefault(k, [0, 0, 0.0])
@@ -2013,6 +2066,41 @@ class AutoBot:
                 du[k] = {}
             du["d"] = day
         return du
+
+    def _day_stop_back(self, since, day):
+        """B680: [trades, wins, net] of "₹500 पर रुकता तो" for the days from `since` up to (not including) `day`, from the bot's own stored trades."""
+        out, days = [0, 0, 0.0], {}
+        for j in self.state.get("journal") or []:
+            try:
+                if "हाथ से" in str(j.get("label") or "") or not isinstance((j.get("exit") or {}).get("pnl"), (int, float)):
+                    continue
+                d = datetime.fromtimestamp(float(j["t"]), IST).date().isoformat()
+                if since <= d < day:
+                    days.setdefault(d, []).append((float(j["t"]), float(j["exit"].get("t") or j["t"]), float(j["exit"]["pnl"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+        for tr in days.values():
+            v = [x[2] for x in day_stop_pick(tr)[0]]
+            out = [out[0] + len(v), out[1] + sum(1 for x in v if x > 0), round(out[2] + sum(v), 2)]
+        return out
+
+    def _day_stop(self, du, run):
+        """B680: today's "₹500 पर रुकता तो" from today's own trades (du["o"]) - record only, the bot itself trades on all day."""
+        js = {j.get("id"): j for j in self.state.get("journal") or [] if j.get("id") in du["o"]}
+        tr = []
+        for i, v in du["o"].items():
+            j = js.get(i)
+            if j is None:
+                continue
+            ex = j.get("exit") or {}
+            tr.append((float(j.get("t") or 0), ex.get("t") if isinstance(v, (int, float)) else None, v, i))
+        keep, stop = day_stop_pick(tr)
+        du["s"] = {x[3]: x[2] for x in keep}
+        du["s_at"] = int(stop) if stop else None
+        for x in keep:
+            j = js[x[3]]
+            if x[2] is None and j.get("exit") is None and isinstance(j.get("lp"), (int, float)):
+                run["s"] += (j["lp"] - (j.get("fill") or j["entry"])) * (j.get("qty") or 0) - 50.0
 
     def _duel_tick(self, now):
         """Fills in the results and publishes the two lines for the phone (read without the bot's lock)."""
@@ -2029,6 +2117,7 @@ class AutoBot:
                             du["o"].pop(j["id"])
                         elif isinstance(j.get("lp"), (int, float)):
                             run["o"] += (j["lp"] - (j.get("fill") or j["entry"])) * (j.get("qty") or 0) - 50.0
+            self._day_stop(du, run)   # B680
             for w in self.state.get("twins") or []:
                 if w.get("kind") in PLAIN_KINDS and w.get("entry") and w.get("exit") is not None and not w.get("kept"):
                     w["kept"] = 1
@@ -3549,6 +3638,7 @@ class AutoBot:
                     if isinstance(v, (int, float)):
                         prices[rule["name"]] = v
                 self._tape_resolve(prices, now)
+                self._bp_resolve(now)   # B680
                 self._tape_save(now)
             except Exception:
                 pass
@@ -4824,6 +4914,19 @@ def wv_report_lines(journal, tape, day_start, tape_path=None, now=None):
     return out
 
 
+
+def day_stop_pick(trades, level=None):
+    """B680: the bot's trades of one day as (opened, closed or None, net or None) -> (the ones a bot that took no NEW trade once the day's closed net
+    reached the level would have had, the moment it would have stopped or None). Trades open at that moment stay in with their real result."""
+    level = DAY_STOP_RS if level is None else level
+    cum, stop = 0.0, None
+    for t1, v in sorted((x[1], x[2]) for x in trades if isinstance(x[1], (int, float)) and isinstance(x[2], (int, float))):
+        cum += v
+        if cum >= level:
+            stop = t1
+            break
+    return [x for x in trades if stop is None or x[0] <= stop], stop
+
 def duel_view(du, run=None):
     """B667: {"since", "d", "o": the old bot, "r": every trade the other way round, "b": what the direction rule stopped, "w": stop 15% / target 5%, "x": sold after 5 minutes, "p" / "q": stop 10% with target 5% / 7%} - each {"n", "open", "w", "l", "net"} of the day (running trades at their price now)
     and {"tn", "tw", "tnet"} since the first day, today included."""
@@ -4837,6 +4940,7 @@ def duel_view(du, run=None):
                   "tn": t[0] + len(v), "tw": t[1] + sum(1 for x in v if x > 0), "tnet": round(t[2] + sum(v))}
         if (du.get("from") or {}).get(k):
             out[k]["from"] = du["from"][k]
+    out["s"]["at"], out["s"]["lvl"] = du.get("s_at"), DAY_STOP_RS   # B680: when today's "₹500 पर रुकता तो" stopped, and its level
     return out
 
 

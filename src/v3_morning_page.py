@@ -208,13 +208,18 @@ class Page:
             b = dict(b, f=f.get("today"))
         morning = (("रोज़ के %d (09:31)" % (f.get("of") or 5), "f", True), ("%g गुना वाला (09:31)" % (v.get("vol_x") or 3), "m", True)) if f else (("सुबह 09:31", "m", True),)
         rows = [self.cells([self.txt(" ", 11, self.MUTED)] + [self.txt(x, 11, self.MUTED) for x in ("सौदे", "जीत/हार", "आज नेट", "कुल नेट")], w)]
-        for name, k, bold in (("पुराना बोट", "o", True), ("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("स्टॉप 10 / टारगेट 5", "p", False), ("स्टॉप 10 / टारगेट 7", "q", False), ("5 मिनट पर निकलना", "x", False)) + morning:
+        lvl = (b.get("s") or {}).get("lvl") or 500
+        for name, k, bold in (("पुराना बोट", "o", True), ("₹%d पर रुकता तो" % lvl, "s", True), ("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("स्टॉप 10 / टारगेट 5", "p", False), ("स्टॉप 10 / टारगेट 7", "q", False), ("5 मिनट पर निकलना", "x", False)) + morning:
             d = b.get(k) or {}
-            n, tn, col = d.get("n") or 0, d.get("tn") or 0, self.WHITE if bold else self.GOLD
+            n, tn, col = d.get("n") or 0, d.get("tn") or 0, self.WHITE if bold and k != "s" else self.GOLD   # B680: the stop line is a record (gold), bold beside the bot
             rows.append(self.cells([self.txt(name, 12 if bold else 11, col, bold), self.txt(n, 12, self.WHITE, bold), self.txt("%d/%d" % (d.get("w") or 0, d.get("l") or 0), 12, self.WHITE, bold),
                                     self.txt(rs(d.get("net")) if n else "–", 12, self.sgn_col(d.get("net")) if n and num(d.get("net")) else self.MUTED, bold),
                                     self.txt(rs(d.get("tnet")) if tn else "–", 12, self.sgn_col(d.get("tnet")) if tn and num(d.get("tnet")) else self.MUTED, bold)], w))
         rows.append(self.txt("सुनहरी लाइनें सिर्फ़ रिकॉर्ड। उल्टा: वही सौदे दूसरी तरफ़, स्टॉप 5% टारगेट 5%", 10, self.MUTED))
+        if b.get("s"):   # B680 (owner 24 Dec "हाँ, डाल दो")
+            at = (b["s"] or {}).get("at")
+            rows.append(self.txt("₹%d पर रुकता तो: पुराने बोट के वही सौदे; दिन का बंद फ़ायदा ₹%d होते ही आगे के नए सौदे नहीं (उस समय खुले सौदे असली नतीजे से)%s" % (
+                lvl, lvl, (", आज %02d:%02d पर रुकता" % (((int(at) + 19800) % 86400) // 3600, ((int(at) + 19800) % 3600) // 60)) if isinstance(at, (int, float)) else ""), 10, self.MUTED))
         rows.append(self.txt("15/5, 10/5 और 10/7: वही सौदे, वही दिशा, चौड़े स्टॉप के साथ दिन के अंत तक", 10, self.MUTED))
         rows.append(self.txt("5 मिनट पर निकलना: वही सौदे, स्टॉप 7%, टारगेट नहीं", 10, self.MUTED))
         late = {}   # the younger lines count from their own first day
