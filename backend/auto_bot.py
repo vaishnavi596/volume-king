@@ -252,8 +252,15 @@ SIG_LIMIT = os.environ.get("BOTKING_SIG_LIMIT", "0") == "1"   # B653 (owner 22 D
 SIG_OFF_RS = float(os.environ.get("BOTKING_SIG_OFF_RS", "2") or 2)   # B651: rupees under the signal premium
 SIG_WAIT_S = int(float(os.environ.get("BOTKING_SIG_WAIT_S", "600") or 600))   # B651: an unfilled order is cancelled after this long (or earlier when the money turns against it) and recorded as missed (K|MS)
 LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minutes)
-DUEL_KEYS = ("o", "r", "b", "w", "x", "p", "q", "s")
-DAY_STOP_RS = float(os.environ.get("BOTKING_DAY_STOP_RS", "500") or 500)   # B680 (owner 24 Dec "हाँ, डाल दो"): the record line "₹500 पर रुकता तो" - the level, in one place
+DAY_KEYS = ("s", "s2", "f2", "m4", "m6")   # B683: record lines beside the old bot - stop at +500 / stop at +500 or -1,000 / the day's first 2 trades / lots 1-2-4 / lots 1-3-6
+DUEL_KEYS = ("o", "r", "b", "w", "x", "p", "q") + DAY_KEYS
+DAY_STOP_RS = float(os.environ.get("BOTKING_DAY_STOP_RS", "500") or 500)   # B683 (owner 24 Dec "हाँ, डाल दो"): "₹500 पर रुकता तो" - the level, in one place
+DAY_LOSS_RS = 1000.0       # B683: "₹500 / −₹1,000 पर रुकना" - frozen until the 1-2 Jan decision
+DAY_FIRST_N = 2            # B683: "रोज़ पहले 2 सौदे"
+DAY_LOTS = (1, 2, 4)       # B683: "1-2-4 लॉट" - a loss doubles the next trade's lots; the day stops at the first profit or the third straight loss
+DAY_LOTS6 = (1, 3, 6)      # B683 (owner 24 Dec 16:52 "1 3 6"): the same with 1-3-6
+DAY_LOT_COST = 30.0        # each extra lot costs about Rs 30 more than Rs 50 per lot already in the net (study 24 Dec)
+DAY_LINES_FROM = "2026-12-28"   # B683: all four lines count from Monday 28 Dec
 WIDE_STOP, WIDE_MARKS = 15.0, (-7, -10, -12, -15, 5)   # B667 (owner 23 Dec 14:38 "सीधा 15% और 5%"): the wide-stop record and the levels whose first touch is kept
 FIVE_S, FIVE_FRESH_S, FIVE_NO_BID_S = 300, 5.0, 30   # B673 (owner 24 Dec 11:34 "हाँ, रिकॉर्ड में जोड़ो"): the X5 record leaves 5 minutes after the entry; a quote older than 5 s is not taken; no buyer's price for 30 s more -> the last traded price
 TEN_STOP, TEN_TARGET, TEN_MARKS = 10.0, 7.0, (-7, 5, 7)   # B674 (owner 24 Dec 11:50 "दोनों रिकॉर्ड करो"): one followed record (S10) gives two lines - stop 10 / target 7, and stop 10 / target 5 from its first +5% touch
@@ -2053,12 +2060,15 @@ class AutoBot:
         du = self.state.get("duel")
         if not isinstance(du, dict) or not isinstance(du.get("tot"), dict):
             du = self.state["duel"] = {"since": day, "d": day, "o": {}, "r": {}, "tot": {}}
-        if "s" not in du["tot"]:   # B680: the new line counts from the same first day as the old bot, worked out once from the stored trades
-            du["tot"]["s"], du["s"] = self._day_stop_back(du.get("since") or day, day), {}
         for k in DUEL_KEYS:
             du.setdefault(k, {})
             du["tot"].setdefault(k, [0, 0, 0.0])
         if du["d"] != day:
+            for k in DAY_KEYS:   # B683: the worst day of each record line
+                v = [x for x in du[k].values() if isinstance(x, (int, float))]
+                if v:
+                    w = du.setdefault("worst", {})
+                    w[k] = round(min(w.get(k, 0.0), sum(v)), 2) if k in w else round(sum(v), 2)
             for k in DUEL_KEYS:
                 v = [x for x in du[k].values() if isinstance(x, (int, float))]
                 t = du["tot"][k]
@@ -2067,40 +2077,35 @@ class AutoBot:
             du["d"] = day
         return du
 
-    def _day_stop_back(self, since, day):
-        """B680: [trades, wins, net] of "₹500 पर रुकता तो" for the days from `since` up to (not including) `day`, from the bot's own stored trades."""
-        out, days = [0, 0, 0.0], {}
-        for j in self.state.get("journal") or []:
-            try:
-                if "हाथ से" in str(j.get("label") or "") or not isinstance((j.get("exit") or {}).get("pnl"), (int, float)):
-                    continue
-                d = datetime.fromtimestamp(float(j["t"]), IST).date().isoformat()
-                if since <= d < day:
-                    days.setdefault(d, []).append((float(j["t"]), float(j["exit"].get("t") or j["t"]), float(j["exit"]["pnl"])))
-            except (KeyError, TypeError, ValueError):
-                continue
-        for tr in days.values():
-            v = [x[2] for x in day_stop_pick(tr)[0]]
-            out = [out[0] + len(v), out[1] + sum(1 for x in v if x > 0), round(out[2] + sum(v), 2)]
-        return out
-
     def _day_stop(self, du, run):
-        """B680: today's "₹500 पर रुकता तो" from today's own trades (du["o"]) - record only, the bot itself trades on all day."""
+        """B683: today's four record lines from today's own trades (du["o"]) - record only, the bot itself trades on all day. They count from DAY_LINES_FROM."""
+        if du.get("d", "") < DAY_LINES_FROM:
+            return
         js = {j.get("id"): j for j in self.state.get("journal") or [] if j.get("id") in du["o"]}
         tr = []
         for i, v in du["o"].items():
             j = js.get(i)
-            if j is None:
-                continue
-            ex = j.get("exit") or {}
-            tr.append((float(j.get("t") or 0), ex.get("t") if isinstance(v, (int, float)) else None, v, i))
+            if j is not None:
+                tr.append((float(j.get("t") or 0), (j.get("exit") or {}).get("t") if isinstance(v, (int, float)) else None, v, i))
+        tr.sort(key=lambda x: x[0])
+
+        def running(i):
+            j = js[i]
+            if j.get("exit") is None and isinstance(j.get("lp"), (int, float)):
+                return (j["lp"] - (j.get("fill") or j["entry"])) * (j.get("qty") or 0) - 50.0
+            return 0.0
         keep, stop = day_stop_pick(tr)
-        du["s"] = {x[3]: x[2] for x in keep}
-        du["s_at"] = int(stop) if stop else None
-        for x in keep:
-            j = js[x[3]]
-            if x[2] is None and j.get("exit") is None and isinstance(j.get("lp"), (int, float)):
-                run["s"] += (j["lp"] - (j.get("fill") or j["entry"])) * (j.get("qty") or 0) - 50.0
+        keep2, stop2 = day_stop_pick(tr, DAY_STOP_RS, DAY_LOSS_RS)
+        lots = day_lots_pick(tr)
+        du["s"], du["s2"], du["f2"] = {x[3]: x[2] for x in keep}, {x[3]: x[2] for x in keep2}, {x[3]: x[2] for x in tr[:DAY_FIRST_N]}
+        lots6 = day_lots_pick(tr, DAY_LOTS6)
+        for k, ll in (("m4", lots), ("m6", lots6)):
+            du[k] = {x[3]: (x[2] * n - DAY_LOT_COST * (n - 1) if isinstance(x[2], (int, float)) else None) for x, n in ll}
+            run[k] += sum(running(x[3]) * n for x, n in ll if x[2] is None)
+        du["s_at"], du["s2_at"] = (int(stop) if stop else None), (int(stop2) if stop2 else None)
+        for k, rows in (("s", keep), ("s2", keep2), ("f2", tr[:DAY_FIRST_N])):
+            run[k] += sum(running(x[3]) for x in rows if x[2] is None)
+        du.setdefault("from", {}).update({k: DAY_LINES_FROM for k in DAY_KEYS})
 
     def _duel_tick(self, now):
         """Fills in the results and publishes the two lines for the phone (read without the bot's lock)."""
@@ -4915,17 +4920,35 @@ def wv_report_lines(journal, tape, day_start, tape_path=None, now=None):
 
 
 
-def day_stop_pick(trades, level=None):
-    """B680: the bot's trades of one day as (opened, closed or None, net or None) -> (the ones a bot that took no NEW trade once the day's closed net
-    reached the level would have had, the moment it would have stopped or None). Trades open at that moment stay in with their real result."""
+def day_stop_pick(trades, level=None, loss=None):
+    """B683: the bot's trades of one day as (opened, closed or None, net or None, ...) -> (the ones a bot that took no NEW trade once the day's closed net
+    reached +level (or fell to -loss) would have had, the moment it would have stopped or None). Trades open at that moment stay in with their real result."""
     level = DAY_STOP_RS if level is None else level
     cum, stop = 0.0, None
     for t1, v in sorted((x[1], x[2]) for x in trades if isinstance(x[1], (int, float)) and isinstance(x[2], (int, float))):
         cum += v
-        if cum >= level:
+        if cum >= level or (loss is not None and cum <= -loss):
             stop = t1
             break
     return [x for x in trades if stop is None or x[0] <= stop], stop
+
+
+def day_lots_pick(trades, seq=None):
+    """B683: "1-2-4 लॉट" - trades in the order they were opened; each one's lots come only from the trades already closed when it opened: 1, after a loss 2,
+    after two 4; no new trade once the day's closed net is above 0 or three trades in a row have lost. -> [(trade, lots)]."""
+    seq, out = seq or DAY_LOTS, []
+    for x in sorted(trades, key=lambda r: r[0]):
+        done = sorted((o for o, _n in out if isinstance(o[1], (int, float)) and isinstance(o[2], (int, float)) and o[1] <= x[0]), key=lambda o: o[1])
+        streak = 0
+        for o in reversed(done):
+            if o[2] > 0:
+                break
+            streak += 1
+        net = sum(o[2] * n - DAY_LOT_COST * (n - 1) for o, n in out if o in done)
+        if streak >= len(seq) or (done and net > 0):
+            break
+        out.append((x, seq[min(streak, len(seq) - 1)]))
+    return out
 
 def duel_view(du, run=None):
     """B667: {"since", "d", "o": the old bot, "r": every trade the other way round, "b": what the direction rule stopped, "w": stop 15% / target 5%, "x": sold after 5 minutes, "p" / "q": stop 10% with target 5% / 7%} - each {"n", "open", "w", "l", "net"} of the day (running trades at their price now)
@@ -4940,7 +4963,13 @@ def duel_view(du, run=None):
                   "tn": t[0] + len(v), "tw": t[1] + sum(1 for x in v if x > 0), "tnet": round(t[2] + sum(v))}
         if (du.get("from") or {}).get(k):
             out[k]["from"] = du["from"][k]
-    out["s"]["at"], out["s"]["lvl"] = du.get("s_at"), DAY_STOP_RS   # B680: when today's "₹500 पर रुकता तो" stopped, and its level
+    for k in DAY_KEYS:   # B683: worst day so far (today's running net included) and the frozen levels
+        w = (du.get("worst") or {}).get(k)
+        if out[k]["n"]:
+            w = out[k]["net"] if w is None else min(w, out[k]["net"])
+        out[k]["worst"] = round(w) if isinstance(w, (int, float)) else None
+    out["s"].update(at=du.get("s_at"), lvl=DAY_STOP_RS)
+    out["s2"].update(at=du.get("s2_at"), lvl=DAY_STOP_RS, loss=DAY_LOSS_RS)
     return out
 
 
