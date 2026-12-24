@@ -3611,7 +3611,8 @@ def app_main(page:ft.Page):
                     px=(v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],"5m").get(sym) or {}).get("price")
                     if v.get("d")==1:return "BULLISH",float(v.get("p") or 0),px
                     if v.get("d")==-1:return "BEARISH",float(v.get("p") or 0),px
-                    return "WAIT",0.0,px
+                    n_,need_=v.get("n"),v.get("need")   # B672 (owner's screenshot 23 Dec): all boxes there and no side = a real tie; fewer boxes = no vote yet
+                    return "WAIT",50.0 if type(n_) is int and type(need_) is int and n_>=need_ else 0.0,px
             except Exception:pass
         try:
             r=v3_server_scan.rows_for(desk_cache.get("scanner"),[sym],"5m").get(sym)
@@ -3630,6 +3631,12 @@ def app_main(page:ft.Page):
                 return "WAIT",50.0,px
         except Exception:pass
         return None
+    def undecided_text(sym,pct):
+        """B672: what an undecided share says - "• बराबर 50%" on a tie, "• 3/4 डेटा" while a box is empty."""
+        if pct:return "• बराबर %d%%"%round(pct)
+        v=srv_box_row(sym).get("V") or {}
+        n_,need_=v.get("n"),v.get("need")
+        return "• %d/%d डेटा"%(n_,need_) if type(n_) is int and type(need_) is int and n_<need_ else "• वोट नहीं"
     def side_pill(d,pct,none_text="• वोट नहीं"):
         """B665: the one direction badge of the watchlist cards and the Home pool board: ▲ तेज़ी 76% teal, ▼ मंदी 80% violet, anything undecided plain."""
         up=d==1;dn=d==-1
@@ -3641,12 +3648,13 @@ def app_main(page:ft.Page):
         r=server_lean(sym)
         if not r:return ft.Container()
         bias,pct,_px=r
-        return side_pill(1 if bias=="BULLISH" else -1 if bias=="BEARISH" else 0,pct,"• बराबर %d%%"%round(pct) if pct else "• वोट नहीं")
+        return side_pill(1 if bias=="BULLISH" else -1 if bias=="BEARISH" else 0,pct,undecided_text(sym,pct) if bias=="WAIT" else "• वोट नहीं")
     def server_bar(sym,height=5):
         # B316: thin green/red strip (green share = bullish %, red = bearish %) from the same server lean as the badge
         r=server_lean(sym)
         if not r:return ft.Container(height=height)
         bias,pct,_px=r
+        if bias=="WAIT" and not pct:return ft.Container(height=height,bgcolor=BORDER,border_radius=3)   # B672: data missing = plain grey, never a false 50/50
         b=pct if bias=="BULLISH" else (100-pct if bias=="BEARISH" else 50.0)
         b=max(2,min(98,int(round(b))))
         return ft.Row([ft.Container(expand=b,height=height,bgcolor=CALL,border_radius=3),
@@ -3952,7 +3960,7 @@ def app_main(page:ft.Page):
                                       tooltip="Remove from this list",on_click=lambda e,v=sym:ask_remove_stock(v)),
                         ft.Row([ft.Text(sym,size=text_size(13),color=NAME_COL,weight=ft.FontWeight.BOLD,no_wrap=True),price_cell,change_cell],spacing=6,run_spacing=0,wrap=True,expand=True,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                         server_badge(sym)],
-                        spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)]+([server_bar(sym,3)] if _lean and _lean[0] in ("BULLISH","BEARISH") else [])+[
+                        spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)]+([server_bar(sym,3)] if _lean else [])+[
                     watch_fold_tile(sym,None,watch_body(sym))],spacing=2),   # B663: name line + 3 short lines; everything else opens with "पूरा"
                     bgcolor=PANEL,border_radius=8,padding=ft.padding.only(left=4,right=5,top=2,bottom=1),expand=True,
                     border=ft.border.only(left=ft.border.BorderSide(4,_pcol[0])),
@@ -11303,7 +11311,7 @@ console.log('BOT KING Lightweight Charts ready');
         bias,pct,px=r
         up=bias=="BULLISH";dn=bias=="BEARISH"
         col=GREEN if up else RED if dn else GOLD
-        word=("▲ तेज़ी (BULLISH) " if up else "▼ मंदी (BEARISH) " if dn else "• बराबर ")+str(int(round(pct)))+"%"
+        word=("▲ तेज़ी (BULLISH) " if up else "▼ मंदी (BEARISH) ")+str(int(round(pct)))+"%" if up or dn else undecided_text(sym,pct)
         return ft.Container(content=ft.Column([
             ft.Row([txt(sym,18,WHITE,True),txt(word,18,col,True)],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             server_bar(sym,8)],spacing=4),bgcolor=PANEL,border_radius=10,padding=8)

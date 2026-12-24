@@ -62,6 +62,24 @@ class B547Tests(unittest.TestCase):
         self.assertEqual(v["server_lean"]("TCS")[0], "BULLISH")
         self.assertEqual(v["server_lean"]("SBIN")[0], "WAIT")
 
+    def test_undecided_share_says_tie_or_missing_data(self):
+        """B672 (owner's screenshot 23 Dec): a card without a side had no bar and the same "no vote" for two different cases."""
+        _, v = start({"source": "Dhan"})
+        v["server_boxes_cache"]["table"] = table({
+            "HDFCBANK": {"V": {"d": 0, "p": 50.0, "n": 4, "need": 4}},
+            "ADANIPORTS": {"V": {"d": 0, "p": 0.0, "n": 3, "need": 4}},
+            "TCS": {"V": {"d": 1, "p": 66.0, "n": 4, "need": 4}},
+            "SBIN": {"V": {"d": -1, "p": 80.0, "n": 4, "need": 4}}})
+        said = lambda s: " ".join(texts(v["server_badge"](s)))  # noqa: E731
+        self.assertEqual([said(s) for s in ("HDFCBANK", "ADANIPORTS", "TCS", "SBIN")], ["• बराबर 50%", "• 3/4 डेटा", "▲ तेज़ी 66%", "▼ मंदी 80%"])
+        parts = lambda s: [c.expand for c in v["server_bar"](s, 3).controls]  # noqa: E731
+        self.assertEqual([parts(s) for s in ("HDFCBANK", "TCS", "SBIN")], [[50, 50], [66, 34], [20, 80]])
+        grey = v["server_bar"]("ADANIPORTS", 3)
+        self.assertIsInstance(grey, ft.Container)
+        self.assertEqual((grey.height, grey.bgcolor), (3, v["BORDER"]))
+        self.assertEqual([v["server_lean"](s)[0] for s in ("HDFCBANK", "ADANIPORTS")], ["WAIT", "WAIT"])   # sorting, filters and counts stay as they were
+        self.assertIn('([server_bar(sym,3)] if _lean else [])', MAIN)
+
     def test_vote_coverage_names_missing_rows(self):
         _, v = start({"source": "Dhan"})
         syms = ["NIFTY", "BANKNIFTY", "SENSEX"] + [s for s in v["all_watch_symbols"]()]
