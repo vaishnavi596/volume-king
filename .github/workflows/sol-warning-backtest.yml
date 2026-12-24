@@ -6,6 +6,7 @@ on:
       - ops/sol_warning_backtest.py
       - ops/sol_hedge_backtest2.py
       - ops/metal_hedge_backtest.py
+      - ops/range_study.py
       - .github/workflows/sol-warning-backtest.yml
 permissions:
   contents: read
@@ -18,8 +19,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python ops/metal_hedge_backtest.py 730
+      - run: python ops/range_study.py
       - uses: actions/upload-artifact@v4
         with:
           name: sol-warning-backtest
-          path: metal_hedge_backtest.json
+          path: range_study.json
