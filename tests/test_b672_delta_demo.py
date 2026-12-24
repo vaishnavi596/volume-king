@@ -323,6 +323,32 @@ class B672DemoTests(unittest.TestCase):
             st = json.load(open(os.path.join(tmp, "state.json")))
             self.assertEqual(st["cmp"]["S"]["tp"], 1)
 
+    def test_p5_paper_line_runs_without_demo_and_counts_funding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pf = os.path.join(tmp, "crypto_state.json")
+            json.dump({"coins": [{"coin": "SOL", "px": 60.0, "fund": 0.01, "spread": 0.02}]}, open(pf, "w"))
+            clock = Clock()
+            d = dd.Demo(tmp, {"L": None, "S": None}, now=clock, price_file=pf)
+            d.tick()                                   # Demo off, no keys: the 5x/30 line still opens both sides
+            self.assertTrue(d.p5["L"]["qty"] > 0 and d.p5["S"]["qty"] > 0)
+            self.assertEqual(d.cmp, {})                # the Demo comparison line waits for the Demo
+            clock.t += 8 * 3600
+            d.tick()                                   # next 8-hour slot: long pays, short receives
+            self.assertLess(d.p5["L"]["fund"], 0)
+            self.assertGreater(d.p5["S"]["fund"], 0)
+            json.dump({"coins": [{"coin": "SOL", "px": 58.0, "fund": 0.01}]}, open(pf, "w"))
+            clock.t += 5
+            d.tick()
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            p = st["p5"]
+            self.assertEqual(p["cf"]["lev"], 5)
+            self.assertGreaterEqual(p["tp"], 1)
+            self.assertLessEqual(p["worst"], 0)
+            self.assertGreater(p["fees"], 0)
+            self.assertIn("open_margin", p)
+            d2 = dd.Demo(tmp, {"L": None, "S": None}, now=clock, price_file=pf)   # kept across a restart
+            self.assertEqual(d2.p5_since, p["since"])
+
     def test_no_key_never_crashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = dd.Demo(tmp, {"L": None, "S": None})
@@ -385,7 +411,7 @@ class B672PageTests(unittest.TestCase):
     def test_page_shows_money_warning_and_hidden_key_boxes(self):
         st = self._state()
         j, fields, p = self._page_texts(st)
-        for w in ("DEMO • SOL हेज", "नक़ली पैसा", "खाते में (Delta)", "औसत भरने को चाहिए", "बुरे दौर", "पैसा मत डालें, काट देना बेहतर", "अभी काटें तो",
+        for w in ("DEMO • SOL हेज", "नक़ली पैसा", "खाते में (Delta)", "औसत भरने को चाहिए", "बुरे दौर", "paper 5x/30%", "पैसा मत डालें, काट देना बेहतर", "अभी काटें तो",
                   "स्टॉप तक रुकें तो", "यह तरफ़ अभी काटो", "हाथ से", "अपने-आप", "LONG: जुड़ी ✓ • SHORT: नहीं", "paper से तुलना"):
             self.assertIn(w, j)
         self.assertTrue(fields and all(f.password for f in fields))
