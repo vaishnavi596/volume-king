@@ -19,6 +19,7 @@ import hmac
 import json
 import os
 import sys
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -105,11 +106,98 @@ def clean_settings(s):
             "sides": {k: clean_side(sides.get(k)) for k in ("L", "S")}}
 
 
+PLAN_RE = re.compile(r"^plan_([LS])_(5|10|15|20|25|30|35)_([ABCD])(?:_(\d{1,2}))?(_cap)?$")
+
+
 def clean_cmd(c):
     act = str((c or {}).get("action") or "")
-    if act not in CMDS:
+    if act not in CMDS and not PLAN_RE.match(act):   # B681: plan_<side>_<range>_<choice>[_<part %>][_cap]
         raise ValueError("unknown demo command")
     return {"action": act, "at": int(time.time())}
+
+
+def range_choices(pos, cf, px, money, rng, cap=None):
+    """B681 (owner 24 Dec 15:09-15:10): a wider range on a running side, four ways, each with the money it needs.
+    pos = {side, contracts, cv, avg, first, n, lev, placed_margin}; cf = the side's settings; money = what the side's account holds.
+    A = keep the remaining averages, spread to the new range; B = the smallest change that fits the money (fewer, then smaller
+    averages); C = up to 5 more averages, only when all are filled; D = close the smallest part so the rest reaches the new stop.
+    Each: need, money, short, loss at the stop, new average, break-even distance, fits, plus what it changes. Pure."""
+    s, cv, lev = pos["side"], float(pos.get("cv") or 1), float(pos["lev"])
+    sg = 1 if s == "L" else -1
+    q0, avg0, first, n = float(pos["contracts"]), float(pos["avg"]), float(pos["first"]), int(pos["n"])
+    stop = first * (1 - sg * rng / 100.0)
+    mg0 = float(pos.get("placed_margin") or (q0 * cv * avg0 / lev))
+
+    def finish(q, cost, mg, extra):
+        avg = cost / q if q else avg0
+        loss = abs(avg - stop) * q * cv + (cost + q * stop) * cv * FEE_TAKER
+        hold = loss + MAINT * q * cv * stop
+        need = max(mg, hold)
+        be = (avg / px - 1) * 100 * sg if px else None
+        d = {"need": round(need, 2), "money": round(money, 2), "short": round(max(0.0, need - money), 2), "loss": round(loss, 2),
+             "avg": round(avg, 4), "be_pct": round(be, 2) if be is not None else None, "fits": need <= money}
+        if cap is not None:
+            d["over_cap"] = loss > cap
+        d.update(extra)
+        return d
+
+    def ladder(total_avgs, scale, count):
+        """the remaining averages n+1..n+count, spread evenly from the last level to the new stop (never past the price)"""
+        q, cost, mg = q0, q0 * avg0, mg0
+        step = rng / (total_avgs + 0.5)
+        for i in range(n + 1, n + count + 1):
+            lp = first * (1 - step / 100.0) ** i if s == "L" else first * (1 + step / 100.0) ** i   # as level_price
+            lp = min(lp, px) if s == "L" else max(lp, px)
+            if (s == "L" and lp <= stop) or (s == "S" and lp >= stop):
+                break
+            m = float(cf["avg"]) * float(cf["mult"]) ** (i - 1) * scale
+            k = max(1, int(round(m * lev / (lp * cv))))
+            q, cost, mg = q + k, cost + k * lp, mg + k * lp * cv / lev
+        return q, cost, mg
+
+    M = int(cf["max_avg"])
+    left = max(0, M - n)
+    out = {}
+    q, cost, mg = ladder(M, 1.0, left)
+    out["A"] = finish(q, cost, mg, {"avgs": M, "scale": 1.0, "text": "सारे बचे %d औसत नए दायरे में" % left})
+    if left:
+        best = None
+        for scale in (1.0, 0.75, 0.5):
+            for k in range(left, -1, -1):
+                q, cost, mg = ladder(n + k, scale, k)
+                d = finish(q, cost, mg, {"avgs": n + k, "scale": scale,
+                                         "text": "%d औसत%s" % (k, "" if scale == 1.0 else ", आकार %d%%" % round(scale * 100))})
+                if d["fits"]:
+                    best = d
+                    break
+            if best:
+                break
+        out["B"] = best or dict(finish(q0, q0 * avg0, mg0, {"avgs": n, "scale": 1.0, "text": "बचे औसत हटाकर भी"}), fits=False)
+    else:
+        out["B"] = {"na": "सारे औसत भर चुके: बदलाव से पैसा नहीं घटता, D देखें"}
+    if not left:
+        q, cost, mg = ladder(M + 5, 1.0, 5)
+        out["C"] = finish(q, cost, mg, {"avgs": M + 5, "scale": 1.0, "text": "5 और औसत नए दायरे में"})
+    else:
+        out["C"] = {"na": "सारे औसत भरने के बाद ही"}
+    upnl = (px - avg0) * q0 * cv * sg
+    best = None
+    for pct in range(5, 95, 5):
+        keep = int(q0 * (100 - pct) / 100.0)
+        if keep < 1:
+            break
+        booked = upnl * (q0 - keep) / q0 - (q0 - keep) * cv * px * FEE_TAKER
+        real = round((q0 - keep) / q0 * 100)   # whole contracts: the real share closed can be more than the step
+        d = finish(float(keep), keep * avg0, mg0 * keep / q0, {"part": pct, "keep": int(keep), "booked": round(booked, 2), "real_part": real,
+                                                               "text": "%d%% काटें (%d contract), %d रखें" % (real, int(q0) - keep, keep)})
+        d["money"] = round(money + min(0.0, booked), 2)
+        d["fits"] = d["need"] <= d["money"]
+        d["short"] = round(max(0.0, d["need"] - d["money"]), 2)
+        if d["fits"]:
+            best = d
+            break
+    out["D"] = best or {"na": "हिस्सा काटकर भी पैसा पूरा नहीं"}
+    return out
 
 
 def ladder_cap(cf, n=None):
@@ -442,6 +530,68 @@ class Demo:
             self.note("काटने का तरीका: " + ("अपने-आप" if self.close_mode == "auto" else "हाथ से"))
         elif act in ("warn_ok_L", "warn_ok_S"):
             self.sides[act[-1]]["warn_ok"] = True
+        elif PLAN_RE.match(act):
+            self.take_plan(PLAN_RE.match(act))
+
+    def take_plan(self, m):
+        """B681: the owner picked one way to widen a running side. D reduces FIRST (if that fails nothing else changes, the old stop
+        stays); then the side's range is saved, and the next loop places the new stop for the new size before the old one is removed,
+        then moves the averages."""
+        s, rng, ch, part, cap = m.group(1), int(m.group(2)), m.group(3), int(m.group(4) or 0), bool(m.group(5))
+        sd, name = self.sides[s], "LONG" if s == "L" else "SHORT"
+        if not sd.get("open"):
+            self.note("%s: खुला सौदा नहीं, दायरा-योजना नहीं लगी" % name)
+            return
+        ch_info = ((self.choices_for(s) or {}).get(rng) or {}).get(ch) or {}
+        if ch_info.get("na") or not ch_info:
+            self.note("%s: योजना %s अभी नहीं चलेगी" % (name, ch))
+            return
+        if ch == "D":
+            c, pid = self.clients.get(s), (self.product or {}).get("id")
+            pos = self.pos.get(s) or {}
+            size = abs(int(pos.get("size") or 0))
+            keep = int(size * (100 - part) / 100.0)
+            cut = size - keep
+            if not c or not pid or cut < 1 or keep < 1:
+                self.note("%s: हिस्सा नहीं कटा (आकार)" % name)
+                return
+            try:
+                c.place(pid, cut, "sell" if s == "L" else "buy", order_type="market_order", reduce_only=True, tag="bk-part")
+            except DeltaError as exc:
+                self.note("⚠ %s: हिस्सा नहीं कटा (%s) • पुराना स्टॉप लगा है, कुछ नहीं बदला" % (name, str(exc)[:40]))
+                return
+            sd["n_lock"] = sd["plan_max"] = int(sd.get("n", 0))   # the filled levels stay counted; no new averages on the smaller part
+            self.note("%s: %d%% काटा (%d contract), %d बचे" % (name, part, cut, keep))
+        elif ch == "B":
+            sd["plan_max"], sd["plan_scale"] = int(ch_info["avgs"]), float(ch_info["scale"])
+        elif ch == "C":
+            sd["plan_max"] = int(ch_info["avgs"])
+        else:
+            sd["plan_max"], sd["plan_scale"] = None, 1.0
+        st = dict(self.settings)
+        st["sides"] = json.loads(json.dumps(self.settings["sides"]))
+        old = st["sides"][s].get("range")
+        st["sides"][s]["range"] = rng
+        if cap:
+            st["cap_ok"] = True
+        _write(os.path.join(self.dir, "settings.json"), st)
+        self.settings = clean_settings(st)
+        _append(os.path.join(self.dir, "settings-log.jsonl"), {"t": int(self.now()), "who": "phone: दायरा-योजना %s" % ch,
+                                                                 "changed": {"sides.%s.range" % s: [old, rng]}, "plan": ch, "part": part or None})
+        self.note("%s: दायरा %s%% → %d%% (योजना %s)" % (name, old, rng, ch))
+
+    def choices_for(self, s):
+        """B681: for an open side, every wider range with its four ways and their money (shown on the page)"""
+        sd, pos, cf = self.sides[s], self.pos.get(s) or {}, self.cf(s)
+        size, ent = abs(int(pos.get("size") or 0)), pos.get("entry")
+        if not sd.get("open") or not size or not ent or not self.px or not sd.get("first"):
+            return {}
+        cv = float((self.product or {}).get("contract_value") or 1)
+        money = float((self.bal.get(s) or {}).get("total") or 0)
+        p = {"side": s, "contracts": size, "cv": cv, "avg": ent, "first": sd["first"], "n": sd.get("n", 0), "lev": sd.get("lev", cf["lev"]),
+             "placed_margin": float(pos.get("margin") or 0) or None}
+        cfx = dict(cf, max_avg=sd.get("plan_max") or cf["max_avg"])
+        return {r: range_choices(p, cfx, self.px, money, r, self.settings["trade_loss_cap"]) for r in RANGES if r > (sd.get("range_now") or cf["range"])}
 
     # -- one side
     def close_side(self, s, why):
@@ -533,7 +683,7 @@ class Demo:
             sd["bal_open"] = self.bal[s]["total"] if self.bal[s] else None
             c.place(pid, n0, buy, order_type="market_order", tag="bk-open")
             sd.update(open=True, first=None, n=0, n0=n0, opened_at=self.now(), last_size=0, mismatch="", lev=cf["lev"], range_now=cf["range"],
-                      placed={}, widened=0, margin_added=0.0, short=0.0, no_stop=0)
+                      placed={}, widened=0, margin_added=0.0, short=0.0, no_stop=0, plan_max=None, plan_scale=1.0, n_lock=None)
             self.note("%s खुला: %d contract, %dx, रेंज %d%%" % ("LONG" if s == "L" else "SHORT", n0, cf["lev"], cf["range"]))
             pos, ords = c.position(pid), c.orders(pid)   # put the stop on at once, in the same loop
             self.pos[s], self.ords[s] = pos, ords
@@ -562,7 +712,8 @@ class Demo:
                     sd["widened"] = int(sd.get("widened") or 0) + 1
                 self.note("%s रेंज %d%% → %d%% (चलता सौदा)" % ("LONG" if s == "L" else "SHORT", sd["range_now"], want_rng))
                 sd["range_now"], sd["hold_why"] = want_rng, ""
-        rcf = dict(cf, lev=sd["lev"], range=sd["range_now"])
+        rcf = dict(cf, lev=sd["lev"], range=sd["range_now"], max_avg=sd.get("plan_max") or cf["max_avg"],
+                   avg=float(cf["avg"]) * float(sd.get("plan_scale") or 1.0))   # B681: a widening plan changes this trade only
         sd["n"] = self.avg_count(size, sd, rcf, s, cv)
         sd["last_size"] = size
         avg = pos["entry"] or sd["first"]
@@ -659,6 +810,8 @@ class Demo:
 
     def avg_count(self, size, sd, cf, s, cv):
         """how many averages the position size holds: the first order's contracts + each level's contracts, in order"""
+        if sd.get("n_lock") is not None:   # B681: after a part was closed the count no longer follows the size
+            return int(sd["n_lock"])
         tot, n = int(sd.get("n0") or size), 0
         placed = sd.get("placed") or {}
         for i in range(1, int(cf["max_avg"]) + 1):
@@ -834,7 +987,9 @@ class Demo:
                        "key": bool(self.clients.get(s) and self.clients[s].ok()), "key_err": self.key_err.get(s), "uid": (bal or {}).get("uid"),
                        "run_lev": sd.get("lev") if sd["open"] else None, "run_range": sd.get("range_now") if sd["open"] else None,
                        "widened": int(sd.get("widened") or 0), "margin_added": float(sd.get("margin_added") or 0), "short": float(sd.get("short") or 0),
-                       "hold_why": sd.get("hold_why") or "", "loss_cap_line": ladder_loss(cf)["loss"]}
+                       "hold_why": sd.get("hold_why") or "", "loss_cap_line": ladder_loss(cf)["loss"],
+                       "choices": {str(k): v for k, v in self.choices_for(s).items()} if sd["open"] else {},
+                       "plan_max": sd.get("plan_max"), "plan_scale": sd.get("plan_scale") or 1.0}
         cmp = {}
         cpx = getattr(self, "cmp_px", None)
         for s, sd in (self.cmp or {}).items():
