@@ -368,6 +368,35 @@ class B677DemoTests(unittest.TestCase):
         self.assertIsNone(b7.patch(s7))          # applied once
         self.assertIsNone(b7.patch(base))        # unknown shape: no change
 
+    def test_key_problems_in_hindi_and_one_bad_side_does_not_stop_the_other(self):
+        self.assertIn("IP", dd.key_problem("ip_not_whitelisted_for_api_key"))
+        self.assertIn("ग़लत", dd.key_problem("HTTP_401 invalid_api_key"))
+        self.assertIn("Trading", dd.key_problem("HTTP_403 UnauthorizedApiAccess"))
+        self.assertIn("secret", dd.key_problem("Signature Mismatch"))
+        self.assertIsNone(dd.key_problem("insufficient_margin"))
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+
+            def bad(*a, **k):
+                raise dd.DeltaError("HTTP_401 invalid_api_key")
+            L.position = bad
+            cmd(tmp, "demo_on")
+            d.tick()
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertIn("ग़लत", st["sides"]["L"]["key_err"])
+            self.assertIsNone(st["sides"]["S"]["key_err"])
+            self.assertNotEqual(S.size, 0)         # SHORT still opened
+
+    def test_same_key_on_both_sides_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            L._key = S._key = "samekey123"
+            cmd(tmp, "demo_on")
+            d.tick()
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertIn("एक ही key", st["sides"]["L"]["key_err"])
+            self.assertEqual((L.size, S.size), (0, 0))
+
     def test_no_key_never_crashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = dd.Demo(tmp, {"L": None, "S": None})
