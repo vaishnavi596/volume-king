@@ -54,7 +54,7 @@ def sig_rule(rule, v):
 
 
 RULES = {"g4_live": {}, "g3_record": {}, "g3_rev": {}, "g3_adxrev": {}, "g3_notrail": {"trail_at": 99.0}, "g3_rr3_notrail": {"trail_at": 99.0, "rr": 3.0},
-         "tonly": {}, "tonly_notrail": {"trail_at": 99.0}}
+         "tonly": {}, "g3_rr3_trail2": {"rr": 3.0, "trail_at": 2.0}, "g3_rr2_trail2": {"trail_at": 2.0}}
 
 
 def main():
@@ -158,6 +158,19 @@ def main():
             row[c] = summ([x for x in xs if x["coin"] == c])
         res["rules"][r] = row
         print(r, row["all"], "| h1", row["h1"]["net"], "h2", row["h2"]["net"], flush=True)
+    for r, row in res["rules"].items():
+        print("COIN", r, " ".join("%s:%s/%s/%s%%(h1 %s h2 %s)" % (c, row[c]["n"], row[c]["net"], row[c]["win"],
+              round(sum(x["pnl"] for x in trades[r] if x["coin"] == c and x["half"] == "1"), 1),
+              round(sum(x["pnl"] for x in trades[r] if x["coin"] == c and x["half"] == "2"), 1)) for c in data), flush=True)
+        xs = trades[r]
+        fees = sum(0.059 / 100 * (x["qty"] * x["px"] + x["qty"] * x["avg"]) for x in xs)
+        same = {}
+        for x in xs:
+            same.setdefault(x["t"] // 300, set()).add(x["coin"])
+        print("FEE", r, round(fees, 1), "gross", round(row["all"]["net"] + fees, 1), "bars with 2+ coins closing", sum(1 for v in same.values() if len(v) > 1), "of", len(same), flush=True)
+    for f in ("T1", "T4", "M15", "ADX", "BTC", "VOL"):
+        print("HITC", f, " ".join("%s:%s/%s" % (c, *[(round(100.0 * shadow["%s|%s|1h|%s" % (c, f, h)][1] / shadow["%s|%s|1h|%s" % (c, f, h)][0], 1)
+              if shadow.get("%s|%s|1h|%s" % (c, f, h), [0])[0] else None) for h in "12"]) for c in data), flush=True)
     for f in ("T1", "T4", "M15", "ADX", "BTC", "VOL", "LEAN"):
         for mode in ("5m", "1h"):
             n = sum(v[0] for k, v in shadow.items() if k.split("|")[1] == f and k.split("|")[2] == mode)
