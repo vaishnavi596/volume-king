@@ -453,6 +453,8 @@ class DemoPanel:
         have = st.get("keys") or {}
         rows = [self.t("Demo खाते की key (हर तरफ़ अलग सब-अकाउंट, या अलग Demo खाता)", 13, c["GOLD"], True),
                 self.t("LONG: %s • SHORT: %s" % ("जुड़ी ✓" if have.get("L") else "नहीं", "जुड़ी ✓" if have.get("S") else "नहीं"), 13, c["WHITE"], True),
+                *[self.t("%s key: Delta खाता id %s" % ("LONG" if x == "L" else "SHORT", u), 12, c["MUTED"])
+                  for x, u in ((x, ((st.get("sides") or {}).get(x) or {}).get("uid")) for x in ("L", "S")) if u],
                 *[self.t("%s key: %s" % ("LONG" if x == "L" else "SHORT", e), 12, c["RED"], True)
                   for x, e in ((x, ((st.get("sides") or {}).get(x) or {}).get("key_err")) for x in ("L", "S")) if e],
                 self.t("key और secret सिर्फ़ यहीं डालें, चैट में कभी नहीं। भेजने के बाद ये फ़ोन पर नहीं रहतीं और वापस नहीं दिखतीं।", 11, c["MUTED"])]

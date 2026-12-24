@@ -408,6 +408,23 @@ class B677DemoTests(unittest.TestCase):
         c.request = lambda *a, **k: [{"asset_symbol": "USD", "balance": "150", "available_balance": "100"}]
         self.assertAlmostEqual(c.balance()["total"], 150.0)
 
+    def test_two_keys_of_one_account_are_refused_before_any_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            bl, bs = L.balance, S.balance
+            L.balance = lambda: dict(bl(), uid="555")
+            S.balance = lambda: dict(bs(), uid="555")
+            cmd(tmp, "demo_on")
+            d.tick()
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertIn("एक ही खाते (id 555)", st["sides"]["L"]["key_err"])
+            self.assertEqual((L.size, S.size, L.orders_, S.orders_), (0, 0, [], []))
+            S.balance = lambda: dict(bs(), uid="777")
+            d.tick()
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertEqual(st["sides"]["S"]["uid"], "777")
+            self.assertIsNone(st["sides"]["L"]["key_err"])
+
     def test_no_key_never_crashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = dd.Demo(tmp, {"L": None, "S": None})
