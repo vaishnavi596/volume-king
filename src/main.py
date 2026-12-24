@@ -3335,8 +3335,7 @@ def app_main(page:ft.Page):
         # Diagnostics and news data remain available in their dedicated views.
         repair_board_signature[0]=None
         # B601 (owner 16 Dec): one Home for everyone - top strip, the one report button, trades, doctor, alerts, market board, pick board
-        return [update_bar(),desk_host("conn",conn_strip),report_button_row(),desk_positions_card(),desk_host("morning",morning_home),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
-                desk_host("momentum",momentum_card),
+        return [update_bar(),desk_host("conn",conn_strip),report_button_row(),desk_positions_card(),desk_host("momentum",momentum_card),desk_host("morning",morning_home),doctor_home_strip(),desk_host("alerts",desk_alert_card),market_board_card(),desk_host("picks",picks_card),
                 remembered_fold("home_shadow","शैडो जाँच",[shadow_card()])]
     search=ft.TextField(label="खोजें",hint_text="नाम लिखें, जैसे RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2,dense=True,content_padding=ft.padding.symmetric(horizontal=8,vertical=6))   # B620: smaller
     search._bk_expand=True
@@ -12390,17 +12389,16 @@ console.log('BOT KING Lightweight Charts ready');
             upd["auto"]=True;update_run_check()
         return desk_host("updatebar",build)
     def momentum_card():
-        """Owner 23 Dec "कैश में शेयर खरीद के और वेट करके": momentum shares, paper only - one line when closed, 20 shares in two columns when open."""
+        """Owner 23 Dec "कैश में शेयर खरीद के और वेट करके", 24 Dec "डैशबोर्ड पर दिखता": momentum shares, paper only - money, profit beside NIFTY and the best and
+        worst three always on Home, the 20 shares after a tap."""
         try:
             import momentum_card as mc
             snap=desk_cache.get("momentum")
-            opened=bool((prefs.get("fold_open") or {}).get("home_momentum"))
-            def on_change(e):   # the 20 shares are built only while the card is open, so a closed card costs Home nothing
-                prefs.setdefault("fold_open",{})["home_momentum"]=str(getattr(e,"data","")).lower()=="true";save();desk_hosts_refresh("momentum")
-            body=mc.build(ft,{"WHITE":WHITE,"MUTED":MUTED,"GREEN":GREEN,"RED":RED,"GOLD":GOLD,"PANEL2":PANEL2,"BORDER":BORDER},txt,snap,remembered_fold) if opened else [note("खुल रहा है")]
-            return ft.Container(content=ft.ExpansionTile(title=txt(mc.title(snap),13,ORANGE,True),initially_expanded=opened,on_change=on_change,dense=True,
-                tile_padding=ft.padding.symmetric(horizontal=8),controls_padding=ft.padding.only(left=6,right=6,bottom=6),controls=[ft.Column(body,spacing=4)]),
-                bgcolor=PANEL,border_radius=10,border=ft.border.all(1,BORDER))
+            opened=bool((prefs.get("fold_open") or {}).get("home_momentum")) and mc.ready(snap)
+            def tap(e):   # the 20 shares are built only while the card is open, so a shut card costs Home little
+                f=prefs.setdefault("fold_open",{});f["home_momentum"]=not f.get("home_momentum");save();desk_hosts_refresh("momentum")
+            colours={"WHITE":WHITE,"MUTED":MUTED,"GREEN":GREEN,"RED":RED,"GOLD":GOLD,"ORANGE":ORANGE,"PANEL2":PANEL2,"BORDER":BORDER}
+            return card(mc.summary(ft,colours,txt,snap,opened,tap),*(mc.build(ft,colours,txt,snap,remembered_fold) if opened else []))
         except Exception as exc:
             log_error("momentum_card",exc);return note("शेयर रखो कार्ड नहीं बना: "+type(exc).__name__)
     def shadow_card():

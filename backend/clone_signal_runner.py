@@ -3002,6 +3002,7 @@ def momentum_loop(key):
     evening of a month it reads the 1000 most traded shares one by one (~25 minutes, saved every 50, so a restart carries on)."""
     said = None
     while True:
+        pause = 600
         try:
             import momentum_paper as mp
             if mp.quiet(time.time()):
@@ -3013,7 +3014,9 @@ def momentum_loop(key):
             if type(exc).__name__ != said:
                 said = type(exc).__name__
                 print("MOMENTUM failed", said, str(getattr(exc, "code", ""))[:4], flush=True)
-        time.sleep(600)
+            if isinstance(exc, urllib.error.URLError) and not isinstance(exc, urllib.error.HTTPError):
+                pause = 60   # the gateway is still starting (both services restart together after an update)
+        time.sleep(pause)
 
 
 def main():

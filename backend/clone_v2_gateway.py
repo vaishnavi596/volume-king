@@ -1313,8 +1313,13 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             cols = [r[k] for k in ("timestamp", "open", "high", "low", "close", "volume")]
             if any(not isinstance(c, list) or len(c) != len(cols[0]) for c in cols) or len(cols[0]) > 600:
                 raise ValueError()
-            bars = [[int(b[0])] + [float(x) for x in b[1:]] for b in zip(*cols)]
-            if any(not all(math.isfinite(x) for x in b) or min(b[1:5]) <= 0 or b[5] < 0 for b in bars) or any(a[0] >= b[0] for a, b in zip(bars, bars[1:])):
+            by = {}
+            for b in zip(*cols):   # a day without a price, or the same day twice (the later one counts), must not cost the whole share
+                q = [float(x) for x in b[1:]] if all(type(x) in (int, float) and math.isfinite(x) for x in b) else [0.0]
+                if len(q) == 5 and min(q[:4]) > 0 and q[4] >= 0:
+                    by[int(b[0])] = q
+            bars = [[k] + by[k] for k in sorted(by)]
+            if len(bars) < 0.95 * len(cols[0]):
                 raise ValueError()
         except (KeyError, TypeError, ValueError, OverflowError):
             raise HTTPException(502, "Share history invalid") from None

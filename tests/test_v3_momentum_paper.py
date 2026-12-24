@@ -248,7 +248,34 @@ class Rules(unittest.TestCase):
         self.assertFalse(mp.quiet(ts("2026-12-27", 17, 0)))
 
 
+    def test_a_share_without_usable_history_costs_seconds_not_minutes(self):
+        w, naps, asked = World("2027-06-30"), [], {}
+        real = w.daily
+        bad = sorted(w.px, key=lambda x: -w.px[x][w.k] * w.vol[x])[:3]   # the most traded ones, so they are asked for
+
+        class E(Exception):
+            code = 502
+
+        def daily(sid):
+            asked[sid] = asked.get(sid, 0) + 1
+            if sid in bad[:2] or (sid == bad[2] and asked[sid] < 3):
+                raise E()
+            return real(sid)
+        w.daily = daily
+        p = os.path.join(tempfile.mkdtemp(), "m.json")
+        self.assertEqual(mp.day_job(w, now=w.now(), p=p, sleep=lambda s: naps.append(s)), "ok")
+        self.assertEqual(sorted(mp.load(p)["missed"]), sorted("S" + s for s in bad[:2]))   # the third came on the last asking
+        self.assertEqual([asked[s] for s in bad], [4, 4, 3])
+        self.assertLess(sum(n for n in naps if n not in (mp.GAP_S, 2)), 30)
+
+
 class Server(unittest.TestCase):
+    def test_restart_does_not_cost_ten_minutes(self):
+        seg = RUN[RUN.index("def momentum_loop("):RUN.index("def main():")]
+        self.assertIn("pause = 60 ", seg)
+        self.assertIn("not isinstance(exc, urllib.error.HTTPError)", seg)
+        self.assertIn("time.sleep(pause)", seg)
+
     def test_paper_only(self):
         self.assertIs(mp.LIVE_ORDERS_ENABLED, False)
         src = (ROOT / "backend" / "momentum_paper.py").read_text(encoding="utf-8")
@@ -308,23 +335,77 @@ class Card(unittest.TestCase):
         out = self.draw(s)
         t = words(out)
         self.assertEqual(sum(1 for x in t if re.match(r"\d+\. S\d", x)), 20)
-        for x in ("NIFTY में होता", "बचाव वाला", "कैसे चुना", "1000", "500", "पुराने हिसाब में (खर्च काटकर)", "अगले बदलाव पर कौन निकल सकता है (%d)" % len(s["leave"])):
+        for x in ("कैसे चुना", "1000", "500", "पुराने हिसाब में (खर्च काटकर)", "अगले बदलाव पर कौन निकल सकता है (%d)" % len(s["leave"])):
             self.assertIn(x, t)
-        self.assertRegex(mc.title(s), r"^शेयर रखो  ₹[\d,]+  [+-][\d.]+%  \(NIFTY [+-][\d.]+%\)$")
+        self.assertTrue(any(x.startswith("बचाव वाला ") for x in t))
 
     def test_before_the_first_list(self):
         self.assertIn("शाम 4:20", mc.status({"reason": "NOT_STARTED"}))
         for s in (None, {"reason": "NOT_INSTALLED"}, dict(mp.view(mp.new_state(0)))):
             self.assertTrue(self.draw(s))
-            self.assertTrue(mc.title(s).startswith("शेयर रखो • पेपर"))
+            t = words(self.top(s))
+            self.assertIn("शेयर रखो • पेपर", t)
+            self.assertNotIn("लगाए", t)
 
     def test_money_and_colours(self):
         self.assertEqual([mc.inr(x) for x in (0, 999, 1000, 103240.4, -1234567, None)], ["₹0", "₹999", "₹1,000", "₹1,03,240", "-₹12,34,567", "—"])
         self.assertEqual([mc.tone(x) for x in (1, -1, 0.01, None)], ["GREEN", "RED", "MUTED", "MUTED"])
 
+    def top(self, snap, opened=False):
+        return mc.summary(FakeFt(), dict(self.C, ORANGE="ORANGE"), lambda s, size=14, color="WHITE", bold=False: Ctl(t=str(s), colour=color), snap, opened, lambda e: None)
+
+    def test_summary_shows_money_nifty_and_both_ends_without_a_tap(self):
+        s = self.snap()
+        s.update(cap=100000.0, v=101240.4, pct=1.24, nifty=0.6, cash=58.0, at=ts("2026-12-28", 16, 25))
+        for i, r in enumerate(s["rows"]):
+            r["g"] = 10.0 - i
+        t = words(self.top(s))
+        for x in ("लगाए", "₹1,00,000", "अब कीमत", "₹1,01,240", "नकद ₹58", "नफ़ा-घाटा", "+₹1,240", "+1.2%", "NIFTY में होता", "+₹600", "+0.6%", "भाव: 28 दिसंबर शाम", "20 शेयर", "पूरे 20 शेयर देखें ▾"):
+            self.assertIn(x, t)
+        i, j = t.index("सबसे ऊपर"), t.index("सबसे नीचे")
+        names = [r["s"] for r in s["rows"]]
+        self.assertEqual([x for x in t[i:j] if x in names], names[:3])
+        self.assertEqual([x for x in t[j:] if x in names], names[:-4:-1])   # the worst one first
+        t = words(self.top(s, True))   # opened: the 20 are below, so the six are not said twice
+        self.assertNotIn("सबसे ऊपर", t)
+        self.assertIn("बंद करें ▴", t)
+        s.update(v=98760.0, pct=-1.24, nifty=None)
+        t = words(self.top(s))
+        self.assertIn("-₹1,240", t)
+        self.assertIn("—", t)
+
+    def test_ends(self):
+        r = lambda *g: [{"s": "N%d" % i, "g": x} for i, x in enumerate(g)]  # noqa: E731
+        self.assertEqual(mc.ends(r(*[-0.3] * 20)), ([], []))   # the evening they were bought: nobody is up or down yet
+        self.assertEqual([[x["s"] for x in p] for p in mc.ends(r(1, 5, -2, 3))], [["N1", "N3"], ["N2", "N0"]])
+        self.assertEqual(mc.ends(r(4)), ([], []))
+        self.assertEqual(mc.ends([]), ([], []))
+
+    def test_before_the_buy_it_says_who_buys(self):
+        w, p = World("2027-06-30"), os.path.join(tempfile.mkdtemp(), "m.json")
+        self.assertEqual(mp.day_job(w, now=w.now(), p=p, sleep=lambda s: None), "ok")
+        s = dict(mp.view(mp.load(p)), ok=True)
+        self.assertEqual(s["on"], w.next_day(w.day))
+        t = " ".join(words(self.top(s)))
+        for x in ("अभी सिर्फ़ 20 नाम चुने गए हैं, ख़रीदे नहीं", "ऐप %s के बंद भाव पर पेपर में ख़ुद ख़रीदेगी" % mc.day_hi(s["on"]), "हर शेयर में करीब ₹5,000", "आपको हाथ से कुछ नहीं ख़रीदना"):
+            self.assertIn(x, t)
+        self.assertIn("अगले कारोबारी दिन के बंद भाव पर", " ".join(words(self.top(dict(s, on=None)))))   # the list of 23 Dec has no date in it
+        w.k += 1
+        mp.day_job(w, now=w.now(), p=p, sleep=lambda s: None)
+        s = mp.view(mp.load(p))
+        t = " ".join(words(self.top(s)))
+        self.assertNotIn("ख़रीदे नहीं", t)
+        self.assertIn("अगली शाम से दिखेगा", t)
+        t = " ".join(words(self.top(dict(s, wait=["A", "B"], out=["C"], on="2027-07-01"))))
+        self.assertIn("1 बिकेंगे, 2 आएँगे", t)
+        self.assertIn("ऐप 1 जुलाई के बंद भाव पर पेपर में ख़ुद बदलेगी", t)
+
     def test_home(self):
-        self.assertIn('desk_host("momentum",momentum_card)', MAIN)
-        self.assertIn('if opened else [note("खुल रहा है")]', MAIN)   # a closed card builds none of its rows
+        home = MAIN[MAIN.index('return [update_bar(),desk_host("conn",conn_strip)'):][:700]
+        self.assertLess(home.index('desk_positions_card()'), home.index('desk_host("momentum",momentum_card)'))
+        self.assertLess(home.index('desk_host("momentum",momentum_card)'), home.index('desk_host("morning",morning_home)'))   # beside the paper bots and the hedge record
+        self.assertEqual(MAIN.count('desk_host("momentum",momentum_card)'), 1)
+        self.assertIn('if opened else []))', MAIN)   # a shut card builds none of the 20
 
 
 if __name__ == "__main__":

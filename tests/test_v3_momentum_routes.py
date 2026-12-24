@@ -55,6 +55,19 @@ class Routes(unittest.TestCase):
             self.assertEqual((r.status_code, r.json()["bars"]), (200, [[100, 1, 3, 1, 2, 10], [200, 2, 3, 1, 2.5, 20]]))
             self.assertEqual(self.feed.asked[1]["toDate"], "2026-12-29")
 
+    def test_one_bad_day_does_not_cost_the_share(self):
+        n = 40
+        rows = {"timestamp": [100 + i for i in range(n)], "open": [5.0] * n, "high": [6.0] * n, "low": [4.0] * n, "close": [5.0] * n, "volume": [10] * n}
+        rows["open"][3] = 0
+        rows["timestamp"][-1] = rows["timestamp"][-2]
+        rows["close"][-1] = 5.5
+        self.feed.historical = lambda args: rows
+        with clock("2026-12-28T16:30:00"):
+            r = self.post("eq-daily", ["11"])
+            self.assertEqual((r.status_code, len(r.json()["bars"]), r.json()["bars"][-1][4]), (200, 38, 5.5))
+            rows["low"][5:15] = [0] * 10
+            self.assertEqual(self.post("eq-daily", ["11"]).status_code, 502)
+
     def test_refused(self):
         with clock("2026-12-28T11:00:00"):
             self.assertEqual([self.post("eq-quotes", ["11"]).status_code, self.post("eq-daily", ["11"]).status_code], [423, 423])

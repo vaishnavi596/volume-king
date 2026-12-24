@@ -290,6 +290,7 @@ def view(st):
             "rows": rows, "closed": st["closed"][-20:], "funnel": st.get("funnel") or [], "last_scan": st.get("last_scan"), "next": next_change(st),
             "look": st.get("last_look"), "leave": [r["s"] for r in rows if (r["r"] or 999) > KEEP] if not pend else [],
             "wait": [names.get(s, s) for s in (pend or {}).get("new", [])], "out": [st["pos"][s]["sym"] for s in st["pos"] if pend and s not in pend["stay"]],
+            "on": (pend or {}).get("on"),
             "scan": [sc.get("i", 0), len(sc.get("ids") or [])] if sc and not sc.get("look") else None, "err": st.get("err"), "charges": round(st["charges"], 2),
             "worst": round(min([e[1] / max(x[1] for x in eq[:i + 1]) - 1 for i, e in enumerate(eq)] or [0]) * 100, 1)}
 
@@ -397,31 +398,43 @@ def day_job(io, now=None, p=None, sleep=time.sleep, budget_s=3000):
                 return "few-quotes"
             sc = st["scan"] = {"d": day, "look": not trade, "ids": ids, "names": {s: shares[s] for s in ids}, "q": {s: quotes[s] for s in ids}, "i": 0, "rows": [], "no": {}, "seen": seen, "eq": len(shares), "miss": []}
             save(st, p)
+        def ask(sid):
+            """One share's history into the scan; False when it did not come."""
+            bars = None
+            for k in range(3):
+                try:
+                    bars = io.daily(sid)
+                    break
+                except Exception as exc:
+                    if getattr(exc, "code", None) == 502:   # this share's own history is not usable: one quick second try, not two minutes
+                        if k:
+                            break
+                        sleep(3)
+                    else:   # Dhan is busy or the gateway is away
+                        sleep(20 * (k + 1))
+            if bars is None:
+                return False
+            m = metrics(with_today(bars, sc["q"].get(sid), now), days)
+            if "no" in m:
+                sc["no"][m["no"]] = sc["no"].get(m["no"], 0) + 1
+            else:
+                sc["rows"].append({"sid": sid, "sym": sc["names"][sid], **{x: round(y, 5) for x, y in m.items()}})
+            return True
         t0 = time.time()
         while sc["i"] < len(sc["ids"]):
             if time.time() - t0 > budget_s or not quiet(now + time.time() - t0):
                 save(st, p)
                 return "scan %d/%d" % (sc["i"], len(sc["ids"]))
             sid = sc["ids"][sc["i"]]
-            bars = None
-            for k in range(3):
-                try:
-                    bars = io.daily(sid)
-                    break
-                except Exception:
-                    sleep(20 * (k + 1))
-            if bars is None:
+            if not ask(sid):
                 sc["miss"].append(sid)
-            else:
-                m = metrics(with_today(bars, sc["q"].get(sid), now), days)
-                if "no" in m:
-                    sc["no"][m["no"]] = sc["no"].get(m["no"], 0) + 1
-                else:
-                    sc["rows"].append({"sid": sid, "sym": sc["names"][sid], **{a: round(b, 5) for a, b in m.items()}})
             sc["i"] += 1
             if sc["i"] % 50 == 0:
                 save(st, p)
             sleep(GAP_S)
+        if len(sc["miss"]) <= 0.05 * len(sc["ids"]):   # the few that did not come are asked once more at the end
+            sc["miss"] = [sid for sid in sc["miss"] if not (sleep(GAP_S) or ask(sid))]
+        st["missed"] = [sc["names"][sid] for sid in sc["miss"]][:60]
         if len(sc["miss"]) > 0.05 * len(sc["ids"]) or len(sc["rows"]) < 400:
             st["err"] = "%d शेयरों का भाव नहीं आया" % len(sc["miss"])
             st["scan"] = None
@@ -435,7 +448,7 @@ def day_job(io, now=None, p=None, sleep=time.sleep, budget_s=3000):
         if trade:
             stay, new = choose(ranked, list(st["pos"]), value(st) / N)
             st["funnel"] = [sc["seen"], sc["eq"], len(sc["ids"]), len(sc["rows"]), len(ranked), len(stay) + len(new)]
-            st["pending"], st["last_scan"] = {"stay": stay, "new": new, "d": day}, day
+            st["pending"], st["last_scan"] = {"stay": stay, "new": new, "d": day, "on": nxt}, day
     st["done"], st["at"] = day, int(now)
     save(st, p)
     return "ok"
