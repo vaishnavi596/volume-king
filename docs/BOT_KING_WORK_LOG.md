@@ -3827,3 +3827,9 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Server: arm_watch adds `cap`; ops/oci_arm_retry.py also keeps today's count (`day`). Nothing about when or what is asked changed.
 - The Doctor strip is drawn with empty, missing and wrong-typed fields (checked after the Demo page's grey block of 24 Dec).
 - Tests: test_v3_b680_arm_caption.py, test_v3_b680_home_strip_empty.py.
+
+## B683 (24 Dec 2026, owner 14:57 "हाँ, डाल दो" to the picture; the other lines are tests the owner asked for) - five record lines beside the old bot and the option price of stopped signals (records only)
+- Home, "दोनों बोट, अलग-अलग", gold, bold, right under the old bot, each with its worst day under the name: "₹500 पर रुकता तो" (no NEW trade once the day's closed net reaches +500), "₹500 / −₹1,000 पर रुकना" (also at -1,000), "रोज़ पहले 2 सौदे", "1-2-4 लॉट" and "1-3-6 लॉट" (a loss raises the next trade's lots, the day stops at the first profit or the third straight loss; lots only from trades already closed; Rs 30 per extra lot). The old bot's own trades, trades open at a stop with their real result. All levels in constants (DAY_STOP_RS, DAY_LOSS_RS, DAY_FIRST_N, DAY_LOTS, DAY_LOTS6), frozen until the 1-2 Jan decision; the lines count from Mon 28 Dec (DAY_LINES_FROM). The bot itself trades all day.
+- Data-gaps item 4: a signal with a direction that a rule stopped writes its ATM option (same side, from the chain window already stored, no new data call) now and 15 / 30 minutes later to the deep record as "bp" (code, side, strike, p0 with bid/ask, p15, p30). Only the last 40 minutes stay in memory (at most 400 rows).
+- Study behind it: bot-king/methods-study-2026-12-24.md (project files).
+- Tests: test_v3_b683_day_lines.py.
