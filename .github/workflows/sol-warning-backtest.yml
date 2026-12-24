@@ -7,20 +7,21 @@ on:
       - ops/sol_hedge_backtest2.py
       - ops/metal_hedge_backtest.py
       - ops/range_study.py
+      - ops/filter_study.py
       - .github/workflows/sol-warning-backtest.yml
 permissions:
   contents: read
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python ops/range_study.py
+      - run: python ops/filter_study.py
       - uses: actions/upload-artifact@v4
         with:
           name: sol-warning-backtest
-          path: range_study.json
+          path: filter_study.json

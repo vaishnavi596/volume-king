@@ -1,0 +1,1282 @@
+"""B623 (owner 19 Dec "ओके ... बिल्ड करें"): BOT KING crypto segment - Delta Exchange India, PAPER ONLY.
+
+Two engines in one small process (stdlib only, python3.9):
+  * SearchEngine - 24x7 per-coin direction (UP/DOWN/RANGE) from 7 crypto filters, every 5 minutes, each filter's hit-rate kept in shadow.
+  * WorkEngine   - ONE auto-bot: opens the hedge (LONG + SHORT ladders), averages, exits the profitable side, re-opens it.
+                   Modes: hedge / long only / short only. Four paper tracks run side by side (owner decisions A + C):
+                   preset Anmol or "30% safe", each with and without the -35% hard stop. LONG and SHORT have separate wallets.
+Data: Delta's PUBLIC market data only (no API key, no account access, never an order).
+RAM guard: light mode in NSE hours, pause below a free-RAM floor, resume after free RAM stays high, missed minutes replayed from candles.
+Nothing here touches the NSE gateway, runner, Dhan or any order route."""
+import json
+import math
+import os
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from collections import deque
+from datetime import datetime, timedelta, timezone
+
+LIVE_ORDERS_ENABLED = False   # paper only; there is no order code in this file
+API = "https://api.india.delta.exchange"
+IST = timezone(timedelta(hours=5, minutes=30))
+COINS = ["BTC", "ETH", "SOL", "GOLD", "SILVER"]
+SYMBOL = {"BTC": "BTCUSD", "ETH": "ETHUSD", "SOL": "SOLUSD", "GOLD": "XAUTUSD", "SILVER": "SILVERUSD"}   # owner decision E
+METALS = ("GOLD", "SILVER")
+PRESETS = {
+    # from the owner's Anmol Bot screens (19 Dec): base 15 USDT, averaging 11 USDT x1.1, max 10, drop 3.3 %, TP floor 1.3 / target 1.6 % from average, 15x
+    "anmol": {"name": "Anmol", "lev": 15, "base": 15.0, "avg": 11.0, "mult": 1.1, "max_avg": 10, "steps": [3.3],
+              "tp_floor": 1.3, "tp_target": 1.6, "part_tp": 0.0, "cooldown": 15, "guard": False},
+    # survives ~30 % one way: widening steps, 6 averages, half booked at +1 %, trend guard on
+    "safe30": {"name": "30% सुरक्षित", "lev": 15, "base": 15.0, "avg": 15.0, "mult": 1.25, "max_avg": 6, "steps": [3, 4, 5, 6, 7, 8],
+               "tp_floor": 1.3, "tp_target": 1.6, "part_tp": 1.0, "cooldown": 15, "guard": True},
+}
+FILTER_TRACK = "filter_bot"   # B630 (owner 20 Dec "हाँ, दोनों बनाओ"): NIFTY-style paper bot - trades only when 3 of 4 vote groups agree
+TRACKS = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop", FILTER_TRACK]   # B625: + Anmol with the trend guard (no stop)
+RECENT_PER_TRACK = 15   # B684: closed trades every method always keeps in the short list the phone shows
+GROUPS = {"T": ("T1", "T4"), "C": ("M15",), "F": ("ADX", "BTC"), "O": ("FUND", "OI")}   # B660 (owner 22 Dec "ओके"): VOL (32% right) no longer votes - still measured in the shadow
+GROUP_NEED = 4   # B660: all 4 groups the same way (was 3) - fewer, better auto bot trades
+F3_TRACK = "filter3_rec"   # B681 (coordinator, 24 Dec: the auto bot took no trade 22 Dec 19:58 - 24 Dec 11:45): record-only twin of the auto bot
+                           # that opens when 3 of 4 groups agree - own book, same size / stop / costs; never counted in the totals or limits
+GOLD_OWN = {"lev": 5, "stop_pct": 30.0, "range": 30, "steps": [round(30 / 10.5, 3)], "tp_floor": 1.0, "tp_target": 1.0}   # B681 (owner 24 Dec "हाँ, दोनों कर दो")
+STOP_PAUSE = 1800   # B660: after a stop the auto bot waits 30 min on that coin (900 s after a TP)
+RANGES = (5, 10, 15, 20, 25, 30, 35)   # B660: hedge range switch - stop at -X % from the first entry, the averages spread inside it
+DAY_LOSS = {"mine": 40.0, "auto": 8.0}   # B660: default daily loss limit per coin ($) - hedge bot / auto bot
+FB = {"base": 15.0, "lev": 10, "atr_mult": 1.5, "stop_min": 0.8, "stop_max": 3.0, "rr": 2.0, "trail_at": 1.0, "adx_min": 20.0, "cooldown": 900}
+DEFAULTS = {"running": True, "mode": "hedge", "coins": {c: True for c in COINS}, "presets": PRESETS, "wallet_side": 650.0,
+            "fee_pct": 0.059, "stop_pct": 35.0, "main_track": "anmol_stop", "ram_pause_mb": 120, "ram_resume_mb": 180}
+FILTERS = ["T1", "T4", "M15", "ADX", "BTC", "FUND", "OI", "VOL"]
+MAINT = 0.005   # maintenance margin share of notional for the paper liquidation check
+
+
+def priv_dir():
+    return os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "crypto")
+
+
+def _read(path, default=None):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def _write(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(obj, fh, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def _num(v, lo, hi, default):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    if math.isnan(x) or x < lo or x > hi:
+        return default
+    return x
+
+
+def clean_preset(p, base):
+    p = p if isinstance(p, dict) else {}
+    out = dict(base)
+    out["lev"] = int(_num(p.get("lev"), 1, 50, base["lev"]))
+    for k, lo, hi in (("base", 1, 10000), ("avg", 0, 10000), ("mult", 1, 3), ("tp_floor", 0.1, 20), ("tp_target", 0.1, 30), ("part_tp", 0, 20)):
+        out[k] = _num(p.get(k), lo, hi, base[k])
+    out["max_avg"] = int(_num(p.get("max_avg"), 0, 20, base["max_avg"]))
+    out["cooldown"] = int(_num(p.get("cooldown"), 0, 3600, base["cooldown"]))
+    st = p.get("steps", base["steps"])
+    if isinstance(st, (int, float, str)):
+        st = [st]
+    st = [_num(x, 0.2, 50, None) for x in (st if isinstance(st, list) else [])][:20]
+    out["steps"] = [x for x in st if x is not None] or list(base["steps"])
+    if out["tp_target"] < out["tp_floor"]:
+        out["tp_target"] = out["tp_floor"]
+    out["guard"] = bool(p.get("guard", base["guard"]))
+    out["name"] = base["name"]
+    return out
+
+
+def clean_settings(s):
+    """The phone may change everything here; anything odd falls back to the default (never raises)."""
+    s = s if isinstance(s, dict) else {}
+    out = json.loads(json.dumps(DEFAULTS))
+    out["running"] = bool(s.get("running", True))
+    out["mode"] = s.get("mode") if s.get("mode") in ("hedge", "long", "short") else "hedge"
+    coins = s.get("coins") if isinstance(s.get("coins"), dict) else {}
+    out["coins"] = {c: bool(coins.get(c, True)) for c in COINS}
+    pr = s.get("presets") if isinstance(s.get("presets"), dict) else {}
+    out["presets"] = {k: clean_preset(pr.get(k), PRESETS[k]) for k in PRESETS}
+    out["wallet_side"] = _num(s.get("wallet_side"), 10, 1e6, DEFAULTS["wallet_side"])
+    mg = s.get("migr") if isinstance(s.get("migr"), dict) else {}
+    out["migr"] = {str(k): int(v) for k, v in mg.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}   # B681: one-time server changes done
+    out["fee_pct"] = _num(s.get("fee_pct"), 0, 1, DEFAULTS["fee_pct"])
+    out["stop_pct"] = _num(s.get("stop_pct"), 5, 90, DEFAULTS["stop_pct"])
+    out["main_track"] = s.get("main_track") if s.get("main_track") in TRACKS else DEFAULTS["main_track"]
+    out["ram_pause_mb"] = int(_num(s.get("ram_pause_mb"), 50, 600, DEFAULTS["ram_pause_mb"]))
+    out["ram_resume_mb"] = int(_num(s.get("ram_resume_mb"), out["ram_pause_mb"] + 20, 900, max(DEFAULTS["ram_resume_mb"], out["ram_pause_mb"] + 20)))
+    # B637 (owner 20 Dec "सबका अलग अलग अपना सेटिंग"): every coin has its OWN hedge bot and auto bot settings + run/stop.
+    # Missing (first start after the update) -> seeded from today's preset of the chosen track, so nothing changes or resets.
+    cc = s.get("coin_cfg") if isinstance(s.get("coin_cfg"), dict) else {}
+    cf = s.get("coin_fb") if isinstance(s.get("coin_fb"), dict) else {}
+    out["coin_cfg"] = {c: clean_coin_cfg(cc.get(c), out, c) for c in COINS}
+    out["coin_fb"] = {c: clean_coin_fb(cf.get(c), out["coins"].get(c, True)) for c in COINS}
+    return out
+
+
+HEDGE_TRACKS = [t for t in TRACKS if t != FILTER_TRACK]
+COIN_KEYS = ("lev", "base", "avg", "mult", "max_avg", "steps", "tp_floor", "tp_target", "part_tp", "cooldown", "guard")
+
+
+def clean_coin_cfg(p, settings, coin):
+    """B637: one coin's own hedge bot = a method (which of the 5 ladders is 'yours') + its own numbers + on/off.
+    B638 (owner 20 Dec): LONG and SHORT each have their own numbers and on/off (old single settings seed both)."""
+    p = p if isinstance(p, dict) else {}
+    track = p.get("track") if p.get("track") in HEDGE_TRACKS else settings["main_track"] if settings["main_track"] in HEDGE_TRACKS else HEDGE_TRACKS[0]
+    preset, stop = track.split("_")
+    base = dict(settings["presets"][preset])
+    if stop == "guard":
+        base["guard"] = True
+    out = {"track": track}
+    for sd in ("L", "S"):
+        src = p.get(sd) if isinstance(p.get(sd), dict) else p
+        one = clean_preset({k: src.get(k, base[k]) for k in COIN_KEYS}, base)
+        one.pop("name", None)
+        one["stop_pct"] = _num(src.get("stop_pct"), 0, 90, settings["stop_pct"] if stop == "stop" else 0.0)
+        one["on"] = bool(src.get("on", settings["coins"].get(coin, True)))
+        try:
+            rg = int(float(src.get("range") or 0))
+        except (TypeError, ValueError):
+            rg = 0
+        one["range"] = rg if rg in RANGES else 0   # B660: which range button set these numbers (0 = typed by hand)
+        out[sd] = one
+    out["on"] = out["L"]["on"] or out["S"]["on"]
+    out["day_loss"] = _num(p.get("day_loss"), 0, 100000, DAY_LOSS["mine"])   # B660: 0 = no limit
+    return out
+
+
+def clean_coin_fb(p, on=True):
+    """B637: one coin's own auto (filter) bot numbers + on/off."""
+    p = p if isinstance(p, dict) else {}
+    return {"on": bool(p.get("on", on)), "base": _num(p.get("base"), 1, 10000, FB["base"]), "lev": int(_num(p.get("lev"), 1, 50, FB["lev"])),
+            "atr_mult": _num(p.get("atr_mult"), 0.5, 5, FB["atr_mult"]), "rr": _num(p.get("rr"), 0.5, 6, FB["rr"]),
+            "day_loss": _num(p.get("day_loss"), 0, 100000, DAY_LOSS["auto"])}   # B660
+
+
+def clean_cmd(body):
+    body = body if isinstance(body, dict) else {}
+    act = body.get("action")
+    if act not in ("start", "stop", "close_all", "reset"):
+        raise ValueError("unknown action")
+    return {"action": act, "id": "%d" % int(time.time() * 1000), "at": int(time.time())}
+
+
+# ---------------------------------------------------------------- maths (pure, tested)
+def ema(vals, n):
+    if not vals:
+        return None
+    k = 2.0 / (n + 1)
+    e = vals[0]
+    for v in vals[1:]:
+        e = v * k + e * (1 - k)
+    return e
+
+
+def rsi(closes, n=14):
+    if len(closes) < n + 1:
+        return None
+    g = l = 0.0
+    for a, b in zip(closes[-n - 1:-1], closes[-n:]):
+        d = b - a
+        g += max(d, 0)
+        l += max(-d, 0)
+    if l == 0:
+        return 100.0
+    return 100 - 100 / (1 + g / l)
+
+
+def adx(bars, n=14):
+    """bars: [t,o,h,l,c]; returns (adx, +di, -di) or (None, None, None)."""
+    if len(bars) < 2 * n + 1:
+        return None, None, None
+    trs, pdm, mdm = [], [], []
+    for a, b in zip(bars[:-1], bars[1:]):
+        up, dn = b[2] - a[2], a[3] - b[3]
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        mdm.append(dn if dn > up and dn > 0 else 0.0)
+        trs.append(max(b[2] - b[3], abs(b[2] - a[4]), abs(b[3] - a[4])))
+
+    def wild(xs):
+        s = sum(xs[:n])
+        out = [s]
+        for x in xs[n:]:
+            s = s - s / n + x
+            out.append(s)
+        return out
+    tr, p, m = wild(trs), wild(pdm), wild(mdm)
+    dxs, pdi, mdi = [], 0.0, 0.0
+    for t, a, b in zip(tr, p, m):
+        if t <= 0:
+            continue
+        pdi, mdi = 100 * a / t, 100 * b / t
+        dxs.append(100 * abs(pdi - mdi) / (pdi + mdi) if pdi + mdi else 0.0)
+    if len(dxs) < n:
+        return None, None, None
+    a = sum(dxs[:n]) / n
+    for d in dxs[n:]:
+        a = (a * (n - 1) + d) / n
+    return a, pdi, mdi
+
+
+def atr_pct(bars, n=14):
+    if len(bars) < n + 1:
+        return None
+    trs = [max(b[2] - b[3], abs(b[2] - a[4]), abs(b[3] - a[4])) for a, b in zip(bars[-n - 1:-1], bars[-n:])]
+    return 100 * (sum(trs) / n) / bars[-1][4] if bars[-1][4] else None
+
+
+def group(bars, sec):
+    """1m (or 1h) bars -> bigger bars of `sec` seconds; [t,o,h,l,c]."""
+    out = []
+    for b in bars:
+        t = int(b[0]) - int(b[0]) % sec
+        if out and out[-1][0] == t:
+            o = out[-1]
+            o[2] = max(o[2], b[2])
+            o[3] = min(o[3], b[3])
+            o[4] = b[4]
+        else:
+            out.append([t, b[1], b[2], b[3], b[4]])
+    return out
+
+
+def votes(h1, m1, funding, oi_now, oi_then, px_then, btc_t1=None):
+    """Per-filter vote (+1 up, -1 down, 0 none) and the regime numbers. h1/m1 bars [t,o,h,l,c]."""
+    v = {}
+    c1 = [b[4] for b in h1]
+    if len(c1) >= 50:
+        e20, e50 = ema(c1[-120:], 20), ema(c1[-120:], 50)
+        v["T1"] = 1 if e20 > e50 and c1[-1] > e20 else (-1 if e20 < e50 and c1[-1] < e20 else 0)
+    h4 = group(h1, 4 * 3600)
+    c4 = [b[4] for b in h4]
+    if len(c4) >= 20:
+        e = ema(c4[-60:], 20)
+        v["T4"] = 1 if c4[-1] > e * 1.002 else (-1 if c4[-1] < e * 0.998 else 0)
+    m15 = group(m1, 900)
+    c15 = [b[4] for b in m15]
+    if len(c15) >= 16:
+        e9, r = ema(c15[-40:], 9), rsi(c15, 14)
+        v["M15"] = 1 if c15[-1] > e9 and r is not None and r > 55 else (-1 if c15[-1] < e9 and r is not None and r < 45 else 0)
+    a, pdi, mdi = adx(h1[-80:])
+    if a is not None:
+        v["ADX"] = 0 if a < 20 else (1 if pdi > mdi else -1)
+    if btc_t1 is not None:
+        v["BTC"] = btc_t1
+    if funding is not None:
+        v["FUND"] = -1 if funding > 0.03 else (1 if funding < -0.01 else 0)   # crowded side tends to get squeezed
+    if oi_now and oi_then and px_then and m1:
+        doi, dpx = oi_now / oi_then - 1, m1[-1][4] / px_then - 1
+        v["OI"] = 0 if doi <= 0.002 else (1 if dpx > 0.001 else (-1 if dpx < -0.001 else 0))
+    done = [b for b in h1[:-1] if len(b) > 5 and b[5] > 0]   # B625: volume vote on the last COMPLETED hour (the running hour has no volume yet)
+    if len(done) >= 21:
+        last, avg = done[-1], sum(b[5] for b in done[-21:-1]) / 20.0
+        if avg > 0 and last[5] >= 1.5 * avg:
+            v["VOL"] = 1 if last[4] > last[1] else (-1 if last[4] < last[1] else 0)
+        else:
+            v["VOL"] = 0
+    return v, a, atr_pct(h1[-30:])
+
+
+def weights(shadow):
+    """B625: like the NSE weighted vote - a filter that was right more often counts more (after 20 checked samples), 0.5x .. 1.5x."""
+    w = {}
+    for f, k in (shadow or {}).items():
+        n = (k or {}).get("n", 0)
+        if f != "LEAN" and n >= 20:
+            w[f] = max(0.5, min(1.5, (100.0 * k.get("hit", 0) / n) / 50.0))
+    return w
+
+
+def lean(v, adx_val, w=None):
+    w = w or {}
+    up = sum(w.get(f, 1.0) for f, x in v.items() if x > 0)
+    dn = sum(w.get(f, 1.0) for f, x in v.items() if x < 0)
+    conf = round(100.0 * max(up, dn) / (up + dn)) if up + dn else 50
+    side = "UP" if up - dn >= 2 else ("DOWN" if dn - up >= 2 else "RANGE")
+    strong = side != "RANGE" and conf >= 70 and (adx_val or 0) > 25
+    return side, conf, strong
+
+
+def group_votes(v):
+    """B630: the 8 filters folded into 4 groups like the NIFTY bot's T / C / F / O; each group +1 / -1 / 0. Signal = 3 of 4 the same way."""
+    g = {}
+    for k, fs in GROUPS.items():
+        sm = sum(v.get(f, 0) for f in fs)
+        g[k] = 1 if sm > 0 else (-1 if sm < 0 else 0)
+    up = sum(1 for x in g.values() if x > 0)
+    dn = sum(1 for x in g.values() if x < 0)
+    return g, ("UP" if up >= GROUP_NEED else ("DOWN" if dn >= GROUP_NEED else None)), up, dn
+
+
+def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, coin, fb=None, track=FILTER_TRACK):
+    """B630: one paper trade per coin. sides = {"L": sd, "S": sd}. sig = (signal, up, down)."""
+    sgn = {"L": 1, "S": -1}
+    for s, sd in sides.items():
+        if not sd["qty"]:
+            continue
+        if s == "L":
+            sd["peak"] = max(sd["peak"] or px, px)
+        else:
+            sd["peak"] = min(sd["peak"] or px, px)
+        dist = sd.get("fdist") or 1.0
+        gain = (px / sd["first"] - 1) * 100 * sgn[s]
+        if gain >= FB["trail_at"]:   # trail: the stop follows the best price at the same distance
+            trail = sd["peak"] * (1 - sgn[s] * dist / 100)
+            sd["fstop"] = max(sd["fstop"], trail) if s == "L" else min(sd["fstop"], trail)
+            sd["armed"] = True
+        why = None
+        if (px <= sd["fstop"]) if s == "L" else (px >= sd["fstop"]):
+            why = "trail" if sd.get("armed") and gain > 0 else "stop"
+        elif (px >= sd["ftgt"]) if s == "L" else (px <= sd["ftgt"]):
+            why = "tp"
+        elif sig[0] and sig[0] != ("UP" if s == "L" else "DOWN"):
+            why = "flip"
+        if why:
+            sd["tp" if why in ("tp", "trail") else "stops"] += 1
+            sd["last_why"] = why if (why != "trail" or gain <= 0) else "tp"   # B660: a stop pauses this coin 30 min
+            _close(sd, px, 1.0, fee, why, t, out, coin, track, False, slip)
+    if not may_open or not sig[0] or (adx_val or 0) < FB["adx_min"]:
+        return
+    if any(sd["qty"] for sd in sides.values()):
+        return
+    s = "L" if sig[0] == "UP" else "S"
+    sd = sides[s]
+    lastc = max(sides.values(), key=lambda x: x.get("closed_at") or 0)
+    wait = STOP_PAUSE if lastc.get("last_why") in ("stop", "flip") else FB["cooldown"]
+    if t - (lastc.get("closed_at") or 0) < wait:
+        return
+    fb = dict(FB, **(fb or {}))   # B637: the coin's own base / lev / stop x ATR / target x stop
+    dist = min(FB["stop_max"], max(FB["stop_min"], fb["atr_mult"] * (atr_pct or 1.0)))
+    _fill(sd, px, fb["base"], fb["lev"], fee, slip)
+    a = side_avg(sd)
+    sd.update(first=a, opened_at=t, peak=a, armed=False, n=0, fdist=round(dist, 3),
+              fstop=a * (1 - sgn[s] * dist / 100), ftgt=a * (1 + sgn[s] * dist * fb["rr"] / 100),
+              fwhy="%d/4 वर्ग %s" % (sig[1] if s == "L" else sig[2], "ऊपर" if s == "L" else "नीचे"))
+
+
+# ---------------------------------------------------------------- one ladder side (pure, tested)
+def new_side(side, wallet):
+    return {"side": side, "qty": 0.0, "cost": 0.0, "first": 0.0, "last": 0.0, "n": 0, "peak": 0.0, "armed": False, "half": False,
+            "wallet": wallet, "fees": 0.0, "fund": 0.0, "pnl": 0.0, "cycles": 0, "tp": 0, "stops": 0, "liq": 0, "closed_at": 0.0,
+            "opened_at": 0.0, "dd": 0.0, "dep": wallet, "slip": 0.0, "margin": 0.0}   # B638: margin = money locked in this position (isolated)   # B627: dep = paper money put in (start + refills)
+
+
+def side_avg(sd):
+    return sd["cost"] / sd["qty"] if sd["qty"] else 0.0
+
+
+def side_upnl(sd, px):
+    if not sd["qty"]:
+        return 0.0
+    return (px - side_avg(sd)) * sd["qty"] * (1 if sd["side"] == "L" else -1)
+
+
+def _slipped(sd, px, opening, slip_pct):
+    """B627: paper fills pay half Delta's live spread - a buy fills a little higher, a sell a little lower."""
+    if not slip_pct:
+        return px
+    buy = (sd["side"] == "L") == opening
+    return px * (1 + slip_pct / 100) if buy else px * (1 - slip_pct / 100)
+
+
+def _fill(sd, px, margin, lev, fee_pct, slip_pct=0.0):
+    fp = _slipped(sd, px, True, slip_pct)
+    sd["slip"] = sd.get("slip", 0.0) + abs(fp - px) * margin * lev / fp
+    px = fp
+    notional = margin * lev
+    q = notional / px
+    sd["qty"] += q
+    sd["cost"] += q * px
+    fee = notional * fee_pct / 100
+    sd["fees"] += fee
+    sd["wallet"] -= fee
+    sd["pnl"] -= fee   # B626: entry fees count in the profit/loss too (exit fees already did)
+    sd["last"] = px
+    sd["margin"] = sd.get("margin", 0.0) + margin   # B638: isolated margin grows with every entry / average
+
+
+def _close(sd, px, frac, fee_pct, reason, t, out, coin, track, gap, slip_pct=0.0):
+    q = sd["qty"] * frac
+    if q <= 0:
+        return
+    fp = _slipped(sd, px, False, slip_pct)
+    sd["slip"] = sd.get("slip", 0.0) + abs(fp - px) * q
+    px = fp
+    avgp = side_avg(sd)
+    gross = (px - avgp) * q * (1 if sd["side"] == "L" else -1)
+    fee = q * px * fee_pct / 100
+    sd["wallet"] += gross - fee
+    sd["fees"] += fee
+    sd["pnl"] += gross - fee
+    out.append({"t": int(t), "coin": coin, "track": track, "side": sd["side"], "why": reason, "avg": round(avgp, 6), "px": round(px, 6),
+                "qty": round(q, 6), "pnl": round(gross - fee, 4), "n": sd["n"], "gap": bool(gap)})
+    sd["qty"] -= q
+    sd["cost"] -= q * avgp
+    sd["margin"] = sd.get("margin", 0.0) * max(0.0, 1.0 - frac)
+    if frac >= 0.999 or sd["qty"] <= 1e-12:
+        sd.update({"qty": 0.0, "cost": 0.0, "n": 0, "margin": 0.0, "armed": False, "half": False, "peak": 0.0, "closed_at": t, "first": 0.0, "last": 0.0})
+        sd["cycles"] += 1
+
+
+def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
+    """Advance one side at price px. cfg = preset + stop + fee; ctx = {may_open, may_avg_deep, double_base, no_new_avg}."""
+    long_ = sd["side"] == "L"
+    fee = cfg["fee_pct"]
+    sl = ctx.get("slip", 0.0)
+    sd.setdefault("dep", cfg["wallet_side"])
+    if not sd["qty"]:
+        if ctx.get("may_open") and t - sd["closed_at"] >= cfg["cooldown"]:
+            if sd["wallet"] < cfg["base"]:
+                return
+            _fill(sd, px, cfg["base"] * (2 if ctx.get("double_base") else 1), cfg["lev"], fee, sl)
+            sd["first"] = px
+            sd["opened_at"] = t
+        return
+    avgp = side_avg(sd)
+    gain = (px / avgp - 1) * 100 * (1 if long_ else -1)
+    sd["dd"] = min(sd["dd"], gain)
+    # B681 (opt-in, the Demo's record lines): like the Demo, spare wallet money is moved into the position so the stop comes first
+    if cfg.get("topup") and cfg.get("stop_pct") and sd["first"]:
+        sp = sd["first"] * (1 - cfg["stop_pct"] / 100.0) if long_ else sd["first"] * (1 + cfg["stop_pct"] / 100.0)
+        hold = abs(avgp - sp) * sd["qty"] + (MAINT + 0.01) * sd["qty"] * sp
+        add = hold - side_margin(sd, cfg["lev"])
+        free = sd["wallet"] - side_margin(sd, cfg["lev"])
+        if add > 0.01 and free > 0:
+            add = min(add, free)
+            sd["margin"] = side_margin(sd, cfg["lev"]) + add
+            sd["topup"] = sd.get("topup", 0.0) + add
+    # B638 (owner 20 Dec "liq असली Delta जैसा"): isolated margin - only the money put into THIS position can be lost
+    if side_margin(sd, cfg["lev"]) + side_upnl(sd, px) <= MAINT * sd["qty"] * px:
+        _close(sd, px, 1.0, fee, "liq", t, out, coin, track, gap, sl)
+        sd["liq"] += 1
+        sd["dep"] = sd.get("dep", cfg["wallet_side"]) + (cfg["wallet_side"] - sd["wallet"])   # B627: the refill counts as new money put in
+        sd["wallet"] = cfg["wallet_side"]   # paper: refill and count it
+        return
+    if cfg.get("stop_pct") and sd["first"]:
+        move = (px / sd["first"] - 1) * 100 * (1 if long_ else -1)
+        if move <= -cfg["stop_pct"]:
+            _close(sd, px, 1.0, fee, "stop", t, out, coin, track, gap, sl)
+            sd["stops"] += 1
+            return
+    if cfg["part_tp"] and not sd["half"] and gain >= cfg["part_tp"]:
+        _close(sd, px, 0.5, fee, "half", t, out, coin, track, gap, sl)
+        sd["half"] = True
+        return
+    if cfg.get("fixed_tp") and gain >= cfg["tp_target"]:   # B677: the Demo comparison line books at the target like the resting TP order on Delta (paper tracks never set this)
+        _close(sd, px, 1.0, fee, "tp", t, out, coin, track, gap, sl)
+        sd["tp"] += 1
+        return
+    if gain >= cfg["tp_target"] and not sd["armed"]:
+        sd["armed"], sd["peak"] = True, px
+    if sd["armed"]:
+        sd["peak"] = max(sd["peak"], px) if long_ else min(sd["peak"], px)
+        floor = avgp * (1 + cfg["tp_floor"] / 100) if long_ else avgp * (1 - cfg["tp_floor"] / 100)
+        trail = sd["peak"] * (0.997 if long_ else 1.003)
+        hit = px <= max(floor, trail) if long_ else px >= min(floor, trail)
+        if hit:
+            _close(sd, px, 1.0, fee, "tp", t, out, coin, track, gap, sl)
+            sd["tp"] += 1
+        return
+    if sd["n"] < cfg["max_avg"] and not ctx.get("no_new_avg"):
+        if ctx.get("trend_against") and sd["n"] >= 3:
+            return   # owner's 30 % plan: in a strong trend against this side, stop averaging after average 3
+        st = cfg["steps"][min(sd["n"], len(cfg["steps"]) - 1)]
+        drop = (1 - px / sd["last"]) * 100 if long_ else (px / sd["last"] - 1) * 100   # B627: 3.3 % below the last fill (same as the card)
+        if drop >= st:
+            m = cfg["avg"] * (cfg["mult"] ** sd["n"])
+            if sd["wallet"] + side_upnl(sd, px) - m > MAINT * (sd["qty"] * px + m * cfg["lev"]):
+                _fill(sd, px, m, cfg["lev"], fee, sl)
+                sd["n"] += 1
+
+
+def track_cfg(settings, track, coin=None, side="L"):
+    if track == FILTER_TRACK:   # B630: one entry, no averages; stop / target come from ATR (step_filter)
+        fb = (settings.get("coin_fb") or {}).get(coin) or FB
+        cfg = dict(settings["presets"]["anmol"], base=fb["base"], lev=fb["lev"], max_avg=0, guard=False, part_tp=0)
+        cfg.update(stop_pct=0, fee_pct=settings["fee_pct"], wallet_side=settings["wallet_side"], filter=True)
+        return cfg
+    cc = (settings.get("coin_cfg") or {}).get(coin)
+    if cc and cc.get("track") == track:   # B637: the coin's own bot - its own numbers on its chosen ladder; B638: per side
+        one = cc.get(side) if isinstance(cc.get(side), dict) else cc
+        cfg = {k: one[k] for k in COIN_KEYS}
+        cfg["steps"] = list(one["steps"])
+        cfg.update(stop_pct=one["stop_pct"], fee_pct=settings["fee_pct"], wallet_side=settings["wallet_side"], mine=True, on_coin=bool(one.get("on", True)))
+        return cfg
+    preset, stop = track.split("_")
+    cfg = dict(settings["presets"][preset])
+    cfg["stop_pct"] = settings["stop_pct"] if stop == "stop" else 0
+    if stop == "guard":
+        cfg["guard"] = True   # B625: same preset, but the filters may hold averaging / double the winning side
+    cfg["fee_pct"] = settings["fee_pct"]
+    cfg["wallet_side"] = settings["wallet_side"]
+    return cfg
+
+
+def side_margin(sd, lev=15):
+    """B638: isolated margin of the open position; positions from before B638 get avg x qty / leverage."""
+    if not sd["qty"]:
+        return 0.0
+    m = sd.get("margin") or 0.0
+    return m if m > 0 else side_avg(sd) * sd["qty"] / max(1.0, float(lev or 15))
+
+
+def liq_price(sd, maint=MAINT, lev=15):
+    """B638: price where this position's own (isolated) margin + running P&L falls to maintenance - like Delta isolated margin."""
+    q, w, a = sd["qty"], side_margin(sd, lev), side_avg(sd)
+    if not q:
+        return None
+    p = (a * q - w) / ((1 - maint) * q) if sd["side"] == "L" else (w + a * q) / ((1 + maint) * q)
+    return p if p > 0 else None
+
+
+def side_net(sd, px):
+    """B627: true net of one side = wallet + running P&L - money put in; every fee, funding and slippage is already inside."""
+    return sd["wallet"] + side_upnl(sd, px) - sd.get("dep", sd["wallet"])
+
+
+def ladder_need(cfg, move):
+    """B625: wallet one side needs so a straight move of `move` % from the first entry, with every average that fits filled, does not
+    liquidate (loss + maintenance). Pure % maths - the same for every coin and price. Also the averages it fills."""
+    lev, last, n = cfg["lev"], 100.0, 0
+    qty, cost = cfg["base"] * lev / 100.0, cfg["base"] * lev
+    while n < cfg["max_avg"]:
+        nxt = last * (1 - cfg["steps"][min(n, len(cfg["steps"]) - 1)] / 100)
+        if 100 - nxt > move + 1e-9:
+            break
+        m = cfg["avg"] * cfg["mult"] ** n
+        qty += m * lev / nxt
+        cost += m * lev
+        last, n = nxt, n + 1
+    p = 100 - move
+    return round(cost - qty * p + MAINT * qty * p, 1), n
+
+
+def ladder_levels(cfg, side, first):
+    """Prices where each average triggers (if price walks straight there), plus the +-25 / +-35 % marks from the first entry."""
+    out, last = [], first
+    sgn = -1 if side == "L" else 1
+    for n in range(cfg["max_avg"]):
+        st = cfg["steps"][min(n, len(cfg["steps"]) - 1)]
+        last = last * (1 + sgn * st / 100)
+        out.append(round(last, 6))
+    return out, {"25": round(first * (1 + sgn * 0.25), 6), "35": round(first * (1 + sgn * 0.35), 6)}
+
+
+def ctx_for(settings, cfg, side, ln, t_ist, coin):
+    """What this side may do now. ln = (lean, conf, strong)."""
+    mode = settings["mode"]
+    allowed = mode == "hedge" or (mode == "long" and side == "L") or (mode == "short" and side == "S")
+    on = cfg["on_coin"] if "on_coin" in cfg else settings["coins"].get(coin, True)
+    may_open = settings["running"] and on and allowed
+    against = bool(ln and ln[2] and ((ln[0] == "UP" and side == "S") or (ln[0] == "DOWN" and side == "L")))
+    withit = bool(ln and ln[2] and ((ln[0] == "UP" and side == "L") or (ln[0] == "DOWN" and side == "S")))
+    ctx = {"may_open": may_open, "trend_against": cfg["guard"] and against, "double_base": cfg["guard"] and withit}
+    if cfg["guard"]:
+        hm = t_ist.hour * 100 + t_ist.minute
+        if 1900 <= hm < 2130:
+            ctx["no_new_avg"] = True   # US open: wait with new averages
+        wk = t_ist.weekday()
+        if coin in METALS and (wk == 6 or (wk == 5 and hm >= 330) or (wk == 0 and hm < 330)):
+            ctx["may_open"] = False   # gold/silver: the real market is shut at the weekend
+    return ctx
+
+
+# ---------------------------------------------------------------- the service
+def walk(seq, step_pct=0.05):
+    out = [seq[0]]
+    for a, b in zip(seq[:-1], seq[1:]):
+        n = max(1, int(abs(b / a - 1) * 100 / step_pct + 0.999)) if a else 1
+        out.extend(a + (b - a) * i / n for i in range(1, n + 1))
+    return out
+
+
+def http_json(path, params=None, timeout=15):
+    url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
+    req = urllib.request.Request(url, headers={"User-Agent": "botking-crypto/1", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def mem_avail_mb():
+    try:
+        with open("/proc/meminfo") as fh:
+            for ln in fh:
+                if ln.startswith("MemAvailable:"):
+                    return int(ln.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
+def rss_mb():
+    try:
+        with open("/proc/self/status") as fh:
+            for ln in fh:
+                if ln.startswith("VmRSS:"):
+                    return int(ln.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
+def nse_hours(t_ist):
+    return t_ist.weekday() <= 4 and 900 <= t_ist.hour * 100 + t_ist.minute < 1545
+
+
+class Engine:
+    def __init__(self, base=None, now=time.time, fetch=http_json):
+        self.dir = base or priv_dir()
+        os.makedirs(self.dir, exist_ok=True)
+        self.now, self.fetch = now, fetch
+        self.settings = clean_settings(_read(os.path.join(self.dir, "settings.json"), {}))
+        st = _read(os.path.join(self.dir, "engine.json"), {}) or {}
+        self.sides = st.get("sides") if isinstance(st.get("sides"), dict) else {}
+        self.shadow = st.get("shadow") if isinstance(st.get("shadow"), dict) else {}
+        self.last_cmd = st.get("last_cmd")
+        self.fund_at = st.get("fund_at", 0)
+        self.pauses = st.get("pauses", 0)
+        self.gap_min = st.get("gap_min", 0)
+        self.m1 = {c: deque(maxlen=1500) for c in COINS}
+        self.h1 = {c: [] for c in COINS}
+        self.tick = {}
+        self.oi_hist = {c: deque(maxlen=200) for c in COINS}
+        self.snaps = {c: deque(maxlen=40) for c in COINS}
+        self.lean = {}
+        self.fsig = {}
+        self.fgroups = {}
+        self.votes = {}
+        self.regime = {}
+        self.mode = "START"
+        self.paused_since = st.get("paused_since") or 0
+        self.high_since = 0
+        self.low_reads = 0
+        self.pause_info = st.get("pause_info") or {}
+        self.gap_trades = st.get("gap_trades", 0)
+        self.ddmax = st.get("ddmax") if isinstance(st.get("ddmax"), dict) else {}
+        self.day = st.get("day") if isinstance(st.get("day"), dict) and isinstance(st.get("day", {}).get("pnl"), dict) else {"d": "", "pnl": {}}
+        self.boot_gap_from = st.get("saved_at") or 0   # B627: the service itself was off (install/restart) - fill that gap too
+        self.err = 0
+        self.last_err = ""
+        self.feed_ok_at = 0
+        self.last_vote = 0
+        self.last_h1 = 0
+        self.last_save = 0
+        self.beat = time.time()
+        self.events = deque(st.get("events") or [], maxlen=20)
+        self.recent = keep_recent(seed_recent(st.get("recent") or [], os.path.join(self.dir, "ledger.jsonl")), 120)
+        if st.get("ver", 1) < 2:   # B625 (owner 19 Dec): paper wallet per side 500 -> 600, so a 35 % move can be measured
+            if self.settings["wallet_side"] == 500.0:
+                self.settings["wallet_side"] = 600.0
+                if os.path.exists(os.path.join(self.dir, "settings.json")):
+                    _write(os.path.join(self.dir, "settings.json"), self.settings)
+            for sd in self.sides.values():
+                sd["wallet"] = sd.get("wallet", 500.0) + 100.0
+                sd["dep"] = sd.get("dep", 500.0) + 100.0
+            self.note("wallet 500 -> 600 per side")
+        if st.get("ver", 1) < 3 and st:   # B628 (owner 20 Dec "हाँ, $650 के साथ"): wallet per side 600 -> 650, so a 35 % move shows "काफ़ी"
+            if self.settings["wallet_side"] == 600.0:
+                self.settings["wallet_side"] = 650.0
+                if os.path.exists(os.path.join(self.dir, "settings.json")):
+                    _write(os.path.join(self.dir, "settings.json"), self.settings)
+                for sd in self.sides.values():
+                    sd["wallet"] = sd.get("wallet", 600.0) + 50.0
+                    sd["dep"] = sd.get("dep", 600.0) + 50.0
+                self.note("wallet 600 -> 650 per side")
+        for tr in TRACKS + [F3_TRACK]:
+            for c in COINS:
+                for s in ("L", "S"):
+                    self.sides.setdefault("%s|%s|%s" % (tr, c, s), new_side(s, self.settings["wallet_side"]))
+        self.f3_since = st.get("f3_since") or int(self.now())
+        for sd in self.sides.values():   # B627: sides from before the "money put in" field: start money = the wallet size then
+            sd.setdefault("dep", self.settings["wallet_side"] if st.get("ver", 1) >= 3 else (650.0 if st.get("ver", 1) >= 2 or sd.get("wallet", 0) > 550 else self.settings["wallet_side"]))
+            sd.setdefault("slip", 0.0)
+        for k, sd in self.sides.items():   # B638: open positions from before B638 - margin = notional / their leverage
+            if sd.get("qty") and not sd.get("margin") and not k.startswith(F3_TRACK + "|"):
+                tr, c = k.split("|")[0], k.split("|")[1]
+                sd["margin"] = side_avg(sd) * sd["qty"] / max(1.0, float(track_cfg(self.settings, tr, c, sd["side"])["lev"]))
+
+    # -- logging
+    def note(self, text):
+        self.events.append("%s %s" % (datetime.fromtimestamp(self.now(), IST).strftime("%d %H:%M"), text[:120]))
+
+    # -- data
+    def load_history(self, coin, since=None):
+        sym = SYMBOL[coin]
+        end = int(self.now())
+        if since is None:
+            h = self.fetch("/v2/history/candles", {"resolution": "1h", "symbol": sym, "start": end - 30 * 86400, "end": end})
+            self.h1[coin] = [[int(x["time"]), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"]), float(x.get("volume") or 0)]
+                             for x in sorted((h or {}).get("result") or [], key=lambda x: x["time"])]
+            since = end - 600 * 60
+        m = self.fetch("/v2/history/candles", {"resolution": "1m", "symbol": sym, "start": int(since), "end": end})
+        rows = [[int(x["time"]), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])]
+                for x in sorted((m or {}).get("result") or [], key=lambda x: x["time"])]
+        have = {b[0] for b in self.m1[coin]}
+        new = [r for r in rows if r[0] not in have]
+        self.m1[coin].extend(new)
+        if new and have and new[0][0] < max(have):   # B661: older minutes fetched later go to their own place, not to the end
+            rows_ = sorted(self.m1[coin], key=lambda b: b[0])
+            self.m1[coin].clear()
+            self.m1[coin].extend(rows_)
+        return new
+
+    def poll_tickers(self):
+        data = self.fetch("/v2/tickers/" + ",".join(SYMBOL[c] for c in COINS))
+        res = (data or {}).get("result")
+        res = res if isinstance(res, list) else [res] if isinstance(res, dict) else []
+        rev = {v: k for k, v in SYMBOL.items()}
+        t = self.now()
+        for r in res:
+            c = rev.get(r.get("symbol"))
+            if not c:
+                continue
+            try:
+                px = float(r.get("mark_price") or r.get("close"))
+            except (TypeError, ValueError):
+                continue
+            fr = r.get("funding_rate")
+            oi = r.get("oi")
+            sp = None
+            try:   # B627: half the live bid/ask spread is the paper slippage (capped 0.5 %)
+                qd = r.get("quotes") or {}
+                bid, ask = float(qd.get("best_bid")), float(qd.get("best_ask"))
+                if 0 < bid < ask:
+                    sp = min(0.5, (ask - bid) / ((ask + bid) / 2) * 100 / 2)
+            except (TypeError, ValueError):
+                pass
+            self.tick[c] = {"px": px, "fund": float(fr) if fr is not None else None, "oi": float(oi) if oi not in (None, "") else None, "t": t, "slip": sp or 0.0}
+            if self.tick[c]["oi"]:
+                self.oi_hist[c].append((t, self.tick[c]["oi"], px))
+            bars = self.m1[c]
+            mt = int(t) - int(t) % 60
+            if bars and bars[-1][0] == mt:
+                b = bars[-1]
+                b[2], b[3], b[4] = max(b[2], px), min(b[3], px), px
+            else:
+                bars.append([mt, px, px, px, px])
+        if self.tick:
+            self.feed_ok_at = t
+
+    def run_votes(self):
+        t = self.now()
+        btc_t1 = None
+        for c in COINS:
+            if c not in self.tick:
+                continue
+            h1 = list(self.h1[c])
+            m1 = list(self.m1[c])
+            if m1:
+                hb = int(m1[-1][0]) - int(m1[-1][0]) % 3600
+                if h1 and h1[-1][0] == hb:
+                    h1[-1] = [hb, h1[-1][1], max(h1[-1][2], max(b[2] for b in m1 if b[0] >= hb)), min(h1[-1][3], min(b[3] for b in m1 if b[0] >= hb)), m1[-1][4]]
+            old = [x for x in self.oi_hist[c] if x[0] <= t - 3600]
+            oi_then, px_then = (old[-1][1], old[-1][2]) if old else (None, None)
+            v, a, atr = votes(h1, m1, self.tick[c].get("fund"), self.tick[c].get("oi"), oi_then, px_then,
+                              btc_t1 if c in ("ETH", "SOL") else None)
+            if c == "BTC":
+                btc_t1 = v.get("T1")
+            self.votes[c] = v
+            self.regime[c] = {"adx": round(a, 1) if a is not None else None, "atr": round(atr, 2) if atr is not None else None}
+            self.lean[c] = lean(v, a, weights(self.shadow))
+            g, sg, up, dn = group_votes(v)   # B630: the filter bot's 4 groups
+            self.fgroups[c] = g
+            self.fsig[c] = (sg, up, dn)
+            self.snaps[c].append((t, self.tick[c]["px"], v, self.lean[c][0]))
+        self.score_shadow(t)
+        self.last_vote = t
+
+    def score_shadow(self, t):
+        """Each vote is judged 60 minutes later: right when the price moved >= 0.2 % its way."""
+        for c in COINS:
+            px = (self.tick.get(c) or {}).get("px")
+            if not px:
+                continue
+            keep = deque(maxlen=40)
+            for s in self.snaps[c]:
+                if t - s[0] < 3600:
+                    keep.append(s)
+                    continue
+                mv = (px / s[1] - 1) * 100
+                if abs(mv) < 0.2:
+                    continue
+                d = 1 if mv > 0 else -1
+                for f, x in list(s[2].items()) + [("LEAN", 1 if s[3] == "UP" else (-1 if s[3] == "DOWN" else 0))]:
+                    if not x:
+                        continue
+                    k = self.shadow.setdefault(f, {"n": 0, "hit": 0})
+                    k["n"] += 1
+                    k["hit"] += 1 if x == d else 0
+            self.snaps[c] = keep
+
+    # -- paper work engine
+    def work(self, coin, px, t, gap=False, only=("L", "S")):
+        out = []
+        ln = self.lean.get(coin)
+        t_ist = datetime.fromtimestamp(t, IST)
+        slip = (self.tick.get(coin) or {}).get("slip") or 0.0
+        for tr in TRACKS:
+            if tr == FILTER_TRACK:   # B630: the filter bot moves on live prices only (no gap replay for it)
+                if not gap:
+                    fs = self.fsig.get(coin) or (None, 0, 0)
+                    fb = (self.settings.get("coin_fb") or {}).get(coin) or dict(FB, on=True)
+                    may = self.settings["running"] and fb.get("on", True) and not self.day_hit("auto", coin)   # B660: daily loss limit
+                    rg = self.regime.get(coin) or {}
+                    step_filter({s: self.sides["%s|%s|%s" % (tr, coin, s)] for s in ("L", "S")}, px, t, fs, rg.get("adx"), rg.get("atr"),
+                                may, self.settings["fee_pct"], slip, out, coin, fb)
+                    f3 = (("UP" if fs[1] >= 3 else ("DOWN" if fs[2] >= 3 else None)), fs[1], fs[2])   # B681: 3 of 4, record only
+                    step_filter({s: self.sides["%s|%s|%s" % (F3_TRACK, coin, s)] for s in ("L", "S")}, px, t, f3, rg.get("adx"), rg.get("atr"),
+                                self.settings["running"] and fb.get("on", True), self.settings["fee_pct"], slip, out, coin, fb, track=F3_TRACK)
+                continue
+            for s in only:
+                if coin == "GOLD" and not self.sides["%s|%s|%s" % (tr, coin, s)]["qty"]:
+                    self.gold_switch(s, tr)   # B681: gold's own setting from the next trade of each side
+                cfg = track_cfg(self.settings, tr, coin, s)   # B638: LONG and SHORT have their own numbers
+                if cfg.get("mine") and self.day_hit("mine", coin):
+                    cfg["on_coin"] = False   # B660: daily loss limit reached - open positions keep running, no new ones today
+                sd = self.sides["%s|%s|%s" % (tr, coin, s)]
+                ctx = ctx_for(self.settings, cfg, s, ln, t_ist, coin)
+                ctx["slip"] = slip
+                step_side(sd, px, t, cfg, ctx, out, coin, tr, gap)
+        if out:
+            self.log_closed(out)
+            if gap:
+                self.gap_trades += len(out)
+        return out
+
+    def gold_switch(self, s, tr):
+        """B681 (owner 24 Dec "हाँ, दोनों कर दो"): gold moves ~1/3 of SOL; its own paper setting 5x / range 30 % / TP 1 % - applied once
+        per side when that side of the coin's own bot is flat (a running trade keeps what it opened with); written to the settings log."""
+        migr = self.settings.setdefault("migr", {})
+        key = "gold_own_v1_" + s
+        cc = (self.settings.get("coin_cfg") or {}).get("GOLD") or {}
+        if migr.get(key) or cc.get("track") != tr or not isinstance(cc.get(s), dict):
+            return
+        old = dict(cc[s])
+        cc[s].update(GOLD_OWN)
+        migr[key] = int(self.now())
+        _write(os.path.join(self.dir, "settings.json"), self.settings)
+        self.settings = clean_settings(self.settings)
+        changed = {"coin_cfg.GOLD.%s.%s" % (s, k): [old.get(k), v] for k, v in GOLD_OWN.items() if old.get(k) != v}
+        try:
+            with open(os.path.join(self.dir, "settings-log.jsonl"), "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"t": int(self.now()), "at": datetime.fromtimestamp(self.now(), IST).strftime("%Y-%m-%d %H:%M:%S"),
+                                     "who": "server: सोने की अपनी सेटिंग, अगले सौदे से", "changed": changed}, ensure_ascii=False, separators=(",", ":")) + "\n")
+        except OSError:
+            pass
+        self.note("GOLD %s: अपनी सेटिंग 5x / 30%% / TP 1%%" % ("LONG" if s == "L" else "SHORT"))
+
+    def day_key(self, t=None):
+        return datetime.fromtimestamp(t or self.now(), IST).strftime("%Y-%m-%d")
+
+    def day_pnl(self, bot, coin):
+        """B660: today's (IST) closed profit/loss of one coin's hedge bot ("mine") or auto bot ("auto")."""
+        if self.day.get("d") != self.day_key():
+            self.day = {"d": self.day_key(), "pnl": {}}
+        return self.day["pnl"].get("%s|%s" % (bot, coin), 0.0)
+
+    def day_hit(self, bot, coin):
+        part = "coin_fb" if bot == "auto" else "coin_cfg"
+        lim = float(((self.settings.get(part) or {}).get(coin) or {}).get("day_loss") or 0)
+        return lim > 0 and self.day_pnl(bot, coin) <= -lim
+
+    def log_closed(self, out):
+        for r in out:   # B660: today's closed P&L per coin and bot, for the daily loss limit
+            bot = "auto" if r.get("track") == FILTER_TRACK else ("mine" if r.get("track") == ((self.settings.get("coin_cfg") or {}).get(r.get("coin")) or {}).get("track") else None)
+            if bot:
+                self.day_pnl(bot, r.get("coin"))
+                k = "%s|%s" % (bot, r.get("coin"))
+                self.day["pnl"][k] = round(self.day["pnl"].get(k, 0.0) + float(r.get("pnl") or 0), 4)
+        if out:
+            self.recent = keep_recent(self.recent + list(out), 120)   # B684
+        with open(os.path.join(self.dir, "ledger.jsonl"), "a", encoding="utf-8") as fh:
+            for r in out:
+                fh.write(json.dumps(r, separators=(",", ":")) + "\n")
+
+    def funding(self, t):
+        """Funding at 05:30 / 13:30 / 21:30 IST (8-hourly): longs pay a positive rate, shorts receive it."""
+        slot = int(t // 28800)   # B661: 00:00 / 08:00 / 16:00 UTC (was half an hour late)
+        if slot == int(self.fund_at // 28800):
+            return
+        self.fund_at = t
+        for key, sd in self.sides.items():
+            c = key.split("|")[1]
+            fr = (self.tick.get(c) or {}).get("fund")
+            if not sd["qty"] or fr is None:
+                continue
+            pay = sd["qty"] * self.tick[c]["px"] * fr / 100 * (1 if sd["side"] == "L" else -1)
+            sd["wallet"] -= pay
+            sd["fund"] -= pay
+            sd["pnl"] -= pay
+
+    def replay_gap(self, since, boot=False):
+        """After a RAM pause: walk the missed 1-minute candles through the ladders (marked gap).
+        boot = after a restart: load_history already put these minutes in memory, so they are taken from there (B661: "nothing new" = nothing was replayed)."""
+        mins = 0
+        for c in COINS:
+            try:
+                new = self.load_history(c, since)
+            except Exception as exc:
+                self.note("gap %s %s" % (c, type(exc).__name__))
+                continue
+            if boot:   # whole minutes after the last save, not the minute still running
+                new = sorted((b for b in self.m1[c] if since <= b[0] <= self.now() - 60), key=lambda b: b[0])
+            for b in new:
+                # B627: each side walks its own WORST path first (long: open-low-high-close, short: open-high-low-close), so a candle that
+                # touched both its TP and its stop counts the stop; the path is cut into <= 0.05 % steps so every average / TP / stop /
+                # liquidation fills within 0.05 % of its own price, not at the candle's extreme.
+                for side, seq in (("L", (b[1], b[3], b[2], b[4])), ("S", (b[1], b[2], b[3], b[4]))):
+                    for p in walk(seq):
+                        self.work(c, p, b[0] + 30, gap=True, only=(side,))
+            mins = max(mins, len(new))
+        self.gap_min += mins
+        return mins
+
+    def apply_cmd(self):
+        cmd = _read(os.path.join(self.dir, "cmd.json"))
+        if not isinstance(cmd, dict) or cmd.get("id") == self.last_cmd:
+            return
+        self.last_cmd = cmd.get("id")
+        act = cmd.get("action")
+        s = dict(self.settings)
+        if act == "start":
+            s["running"] = True
+        elif act in ("stop", "close_all"):
+            s["running"] = False
+        if act == "close_all":
+            out = []
+            t = self.now()
+            for key, sd in self.sides.items():
+                tr, c, _s = key.split("|")
+                px = (self.tick.get(c) or {}).get("px")
+                if sd["qty"] and px:
+                    _close(sd, px, 1.0, self.settings["fee_pct"], "manual", t, out, c, tr, False)
+            if out:
+                self.log_closed(out)
+        if act == "reset":
+            for k, sd in list(self.sides.items()):
+                if not sd["qty"]:
+                    self.sides[k] = new_side(sd["side"], self.settings["wallet_side"])
+        _write(os.path.join(self.dir, "settings.json"), s)
+        self.settings = clean_settings(s)
+        self.note("cmd " + str(act))
+
+    # -- state for the phone and the report
+    def state(self):
+        t = self.now()
+        avail = mem_avail_mb()
+        tracks = {}
+        for tr in TRACKS:
+            eq = net = fees = fund = 0.0
+            n = tp = st = lq = cyc = 0
+            for c in COINS:
+                for s in ("L", "S"):
+                    sd = self.sides["%s|%s|%s" % (tr, c, s)]
+                    px = (self.tick.get(c) or {}).get("px") or 0
+                    eq += sd["wallet"] + side_upnl(sd, px)
+                    net += side_net(sd, px)
+                    fees += sd["fees"]
+                    fund += sd["fund"]
+                    tp += sd["tp"]
+                    st += sd["stops"]
+                    lq += sd["liq"]
+                    cyc += sd["cycles"]
+                    n += 1 if sd["qty"] else 0
+            start = self.settings["wallet_side"] * len(COINS) * 2
+            dm = self.ddmax.setdefault(tr, {"peak": 0.0, "dd": 0.0})   # B627: biggest fall of the track's net from its best point
+            dm["peak"] = max(dm["peak"], net)
+            dm["dd"] = min(dm["dd"], net - dm["peak"])
+            slip = sum(self.sides["%s|%s|%s" % (tr, c, s)].get("slip", 0.0) for c in COINS for s in ("L", "S"))
+            tracks[tr] = {"equity": round(eq, 2), "start": start, "net": round(net, 2), "fees": round(fees, 2), "fund": round(fund, 2),
+                          "slip": round(slip, 4), "maxdd": round(dm["dd"], 2), "peak": round(dm["peak"], 2),
+                          "open": n, "tp": tp, "stops": st, "liq": lq, "cycles": cyc}
+        f3 = {"net": 0.0, "fees": 0.0, "fund": 0.0, "tp": 0, "stops": 0, "open": 0, "cycles": 0}   # B681: record-only 3-of-4 twin
+        for c in COINS:
+            for sd_ in (self.sides["%s|%s|%s" % (F3_TRACK, c, x)] for x in ("L", "S")):
+                pxc = (self.tick.get(c) or {}).get("px") or 0
+                f3["net"] += side_net(sd_, pxc)
+                f3["fees"] += sd_["fees"]
+                f3["fund"] += sd_["fund"]
+                f3["tp"] += sd_["tp"]
+                f3["stops"] += sd_["stops"]
+                f3["cycles"] += sd_["cycles"]
+                f3["open"] += 1 if sd_["qty"] else 0
+        f3 = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in f3.items()}
+        f3["since"] = self.f3_since
+        main = self.settings["main_track"]
+        coins = []
+        for c in COINS:
+            tk = self.tick.get(c) or {}
+            px = tk.get("px")
+            m1 = self.m1[c]
+            chg = None
+            if px and len(m1) > 60:
+                chg = round((px / m1[-61][4] - 1) * 100, 2)
+            h1 = self.h1[c]
+            chg24 = round((px / h1[-25][4] - 1) * 100, 2) if px and len(h1) > 25 and h1[-25][4] else None   # B628: for the coin's detail view
+            ln = self.lean.get(c) or ("—", 50, False)
+            row = {"coin": c, "sym": SYMBOL[c], "px": px, "px_age": int(t - tk["t"]) if tk.get("t") else None, "chg1h": chg, "chg24": chg24, "spread": tk.get("slip") if tk.get("t") else None, "fund": tk.get("fund"), "oi": tk.get("oi"), "lean": ln[0], "conf": ln[1],
+                   "strong": ln[2], "votes": self.votes.get(c, {}), "adx": (self.regime.get(c) or {}).get("adx"), "atr": (self.regime.get(c) or {}).get("atr"),
+                   "on": self.settings["coins"].get(c, True), "sides": {}, "tracks": {}}
+            for tr in TRACKS:   # B624: every track's ladders, so the phone can show the chosen track with its own average count
+                row["tracks"][tr] = {}
+                for s in ("L", "S"):
+                    cfg = track_cfg(self.settings, tr, c, s)
+                    sd = self.sides["%s|%s|%s" % (tr, c, s)]
+                    avgp = side_avg(sd)
+                    nxt = None
+                    if sd["qty"] and sd["n"] < cfg["max_avg"]:
+                        stp = cfg["steps"][min(sd["n"], len(cfg["steps"]) - 1)]
+                        nxt = sd["last"] * (1 - stp / 100) if s == "L" else sd["last"] * (1 + stp / 100)
+                    tpx = (avgp * (1 + cfg["tp_target"] / 100) if s == "L" else avgp * (1 - cfg["tp_target"] / 100)) if sd["qty"] else None
+                    if tr == FILTER_TRACK:
+                        tpx = sd.get("ftgt") if sd["qty"] else None
+                    lv, mk = ladder_levels(cfg, s, sd["first"] or px or 0)
+                    n25, _a25 = ladder_need(cfg, 25)
+                    n35, _a35 = ladder_need(cfg, 35)
+                    lq = liq_price(sd, lev=cfg["lev"])
+                    row["tracks"][tr][s] = {"open": bool(sd["qty"]), "avg": round(avgp, 6) if sd["qty"] else None, "n": sd["n"], "max": cfg["max_avg"],
+                                            "net": round(side_net(sd, px or 0), 2), "liq": round(lq, 6) if lq else None,
+                                            "liq_pct": round(abs(lq / px - 1) * 100, 1) if lq and px else None,
+                                            "levels": lv, "marks": mk, "need25": n25, "need35": n35, "fills25": _a25, "fills35": _a35,
+                                            "upnl": round(side_upnl(sd, px or 0), 2), "next": round(nxt, 6) if nxt else None, "tp": round(tpx, 6) if tpx else None,
+                                            "first": sd["first"] or None, "wallet": round(sd["wallet"], 2), "cycles": sd["cycles"], "pnl": round(sd["pnl"], 2),
+                                            "notional": round(sd["qty"] * (px or 0), 2), "qty": round(sd["qty"], 8), "margin": round(side_margin(sd, cfg["lev"]), 4),
+                                            "lev": cfg["lev"], "on": bool(cfg.get("on_coin", True)), "last": round(sd["last"], 6) if sd["qty"] else None}   # B634: the phone works out the average boxes
+                    if tr == FILTER_TRACK:   # B630
+                        row["tracks"][tr][s].update(stop=round(sd["fstop"], 6) if sd["qty"] and sd.get("fstop") else None, why=sd.get("fwhy") if sd["qty"] else None)
+            row["sides"] = row["tracks"][main]
+            mt = (self.settings.get("coin_cfg") or {}).get(c, {}).get("track", main)   # B637: the coin's own hedge bot
+            row["mine"] = dict(row["tracks"].get(mt) or {}, track=mt)
+            row["day"] = {"mine": round(self.day_pnl("mine", c), 2), "auto": round(self.day_pnl("auto", c), 2),
+                          "mine_hit": self.day_hit("mine", c), "auto_hit": self.day_hit("auto", c)}   # B660
+            fsg = self.fsig.get(c) or (None, 0, 0)
+            row["groups"] = {"g": self.fgroups.get(c, {}), "sig": fsg[0], "up": fsg[1], "dn": fsg[2]}
+            coins.append(row)
+        mine = {"equity": 0.0, "net": 0.0, "fees": 0.0, "fund": 0.0, "slip": 0.0, "open": 0, "tp": 0, "stops": 0, "liq": 0, "cycles": 0, "on": 0}
+        for c in COINS:   # B637: your own hedge bot = each coin's chosen ladder with its own settings
+            cc = (self.settings.get("coin_cfg") or {}).get(c, {})
+            mt = cc.get("track", main)
+            px = (self.tick.get(c) or {}).get("px") or 0
+            mine["on"] += 1 if cc.get("on", True) else 0
+            for s in ("L", "S"):
+                sd = self.sides["%s|%s|%s" % (mt, c, s)]
+                mine["equity"] += sd["wallet"] + side_upnl(sd, px)
+                mine["net"] += side_net(sd, px)
+                mine["fees"] += sd["fees"]
+                mine["fund"] += sd["fund"]
+                mine["slip"] += sd.get("slip", 0.0)
+                mine["open"] += 1 if sd["qty"] else 0
+                for k in ("tp", "stops", "liq", "cycles"):
+                    mine[k] += sd[k]
+        mine = {k: (round(v, 4 if k == "slip" else 2) if isinstance(v, float) else v) for k, v in mine.items()}
+        mine["start"] = self.settings["wallet_side"] * len(COINS) * 2
+        acc = {f: {"n": v["n"], "pct": round(100.0 * v["hit"] / v["n"]) if v["n"] else None} for f, v in self.shadow.items()}
+        st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,
+              "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
+              "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
+              "coins": coins, "tracks": tracks, "mine": mine, "filter3": f3, "shadow": acc, "settings": self.settings, "events": list(self.events), "live_orders": False,
+              "recent": keep_recent(self.recent, 60), "pause": self.pause_info}
+        st["lines"] = report_lines(st)
+        return st
+
+    def save(self, full=True):
+        t = self.now()
+        _write(os.path.join(self.dir, "state.json"), self.state())
+        if full or t - self.last_save > 30:
+            _write(os.path.join(self.dir, "engine.json"), {"ver": 3, "sides": self.sides, "shadow": self.shadow, "last_cmd": self.last_cmd, "fund_at": self.fund_at,
+                                                           "pauses": self.pauses, "gap_min": self.gap_min, "paused_since": self.paused_since, "pause_info": self.pause_info,
+                                                           "gap_trades": self.gap_trades, "ddmax": self.ddmax, "day": self.day, "saved_at": int(t),
+                                                           "events": list(self.events), "recent": list(self.recent), "f3_since": self.f3_since})
+            self.last_save = t
+
+    # -- one loop pass; returns seconds to sleep
+    def once(self):
+        t = self.now()
+        self.beat = time.time()
+        self.settings = clean_settings(_read(os.path.join(self.dir, "settings.json"), self.settings))
+        self.apply_cmd()
+        avail = mem_avail_mb()
+        t_ist = datetime.fromtimestamp(t, IST)
+        low = avail is not None and avail < self.settings["ram_pause_mb"]
+        self.low_reads = self.low_reads + 1 if low else 0
+        # B628 (owner 20 Dec "भाव लाइव नहीं"): low free RAM no longer stops prices - the engine itself is ~25 MB, stopping freed nothing.
+        # LOW = prices + paper ladders keep running, only the hourly history download waits; back to normal after 2 minutes of enough RAM.
+        if self.low_reads >= 2 and self.mode != "LOW":
+            self.pause_info = {"at": int(t), "free": avail}
+            self.pauses += 1
+            self.high_since = 0
+            self.note("LOW free %d MB (भाव चालू)" % avail)
+            self.mode = "LOW"
+        elif self.mode in ("LOW", "PAUSED"):
+            if avail is not None and avail >= self.settings["ram_resume_mb"]:
+                self.high_since = self.high_since or t
+                if t - self.high_since >= 120:
+                    self.note("RAM ok free %d MB" % avail)
+                    self.pause_info = dict(self.pause_info, resumed=int(t))
+                    self.mode = "RESUME"
+                    if self.paused_since:   # an old (B627) pause left in engine.json: fill its missed minutes once
+                        try:
+                            self.note("gap replay %d min" % self.replay_gap(self.paused_since))
+                        except Exception as exc:
+                            self.note("gap fail " + type(exc).__name__)
+                        self.paused_since = 0
+            elif not low:
+                self.high_since = 0
+        if self.mode in ("PAUSED",):
+            self.mode = "LOW"
+        heavy_ok = self.mode != "LOW"
+        if self.mode != "LOW":
+            self.mode = "LIGHT" if nse_hours(t_ist) else "FULL"
+        try:
+            if not self.h1["BTC"] or (heavy_ok and t - self.last_h1 > 3600):   # hourly: 30 days of 1h + the last 10 h of 1m (10 calls)
+                for c in COINS:
+                    self.load_history(c, None)
+                self.last_h1 = t
+                if self.boot_gap_from and t - self.boot_gap_from > 120:
+                    try:
+                        self.note("off-gap replay %d min" % self.replay_gap(self.boot_gap_from, boot=True))
+                    except Exception as exc:
+                        self.note("off-gap fail " + type(exc).__name__)
+                self.boot_gap_from = 0
+            self.poll_tickers()
+            self.funding(t)
+            if t - self.last_vote >= 300:
+                self.run_votes()
+            for c, tk in self.tick.items():
+                if t - tk["t"] < 60:
+                    self.work(c, tk["px"], t)
+        except Exception as exc:
+            self.err += 1
+            self.last_err = "%s %s" % (type(exc).__name__, str(exc)[:80])
+        self.save(False)
+        return 5 if self.mode == "FULL" else 10   # B628: prices every 5 s (10 s in NSE hours / low RAM)
+
+
+def recent_group(r):
+    """B684: one method's list; gold and silver apart, because they have their own page (B681)."""
+    return r.get("track"), r.get("coin") in METALS
+
+
+def keep_recent(rows, total, per=RECENT_PER_TRACK):
+    """B684 (owner's page of 24 Dec: the auto bot had 104 closed trades and an empty list): the newest `total` rows of all methods together plus
+    each method's own newest `per` (gold / silver counted apart), so a busy ladder no longer pushes a quiet bot out. Order (old -> new) stays."""
+    seen, out = {}, []
+    for i, r in enumerate(reversed([x for x in rows if isinstance(x, dict)])):
+        k = recent_group(r)
+        seen[k] = seen.get(k, 0) + 1
+        if i < total or seen[k] <= per:
+            out.append(r)
+    return out[::-1]
+
+
+def seed_recent(rows, path, per=RECENT_PER_TRACK, max_bytes=2_000_000):
+    """B684: once at start - a method with fewer than `per` rows in the short list gets its older ones from the end of the ledger (read only, line by line)."""
+    rows = [x for x in rows if isinstance(x, dict)]
+    have = {(tr, m): sum(1 for r in rows if recent_group(r) == (tr, m)) for tr in TRACKS for m in (False, True)}
+    need = {k: deque(maxlen=per) for k, n in have.items() if n < per}
+    if not need:
+        return rows
+    known = {json.dumps(r, separators=(",", ":")) for r in rows if recent_group(r) in need}
+    try:
+        with open(path, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+                fh.readline()   # the cut line
+            for raw in fh:
+                try:
+                    r = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and recent_group(r) in need and isinstance(r.get("t"), (int, float)):
+                    need[recent_group(r)].append(r)
+    except OSError:
+        return rows
+    old = [r for q in need.values() for r in q if json.dumps(r, separators=(",", ":")) not in known]
+    return sorted(old + rows, key=lambda r: r.get("t") or 0) if old else rows
+
+
+def trim_state(st, track):
+    """B636 (owner 20 Dec): keep one track's per-coin ladders (the one on the phone's screen); every track's totals, report lines and settings stay."""
+    track = str(track or "")
+    if not isinstance(st, dict) or (track not in TRACKS and track != "mine"):
+        return st
+    out = dict(st)
+    rows = []
+    for r in st.get("coins") or []:
+        if not isinstance(r, dict):
+            continue
+        r2 = dict(r)
+        tr = r.get("tracks") or {}
+        keep = [FILTER_TRACK] if track == "mine" else [track]   # B637: "mine" = each coin's own bot (row["mine"]) + the auto bot
+        r2["tracks"] = {k: tr.get(k) for k in keep if k in tr}
+        r2["sides"] = {}
+        rows.append(r2)
+    out["coins"] = rows
+    mine_tr = {r.get("coin"): (r.get("mine") or {}).get("track") for r in rows}
+    out["recent"] = [x for x in (st.get("recent") or []) if isinstance(x, dict) and (x.get("track") in (None, track) or
+                     (track == "mine" and x.get("track") in (FILTER_TRACK, mine_tr.get(x.get("coin")))))]
+    out["recent"] = keep_recent(out["recent"], 30)   # B684: with "mine" the auto bot keeps its 15 beside the hedge bots
+    out["trimmed"] = track
+    return out
+
+
+def report_lines(st):
+    """Coded lines for the one-button full report (CR / CX / CT / CF / CE)."""
+    r = st.get("ram") or {}
+    out = ["CR|%s|%s|rss %sMB|free %sMB|pause %s|gap %smin/%s सौदे|feed %ss|err %s" % (
+        st.get("mode"), "चालू" if st.get("running") else "रुका", r.get("rss"), r.get("avail"), r.get("pauses"), r.get("gap_min"), r.get("gap_trades", 0),
+        st.get("feed_age"), st.get("err"))]
+    cx = []
+    for c in st.get("coins") or []:
+        px = c.get("px")
+        cx.append("%s %s %s%s%s" % (c["coin"], ("%.4g" % px) if px else "-", (c.get("lean") or "-")[:1], c.get("conf"), "!" if c.get("strong") else ""))
+    out.append("CX|" + "|".join(cx))
+    for tr, v in (st.get("tracks") or {}).items():
+        out.append("CT|%s%s|eq %.0f/%.0f|net %+.2f|fee %.2f|fund %+.2f|slip %.3f|maxDD %.2f|open %d|tp %d st %d lq %d" % (
+            tr, "*" if tr == st.get("main_track") else "", v["equity"], v["start"], v["net"], v["fees"], v["fund"], v.get("slip", 0), v.get("maxdd", 0),
+            v["open"], v["tp"], v["stops"], v["liq"]))
+    out.append("CS|" + " ".join("%s %s%%" % (c["coin"], ("%.4f" % c["spread"]) if c.get("spread") is not None else "-") for c in st.get("coins") or []))   # B632: live half-spread % = paper slippage per fill
+    sh = st.get("shadow") or {}
+    out.append("CF|" + " ".join("%s %s/%d" % (f, ("%d%%" % sh[f]["pct"]) if sh[f].get("pct") is not None else "-", sh[f]["n"])
+                               for f in FILTERS + ["LEAN"] if f in sh) if sh else "CF|अभी नमूना नहीं (60 मिनट बाद)")
+    if st.get("last_err"):
+        out.append("CE|" + st["last_err"][:120])
+    return out
+
+
+def main():
+    eng = Engine()
+    eng.note("start")
+
+    def watchdog():
+        while True:
+            time.sleep(60)
+            if time.time() - eng.beat > 300:   # crypto doctor: a stuck loop restarts only this service (systemd Restart=always)
+                os._exit(3)
+    threading.Thread(target=watchdog, daemon=True).start()
+    while True:
+        try:
+            wait = eng.once()
+        except Exception as exc:
+            eng.err += 1
+            eng.last_err = "loop %s" % type(exc).__name__
+            wait = 30
+        time.sleep(wait)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
