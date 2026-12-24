@@ -24,6 +24,15 @@ SERVER_CHECK_TEXT = {
     "paper_error": ("सर्वर पेपर इंजन", "पेपर इंजन ने त्रुटि दर्ज की", "गेटवे रीस्टार्ट करें; लॉग देखें", "server:restart_gateway"),
 }
 PHONE_LANE_POINTS = ("CONNECTION", "EQUITY_QUOTE_COVERAGE", "WATCHLIST_FAIR_REFRESH", "CONTINUOUS_QUOTE_AND_CANDLE_FRESHNESS", "HISTORICAL_INDEX_WORKER")
+# B678 (owner 24 Dec "हाँ, हटा दो"): the phone's old self-checks of its OWN candle work and of the old last-trade-time mark. The server does this
+# work now (its own quotes_fresh / boxes_fresh / candles checks stay), so on a healthy market day they could only ever say "not verified".
+# Not counted while the server feeds the app and the phone's own scan is off; a real failure (status ERROR) is still shown.
+OBSOLETE_PHONE_POINTS = ("WATCHLIST_FAIR_REFRESH", "CONTINUOUS_QUOTE_AND_CANDLE_FRESHNESS", "HISTORICAL_INDICATOR_RUNTIME", "HISTORICAL_INDEX_WORKER",
+                         "QUOTE_TIMESTAMP_OBSERVATION")
+POINT_HI = {"CONNECTION": "कनेक्शन", "EQUITY_QUOTE_COVERAGE": "शेयरों के भाव", "INDEX_QUOTE_COVERAGE": "इंडेक्स के भाव", "WATCHLIST_ROSTER": "वॉचलिस्ट के नाम",
+            "WATCHLIST_SIGNAL_CACHE": "वॉचलिस्ट के सिग्नल", "WATCHLIST_FAIR_REFRESH": "वॉचलिस्ट ताज़ा होना", "OBSERVED_ERRORS": "स्क्रीन की त्रुटियाँ",
+            "SERVER_PAPER_ENGINE": "सर्वर का पेपर इंजन", "GATEWAY_SSK": "सर्वर की चाबी (SSK)", "OPTIONS_CHAIN_AGE": "ऑप्शन चेन पुरानी", "O_VOTE_AGE": "O वोट पुराना",
+            "SCANNER_STUCK": "Scanner रुका", "SUPER_FIVE_STALE": "Super Five पुराना", "WATCHLIST_NO_PROGRESS": "वॉचलिस्ट रुकी", "QUOTE_CONTRACT": "भाव का ढाँचा"}
 ERROR_SERVER_CHECKS = ("updater", "token", "paper_error", "quotes_fresh", "boxes_fresh")
 
 
@@ -179,6 +188,8 @@ def phone_findings(master, active, ctx):
             if point in PHONE_LANE_POINTS and ctx.get("server_connected") and not ctx.get("phone_dhan"):
                 ok.append("फ़ोन की अपनी Dhan लेन (%s) बंद — सर्वर से चल रहा है (सामान्य)" % point)
                 continue
+            if point in OBSOLETE_PHONE_POINTS and row.get("status") != "ERROR" and ctx.get("server_connected") and ctx.get("phone_scan_off"):
+                continue   # B678
             row = {"title": point + ": " + str(row.get("reason") or row.get("status") or "")[:80]}
         text = row if isinstance(row, str) else (row.get("title") or row.get("what") or row.get("check") or str(row)) if isinstance(row, dict) else str(row)
         out.append(_f("warn", "ऐप", str(text)[:90], "ऐक्टिव जाँच ने पकड़ा", "सुधारें दबाएँ", "safe_repair", "ae_" + str(text)[:30]))
@@ -221,6 +232,21 @@ def build(master=None, active=None, server_checks=None, ctx=None, now_text=""):
     summary = "❌ गड़बड़ी %d • ⚠ सावधानी %d • ✅ ठीक %d" % (len(errors), len(warns), len(healthy))
     return {"summary": summary, "errors": errors, "warnings": warns, "healthy": healthy, "counts": (len(errors), len(warns), len(healthy)),
             "market_open": bool(ctx.get("market_open")), "text_short": short_text(summary, errors, warns, now_text), "text_main": main_text(summary, errors, warns, healthy, now_text, errs), "text_full": full_text(summary, errors, warns, healthy, master, active, server_checks, now_text, errs)}
+
+
+def names(result, limit=8):
+    """B678: every error / warning by name for the Home line's tap: [[level, "area: what", "why"]]; the ones over the limit are counted, never hidden."""
+    items = list((result or {}).get("errors") or []) + list((result or {}).get("warnings") or [])
+    out = []
+    for f in items[:limit]:
+        what = str(f.get("what") or "")
+        code, sep, rest = what.partition(":")
+        what = POINT_HI.get(code.strip(), code) + sep + rest
+        why = str(f.get("why") or "")
+        out.append([str(f.get("level")), ("%s: %s" % (f.get("area"), what))[:110], "" if why == "ऐक्टिव जाँच ने पकड़ा" else why[:110]])
+    if len(items) > limit:
+        out.append(["warn", "और %d" % (len(items) - limit), ""])
+    return out
 
 
 def _line(f):
