@@ -18,7 +18,7 @@ def test_pnl_total_is_its_own_big_line():
 
 
 def test_box_line_coloured():
-    v = seg("def watch_box_line(sym):", "def watch_trades_line(sym):")   # B665: Home and the watchlist share this line
+    v = seg("def watch_box_line(sym):", "def watch_trades_line(sym")   # B665: Home and the watchlist share this line
     assert '"▲%d  "%round(b_),CALL' in v and '"▼%d  "%round(s_),PUT' in v
     assert 'strip=strip+[watch_box_line(r["n"])]' in MAIN
 
