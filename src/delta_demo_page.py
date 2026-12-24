@@ -17,6 +17,9 @@ LEVS = (5, 10, 15)
 RANGES = (5, 10, 15, 20, 25, 30, 35)
 AVGS = (5, 6, 7, 8, 9, 10, 12, 15)
 MAINT = 0.005
+# B672 (24 Dec): money the worst period of the last 2 years needed, both sides together (5-minute SOL prices, funding counted;
+# plan file section 10). Only for the settings that were tested; others say "not tested".
+WORST_NEED = {(15, 10, 10): 2100, (15, 10, 15): 4100, (10, 15, 10): 2244, (10, 15, 15): 2991, (5, 30, 10): 663, (5, 30, 15): 1201}
 
 
 def _m(x, nd=2, dash="—"):
@@ -219,7 +222,12 @@ class DemoPanel:
         def tile(label, value, sub, col=None):
             return ft.Container(content=ft.Column([self.t(label, 12, c["MUTED"]), self.t(value, 20, col or c["WHITE"], True), self.t(sub, 12, c["MUTED"])], spacing=0),
                                 bgcolor=c["PANEL2"], border_radius=8, padding=6, expand=True)
-        rows = [ft.Row([tile("खाते में (Delta)", "$%.0f" % tot, _r(tot)), tile("सारे औसत पर चाहिए", "$%.0f" % need, _r(need))], spacing=6),
+        cfs = [((st.get("settings") or {}).get("sides") or {}).get(s) or {} for s in ("L", "S")]
+        keys = {(int(cf.get("lev", 0)), int(cf.get("range", 0)), int(cf.get("max_avg", 0))) for cf in cfs}
+        worst = WORST_NEED.get(next(iter(keys))) if len(keys) == 1 else None
+        rows = [ft.Row([tile("खाते में (Delta)", "$%.0f" % tot, _r(tot)), tile("औसत भरने को चाहिए", "$%.0f" % need, _r(need))], spacing=6),
+                self.t(("बुरे दौर के लिए (2 साल की परख, दोनों तरफ़): करीब $%.0f (%s)" % (worst, _r(worst))) if worst else
+                       "बुरे दौर का पैसा: इस सेटिंग की परख नहीं हुई", 12, c["GOLD"]),
                 self.t(("ख़ाली बचा %s (%s)" % (_m(spare), _r(spare))) if spare >= 0 else ("कमी %s (%s) • पैसा डालें, तब तक नया सौदा नहीं" % (_m(spare), _r(spare))), 14,
                        c["GREEN"] if spare >= 0 else c["RED"], True),
                 self.t("आपकी सीमा $%.0f तक%s" % (ceil, " • ⚠ ज़रूरत सीमा से ज़्यादा" if need > ceil else ""), 12, c["RED"] if need > ceil else c["MUTED"])]
@@ -303,7 +311,7 @@ class DemoPanel:
                                                                        bad=not plan(dict(cf, range=x))["safe"]) for x in RANGES], wrap=True, spacing=4),
                    ft.Row([self.t("औसत", 12, c["MUTED"])] + [self.chip(str(n), cf.get("max_avg") == n, lambda s=s, n=n: self.set_draft(s, "max_avg", n)) for n in AVGS], wrap=True, spacing=4)]
             if p["safe"]:
-                row.append(self.t("चाहिए $%.0f (%s) • स्टॉप पर घाटा करीब $%.0f (%s) • liq %.1f%% दूर (स्टॉप %d%% पर)" % (p["need"], _r(p["need"]), p["loss"], _r(p["loss"]), p["liq"], cf["range"]),
+                row.append(self.t("औसत भरने को $%.0f (%s) • स्टॉप पर घाटा करीब $%.0f (%s) • liq %.1f%% दूर (स्टॉप %d%% पर)" % (p["need"], _r(p["need"]), p["loss"], _r(p["loss"]), p["liq"], cf["range"]),
                                   12, c["WHITE"]))
             else:
                 row.append(self.t("✕ liq स्टॉप से पहले (%.1f%% पर, %d औसत के बाद) • यह जोड़ी नहीं चलेगी%s" % (
