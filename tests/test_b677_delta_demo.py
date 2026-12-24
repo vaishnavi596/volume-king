@@ -439,7 +439,7 @@ class B677DemoTests(unittest.TestCase):
             self.assertIsNone(st["sides"]["L"]["key_err"])
 
     # ---------- B681: range on a running trade + safety
-    def test_b678_money_based_wide_range_adds_margin(self):
+    def test_b681_money_based_wide_range_adds_margin(self):
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=15, range=20), "S": dict(lev=15, range=20, on=False)}, "trade_loss_cap": 500})
             L.model_margin, L.lev = True, 15
@@ -453,7 +453,7 @@ class B677DemoTests(unittest.TestCase):
             self.assertGreater(d.sides["L"]["margin_added"], 0)
             self.assertTrue(any(o.get("stop_order_type") for o in L.orders_))
 
-    def test_b678_range_change_on_running_trade(self):
+    def test_b681_range_change_on_running_trade(self):
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=15), "S": dict(lev=10, range=15, on=False)}, "trade_loss_cap": 500})
             cmd(tmp, "demo_on")
@@ -479,7 +479,7 @@ class B677DemoTests(unittest.TestCase):
             both(d, L, S, 94)
             self.assertEqual(L.size, 0)
 
-    def test_b678_widening_past_the_loss_cap_waits_for_second_yes(self):
+    def test_b681_widening_past_the_loss_cap_waits_for_second_yes(self):
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=10), "S": dict(lev=10, range=10, on=False)}, "trade_loss_cap": 100})
             cmd(tmp, "demo_on")
@@ -497,7 +497,7 @@ class B677DemoTests(unittest.TestCase):
             both(d, L, S, 100)
             self.assertEqual(d.sides["L"]["range_now"], 30)
 
-    def test_b678_stop_that_cannot_be_placed_closes_the_side(self):
+    def test_b681_stop_that_cannot_be_placed_closes_the_side(self):
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp)
             L.fail_stop = True
@@ -509,7 +509,7 @@ class B677DemoTests(unittest.TestCase):
             st = json.load(open(os.path.join(tmp, "state.json")))
             self.assertTrue(any("स्टॉप नहीं लगा" in e[1] if isinstance(e, (list, tuple)) else "स्टॉप नहीं लगा" in str(e) for e in st["events"]))
 
-    def test_b678_doubled_stop_is_removed_and_stale_price_blocks(self):
+    def test_b681_doubled_stop_is_removed_and_stale_price_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp)
             cmd(tmp, "demo_on")
@@ -527,7 +527,7 @@ class B677DemoTests(unittest.TestCase):
             self.assertEqual(L.size, 0)
             self.assertIn("पुराना", d.sides["L"]["block"])
 
-    def test_b678_total_loss_limit_stops_new_entries(self):
+    def test_b681_total_loss_limit_stops_new_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp, {"total_loss": 50})
             d.sides["L"]["pnl"], d.sides["S"]["pnl"] = -30.0, -25.0
@@ -536,13 +536,13 @@ class B677DemoTests(unittest.TestCase):
             self.assertEqual((L.size, S.size), (0, 0))
             self.assertIn("कुल घाटा", d.sides["L"]["block"])
 
-    def test_b678_ladder_loss_numbers(self):
+    def test_b681_ladder_loss_numbers(self):
         anm = dd.clean_side({"lev": 15, "range": 35, "max_avg": 10, "base": 15, "avg": 11})
         self.assertAlmostEqual(dd.ladder_loss(anm)["loss"], 587, delta=3)
         self.assertGreater(dd.ladder_loss(anm)["extra"], 0)
         self.assertEqual(dd.ladder_loss(dd.clean_side({"lev": 15, "range": 10, "max_avg": 10}))["extra"], 0)
 
-    def test_b678_paper_topup_keeps_stop_before_liquidation(self):
+    def test_b681_paper_topup_keeps_stop_before_liquidation(self):
         import crypto_engine as ce
         cfg = {"lev": 15, "base": 15.0, "avg": 11.0, "mult": 1.1, "max_avg": 10, "steps": [30 / 10.5], "tp_floor": 1.6, "tp_target": 1.6,
                "part_tp": 0.0, "cooldown": 15, "guard": False, "stop_pct": 30, "fee_pct": 0.059, "wallet_side": 650.0, "fixed_tp": True}
