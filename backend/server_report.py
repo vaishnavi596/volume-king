@@ -1302,7 +1302,19 @@ def _bg_line(base):
             wtxt = dt.strftime("%d%b %H:%M")
         except (ValueError, IndexError):
             wtxt = when[:24]
-        return "BG|%s|%s|%s" % (wtxt, res, files)
+        extra = ""
+        try:   # B676: the script's own account of the run (backup-last.json): last good run, failed / held / missing, free disk and memory
+            with open(os.path.join(base, "backup-last.json"), "r", encoding="utf-8") as fh:
+                st = json.load(fh)
+            g = st.get("good_at")
+            gtxt = datetime.fromtimestamp(g, IST).strftime("%d%b %H:%M") if isinstance(g, (int, float)) else "-"
+            extra = "|good=%s|ok%s|fail%d|held%d|miss%d|disk%sG|mem%sM" % (gtxt, st.get("ok"), len(st.get("fail") or []), len(st.get("held") or []),
+                                                                     len(st.get("missing") or []), st.get("disk_free_gb"), st.get("mem_avail_mb"))
+            if st.get("fail") or st.get("held"):
+                extra += "|" + ",".join((st.get("fail") or []) + ["H:" + x for x in (st.get("held") or [])])[:120]
+        except (OSError, ValueError, TypeError):
+            pass
+        return "BG|%s|%s|%s%s" % (wtxt, res, files, extra)
     except Exception as exc:
         return "BG|पढ़ नहीं सके (%s)" % type(exc).__name__
 

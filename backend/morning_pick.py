@@ -468,6 +468,17 @@ class MorningBot:
     def path(self, name):
         return os.path.join(self.base, name)
 
+    def _keep(self, name, rows):
+        """B676: append-only lines (one JSON a line) - what is written here is never cut or rewritten."""
+        try:
+            fn = self.path(name)
+            os.makedirs(os.path.dirname(fn), exist_ok=True)
+            with open(fn, "a", encoding="utf-8") as fh:
+                for r in rows:
+                    fh.write(json.dumps(r, separators=(",", ":"), default=str) + "\n")
+        except Exception:
+            pass
+
     def save(self, now, force=True):
         if self.base and (force or now - self.saved >= 30):
             self.saved = now
@@ -508,6 +519,8 @@ class MorningBot:
         d = day_of(now)
         with self.lock:
             if self.spread_day != d:
+                if self.spread_day and self.spread and self.base:   # B676: the finished day's bid-ask gaps go to morning-spread-days.jsonl before the new day starts
+                    self._keep("morning-spread-days.jsonl", [{"day": self.spread_day, "names": {k: [sorted(x)[len(x) // 2], len(x)] for k, x in self.spread.items() if x}}])
                 self.spread_day, self.spread = d, {}
             v = self.spread.setdefault(name, [])
             v.append(round(float(spr), 3))
@@ -778,6 +791,8 @@ class MorningBot:
             t["hold"] = [t["net"], h.get("net") if "out" in h else None]
         self.s["closed"].append({"d": t["d"], "n": t["n"], "s": t["s"], "real": bool(t.get("id")), "miss": t.get("miss"), "x": t.get("x"), "in": t["in"], "lot": t["lot"], "net": t["net"],
                                  "cost": t["cost"], "gap": t["gap0"], "why": why, "two": t.get("two"), "h": h.get("net") if "out" in h else None, "low": t["low"], "hl": h.get("low") if "out" in h else None})
+        if self.base and len(self.s["closed"]) > 1500:   # B676: the cut rows go to keep/morning-closed-YYYYMM.jsonl first
+            self._keep(os.path.join("keep", "%s-closed-%s.jsonl" % (self.state_file.split("-")[0], datetime.fromtimestamp(now, IST).strftime("%Y%m"))), self.s["closed"][:-1500])
         del self.s["closed"][:-1500]
         self.save(now)
 

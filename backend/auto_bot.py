@@ -258,6 +258,23 @@ FIVE_S, FIVE_FRESH_S, FIVE_NO_BID_S = 300, 5.0, 30   # B673 (owner 24 Dec 11:34 
 TEN_STOP, TEN_TARGET, TEN_MARKS = 10.0, 7.0, (-7, 5, 7)   # B674 (owner 24 Dec 11:50 "दोनों रिकॉर्ड करो"): one followed record (S10) gives two lines - stop 10 / target 7, and stop 10 / target 5 from its first +5% touch
 PLAIN_KINDS = ("I5", "RD", "RX", "S15", "X5", "S10")   # B667: records with nothing but stop, target and 15:15, followed every 3 s
 TWIN_KEEP = int(os.environ.get("BOTKING_TWIN_KEEP", "1200"))   # B668 (owner 23 Dec): was 400 - a busy day (53 trades by 12:37 x ~8 shadows) filled it by noon and the day's K lines lost the morning
+
+
+def keep_rows(base_path, kind, rows, now=None):
+    """B676 (owner 24 Dec "रिपोर्ट रहे, पीछे से हटे नहीं"): rows cut from a capped list go first to an append-only month file beside it
+    (keep/<kind>-YYYYMM.jsonl, sent by the nightly backup) - nothing recorded is lost. Never raises."""
+    if not base_path or not rows:
+        return 0
+    try:
+        d = os.path.join(os.path.dirname(os.path.abspath(base_path)), "keep")
+        os.makedirs(d, exist_ok=True)
+        fn = os.path.join(d, "%s-%s.jsonl" % (kind, datetime.fromtimestamp(now or time.time(), IST).strftime("%Y%m")))
+        with open(fn, "a", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, separators=(",", ":"), default=str) + "\n")
+        return len(rows)
+    except Exception:
+        return 0
 REV_PCT = 5.0   # B667 (owner 23 Dec 12:58): the reversed record has the same distance on both sides
 TWIN_BE_PCT = float(os.environ.get("BOTKING_TWIN_BE_PCT", "3") or 0)   # B571: the AP twin of every real trade now records the OLD rule (stop to entry at +3%) so the two can still be compared
 NOPROG_S, NOPROG_WIN_S, NOPROG_PEAK_PCT = 900, 1500, 1.0   # B484: 15 min in and the peak never reached +1% -> out (trades held 15-60 min lost 3x more)
@@ -1887,6 +1904,7 @@ class AutoBot:
                     j["da"]["R"] = int(now - br["t"])
         except Exception:
             pass
+        keep_rows(self.path, "journal", self.state["journal"][:-600], now)   # B676: the cut trades go to keep/journal-YYYYMM.jsonl first
         del self.state["journal"][:-600]   # B379: was 40 - every bot trade of many days keeps its path/events
 
     def _jtick(self, open_ids, now):
