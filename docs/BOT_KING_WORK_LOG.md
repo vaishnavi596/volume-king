@@ -3809,3 +3809,10 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Phone Doctor: WATCHLIST_FAIR_REFRESH, CONTINUOUS_QUOTE_AND_CANDLE_FRESHNESS, HISTORICAL_INDICATOR_RUNTIME, HISTORICAL_INDEX_WORKER and QUOTE_TIMESTAMP_OBSERVATION (the same old time mark) are not counted while the server feeds the app and the phone's own scan is off; with status ERROR they still show. All server checks and the price-coverage, connection, app-error checks stay.
 - Home: a tap on the Doctor line opens every error / warning by name (kept with the last check, so a reopened app shows them too).
 - No vote, trade, stop, target or record changed. Tests: test_v3_b678_old_signal_lane.py, test_v3_b678_doctor_names.py.
+
+## B679 (24 Dec 2026, owner "हाँ, दोनों लगा दो" 15:11 IST) [after close]
+- Found by the full scan of 24 Dec (107 rules, bot-king/deep-scan-2026-12-24.md).
+- BSE share option: with 0-1 day to its expiry the bot takes the next listed one, the same rule the indices have since B568 (`auto_strikes`, switch BOTKING_BSE_NEXT_EXP, default on). First use 28 and 29 Dec 2026. Price floor and money cap are judged on the new contract; no price = no trade, never a fall back to the expiring one. The chain call and other shares stay on the nearest expiry; the 09:31 list already rolls at 3 days.
+- Bot switched off: only new entries stop. A trade the bot had opened is still closed 15:15-15:35 by `_eod_exit` (`_eod_when_off`); before, step() returned first and it stayed overnight. Board taps the owner keeps overnight stay as they are.
+- Tests: test_v3_b679_expiry_and_off_exit.py.
+- test_v3_b667_gateway.py failed only when GitHub ran it between 15:15 and 15:35 IST (the real square-off closed its trades); the test no longer depends on the hour. The square-off itself has its own tests.
