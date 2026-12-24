@@ -1310,8 +1310,9 @@ def _bg_line(base):
             gtxt = datetime.fromtimestamp(g, IST).strftime("%d%b %H:%M") if isinstance(g, (int, float)) else "-"
             extra = "|good=%s|ok%s|fail%d|held%d|miss%d|disk%sG|mem%sM" % (gtxt, st.get("ok"), len(st.get("fail") or []), len(st.get("held") or []),
                                                                      len(st.get("missing") or []), st.get("disk_free_gb"), st.get("mem_avail_mb"))
-            if st.get("fail") or st.get("held"):
-                extra += "|" + ",".join((st.get("fail") or []) + ["H:" + x for x in (st.get("held") or [])])[:120]
+            if st.get("fail") or st.get("held") or st.get("missing"):   # B683: the missing ones by name too (M:), short
+                extra += "|" + ",".join((st.get("fail") or []) + ["H:" + x for x in (st.get("held") or [])]
+                                        + ["M:" + x.replace("paper_state.json", "ps").replace(".jsonl", "").replace(".json", "") for x in (st.get("missing") or [])])[:160]
         except (OSError, ValueError, TypeError):
             pass
         return "BG|%s|%s|%s%s" % (wtxt, res, files, extra)

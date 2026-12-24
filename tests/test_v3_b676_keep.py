@@ -169,7 +169,7 @@ class ReportLine(unittest.TestCase):
     def test_bg_line_reads_backup_last(self):
         import server_report as sr
         with tempfile.TemporaryDirectory() as d:
-            json.dump({"at": 1798134000, "ok": 24, "fail": [], "held": ["tape.json"], "missing": ["a", "b"], "good_at": 1798134000,
+            json.dump({"at": 1798134000, "ok": 24, "fail": [], "held": ["tape.json"], "missing": ["morning-card.json", "paper_state.json.top5.json"], "good_at": 1798134000,
                        "disk_free_gb": 31.2, "mem_avail_mb": 410}, open(os.path.join(d, "backup-last.json"), "w"))
             import subprocess
             real = subprocess.run
@@ -180,7 +180,7 @@ class ReportLine(unittest.TestCase):
             finally:
                 subprocess.run = real
             self.assertTrue(line.startswith("BG|24Dec 23:43|ok|2 फ़ाइल|good=24Dec"), line)
-            self.assertIn("|ok24|fail0|held1|miss2|disk31.2G|mem410M|H:tape.json", line)
+            self.assertIn("|ok24|fail0|held1|miss2|disk31.2G|mem410M|H:tape.json,M:morning-card,M:ps.top5", line)
         src = (ROOT / "backend" / "server_report.py").read_text(encoding="utf-8")
         self.assertIn('"backup-last.json"', src)
 
