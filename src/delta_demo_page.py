@@ -590,9 +590,12 @@ class DemoPanel:
         ft, c = self.ft, self.c
         have = st.get("keys") or {}
         status = [self.t("Demo खाते की key (हर तरफ़ अलग सब-अकाउंट, या अलग Demo खाता)", 13, c["GOLD"], True),
-                  self.t("LONG: %s • SHORT: %s" % ("जुड़ी ✓" if have.get("L") else "नहीं", "जुड़ी ✓" if have.get("S") else "नहीं"), 13, c["WHITE"], True),
+                  *[self.t("%s key: %s" % ("LONG" if x == "L" else "SHORT", self.key_word(st, x)), 13,
+                           c["GREEN"] if self.key_word(st, x).startswith("चल रही") else (c["RED"] if "नहीं मान" in self.key_word(st, x) else c["WHITE"]), True)
+                    for x in ("L", "S")],
                   *[self.t("%s key: Delta खाता id %s" % ("LONG" if x == "L" else "SHORT", u), 12, c["MUTED"])
-                    for x, u in ((x, ((st.get("sides") or {}).get(x) or {}).get("uid")) for x in ("L", "S")) if u],
+                    for x, u in ((x, ((st.get("sides") or {}).get(x) or {}).get("uid")) for x in ("L", "S"))
+                    if u and ((st.get("sides") or {}).get(x) or {}).get("key_state", "ok") == "ok"],
                   *[self.t("%s key: %s" % ("LONG" if x == "L" else "SHORT", e), 12, c["RED"], True)
                     for x, e in ((x, ((st.get("sides") or {}).get(x) or {}).get("key_err")) for x in ("L", "S")) if e],
                   self.t("key और secret सिर्फ़ यहीं डालें, चैट में कभी नहीं। भेजने के बाद ये फ़ोन पर नहीं रहतीं और वापस नहीं दिखतीं।", 11, c["MUTED"])]
@@ -608,11 +611,43 @@ class DemoPanel:
                     name = "LONG" if s == "L" else "SHORT"
                     f = (mk("%s key" % name), mk("%s secret" % name))
                     self.key_fields[s] = f
-                rows += [f[0], f[1], self.btn("%s key भेजें" % ("LONG" if s == "L" else "SHORT"), lambda s=s: self.ask_keys(s), expand=False)]
+                rows += [f[0], f[1], ft.Row([self.btn("%s key भेजें" % ("LONG" if s == "L" else "SHORT"), lambda s=s: self.ask_keys(s)),
+                                             self.btn("key हटाओ", lambda s=s: self.ask_remove_key(s), color=c["RED"])], spacing=6)]
             self._keys_box = self.box(rows)
         elif not self.keys_editing():
             self._keys_status.controls = status
         return [self.fold("keys", "Demo key जोड़ें", [self._keys_box], default_open=not (have.get("L") and have.get("S")))]
+
+    def key_word(self, st, s):
+        """B684: the real state of one side's key - from the Demo service when it reports it, else from the saved-key flag"""
+        sd = (st.get("sides") or {}).get(s) or {}
+        ks = sd.get("key_state")
+        saved = bool((st.get("keys") or {}).get(s))
+        if ks is None:
+            ks = ("refused" if sd.get("key_err") else "wait") if saved else "none"
+        if not saved and ks != "none" and st.get("keys") is not None:
+            ks = "none"   # the key file has no key for this side any more
+        return {"ok": "चल रही ✓ (Delta जवाब दे रहा है)", "refused": "सहेजी है, पर Delta नहीं मान रहा",
+                "wait": "सहेजी है, Delta के जवाब का इंतज़ार", "none": "नहीं"}[ks]
+
+    def ask_remove_key(self, s):
+        sd = ((self.state or {}).get("sides") or {}).get(s) or {}
+        name = "LONG" if s == "L" else "SHORT"
+        if sd.get("open") or int(sd.get("orders") or 0) > 0:
+            self.snack("%s पर Demo सौदा या ऑर्डर खुला है: पहले उसे बंद करें, फिर key हटेगी" % name)
+            return
+        self.confirm("%s key हटाएँ?" % name, "सर्वर से यह key मिट जाएगी। Delta पर आपकी key वैसी ही रहती है; वहाँ भी हटाना हो तो Delta में हटाएँ।",
+                     lambda: self.page.run_task(self.remove_key, s))
+
+    async def remove_key(self, s):
+        out = await asyncio.to_thread(self.gw.demo_keys_remove, s)
+        if out.get("ok"):
+            self.snack("key हटा दी • कुछ सेकंड में 'नहीं' दिखेगा")
+        elif out.get("reason") == "OPEN_TRADE":
+            self.snack("उस तरफ़ सौदा या ऑर्डर खुला है: key नहीं हटी")
+        else:
+            self.snack("key नहीं हटी: %s" % (out.get("reason") or out.get("detail") or "?"))
+        await self.refresh()
 
     def ask_keys(self, s):
         k, sec = self.key_fields[s][0].value or "", self.key_fields[s][1].value or ""
