@@ -803,7 +803,7 @@ def _layout_faults(ft, ctrl):
 class B677HotfixPageStates(B677PageTests):
     """B677 hotfix (24 Dec, phone 1385): the LONG card drew one endless grey block with no key and no trade."""
 
-    def _panel(self, st):
+    def _panel(self, st, draft=None):
         sys.path.insert(0, os.path.join(ROOT, "src"))
         import flet as ft
         import delta_demo_page as dp
@@ -815,7 +815,10 @@ class B677HotfixPageStates(B677PageTests):
             def open(self, *a):
                 pass
         cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER", "CALL", "PUT")}
-        p = dp.DemoPanel(ft, Page(), object(), cols, lambda: False, cache={"demo_state": st})
+        cache = {"demo_state": st}
+        if draft:
+            cache["demo_draft"] = draft
+        p = dp.DemoPanel(ft, Page(), object(), cols, lambda: False, cache=cache)
         p.paint()
         return ft, p
 
@@ -830,8 +833,17 @@ class B677HotfixPageStates(B677PageTests):
                 "one_side_open_with_warning": open_one, "stale_or_missing_fields": stale}
 
     def test_no_card_can_draw_the_endless_grey_box(self):
-        for name, st in self._states().items():
-            ft, p = self._panel(st)
+        wide = {"sides": {"L": {"lev": 15, "range": 35, "max_avg": 10}, "S": {"lev": 10, "range": 5, "max_avg": 12}}, "rest_avg": 2, "day_loss": 40, "ceiling": 600,
+                "trade_loss_cap": 100, "total_loss": 100}
+        four = self._state()
+        four["sides"]["L"].update({"open": True, "run_range": 15, "choices": {"35": {
+            "A": {"need": 616, "money": 300, "short": 316, "loss": 609, "avg": 94.6, "be_pct": 3.9, "fits": False, "text": "a"},
+            "B": {"na": "x"}, "C": {"need": 869, "money": 300, "short": 569, "loss": 854, "avg": 84.2, "be_pct": -7.4, "fits": False, "text": "c"},
+            "D": {"need": 280, "money": 290, "short": 0, "loss": 275, "avg": 94.6, "be_pct": 3.9, "fits": True, "part": 55, "keep": 5, "booked": -9.5, "text": "d"}}},
+            "widened": 1, "margin_added": 20.0, "short": 15.0, "hold_why": "x"})
+        cases = [(n, st, None) for n, st in self._states().items()] + [(n + "+wide_draft", st, wide) for n, st in self._states().items()] + [("b682_four_ways", four, wide)]
+        for name, st, draft in cases:
+            ft, p = self._panel(st, draft)
             self.assertEqual(_layout_faults(ft, p.control), [], name)
 
     def test_no_key_page_reaches_the_short_card_and_key_box(self):

@@ -415,7 +415,7 @@ class DemoPanel:
             ok = bool(x.get("fits"))
             rows.append(self.t(line + ("" if ok else " • पैसा कम: $%.0f" % x.get("short", 0)), 12, c["WHITE"] if ok else c["MUTED"]))
             if ok:
-                rows.append(self.btn("%s चुनें" % titles[k].split(" • ")[0], lambda k=k, x=x: self.ask_plan(s, int(cf["range"]), k, x)))
+                rows.append(self.btn("%s चुनें" % titles[k].split(" • ")[0], lambda k=k, x=x: self.ask_plan(s, int(cf["range"]), k, x), expand=False))
         return [self.box(rows)]
 
     def ask_plan(self, s, rng, k, x):

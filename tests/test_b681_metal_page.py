@@ -95,3 +95,19 @@ class B681Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class B681CryptoLayout(unittest.TestCase):
+    """no expanding child in a Column or a wrapping Row on the crypto pages (that is Flutter's endless grey box in a release build)"""
+
+    def test_every_crypto_page_lays_out(self):
+        import test_b677_delta_demo as t677
+        import flet as ft
+        import crypto_page
+        _ft, _p, st = t623.B629Tests()._panel({})
+        cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER", "LIVE", "STALE")}
+        for kind in ("dash", "hedge", "filter", "metal"):
+            for state in (st, {}):
+                p = crypto_page.CryptoPanel(ft, object(), object(), cols, lambda: False, cache={"state": state}, kind=kind)
+                p.paint()
+                self.assertEqual(t677._layout_faults(ft, p.control), [], kind)
