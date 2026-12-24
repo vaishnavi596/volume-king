@@ -251,7 +251,9 @@ class Client:
             return {"total": 0.0, "avail": 0.0, "asset": "-"}
         # B677: orders are margined in USD; if Delta ever sends the wallet in INR, turn it into USD at Delta's rate
         k = 1.0 / INR_PER_USD if sym(best) == "INR" else 1.0
-        return {"total": float(best.get("balance") or 0) * k, "avail": float(best.get("available_balance") or 0) * k, "asset": sym(best)}
+        uid = best.get("user_id")   # B677: which Delta account this key reads (shown on the page; two sides on one account are refused)
+        return {"total": float(best.get("balance") or 0) * k, "avail": float(best.get("available_balance") or 0) * k, "asset": sym(best),
+                "uid": str(uid) if uid not in (None, "") else None}
 
     # -- writes (testnet only)
     def set_leverage(self, pid, lev):
@@ -654,14 +656,28 @@ class Demo:
                     self.hist.append((int(self.now()), self.px))
                     self.hist = self.hist[-1500:]
                 same = self.same_key()
-                for s in ("L", "S"):
+                for s in ("L", "S"):   # B677: read both accounts first, so two keys of one account are caught before any order
                     c = self.clients.get(s)
                     self.key_err[s] = None
+                    if c and c.ok() and not same:
+                        try:
+                            self.bal[s] = c.balance()
+                        except DeltaError as exc:
+                            self.key_err[s] = key_problem(str(exc))
+                            if not self.key_err[s]:
+                                raise
+                ul, us = (self.bal.get("L") or {}).get("uid"), (self.bal.get("S") or {}).get("uid")
+                one = bool(ul and ul == us)
+                for s in ("L", "S"):
+                    c = self.clients.get(s)
                     if same:
                         self.key_err[s] = "LONG और SHORT में एक ही key: हर तरफ़ अलग सब-अकाउंट या अलग Demo खाता चाहिए"
                         continue
-                    if c and c.ok() and self.px:
-                        try:   # B677: one side's bad key never stops the other side
+                    if one:
+                        self.key_err[s] = "LONG और SHORT की key एक ही खाते (id %s) की हैं: key बनाते समय Account Name में अलग सब-अकाउंट चुनें" % ul
+                        continue
+                    if c and c.ok() and self.px and not self.key_err[s]:
+                        try:   # one side's bad key never stops the other side
                             self.manage(s)
                         except DeltaError as exc:
                             self.key_err[s] = key_problem(str(exc))
@@ -697,7 +713,7 @@ class Demo:
                        "spare": round((bal or {}).get("total", 0) - need, 2) if bal else None, "unfunded": sd.get("unfunded") or [],
                        "warn": sd.get("warn"), "warn_since": sd.get("warn_since") or 0, "block": sd.get("block", ""), "mismatch": sd.get("mismatch", ""),
                        "pnl": round(sd["pnl"], 2), "cycles": sd["cycles"], "tp_n": sd["tp"], "stops": sd["stops"], "manual": sd["manual"],
-                       "key": bool(self.clients.get(s) and self.clients[s].ok()), "key_err": self.key_err.get(s)}
+                       "key": bool(self.clients.get(s) and self.clients[s].ok()), "key_err": self.key_err.get(s), "uid": (bal or {}).get("uid")}
         cmp = {}
         cpx = getattr(self, "cmp_px", None)
         for s, sd in (self.cmp or {}).items():
