@@ -498,7 +498,8 @@ class Demo:
         if not self.price_file:
             return None
         try:   # B677 hotfix: read (and parse) the shared file only when it changed - small memory and CPU while idle
-            mt = os.stat(self.price_file).st_mtime
+            stt = os.stat(self.price_file)
+            mt = (stt.st_ino, stt.st_mtime_ns, stt.st_size)   # B685: a file rewritten within the same clock tick still counts as changed
         except OSError:
             return None
         if getattr(self, "_row_mt", None) == mt:

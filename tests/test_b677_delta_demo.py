@@ -1306,3 +1306,51 @@ class B685EveryFoldStaysOpen(B677HotfixPageStates):
                 self.assertTrue(cache.get("fold_" + n), (kind, n))
         src = open(os.path.join(ROOT, "src", "crypto_page.py"), encoding="utf-8").read()
         self.assertEqual(src.count("ExpansionTile("), 1)   # only inside fold()
+
+
+
+class B685LeverageChip(B677HotfixPageStates):
+    """B685 (owner 24 Dec 21:25 "सेटिंग में जाकर लीवरेज बदल रहा हूँ ... 15 का 15 ही रह रहा है"): after a close, Demo off, tap 10x on both sides, apply"""
+
+    def test_tap_10x_shows_and_is_saved(self):
+        import asyncio as aio
+        st = self._states()["keys_no_trade"]
+        st = json.loads(json.dumps(st))
+        st["demo_on"] = False
+        for s in ("L", "S"):
+            st["sides"][s].update(bal={"total": 99.6, "avail": 99.6}, key=True, cf={"on": True, "lev": 15, "range": 10, "max_avg": 8})
+        st["settings"] = {"sides": {s: {"on": True, "lev": 15, "range": 10, "max_avg": 8} for s in ("L", "S")}, "rest_avg": 2, "day_loss": 40, "ceiling": 800}
+        ft, p = self._panel(st)
+        tile = p.folds["settings"]
+        saved, msgs = {}, []
+
+        class GW:
+            connected = True
+
+            def demo_settings_save(self, body):
+                saved["b"] = body
+                return {"ok": True}
+
+            def demo_state(self):
+                return st
+        p.gw = GW()
+        p.page.run_task = lambda fn, *a: aio.run(fn(*a))
+        p.snack = msgs.append
+        p.confirm = lambda title, text, fn: fn()
+
+        def chips(ctrl, out):
+            if isinstance(ctrl, ft.Container) and isinstance(ctrl.content, ft.Text) and ctrl.on_click:
+                out.append(ctrl)
+            for k in ctrl._get_children():
+                chips(k, out)
+        cs = []
+        chips(tile, cs)
+        for c in [c for c in cs if c.content.value == "10x"]:
+            c.on_click(None)
+        cs = []
+        chips(p.folds["settings"], cs)
+        self.assertIs(p.folds["settings"], tile)
+        self.assertEqual([c.content.weight for c in cs if c.content.value == "10x"], [ft.FontWeight.BOLD] * 2)   # the chip shows it inside the fold
+        p.ask_apply()
+        self.assertEqual([saved["b"]["sides"][s]["lev"] for s in ("L", "S")], [10, 10])
+        self.assertIn("सेटिंग लग गई", msgs)
