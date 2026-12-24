@@ -28,7 +28,7 @@ class ArmWatchTests(unittest.TestCase):
         self.assertIn("no capacity", st["line"])
 
     def test_old_last_file_falls_back_to_journal(self):
-        now = time.time()
+        now = 1797253200   # B672: a fixed Monday 18:30 IST - with the real clock this failed whenever the gate ran in market hours
         with open(os.path.join(self.d, "arm-last.json"), "w") as f:
             json.dump({"at": int(now) - 3600, "msg": "old"}, f)
         st = arm_watch.status(now=now, home=self.d, journal=lambda: "13 Dec 17:01:02 try 1 - no capacity (1x3)")
