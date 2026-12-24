@@ -283,7 +283,7 @@ class B677DemoTests(unittest.TestCase):
             cmd(tmp, "demo_on")
             d.tick()
             self.assertEqual(L.size, 0)
-            self.assertIn("घाटा", d.sides["L"]["block"])   # B678: 15x/20% is no longer refused for liquidation, only for the loss cap
+            self.assertIn("घाटा", d.sides["L"]["block"])   # B679: 15x/20% is no longer refused for liquidation, only for the loss cap
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp)
             L.bal = S.bal = 100.0   # less than the $190 the 10 averages need
@@ -438,7 +438,7 @@ class B677DemoTests(unittest.TestCase):
             self.assertEqual(st["sides"]["S"]["uid"], "777")
             self.assertIsNone(st["sides"]["L"]["key_err"])
 
-    # ---------- B678: range on a running trade + safety
+    # ---------- B679: range on a running trade + safety
     def test_b678_money_based_wide_range_adds_margin(self):
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=15, range=20), "S": dict(lev=15, range=20, on=False)}, "trade_loss_cap": 500})
@@ -638,7 +638,7 @@ class B677PageTests(unittest.TestCase):
         st = self._state()
         draft = {"sides": {"L": {"lev": 15, "range": 20, "max_avg": 10}, "S": {"lev": 10, "range": 15, "max_avg": 10}}, "rest_avg": 2, "day_loss": 40, "ceiling": 600}
         j, _f, p = self._page_texts(st, draft)
-        self.assertIn("margin +$83 जुड़ेगा", j)               # B678: 15x/20% runs when the account carries it
+        self.assertIn("margin +$83 जुड़ेगा", j)               # B679: 15x/20% runs when the account carries it
         self.assertIn("दूसरी बार पूछेगा", j)                  # loss at the stop above the per-trade cap
         self.assertIn("लीवरेज 10x → 15x (खुला सौदा अपना रखेगा)", j)
         self.assertIn("LONG अभी से: स्टॉप 15% → 20% (पहली entry से)", j)
