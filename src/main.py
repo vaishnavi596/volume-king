@@ -3314,18 +3314,15 @@ def app_main(page:ft.Page):
         except Exception as exc:
             log_error("crypto_section",exc)
             return note("क्रिप्टो पेज नहीं खुला: "+type(exc).__name__)
-    demo_cache=dict(prefs.get("demo_folds") or {}) if isinstance(prefs.get("demo_folds"),dict) else {}   # B685: the Demo page's open/closed parts survive an app restart
-    def demo_fold_saved(k,v):
-        try:
-            f=dict(prefs.get("demo_folds") or {});f[str(k)]=bool(v);prefs["demo_folds"]=f;save()
-        except Exception as exc:log_error("demo_fold_save",exc)
+    demo_cache={}   # B687 (owner 24 Dec 22:19 "फिर से खोलता हूँ तो API की वाला पेज ऑटोमेटिक खुला ही रहता है"): open parts live only while the app runs - every part starts closed on a fresh start
+    if prefs.pop("demo_folds",None) is not None:save()   # B687: the open state B685 kept over a restart is dropped once
     def demo_section(pid=10):
         """B677 (owner 24 Dec "10x, 15%"): the SOL hedge on the Delta TESTNET (Demo, play money) - its own page, apart from paper."""
         try:
             import delta_demo_page
             crypto_gen[0]+=1;gen=crypto_gen[0]
             panel=delta_demo_page.DemoPanel(ft,page,clone_v2_gateway,{"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER,"CALL":CALL,"PUT":PUT,"SCALE":TEXT_SCALES.get(prefs.get("text_scale","M"),0)},
-                                            lambda:current[0]==pid and crypto_gen[0]==gen,log_error,demo_cache,hold=screen_hold,on_fold=demo_fold_saved)
+                                            lambda:current[0]==pid and crypto_gen[0]==gen,log_error,demo_cache,hold=screen_hold)
             live_panel.clear();live_panel.update(panel=panel,pid=pid)
             return panel.start()
         except Exception as exc:

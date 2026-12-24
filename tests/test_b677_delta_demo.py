@@ -1132,7 +1132,8 @@ class B685PageKeepsGoing(B677HotfixPageStates):
         self.assertIn("crypto_watch(True)", src)
         self.assertIn("page.run_task(crypto_watch_loop)", src)
         self.assertIn("if current[0]==10:", src)
-        self.assertIn("hold=screen_hold,on_fold=demo_fold_saved", src)
+        self.assertIn("demo_cache,hold=screen_hold)", src)   # B687: no open state kept over an app restart
+        self.assertIn('prefs.pop("demo_folds",None)', src)
         self.assertIn("kind,hold=screen_hold)", src)
 
 
@@ -1406,3 +1407,46 @@ class B685LeverageChip(B677HotfixPageStates):
         for k in c._get_children():
             self._texts(ft, k, out)
         return out
+
+
+
+class B687FreshStartAllClosed(B677HotfixPageStates):
+    """B687 (owner 24 Dec 22:19): on a fresh app start every Demo part is closed, key boxes empty; during the run they stay as left"""
+
+    def test_fresh_start_closed_running_kept(self):
+        st = self._states()["keys_no_trade"]
+        ft, p = self._panel(st)
+        self.assertEqual({n: t.initially_expanded for n, t in p.folds.items()}, {"keys": False, "settings": False})
+        p.folds["keys"].on_change(type("E", (), {"data": "true"})())
+        p.key_fields["L"][0].value = "abc"
+        import delta_demo_page as dp
+        same_run = dp.DemoPanel(ft, p.page, object(), p.c, lambda: False, cache=p.cache)   # page change / back in the same run
+        same_run.paint()
+        self.assertTrue(same_run.folds["keys"].initially_expanded)
+        fresh = dp.DemoPanel(ft, p.page, object(), p.c, lambda: False, cache={"demo_state": st})   # a fresh app start: empty cache
+        fresh.paint()
+        self.assertFalse(any(t.initially_expanded for t in fresh.folds.values()))
+        self.assertTrue(all(not f.value for pair in fresh.key_fields.values() for f in pair))
+
+
+class B687NoMomentWithoutStop(unittest.TestCase):
+    def test_first_average_fill_never_leaves_the_position_without_a_stop(self):
+        tmp = tempfile.mkdtemp()
+        d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=10, max_avg=8), "S": dict(lev=10, range=10, max_avg=8)}, "rest_avg": 2})
+        real_cancel, gaps = L.cancel, []
+
+        def watch(pid, oid):
+            real_cancel(pid, oid)
+            if L.size and not any(o.get("stop_order_type") for o in L.orders_):
+                gaps.append(oid)   # a stop was removed and none was left
+        L.cancel = watch
+        cmd(tmp, "demo_on")
+        d.tick()
+        size0 = L.size
+        for px in (99.5, 98.8, 98.8, 97.6):
+            clock.t += 30
+            both(d, L, S, px)
+        self.assertGreater(L.size, size0)   # averages filled
+        self.assertEqual(gaps, [])
+        stops = [o for o in L.orders_ if o.get("stop_order_type")]
+        self.assertEqual([int(o["size"]) for o in stops], [L.size])
