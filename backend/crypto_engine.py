@@ -442,7 +442,7 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
     avgp = side_avg(sd)
     gain = (px / avgp - 1) * 100 * (1 if long_ else -1)
     sd["dd"] = min(sd["dd"], gain)
-    # B678 (opt-in, the Demo's record lines): like the Demo, spare wallet money is moved into the position so the stop comes first
+    # B679 (opt-in, the Demo's record lines): like the Demo, spare wallet money is moved into the position so the stop comes first
     if cfg.get("topup") and cfg.get("stop_pct") and sd["first"]:
         sp = sd["first"] * (1 - cfg["stop_pct"] / 100.0) if long_ else sd["first"] * (1 + cfg["stop_pct"] / 100.0)
         hold = abs(avgp - sp) * sd["qty"] + (MAINT + 0.01) * sd["qty"] * sp

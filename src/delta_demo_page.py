@@ -65,7 +65,7 @@ def plan(cf):
 
 
 def ladder_loss(cf):
-    """B678: same as the server (delta_demo.ladder_loss): loss at the stop with every average filled, the margin the position must
+    """B679: same as the server (delta_demo.ladder_loss): loss at the stop with every average filled, the margin the position must
     hold there, and the money needed = the larger of the order margins and that hold (spare money is added as margin)."""
     lev, base, am, mult, n, rng = float(cf["lev"]), float(cf.get("base", 10)), float(cf.get("avg", 7.5)), float(cf.get("mult", 1.1)), int(cf["max_avg"]), float(cf["range"])
     st = rng / (n + 0.5)
@@ -210,7 +210,7 @@ class DemoPanel:
                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)
         safety = st.get("safety")
         rows = [head, mode]
-        if st.get("sides") is not None and safety is not None:   # B678: one line - safe, or what is wrong
+        if st.get("sides") is not None and safety is not None:   # B679: one line - safe, or what is wrong
             rows.append(self.t("सुरक्षित ✓" if not safety else "⚠ " + " • ".join(safety), 13, c["GREEN"] if not safety else c["RED"], True))
         if not st.get("sides"):
             why = st.get("reason") or "डेटा आ रहा है"
@@ -441,7 +441,7 @@ class DemoPanel:
             pass
 
     def money(self, st, s):
-        """B678: money in that side's Delta account (what a range must fit in)"""
+        """B679: money in that side's Delta account (what a range must fit in)"""
         try:
             return float((((st.get("sides") or {}).get(s) or {}).get("bal") or {}).get("total") or 0)
         except (TypeError, ValueError):

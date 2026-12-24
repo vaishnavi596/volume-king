@@ -42,7 +42,7 @@ INR_PER_USD = 85.0   # Delta India's own rupee rate for the wallet
 P5_CF = {"on": True, "lev": 5, "range": 30, "max_avg": 10, "base": 15.0, "avg": 11.0, "mult": 1.1, "tp": 1.6}   # record-only paper line
 SIDE_DEFAULT = {"on": True, "lev": 15, "range": 10, "max_avg": 10, "base": 10.0, "avg": 7.5, "mult": 1.1, "tp": 1.6}   # B677: 2/3 of the Anmol sizes so all 10 averages fit about $150 a side
 DEFAULTS = {"demo_on": False, "rest_avg": 2, "day_loss": 40.0, "ceiling": 600.0, "close_mode": "manual", "cooldown": 15,
-            "trade_loss_cap": 150.0, "total_loss": 200.0, "cap_ok": False,   # B678 safety limits (owner can change on the page)
+            "trade_loss_cap": 150.0, "total_loss": 200.0, "cap_ok": False,   # B679 safety limits (owner can change on the page)
             "sides": {"L": dict(SIDE_DEFAULT), "S": dict(SIDE_DEFAULT)}}
 CMDS = ("demo_on", "demo_off", "close_L", "close_S", "close_all", "mode_manual", "mode_auto", "warn_ok_L", "warn_ok_S")
 WARN_USED = 60.0   # % of the range used
@@ -157,7 +157,7 @@ def plan_check(cf):
 
 
 def ladder_loss(cf, n=None):
-    """B678: loss at the stop with the first entry and n averages filled (all when n is None), fees in - liquidation ignored,
+    """B679: loss at the stop with the first entry and n averages filled (all when n is None), fees in - liquidation ignored,
     because spare money is added to the position as margin (isolated) so the stop comes first. Also the margin the position must
     hold at the stop so it is not liquidated there, and how much has to be added on top of the order margins. Price 100."""
     lev, n = float(cf["lev"]), int(cf["max_avg"] if n is None else n)
@@ -254,7 +254,7 @@ class Client:
         return self.request("GET", "/v2/tickers/%s" % SYMBOL, auth=False)
 
     def change_margin(self, pid, delta):
-        """B678: add (or remove, negative) margin on the open isolated position - moves its liquidation price away.
+        """B679: add (or remove, negative) margin on the open isolated position - moves its liquidation price away.
         Delta's 'Add/Remove position margin'; testnet only like every other call."""
         return self.request("POST", "/v2/positions/change_margin", body={"product_id": pid, "delta_margin": "%.4f" % float(delta)})
 
@@ -355,7 +355,7 @@ class Demo:
         self.p5_worst = float(st.get("p5_worst") or 0.0)
         self.fslot = st.get("fslot") or {}
         self.key_err = {"L": None, "S": None}
-        self.synced = {"L": False, "S": False}   # B678: after a (re)start no new entry until that side was read and matched once
+        self.synced = {"L": False, "S": False}   # B679: after a (re)start no new entry until that side was read and matched once
         self.px_age, self.spread = None, None
         self.demo_on = bool(st.get("demo_on", False))
         self.close_mode = st.get("close_mode") or "manual"
@@ -490,7 +490,7 @@ class Demo:
         pos, ords = c.position(pid), c.orders(pid)
         self.pos[s], self.ords[s] = pos, ords
         self.bal[s] = c.balance()
-        self.synced[s] = True   # B678: this side was read from Delta at least once since the start
+        self.synced[s] = True   # B679: this side was read from Delta at least once since the start
         size = abs(pos["size"])
         wrong_way = (pos["size"] < 0 and s == "L") or (pos["size"] > 0 and s == "S")
         if wrong_way:
@@ -546,7 +546,7 @@ class Demo:
             sd["bal_open"] = sd["bal_open"] if sd["bal_open"] is not None else (self.bal[s]["total"] if self.bal[s] else None)
         if not sd["first"]:
             sd["first"] = pos["entry"]
-        # B678: the running trade keeps the leverage it opened with; the range may change while it runs (owner 24 Dec), but a
+        # B679: the running trade keeps the leverage it opened with; the range may change while it runs (owner 24 Dec), but a
         # widening whose loss at the stop passes the owner's cap waits for the second yes (cap_ok)
         sd.setdefault("lev", cf["lev"])
         sd.setdefault("range_now", cf["range"])
@@ -580,7 +580,7 @@ class Demo:
             try:
                 c.place(pid, size, sell, order_type="market_order", stop_price=sp, stop_type="stop_loss_order", reduce_only=True, tag="bk-stop")
                 sd["no_stop"] = 0
-            except DeltaError as exc:   # B678: a position must never stand without a stop - two failed tries close it
+            except DeltaError as exc:   # B679: a position must never stand without a stop - two failed tries close it
                 sd["no_stop"] = int(sd.get("no_stop") or 0) + 1
                 self.note("⚠ %s स्टॉप नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
                 if sd["no_stop"] >= 2 and not stops:
@@ -662,7 +662,7 @@ class Demo:
         tot, n = int(sd.get("n0") or size), 0
         placed = sd.get("placed") or {}
         for i in range(1, int(cf["max_avg"]) + 1):
-            if str(i) in placed:   # B678: the size actually placed for that level (a range change moves the levels, not the fills)
+            if str(i) in placed:   # B679: the size actually placed for that level (a range change moves the levels, not the fills)
                 tot += int(placed[str(i)])
             else:
                 lp = level_price(sd["first"], cf, s, i)
@@ -761,7 +761,7 @@ class Demo:
                     self.product = any_c.product()
                 tk = any_c.ticker()
                 self.px = float(tk.get("mark_price") or tk.get("close") or 0) or None
-                try:   # B678: no new entry on a stale price or a wide spread
+                try:   # B679: no new entry on a stale price or a wide spread
                     ts = float(tk.get("timestamp") or 0)
                     self.px_age = max(0.0, self.now() - (ts / 1e6 if ts > 1e12 else ts)) if ts else None
                     qd = tk.get("quotes") or {}
@@ -846,7 +846,7 @@ class Demo:
                 "started_at": self.started_at, "cmp": cmp, "cmp_px": cpx, "p5": self.p5_state(cpx), "safety": self.safety(rows)}
 
     def safety(self, rows):
-        """B678: one line at the top - empty list = safe; else what is wrong, most urgent first"""
+        """B679: one line at the top - empty list = safe; else what is wrong, most urgent first"""
         out = []
         for s in ("L", "S"):
             r, sd, name = rows.get(s) or {}, self.sides[s], "LONG" if s == "L" else "SHORT"
