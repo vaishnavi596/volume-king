@@ -13,8 +13,9 @@ WHY = {"tp": "TP", "half": "आधा TP", "stop": "स्टॉप", "liq": "li
 GROUP_NAMES = {"T": "T ट्रेंड", "C": "C रफ़्तार", "F": "F ताक़त", "O": "O पैसा"}
 PRESET_FIELDS = [("base", "शुरू $"), ("avg", "औसत $"), ("mult", "गुणा"), ("max_avg", "अधि. औसत"), ("lev", "लीवरेज"), ("cooldown", "रुकें s"),
                  ("tp_floor", "TP नीचे %"), ("tp_target", "TP लक्ष्य %"), ("part_tp", "आधा TP %"), ("steps", "गिरावट % (कॉमा)")]   # B631: short captions
-KINDS = ("all", "dash", "hedge", "filter", "hset", "pnl")   # B637 (owner 20 Dec): the app shows 3 - dash | hedge | filter (auto bot)
-KIND_TITLES = {"dash": "क्रिप्टो डैशबोर्ड", "hedge": "हेज बोट", "filter": "ऑटो बोट", "hset": "हेज सेटिंग", "pnl": "क्रिप्टो लाभ-हानि"}
+KINDS = ("all", "dash", "hedge", "filter", "hset", "pnl", "metal")   # B680: + "metal" = the gold and silver page   # B637 (owner 20 Dec): the app shows 3 - dash | hedge | filter (auto bot)
+METALS = ("GOLD", "SILVER")   # B680 (owner 24 Dec "हाँ, दोनों कर दो"): gold and silver have their own page; the hedge page keeps BTC, ETH, SOL
+KIND_TITLES = {"metal": "सोना-चाँदी", "dash": "क्रिप्टो डैशबोर्ड", "hedge": "हेज बोट", "filter": "ऑटो बोट", "hset": "हेज सेटिंग", "pnl": "क्रिप्टो लाभ-हानि"}
 COIN_FIELDS = [("lev", "लीवरेज"), ("base", "शुरू $"), ("avg", "औसत $"), ("mult", "गुणा"), ("max_avg", "अधि. औसत"), ("steps", "गिरावट % (कॉमा)"),
                ("tp_floor", "TP नीचे %"), ("tp_target", "TP लक्ष्य %"), ("stop_pct", "स्टॉप % (0=नहीं)"), ("part_tp", "आधा TP %"), ("cooldown", "रुकें s")]
 FB_FIELDS = [("base", "शुरू $"), ("lev", "लीवरेज"), ("atr_mult", "स्टॉप x ATR"), ("rr", "लक्ष्य x स्टॉप"), ("day_loss", "रोज़ घाटा-सीमा $")]
@@ -187,7 +188,7 @@ class CryptoPanel:
         main = main or (self.state or self.cache.get("state") or {}).get("main_track") or self.cache.get("main") or HEDGE[0]
         if self.kind == "filter":
             return "filter_bot"
-        if self.kind in ("hedge", "dash"):
+        if self.kind in ("hedge", "dash", "metal"):
             return "mine"   # B637: every coin's own hedge bot (its own settings and ladder)
         view = self.cache.get("view") if self.cache.get("view") in TRACK_NAMES else main
         return view
@@ -286,10 +287,20 @@ class CryptoPanel:
             pass
 
     # ---------- the live part
+    def page_state(self, st):
+        """B680: the hedge page shows BTC, ETH, SOL and the metal page GOLD, SILVER - same data, every trade kept; the dashboard counts all"""
+        if self.kind not in ("hedge", "metal") or not st.get("coins"):
+            return st
+        keep = (lambda c: c in METALS) if self.kind == "metal" else (lambda c: c not in METALS)
+        out = dict(st)
+        out["coins"] = [r for r in st.get("coins") or [] if keep(r.get("coin"))]
+        out["recent"] = [x for x in st.get("recent") or [] if keep((x or {}).get("coin"))]
+        return out
+
     def paint(self):
         """B628 (owner 20 Dec): bigger text, one row per coin; a tap on a coin opens its full detail (live price, direction, votes,
         both sides, ladder, last trades) right under it. Track compare, closed trades and settings stay folded."""
-        ft, c, st = self.ft, self.c, self.state or {}
+        ft, c, st = self.ft, self.c, self.page_state(self.state or {})
         if not st.get("coins"):
             why = st.get("reason") or st.get("detail") or "डेटा आ रहा है"
             msg = {"DISCONNECTED": "सर्वर से जुड़ा नहीं • Settings में जोड़ें", "CRYPTO_NOT_RUNNING": "क्रिप्टो सेवा अभी शुरू नहीं हुई • सर्वर अपडेट के बाद अपने-आप चलेगी",
@@ -368,13 +379,13 @@ class CryptoPanel:
             pnl = self.fold("pnl", self.t("लाभ-हानि • हेज, ऑटो बोट, कुल और 5 तरीकों की तुलना", 14, c["GOLD"], True),
                             [self.split_pnl(st, view), self.best_worst(st), self.box([self.t("5 तरीकों की तुलना (पीछे चलती है)", 14, c["GOLD"], True)] + rows, pad=8)])
             new = [self.box(top, pad=8), self.dash_tiles(st, view)] + self.capital_box(st) + [self.bot_rows(st, view), pnl, folds]   # B670
-        elif k == "hedge":   # B637: one row per coin; a tap opens that coin's own bot (settings, run/stop, averaging boxes)
+        elif k in ("hedge", "metal"):   # B637: one row per coin; a tap opens that coin's own bot (settings, run/stop, averaging boxes)
             new = ([self.box(stale, pad=8)] if stale else []) + [self.hedge_pnl(st)] + self.warn_box(st, view) + [coins, folds]   # B663: warnings once for all coins
         elif k == "hset":
             new = [self.box([self.t("हेज सेटिंग • बोट चलते हुए भी बदल सकते हैं", 14, c["GOLD"], True),
                                             self.t("बदलाव अगले ऑर्डर से लागू होगा। लीवरेज सिर्फ़ नई पोज़िशन पर लगेगा, खुली पोज़िशन अपना लीवरेज रखेगी।", 12, c["MUTED"])] + stale, pad=8)]
         elif k == "filter":
-            new = ([self.box(stale, pad=8)] if stale else []) + [self.split_pnl(st, "filter_bot").controls[1], coins, folds]
+            new = ([self.box(stale, pad=8)] if stale else []) + [self.split_pnl(st, "filter_bot").controls[1], self.f3_line(st), coins, folds]
         elif k == "pnl":
             new = [self.split_pnl(st, view), self.best_worst(st), self.box([self.t("6 तरीकों की तुलना", 14, c["GOLD"], True)] + rows, pad=8), folds]
         else:
@@ -857,9 +868,40 @@ class CryptoPanel:
                                  alignment=ft.MainAxisAlignment.SPACE_BETWEEN), self.t("हेज %s • ऑटो बोट %s" % (_m(hn), _m(fn)), 12, c["MUTED"])], pad=8)
         return ft.Column([hedge, fbox, total], spacing=6)
 
+    def f3_line(self, st):
+        """B680: the auto bot's record-only twin that opens when 3 of 4 groups agree (own book; not in any total)"""
+        f = st.get("filter3") or {}
+        if not f:
+            return self.t("रिकॉर्ड (3 में से 3 वर्ग): सर्वर अपडेट के बाद", 12, self.c["MUTED"])
+        since = time.strftime("%d %b %H:%M", time.gmtime((f.get("since") or 0) + 19800)) if f.get("since") else "—"
+        n = float(f.get("net") or 0)
+        return self.box([self.t("रिकॉर्ड • 4 में से 3 वर्ग एक तरफ़ हों तो (असली ऑटो बोट 4 में से 4 पर ही चलता है)", 13, self.c["GOLD"], True),
+                         self.t("%s से: नेट %s • सौदे %s • TP %s • स्टॉप %s • खुले %s • फ़ीस $%s • funding %s • किसी कुल में नहीं जुड़ता" % (
+                             since, _m(n), f.get("cycles", 0), f.get("tp", 0), f.get("stops", 0), f.get("open", 0), _f(f.get("fees")), _m(f.get("fund"))),
+                                12, self.c["GREEN"] if n >= 0 else self.c["RED"])], pad=8)
+
     def hedge_pnl(self, st):
-        """B638 (owner 20 Dec): the hedge page's own net P&L box on top, like the auto bot page."""
+        """B638 (owner 20 Dec): the hedge page's own net P&L box on top, like the auto bot page.
+        B680: on the hedge and the metal page the box counts only that page's coins."""
         ft, c = self.ft, self.c
+        if self.kind in ("hedge", "metal"):
+            net = cyc = opn = 0
+            fund = 0.0
+            for r in st.get("coins") or []:
+                for s_ in ("L", "S"):
+                    d = (r.get("mine") or {}).get(s_) or {}
+                    net += float(d.get("net") or 0)
+                    cyc += int(d.get("cycles") or 0)
+                    opn += 1 if d.get("open") else 0
+                    fund += float(d.get("wallet") or 0) + (float(d.get("upnl") or 0) if d.get("open") else 0.0)
+            title = "सोना-चाँदी • paper • नेट" if self.kind == "metal" else "आपका हेज बोट (BTC, ETH, SOL) • नेट"
+            rows = [ft.Row([self.t(title, 14, c["GOLD"], True), self.t(_m(net), 18, c["GREEN"] if net >= 0 else c["RED"], True)],
+                           alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                    self.t("फ़ंड $%s • खुले %s • बंद सौदे %s • डैशबोर्ड के कुल में सब कॉइन" % (_f(fund, 0), opn, cyc), 12, c["MUTED"])]
+            if self.kind == "metal":
+                rows.append(self.t("धीमी चाल: सोना आम दिन ~1.6% चलता है, SOL ~5.3% • सोने की अपनी सेटिंग 5x, रेंज 30%, TP 1% (हर तरफ़ अगले सौदे से)", 12, c["WHITE"]))
+                rows.append(self.t("चाँदी: Delta पर 9 Dec से ही भाव, परख के लिए डेटा कम • सेटिंग जैसी थी", 12, c["MUTED"]))
+            return self.box(rows, pad=8)
         m = st.get("mine") or {}
         n = float(m.get("net") or 0)
         return self.box([ft.Row([self.t("आपका हेज बोट • नेट", 14, c["GOLD"], True), self.t(_m(n), 18, c["GREEN"] if n >= 0 else c["RED"], True)],

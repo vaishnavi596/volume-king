@@ -66,5 +66,5 @@ if __name__ == "__main__":
 class B441ScannerTabHidden(unittest.TestCase):
     def test_scanner_tab_hidden_by_default(self):
         src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn("NAV_ORDER=(0,1,4,2,7,8,9,10)", src)   # B677 + Demo page. B601: Scanner tab not in the bar
+        self.assertIn("NAV_ORDER=(0,1,4,2,7,8,11,9,10)", src)   # B680 + gold/silver page. B677 + Demo page. B601: Scanner tab not in the bar
         self.assertIn('if current[0] not in (0,1,2,4,7,8,9):current[0]=0', src)
