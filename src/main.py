@@ -3301,25 +3301,32 @@ def app_main(page:ft.Page):
     # B623 (owner 19 Dec "ओके ... बिल्ड करें"): one app, two segments. B624 (owner 19 Dec "हाँ, बनाओ"): crypto is its own 5th bottom tab
     # (page 7, Delta public data, PAPER ONLY, src/crypto_page.py, reads only the server's crypto service); NSE Home is back as it was.
     crypto_gen=[0];crypto_cache={}
+    live_panel={}   # B685: the crypto / Demo panel now on screen, so a stopped 5-s loop can be started again
     CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter",10:"demo",11:"metal"}   # B637 (owner 20 Dec): 3 crypto pages - dashboard | hedge | auto bot. B634 (owner 20 Dec "हाँ, ढाँचा बनाओ"): crypto split into five swipe pages
     def crypto_section(kind="dash",pid=7):
         try:
             import crypto_page
             crypto_gen[0]+=1;gen=crypto_gen[0]
             panel=crypto_page.CryptoPanel(ft,page,clone_v2_gateway,{"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER,"LIVE":LIVE,"STALE":STALE,"CALL":CALL,"PUT":PUT,"SCALE":TEXT_SCALES.get(prefs.get("text_scale","M"),0)},
-                                          lambda:current[0]==pid and crypto_gen[0]==gen,log_error,crypto_cache,kind)
+                                          lambda:current[0]==pid and crypto_gen[0]==gen,log_error,crypto_cache,kind,hold=screen_hold)
+            live_panel.clear();live_panel.update(panel=panel,pid=pid)
             return panel.start()
         except Exception as exc:
             log_error("crypto_section",exc)
             return note("क्रिप्टो पेज नहीं खुला: "+type(exc).__name__)
-    demo_cache={}
+    demo_cache=dict(prefs.get("demo_folds") or {}) if isinstance(prefs.get("demo_folds"),dict) else {}   # B685: the Demo page's open/closed parts survive an app restart
+    def demo_fold_saved(k,v):
+        try:
+            f=dict(prefs.get("demo_folds") or {});f[str(k)]=bool(v);prefs["demo_folds"]=f;save()
+        except Exception as exc:log_error("demo_fold_save",exc)
     def demo_section(pid=10):
         """B677 (owner 24 Dec "10x, 15%"): the SOL hedge on the Delta TESTNET (Demo, play money) - its own page, apart from paper."""
         try:
             import delta_demo_page
             crypto_gen[0]+=1;gen=crypto_gen[0]
             panel=delta_demo_page.DemoPanel(ft,page,clone_v2_gateway,{"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER,"CALL":CALL,"PUT":PUT,"SCALE":TEXT_SCALES.get(prefs.get("text_scale","M"),0)},
-                                            lambda:current[0]==pid and crypto_gen[0]==gen,log_error,demo_cache)
+                                            lambda:current[0]==pid and crypto_gen[0]==gen,log_error,demo_cache,hold=screen_hold,on_fold=demo_fold_saved)
+            live_panel.clear();live_panel.update(panel=panel,pid=pid)
             return panel.start()
         except Exception as exc:
             log_error("demo_section",exc)
@@ -12214,6 +12221,8 @@ console.log('BOT KING Lightweight Charts ready');
         try:
             on=ota_next_staged()
             if not on or on in ota_resume_tried or time.time()-app_started_at[0]<60:return
+            if current[0]==10:   # B685 (owner 24 Dec: Demo page kept closing while keys were copied from the Delta app): no self-restart on the Demo page
+                diagnostics.append(time.strftime("%H:%M:%S")+" नया कोड %s: Demo पेज खुला है, ऐप अगली बार खुलने पर नया कोड लेगा"%on);return
             if native.get("bridge") is None or not v3_native.restart_ok(APP_VERSION):return
             ota_resume_tried.add(on)
             diagnostics.append(time.strftime("%H:%M:%S")+" नया कोड %s: ऐप लौटते ही खुद दोबारा खुल रहा है"%on)
@@ -13747,7 +13756,7 @@ console.log('BOT KING Lightweight Charts ready');
     body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=3,on_scroll=remember_scroll,on_scroll_interval=250)   # B601: cards 5 apart
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
-    if current[0] not in (0,1,2,4,7,8,9):current[0]=0   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
+    if current[0] not in (0,1,2,4,7,8,9,10,11):current[0]=0   # B685: Demo (10) and gold/silver (11) reopen after a restart too   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
     async def restore_scroll(i):
         await asyncio.sleep(.05)
         if current[0]==i:
@@ -16266,6 +16275,7 @@ console.log('BOT KING Lightweight Charts ready');
             app_active[0]=True
             lifecycle_background[0]=False
             ota_resume_apply()   # B550
+            crypto_watch(True)   # B685: back from another app - the crypto / Demo page goes on updating
         elif state=="inactive" or state.endswith(".inactive"):
             # Android briefly enters inactive during overlays and focus changes.
             # Only a confirmed background/hidden state should suspend scanning.
@@ -16297,6 +16307,20 @@ console.log('BOT KING Lightweight Charts ready');
                 page.run_task(resume_interrupted_closed_watch_history)
         page.update()
     page.on_app_lifecycle_state_change=lifecycle_changed
+    def crypto_watch(resumed=False):
+        """B685 (owner 24 Dec "पेज अप टू डेट नहीं हो रहा ... नेक्स्ट पेज खोल के फिर वापस आने पर"): if the 5-s loop of the crypto or Demo page
+        on screen has stopped, start it again and write one line in the Doctor list"""
+        try:
+            p,pid=live_panel.get("panel"),live_panel.get("pid")
+            if p is None or pid!=current[0] or not app_active[0] or lifecycle_background[0]:return
+            if p.revive():
+                diagnostics.append(time.strftime("%H:%M:%S")+" पेज %s का ताज़ा होना रुका था, फिर शुरू किया%s"%(pid," (ऐप लौटने पर)" if resumed else ""));del diagnostics[:-60]
+        except Exception as exc:log_error("crypto_watch",exc)
+    async def crypto_watch_loop():
+        while True:
+            await asyncio.sleep(10)
+            crypto_watch()
+    page.run_task(crypto_watch_loop)
     async def conn_tick():
         """B631: the Home connection strip's "N s पहले" moves every 5 s by itself (only that small strip is repainted)."""
         while True:

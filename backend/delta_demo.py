@@ -447,7 +447,7 @@ class Demo:
         self.p5_worst = float(st.get("p5_worst") or 0.0)
         self.fslot = st.get("fslot") or {}
         self.key_err = {"L": None, "S": None}
-        self.key_ok_at = {"L": 0, "S": 0}   # B684: when Delta last answered this side's key (its wallet read worked)
+        self.key_ok_at = {"L": 0, "S": 0}   # B685: when Delta last answered this side's key (its wallet read worked)
         self.synced = {"L": False, "S": False}   # B681: after a (re)start no new entry until that side was read and matched once
         self.px_age, self.spread = None, None
         self.demo_on = bool(st.get("demo_on", False))
@@ -941,7 +941,7 @@ class Demo:
                             self.key_ok_at[s] = int(self.now())
                         except DeltaError as exc:
                             self.key_err[s] = key_problem(str(exc))
-                            if self.key_err[s]:   # B684: a key Delta refuses shows no old account id or money
+                            if self.key_err[s]:   # B685: a key Delta refuses shows no old account id or money
                                 self.bal[s], self.key_ok_at[s] = None, 0
                             else:
                                 raise
@@ -1010,7 +1010,7 @@ class Demo:
                 "started_at": self.started_at, "cmp": cmp, "cmp_px": cpx, "p5": self.p5_state(cpx), "safety": self.safety(rows)}
 
     def key_state(self, s):
-        """B684: none = no key saved; ok = Delta answered this key in the last 2 minutes; refused = Delta says no; wait = saved, no answer yet"""
+        """B685: none = no key saved; ok = Delta answered this key in the last 2 minutes; refused = Delta says no; wait = saved, no answer yet"""
         c = self.clients.get(s)
         if not (c and c.ok()):
             return "none"

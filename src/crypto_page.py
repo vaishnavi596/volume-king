@@ -77,7 +77,7 @@ def _px(x):
 
 
 class CryptoPanel:
-    def __init__(self, ft, page, gw, colors, visible, log_error=None, cache=None, kind="all"):
+    def __init__(self, ft, page, gw, colors, visible, log_error=None, cache=None, kind="all", hold=None):
         self.ft, self.page, self.gw, self.c = ft, page, gw, colors
         for k, v in (("CALL", "#35C9C0"), ("PUT", "#C792FF")):   # B663: LONG / up = teal, SHORT / down = violet; green / red only for profit / loss
             colors.setdefault(k, v)
@@ -90,6 +90,8 @@ class CryptoPanel:
         self.control = ft.Column([self.live, self.settings_host], spacing=6)
         self.running = False
         self.settings_built = False
+        self.hold = hold or (lambda: False)   # B685: True while text is selected or the page is scrolled - no repaint then
+        self.revived = 0
         self.failed = False
         self.kind = kind if kind in KINDS else "all"   # B634 (owner 20 Dec): one crypto page per swipe page - dash / hedge / hset / filter / pnl
         self.settings_host.visible = self.kind in ("all", "hset", "dash")
@@ -222,14 +224,26 @@ class CryptoPanel:
             self.page.run_task(self.loop)
         return self.control
 
+    def revive(self):
+        """B685: the loop had stopped while this page is on screen: start it again"""
+        if self.running or not self.visible():
+            return False
+        self.running = True
+        self.revived += 1
+        self.page.run_task(self.loop)
+        return True
+
     async def loop(self):
         try:
-            for _ in range(50):   # B635 (owner 20 Dec "डेटा आ रहा है" stuck): the app marks the page as shown only AFTER building it - wait up to 5 s
+            for _ in range(600):   # B635: the app marks the page as shown only AFTER building it; B685: wait up to 60 s (5 s was too short on a slow phone)
                 if self.visible():
                     break
                 await asyncio.sleep(0.1)
             while self.visible():
-                await self.refresh()
+                try:
+                    await self.refresh()
+                except Exception as exc:   # B685: one bad round never ends the loop
+                    self.log_error("crypto_loop", exc)
                 for _ in range(15 if self.failed else 5):   # B628: every 5 s while the tab is open; B636: 15 s after a failed call
                     await asyncio.sleep(1)
                     await asyncio.sleep(1)
@@ -275,6 +289,8 @@ class CryptoPanel:
             self.state = dict(last, stale_reason=new.get("reason") or new.get("detail") or "NO_REPLY")
         else:
             self.state = new
+        if self.hold():   # B685: text selected / scrolling - the screen stays as it is, the data waits for the next paint
+            return
         try:
             self.paint()
         except Exception as exc:   # B635: a paint error shows its name instead of leaving the page stuck on "डेटा आ रहा है"

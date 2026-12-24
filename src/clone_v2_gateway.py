@@ -309,7 +309,7 @@ class CloneV2Gateway:
         return self._paper_call("POST","delta-demo/keys",body={"side":str(side),"key":str(key),"secret":str(secret)},timeout=15)
 
     def demo_keys_remove(self, side):
-        """B684: remove one side's saved Demo key from the server (refused there while that side has a trade or order)."""
+        """B685: remove one side's saved Demo key from the server (refused there while that side has a trade or order)."""
         return self._paper_call("POST","delta-demo/keys-remove",body={"action":str(side)},timeout=15)
 
     def server_filter18(self):

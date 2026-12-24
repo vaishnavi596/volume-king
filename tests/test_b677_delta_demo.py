@@ -919,8 +919,8 @@ class B681KeyBoxStaysOpen(B677HotfixPageStates):
         self.assertTrue(p2.folds["settings"].initially_expanded)
 
 
-class B684KeyState(unittest.TestCase):
-    """B684 (owner 24 Dec 20:23 "दोनों की डिलीट कर दी है, तब भी दोनों की दिखा रहा है"): the page shows each key's real state"""
+class B685KeyState(unittest.TestCase):
+    """B685 (owner 24 Dec 20:23 "दोनों की डिलीट कर दी है, तब भी दोनों की दिखा रहा है"): the page shows each key's real state"""
 
     def test_refused_key_drops_old_id_and_money(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -987,3 +987,157 @@ class B684KeyState(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(tmp, "inbox-L.json")))
             self.assertEqual(json.load(open(os.path.join(tmp, "keys-flag.json")))["L"], False)
             self.assertTrue(calls)   # Demo service restarted so it drops the key
+
+
+class B685PageKeepsGoing(B677HotfixPageStates):
+    """B685 (owner 24 Dec 20:28 "डेमो पेज बार बार हिडन हो जा रहा है और पेज अप टू डेट नहीं हो रहा है"): the 5-s loop must not die, must restart
+    when it did, must hold still while text is selected, and the open parts must survive an app restart"""
+
+    def _run(self, p, coro_fn, seconds=0.5):
+        import asyncio as aio
+        import delta_demo_page as dp
+        real = dp.asyncio
+
+        class Fast:
+            to_thread = staticmethod(aio.to_thread)
+
+            @staticmethod
+            async def sleep(_t):
+                await real.sleep(0.001)
+        tasks = []
+        p.page.run_task = lambda fn, *a: tasks.append(aio.ensure_future(fn(*a)))
+
+        async def main():
+            await coro_fn()
+            await real.sleep(seconds)
+            for t in tasks:
+                t.cancel()
+        dp.asyncio = Fast
+        try:
+            real.run(main())
+        finally:
+            dp.asyncio = real
+
+    def _gw(self, st, fail_first=0):
+        class GW:
+            connected = True
+            calls = 0
+
+            def demo_state(self):
+                GW.calls += 1
+                if GW.calls <= fail_first:
+                    raise RuntimeError("drop")
+                return json.loads(json.dumps(st))
+        return GW()
+
+    def test_loop_waits_for_a_slow_page_build_and_survives_errors(self):
+        st = self._states()["keys_no_trade"]
+        ft, p = self._panel(st)
+        shown = {"v": False}
+        p.visible = lambda: shown["v"]
+        p.gw = self._gw(st, fail_first=2)
+        p.paint = lambda real=p.paint: real()
+        orig_refresh = p.refresh
+        boom = {"n": 0}
+
+        async def flaky():
+            boom["n"] += 1
+            if boom["n"] == 1:
+                raise ValueError("one bad round")
+            await orig_refresh()
+        p.refresh = flaky
+
+        async def go():
+            p.running = True
+            p.page.run_task(p.loop)
+            import asyncio as aio
+            await aio.sleep(0.05)
+            shown["v"] = True   # the page counts as shown only now (slow build)
+        self._run(p, go)
+        self.assertGreater(boom["n"], 3)   # went on after the error
+        self.assertGreater(p.last_ok, 0)
+
+    def test_revive_restarts_a_stopped_loop_once(self):
+        st = self._states()["keys_no_trade"]
+        ft, p = self._panel(st)
+        p.visible = lambda: True
+        p.gw = self._gw(st)
+
+        async def go():
+            self.assertTrue(p.revive())
+            self.assertFalse(p.revive())   # already running: no second loop
+        self._run(p, go, 0.2)
+        self.assertEqual(p.revived, 1)
+        p.running = False
+        p.visible = lambda: False
+        self.assertFalse(p.revive())   # not on screen: nothing to start
+
+    def test_selected_text_holds_the_screen(self):
+        st = self._states()["keys_no_trade"]
+        ft, p = self._panel(st)
+        held = {"v": True}
+        p.hold = lambda: held["v"]
+        p.gw = self._gw(dict(st, age=99))
+        before = list(p.live.controls)
+
+        async def go():
+            await p.refresh()
+        self._run(p, go, 0.01)
+        self.assertEqual(p.live.controls, before)   # not repainted while text is selected
+        self.assertEqual(p.state.get("age"), 99)    # but the data is kept
+        held["v"] = False
+        self._run(p, go, 0.01)
+        self.assertNotEqual(p.live.controls, before)
+
+    def test_copy_page_has_text_but_never_keys(self):
+        st = self._states()["no_key"]
+        ft, p = self._panel(st)
+        p.key_fields["L"][0].value = "SECRETKEY123"
+        got = {}
+        p.page.set_clipboard = lambda t: got.setdefault("t", t)
+        p.snack = lambda *_a: None
+        p.copy_page()
+        self.assertIn("DEMO • SOL हेज", got["t"])
+        self.assertIn("SHORT", got["t"])
+        self.assertNotIn("SECRETKEY123", got["t"])
+
+    def test_open_parts_saved_for_an_app_restart(self):
+        st = self._states()["keys_no_trade"]
+        ft, p = self._panel(st)
+        saved = {}
+        p.on_fold = lambda k, v: saved.__setitem__(k, v)
+        p.folds["keys"].on_change(type("E", (), {"data": "true"})())
+        self.assertEqual(saved, {"demo_fold_keys": True})
+        import delta_demo_page as dp
+        p2 = dp.DemoPanel(ft, p.page, object(), p.c, lambda: False, cache=dict(saved))   # main seeds the cache from prefs
+        p2.paint()
+        self.assertTrue(p2.folds["keys"].initially_expanded)
+
+    def test_main_wires_restart_resume_and_ota(self):
+        src = open(os.path.join(ROOT, "src", "main.py"), encoding="utf-8").read()
+        self.assertIn("if current[0] not in (0,1,2,4,7,8,9,10,11):current[0]=0", src)
+        self.assertIn("crypto_watch(True)", src)
+        self.assertIn("page.run_task(crypto_watch_loop)", src)
+        self.assertIn("if current[0]==10:", src)
+        self.assertIn("hold=screen_hold,on_fold=demo_fold_saved", src)
+        self.assertIn("kind,hold=screen_hold)", src)
+
+
+class B685RestartWithOpenTrade(unittest.TestCase):
+    def test_service_restart_keeps_the_open_trade_and_its_orders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            cmd(tmp, "demo_on")
+            d.tick()
+            for px in (99.0, 98.0, 97.5):
+                clock.t += 30
+                both(d, L, S, px)
+            size, orders = L.size, sorted(o["id"] for o in L.orders_)
+            self.assertTrue(size > 0 and orders)
+            d2 = dd.Demo(tmp, {"L": L, "S": S}, now=clock)   # the install restarts the service
+            clock.t += 5
+            d2.tick()
+            self.assertEqual(L.size, size)
+            self.assertTrue(set(orders) & {o["id"] for o in L.orders_})   # the resting stop / TP / averages are kept, not all redone
+            self.assertEqual(sum(1 for o in L.orders_ if o.get("stop_order_type")), 1)   # still exactly one stop
+            self.assertTrue(d2.demo_on)

@@ -40,7 +40,7 @@ def main():
         finally:
             pass
         k, s = str(d.get("key") or ""), str(d.get("secret") or "")
-        if d.get("side") == side and d.get("remove") is True:   # B684: the owner removed this side's key from the phone
+        if d.get("side") == side and d.get("remove") is True:   # B685: the owner removed this side's key from the phone
             cur.pop("DELTA_DEMO_%s_KEY" % side, None)
             cur.pop("DELTA_DEMO_%s_SECRET" % side, None)
             moved.append(side + "-")

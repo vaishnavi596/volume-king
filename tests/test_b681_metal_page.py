@@ -111,3 +111,26 @@ class B681CryptoLayout(unittest.TestCase):
                 p = crypto_page.CryptoPanel(ft, object(), object(), cols, lambda: False, cache={"state": state}, kind=kind)
                 p.paint()
                 self.assertEqual(t677._layout_faults(ft, p.control), [], kind)
+
+
+class B685CryptoPagesKeepGoing(unittest.TestCase):
+    def test_hold_and_revive(self):
+        import flet as ft
+        import crypto_page
+        _ft, _p, st = t623.B629Tests()._panel({})
+        cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER", "LIVE", "STALE")}
+        started = []
+
+        class Page:
+            def run_task(self, fn, *a):
+                started.append(fn)
+        held = {"v": True}
+        p = crypto_page.CryptoPanel(ft, Page(), object(), cols, lambda: True, cache={"state": st}, kind="metal", hold=lambda: held["v"])
+        p.paint()
+        self.assertTrue(p.revive())
+        self.assertFalse(p.revive())
+        self.assertEqual(len(started), 1)
+        before = list(p.live.controls)
+        import asyncio
+        asyncio.run(p.refresh())   # not connected: keeps the last data; held: no repaint
+        self.assertEqual(p.live.controls, before)

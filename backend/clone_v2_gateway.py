@@ -2065,7 +2065,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     @app.post("/clone-v2/delta-demo/keys-remove")
     def demo_keys_remove(body: DemoCmd, x_botking_key: Optional[str] = Header(default=None)):
-        """B684 (owner 24 Dec "दोनों की डिलीट कर दी है, तब भी दोनों की दिखा रहा है"): remove one side's saved key from the server
+        """B685 (owner 24 Dec "दोनों की डिलीट कर दी है, तब भी दोनों की दिखा रहा है"): remove one side's saved key from the server
         (the root helper takes it out of the key file), refused while that side has an open Demo trade or an order on Delta"""
         authorized(x_botking_key)
         side = str(body.action or "")

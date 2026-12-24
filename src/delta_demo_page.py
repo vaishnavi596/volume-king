@@ -81,7 +81,7 @@ def ladder_loss(cf):
 
 
 class DemoPanel:
-    def __init__(self, ft, page, gw, colors, visible, log_error=None, cache=None):
+    def __init__(self, ft, page, gw, colors, visible, log_error=None, cache=None, hold=None, on_fold=None):
         self.ft, self.page, self.gw, self.c = ft, page, gw, colors
         colors.setdefault("CALL", "#35C9C0")
         colors.setdefault("PUT", "#C792FF")
@@ -95,6 +95,10 @@ class DemoPanel:
         self.running = False
         self.draft = self.cache.setdefault("demo_draft", {})
         self.key_fields = {}
+        self.hold = hold or (lambda: False)   # B685: True while text is selected or the page is being scrolled - no repaint then
+        self.on_fold = on_fold                # B685: fold open/closed kept over an app restart (main saves it in prefs)
+        self.last_ok = 0.0                    # B685: monotonic time of the last good answer, shown as "अंक X सेकंड पुराने"
+        self.revived = 0
         self.folds = {}   # B681 (owner 24 Dec "पेज रुक नहीं रहा ... बार बार हिडन"): folds are made once; a repaint never closes them
         self.key_focus = False
         self._keys_status = None
@@ -117,12 +121,40 @@ class DemoPanel:
 
             def remember(e, k=key):
                 self.cache[k] = str(getattr(e, "data", "")).lower() == "true"
+                if self.on_fold:
+                    try:
+                        self.on_fold(k, self.cache[k])
+                    except Exception:
+                        pass
             tile = ft.ExpansionTile(title=self.t(title, 14, self.c["GOLD"], True), controls=controls, tile_padding=0, initially_expanded=bool(self.cache[key]),
                                     maintain_state=True, on_change=remember)
             self.folds[name] = tile
         else:
             tile.controls = controls
         return tile
+
+    def page_text(self):
+        """B685: every text line on the page, top to bottom - never what is typed in the key or secret boxes (those are TextFields)"""
+        out = []
+
+        def walk(ctrl):
+            if isinstance(ctrl, self.ft.Text):
+                if ctrl.value:
+                    out.append(str(ctrl.value))
+                return
+            if isinstance(ctrl, self.ft.TextField):
+                return
+            for k in ctrl._get_children():
+                walk(k)
+        walk(self.live)
+        return "\n".join(x for x in out if x != "पेज कॉपी करें")
+
+    def copy_page(self):
+        try:
+            self.page.set_clipboard(self.page_text())
+            self.snack("पूरा पेज कॉपी हुआ (key नहीं)")
+        except Exception as exc:
+            self.log_error("demo_copy", exc)
 
     def keys_editing(self):
         """a key field has focus or holds text: that part of the page is not rebuilt"""
@@ -185,14 +217,26 @@ class DemoPanel:
             self.page.run_task(self.loop)
         return self.control
 
+    def revive(self):
+        """B685: the 5-s loop had stopped while this page is on screen (slow page build, app back from the background): start it again"""
+        if self.running or not self.visible():
+            return False
+        self.running = True
+        self.revived += 1
+        self.page.run_task(self.loop)
+        return True
+
     async def loop(self):
         try:
-            for _ in range(50):
+            for _ in range(600):   # B685: the app marks the page as shown only after building it - wait up to 60 s (5 s was too short on a slow phone)
                 if self.visible():
                     break
                 await asyncio.sleep(0.1)
             while self.visible():
-                await self.refresh()
+                try:
+                    await self.refresh()
+                except Exception as exc:   # B685: one bad round never ends the loop
+                    self.log_error("demo_loop", exc)
                 for _ in range(5):
                     await asyncio.sleep(1)
                     if not self.visible():
@@ -216,10 +260,13 @@ class DemoPanel:
         if new.get("sides"):
             self.cache["demo_state"] = new
             self.state = new
+            self.last_ok = time.monotonic()
         elif (self.state or {}).get("sides"):
             self.state = dict(self.state, stale_reason=new.get("reason") or "NO_REPLY", keys=new.get("keys") or self.state.get("keys"))
         else:
             self.state = new
+        if self.hold():   # B685: text selected / scrolling - keep the screen as it is (the data is kept for the next paint)
+            return
         try:
             self.paint()
         except Exception as exc:
@@ -240,7 +287,10 @@ class DemoPanel:
                        self.t("LIVE (असली पैसा): बंद, ताला लगा • अलग फ़ैसले के बाद ही", 12, c["MUTED"])],
                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)
         safety = st.get("safety")
-        rows = [head, mode]
+        age = int(time.monotonic() - self.last_ok) if self.last_ok else None
+        fresh = self.t("फ़ोन पर अंक %s" % ("%d सेकंड पुराने" % age if age is not None else "अभी नहीं आए"), 11,
+                       c["MUTED"] if age is not None and age <= 20 else c["GOLD"])
+        rows = [head, mode, ft.Row([self.btn("पेज कॉपी करें", self.copy_page, expand=False), fresh], spacing=8, wrap=True)]
         if st.get("sides") is not None and safety is not None:   # B681: one line - safe, or what is wrong
             rows.append(self.t("सुरक्षित ✓" if not safety else "⚠ " + " • ".join(safety), 13, c["GREEN"] if not safety else c["RED"], True))
         if not st.get("sides"):
@@ -619,7 +669,7 @@ class DemoPanel:
         return [self.fold("keys", "Demo key जोड़ें", [self._keys_box], default_open=not (have.get("L") and have.get("S")))]
 
     def key_word(self, st, s):
-        """B684: the real state of one side's key - from the Demo service when it reports it, else from the saved-key flag"""
+        """B685: the real state of one side's key - from the Demo service when it reports it, else from the saved-key flag"""
         sd = (st.get("sides") or {}).get(s) or {}
         ks = sd.get("key_state")
         saved = bool((st.get("keys") or {}).get(s))
