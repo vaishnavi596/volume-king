@@ -172,12 +172,14 @@ class B677DemoTests(unittest.TestCase):
         cf = dd.clean_side({"lev": 10, "range": 15, "max_avg": 10})
         p = dd.plan_check(cf)
         self.assertTrue(p["safe"])
-        self.assertAlmostEqual(p["need"], 190.3, places=1)
-        self.assertAlmostEqual(p["stop_loss"], 143, delta=3)
+        self.assertAlmostEqual(p["need"], 129.5, places=1)          # B677 default sizes $10 / $7.5 (2/3 of Anmol)
+        self.assertAlmostEqual(p["stop_loss"], 143 * 129.5 / 190.3, delta=3)
+        anm = dd.plan_check(dd.clean_side({"lev": 10, "range": 15, "max_avg": 10, "base": 15, "avg": 11}))
+        self.assertAlmostEqual(anm["need"], 190.3, places=1)
         bad = dd.plan_check(dd.clean_side({"lev": 15, "range": 20, "max_avg": 10}))
         self.assertFalse(bad["safe"])
         self.assertIn(5, bad["safe_levs"])
-        self.assertAlmostEqual(dd.ladder_cap(dd.clean_side({"max_avg": 15})), 364.5, places=1)
+        self.assertAlmostEqual(dd.ladder_cap(dd.clean_side({"max_avg": 15, "base": 15, "avg": 11})), 364.5, places=1)
 
     def test_off_means_no_orders(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -396,6 +398,15 @@ class B677DemoTests(unittest.TestCase):
             st = json.load(open(os.path.join(tmp, "state.json")))
             self.assertIn("एक ही key", st["sides"]["L"]["key_err"])
             self.assertEqual((L.size, S.size), (0, 0))
+
+    def test_inr_wallet_is_read_in_usd(self):
+        c = dd.Client("k1234567", "s1234567")
+        c.request = lambda *a, **k: [{"asset_symbol": "INR", "balance": "12750", "available_balance": "8500"}]
+        b = c.balance()
+        self.assertAlmostEqual(b["total"], 150.0, places=2)
+        self.assertAlmostEqual(b["avail"], 100.0, places=2)
+        c.request = lambda *a, **k: [{"asset_symbol": "USD", "balance": "150", "available_balance": "100"}]
+        self.assertAlmostEqual(c.balance()["total"], 150.0)
 
     def test_no_key_never_crashes(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -12,7 +12,7 @@ Paper pages and totals are separate; nothing here is added to the paper numbers.
 import asyncio
 import time
 
-INR = 88
+INR = 85   # Delta India's own rupee rate
 LEVS = (5, 10, 15)
 RANGES = (5, 10, 15, 20, 25, 30, 35)
 AVGS = (5, 6, 7, 8, 9, 10, 12, 15)
@@ -39,12 +39,12 @@ def _r(x):
 
 def ladder_cap(cf, n=None):
     n = int(cf.get("max_avg", 10)) if n is None else int(n)
-    return float(cf.get("base", 15)) + sum(float(cf.get("avg", 11)) * float(cf.get("mult", 1.1)) ** i for i in range(n))
+    return float(cf.get("base", 10)) + sum(float(cf.get("avg", 7.5)) * float(cf.get("mult", 1.1)) ** i for i in range(n))
 
 
 def plan(cf):
     """same walk as the server (delta_demo.plan_check): money for all averages, loss at the stop, liquidation distance, safe?"""
-    lev, base, am, mult, n, rng = float(cf["lev"]), float(cf.get("base", 15)), float(cf.get("avg", 11)), float(cf.get("mult", 1.1)), int(cf["max_avg"]), float(cf["range"])
+    lev, base, am, mult, n, rng = float(cf["lev"]), float(cf.get("base", 10)), float(cf.get("avg", 7.5)), float(cf.get("mult", 1.1)), int(cf["max_avg"]), float(cf["range"])
     st = rng / (n + 0.5)
 
     def walk(lv):
@@ -230,6 +230,8 @@ class DemoPanel:
         cfs = [((st.get("settings") or {}).get("sides") or {}).get(s) or {} for s in ("L", "S")]
         keys = {(int(cf.get("lev", 0)), int(cf.get("range", 0)), int(cf.get("max_avg", 0))) for cf in cfs}
         worst = WORST_NEED.get(next(iter(keys))) if len(keys) == 1 else None
+        if worst and cfs[0]:   # the test ran the Anmol sizes ($15 start, $11 average); smaller sizes need that much less
+            worst = worst * ladder_cap(cfs[0]) / ladder_cap(dict(cfs[0], base=15, avg=11))
         rows = [ft.Row([tile("खाते में (Delta)", "$%.0f" % tot, _r(tot)), tile("औसत भरने को चाहिए", "$%.0f" % need, _r(need))], spacing=6),
                 self.t(("बुरे दौर के लिए (2 साल की परख, दोनों तरफ़): करीब $%.0f (%s)" % (worst, _r(worst))) if worst else
                        "बुरे दौर का पैसा: इस सेटिंग की परख नहीं हुई", 12, c["GOLD"]),
@@ -271,7 +273,7 @@ class DemoPanel:
         else:
             rows.append(self.t("अभी कोई सौदा खुला नहीं", 12, c["MUTED"]))
         if d.get("unfunded"):
-            rows.append(self.t("औसत %s: पैसा कम ✕ (Delta पर नहीं लगे)" % ", ".join(str(x) for x in d["unfunded"]), 12, c["RED"]))
+            rows.append(self.t("पैसा कम: औसत %s Delta पर नहीं लगे • स्टॉप और TP लगे हैं • पैसा डालें या औसत घटाएँ" % ", ".join(str(x) for x in d["unfunded"]), 12, c["RED"]))
         for k in ("mismatch", "block"):
             if d.get(k) and (k == "mismatch" or st.get("demo_on")):
                 rows.append(self.t(("⚠ हिसाब नहीं मिल रहा: " if k == "mismatch" else "नया सौदा नहीं: ") + str(d[k]), 12, c["RED"]))

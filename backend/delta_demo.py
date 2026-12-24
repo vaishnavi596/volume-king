@@ -38,8 +38,9 @@ RANGES = (5, 10, 15, 20, 25, 30, 35)
 AVGS = (3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 MAINT = 0.005
 FEE_TAKER, FEE_MAKER = 0.0005, 0.0002   # Delta India futures (support article "Fees on Options and Futures Trading")
+INR_PER_USD = 85.0   # Delta India's own rupee rate for the wallet
 P5_CF = {"on": True, "lev": 5, "range": 30, "max_avg": 10, "base": 15.0, "avg": 11.0, "mult": 1.1, "tp": 1.6}   # record-only paper line
-SIDE_DEFAULT = {"on": True, "lev": 15, "range": 10, "max_avg": 10, "base": 15.0, "avg": 11.0, "mult": 1.1, "tp": 1.6}
+SIDE_DEFAULT = {"on": True, "lev": 15, "range": 10, "max_avg": 10, "base": 10.0, "avg": 7.5, "mult": 1.1, "tp": 1.6}   # B677: 2/3 of the Anmol sizes so all 10 averages fit about $150 a side
 DEFAULTS = {"demo_on": False, "rest_avg": 2, "day_loss": 40.0, "ceiling": 600.0, "close_mode": "manual", "cooldown": 15,
             "sides": {"L": dict(SIDE_DEFAULT), "S": dict(SIDE_DEFAULT)}}
 CMDS = ("demo_on", "demo_off", "close_L", "close_S", "close_all", "mode_manual", "mode_auto", "warn_ok_L", "warn_ok_S")
@@ -248,7 +249,9 @@ class Client:
         best = next((w for w in rows if sym(w) == "USD"), None) or next((w for w in rows if float(w.get("balance") or 0) > 0), None)
         if not best:
             return {"total": 0.0, "avail": 0.0, "asset": "-"}
-        return {"total": float(best.get("balance") or 0), "avail": float(best.get("available_balance") or 0), "asset": sym(best)}
+        # B677: orders are margined in USD; if Delta ever sends the wallet in INR, turn it into USD at Delta's rate
+        k = 1.0 / INR_PER_USD if sym(best) == "INR" else 1.0
+        return {"total": float(best.get("balance") or 0) * k, "avail": float(best.get("available_balance") or 0) * k, "asset": sym(best)}
 
     # -- writes (testnet only)
     def set_leverage(self, pid, lev):
@@ -521,16 +524,21 @@ class Demo:
                 c.cancel(pid, o["id"])
         # 3. the next averages: only the next `rest_avg` levels rest on Delta, and only those the money in the account covers
         want = []
+        # B677: Delta's available balance already has the margin of the averages resting now taken out - add it back,
+        # and count each average at its real contract size (whole contracts), so a resting order is never judged short by itself
         avail = (self.bal[s] or {}).get("avail") or 0.0
+        avail += sum(float(o.get("size") or 0) * float(o.get("limit_price") or 0) * cv / float(cf["lev"]) for o in avgs)
         sd["unfunded"] = []
         for i in range(sd["n"] + 1, min(cf["max_avg"], sd["n"] + self.settings["rest_avg"]) + 1):
             m = cf["avg"] * cf["mult"] ** (i - 1)
-            if m > avail:
+            lp = _round_tick(level_price(sd["first"], cf, s, i), tick)
+            q = contracts(m, cf["lev"], lp, cv)
+            need = q * lp * cv / float(cf["lev"]) * (1 + FEE_TAKER)
+            if need > avail:
                 sd["unfunded"].append(i)
                 continue
-            avail -= m
-            lp = _round_tick(level_price(sd["first"], cf, s, i), tick)
-            want.append((lp, contracts(m, cf["lev"], lp, cv)))
+            avail -= need
+            want.append((lp, q))
         have = {(round(float(o.get("limit_price") or 0), 6), int(float(o.get("size") or 0))): o for o in avgs}
         for lp, q in want:
             if (round(lp, 6), q) not in have:
