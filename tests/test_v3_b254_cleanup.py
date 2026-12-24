@@ -4,10 +4,9 @@ SRC = open("src/main.py", encoding="utf-8").read()
 
 
 class Cleanup(unittest.TestCase):
-    def test_bell_is_a_real_button_with_event_list(self):
-        self.assertIn("def show_signal_bell():", SRC)
-        self.assertIn('ft.IconButton(icon=ft.Icons.NOTIFICATIONS_NONE', SRC)
-        self.assertNotIn("ft.Icon(ft.Icons.NOTIFICATIONS_NONE", SRC)
+    def test_bell_is_gone(self):   # B678 (24 Dec): its list had no new row since 07 Dec
+        self.assertNotIn("show_signal_bell", SRC)
+        self.assertNotIn("NOTIFICATIONS_NONE", SRC)
 
     def test_dead_indicator_switches_are_not_rendered_and_dummy_sections_gone(self):
         self.assertIn("indicator_rows=[ema,rsi,atr,", SRC)
