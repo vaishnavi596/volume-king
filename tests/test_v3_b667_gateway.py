@@ -10,6 +10,10 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = r'''
 import json, os, sys, time
+# B675: the clock of this process stands at Monday 28 Dec 2026, 08:30 IST. With the real one the test failed on market days from 15:15 to 15:35 (the books square off
+# every open trade then), now and then from 09:31 on (the morning loop had already looked at the list), and for good once 29 Dec 2026, the expiry used here, is over.
+_real, _start = time.time, time.time()
+time.time = lambda: 1798426800 + _real() - _start
 sys.path[:0] = [os.path.join(sys.argv[1], "backend"), os.path.join(sys.argv[1], "src")]
 base = os.environ["BOTKING_PRIVATE_DIR"]
 con = {"BSE|2026-12-29|%d|%s" % (2400 + 100 * i, s): ["NSE_FNO", 100 + i * 2 + (s == "PE"), 375] for i in range(5) for s in ("CE", "PE")}
