@@ -665,6 +665,18 @@ class Demo:
                 return {}
             return c.place(pid, size, side, tag=self.coid(s, kind, pk, size, extra="r%d" % int(self.now())), **k)
 
+    def drop(self, s, pid, oid):
+        """B689: cancel one order; Delta saying it no longer has it (filled, or removed by Delta itself when a newer reduce-only
+        order took its place) is not an error - the order is gone, which is what we wanted. Returns True when it is gone."""
+        try:
+            self.clients[s].cancel(pid, oid)
+            return True
+        except DeltaError as exc:
+            if "open_order_not_found" in str(exc) or "order_not_found" in str(exc):
+                return True
+            self.note("⚠ %s पुराना ऑर्डर नहीं हटा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
+            return False
+
     def same_key(self):
         a, b = self.clients.get("L"), self.clients.get("S")
         ka, kb = getattr(a, "_key", None), getattr(b, "_key", None)
@@ -780,13 +792,10 @@ class Demo:
                     self.close_side(s, "no_stop")
                 return
             for o in stops:
-                try:
-                    c.cancel(pid, o["id"])
-                except DeltaError:
-                    pass
+                self.drop(s, pid, o["id"])
         else:
             for o in [o for o in stops if o is not good[0]]:   # a doubled stop is removed
-                c.cancel(pid, o["id"])
+                self.drop(s, pid, o["id"])   # B689: an order Delta already removed no longer stops the TP and the averages
         # 1b. margin: the position must hold enough so the stop comes before liquidation (spare money is added, isolated)
         notional_stop = size * cv * sp
         loss_stop = abs(avg - sp) * size * cv + notional_stop * FEE_TAKER
@@ -810,15 +819,19 @@ class Demo:
         tpp = _round_tick(avg * (1 + cf["tp"] / 100.0) if s == "L" else avg * (1 - cf["tp"] / 100.0), tick)
         good = [o for o in tps if int(float(o.get("size") or 0)) == size and abs(float(o.get("limit_price") or 0) - tpp) <= float(tick)]
         if not good:
+            placed = False
             try:
                 self.send(s, "tp", pid, size, sell, limit_price=tpp, reduce_only=True)
-                for o in tps:
-                    c.cancel(pid, o["id"])
-            except DeltaError as exc:   # B685: a refused TP never stops the stop, the averages or the other side
+                placed = True
+            except DeltaError as exc:   # B685: a refused TP never stops the stop, the averages or the other side; the old TP stays
                 self.note("⚠ %s TP नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
+            if placed:
+                for o in tps:   # B689: each old TP on its own; one Delta already removed is fine (it was the "TP नहीं लगा" of 24 Dec 23:23)
+                    self.drop(s, pid, o["id"])
+                self.tp_check(s, pid, size, sell, tpp, tick)
         else:
             for o in [o for o in tps if o is not good[0]]:
-                c.cancel(pid, o["id"])
+                self.drop(s, pid, o["id"])
         # 3. the next averages: only the next `rest_avg` levels rest on Delta, and only those the money in the account covers;
         # Delta's available balance already has the margin of the averages resting now taken out - add it back; real contract sizes
         want = []
@@ -849,7 +862,7 @@ class Demo:
         keep = {round(lp, 6) for lp, q in want}
         for k, o in have.items():
             if k not in keep:
-                c.cancel(pid, o["id"])
+                self.drop(s, pid, o["id"])
         # 4. the warning on a one-way move (owner: tell me, I close; auto only if the owner switched it on)
         w = self.warning(s, self.px)
         sd["warn"] = w
@@ -859,6 +872,28 @@ class Demo:
                 self.close_side(s, "auto")
         else:
             sd["warn_since"] = 0
+
+    def tp_check(self, s, pid, size, sell, tpp, tick):
+        """B689: after a TP change read Delta's orders again: exactly one TP for the whole position - none left: place it once more
+        with a fresh id; two or more: keep the one at the right price and size, remove the rest"""
+        c = self.clients[s]
+        try:
+            ords = c.orders(pid)
+        except DeltaError:
+            return
+        tps = [o for o in ords if o.get("reduce_only") and o.get("order_type") == "limit_order" and not o.get("stop_order_type")]
+        good = [o for o in tps if int(float(o.get("size") or 0)) == size and abs(float(o.get("limit_price") or 0) - tpp) <= float(tick)]
+        if not tps:
+            try:
+                self.send(s, "tp", pid, size, sell, price_key="%s-again" % tpp, limit_price=tpp, reduce_only=True)
+                self.note("%s TP दोबारा लगाया (पहला Delta पर नहीं मिला)" % ("LONG" if s == "L" else "SHORT"))
+            except DeltaError as exc:
+                self.note("⚠ %s TP नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
+            return
+        keep = good[0] if good else tps[-1]
+        for o in tps:
+            if o is not keep:
+                self.drop(s, pid, o["id"])
 
     def avg_count(self, size, sd, cf, s, cv):
         """how many averages the position size holds: the first order's contracts + each level's contracts, in order"""

@@ -85,9 +85,18 @@ class FakeDelta:
         if stop_type:
             o.update(stop_order_type=stop_type, stop_price=str(stop_price))
         self.orders_.append(o)
+        if self.auto_trim and reduce_only and order_type == "limit_order" and not stop_type:   # B689: Delta removes an older reduce-only limit
+            ro = [x for x in self.orders_ if x.get("reduce_only") and x.get("order_type") == "limit_order" and not x.get("stop_order_type")]
+            while sum(int(x["size"]) for x in ro) > abs(self.size) and len(ro) > 1:
+                self.orders_.remove(ro.pop(0))
         return o
 
+    auto_trim = False      # B689: like Delta, a new reduce-only limit pushes out an older one that no longer fits the position
+    strict_cancel = False  # B689: cancelling an order Delta no longer has answers open_order_not_found
+
     def cancel(self, pid, oid):
+        if self.strict_cancel and not any(o["id"] == oid for o in self.orders_):
+            raise dd.DeltaError("HTTP_400 open_order_not_found")
         self.orders_ = [o for o in self.orders_ if o["id"] != oid]
 
     def cancel_all(self, pid):
@@ -1478,3 +1487,78 @@ class B687TotalAtTop(B677HotfixPageStates):
         r = d.state()["sides"]["L"]
         self.assertTrue(r["open"])
         self.assertLess(r["open_net"], r["upnl"])   # the fee to close (and any fee already paid) comes off
+
+
+
+class B689TpGoneOnDelta(unittest.TestCase):
+    """B689 (Demo events 24 Dec 23:23 and 25 Dec 00:05: "LONG TP नहीं लगा (HTTP_400 open_order_not_found)"): the new TP was placed,
+    Delta had already removed the old one, and the cancel's refusal was shown as if the TP had failed"""
+
+    def run_avg_fill(self, trim, strict):
+        tmp = tempfile.mkdtemp()
+        d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=10, max_avg=8), "S": dict(lev=10, range=10, max_avg=8)}, "rest_avg": 2})
+        for f in (L, S):
+            f.auto_trim, f.strict_cancel = trim, strict
+        cmd(tmp, "demo_on")
+        d.tick()
+        size0 = L.size
+        for px in (99.5, 98.8, 98.8, 98.8):
+            clock.t += 30
+            both(d, L, S, px)
+        return d, L, S, size0
+
+    def test_old_tp_already_gone_is_not_an_error_and_one_tp_stays(self):
+        d, L, S, size0 = self.run_avg_fill(True, True)
+        self.assertGreater(L.size, size0)   # an average filled, so the TP moved
+        ev = " ".join(d.events if hasattr(d, "events") else [])
+        self.assertNotIn("open_order_not_found", json.dumps(d.state(), ensure_ascii=False))
+        for f in (L, S):
+            tps = [o for o in f.orders_ if o["reduce_only"] and o["order_type"] == "limit_order" and not o.get("stop_order_type")]
+            stops = [o for o in f.orders_ if o.get("stop_order_type")]
+            if f.size:
+                self.assertEqual([int(o["size"]) for o in tps], [abs(f.size)])
+                self.assertEqual([int(o["size"]) for o in stops], [abs(f.size)])
+        self.assertTrue(d.state()["sides"]["L"]["orders"] >= 3)   # stop, TP and the resting averages
+
+    def test_tp_lost_after_the_change_is_placed_again_once(self):
+        tmp = tempfile.mkdtemp()
+        d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=10, max_avg=8), "S": dict(lev=10, range=10, max_avg=8)}, "rest_avg": 2})
+        L.strict_cancel = True
+        cmd(tmp, "demo_on")
+        d.tick()
+        real_place = L.place
+        lost = {"n": 0}
+
+        def place(pid, size, side, **k):   # the new TP is accepted, then Delta drops it at once (the worst case)
+            o = real_place(pid, size, side, **k)
+            if k.get("reduce_only") and k.get("order_type", "limit_order") == "limit_order" and not k.get("stop_type") and lost["n"] == 0 and L.size > size0:
+                lost["n"] += 1
+                L.orders_.remove(o)
+            return o
+        L.place = place
+        size0 = L.size
+        for px in (99.5, 98.8, 98.8, 98.8):
+            clock.t += 30
+            both(d, L, S, px)
+        tps = [o for o in L.orders_ if o["reduce_only"] and o["order_type"] == "limit_order" and not o.get("stop_order_type")]
+        self.assertEqual(lost["n"], 1)
+        self.assertEqual([int(o["size"]) for o in tps], [L.size])
+
+    def test_a_doubled_stop_already_gone_does_not_stop_tp_and_averages(self):
+        tmp = tempfile.mkdtemp()
+        d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=10, max_avg=8), "S": dict(lev=10, range=10, max_avg=8)}, "rest_avg": 2})
+        L.strict_cancel = True
+        cmd(tmp, "demo_on")
+        d.tick()
+        st = [o for o in L.orders_ if o.get("stop_order_type")][0]
+        ghost = dict(st, id=999)   # Delta lists a second stop that is gone by the time we cancel it
+        real_orders = L.orders
+        L.orders = lambda pid: real_orders(pid) + [ghost]
+        clock.t += 30
+        both(d, L, S, 100.0)
+        self.assertFalse(d.sides["L"].get("order_err"))
+        L.orders = real_orders
+        kinds = sorted("stop" if o.get("stop_order_type") else "tp" if o["reduce_only"] else "avg" for o in L.orders_)
+        self.assertEqual(kinds.count("stop"), 1)
+        self.assertEqual(kinds.count("tp"), 1)
+        self.assertGreaterEqual(kinds.count("avg"), 1)
