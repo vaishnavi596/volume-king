@@ -1450,3 +1450,31 @@ class B687NoMomentWithoutStop(unittest.TestCase):
         self.assertEqual(gaps, [])
         stops = [o for o in L.orders_ if o.get("stop_order_type")]
         self.assertEqual([int(o["size"]) for o in stops], [L.size])
+
+
+class B687TotalAtTop(B677HotfixPageStates):
+    def test_top_tile_adds_both_sides(self):
+        st = self._states()["keys_no_trade"]
+        st["sides"]["L"].update(pnl=-0.08, open=True, open_net=-0.07, upnl=-0.05)
+        st["sides"]["S"].update(pnl=0.0, open=True, open_net=0.04, upnl=0.06)
+        st["day"] = {"L": -0.08, "S": 0.0}
+        j, _f, _p = self._page_texts(st)
+        self.assertIn("दोनों तरफ़ कुल (पक्का + खुला)", j)
+        self.assertIn("-$0.11", j)                     # -0.08 + -0.07 + 0.04
+        self.assertIn("पक्का (बंद सौदे) -$0.08", j)
+        self.assertIn("अभी खुला -$0.03", j)
+        self.assertIn("आज का पक्का -$0.08", j)
+        self.assertLess(j.index("दोनों तरफ़ कुल"), j.index("खाते में"))   # above the money tiles
+        ft, p = self._panel(st)
+        self.assertEqual(_layout_faults(ft, p.control), [])
+
+    def test_engine_open_part_is_net_of_fees(self):
+        tmp = tempfile.mkdtemp()
+        d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=10, range=10, max_avg=8), "S": dict(lev=10, range=10, max_avg=8)}})
+        cmd(tmp, "demo_on")
+        d.tick()
+        clock.t += 30
+        both(d, L, S, 101.0)
+        r = d.state()["sides"]["L"]
+        self.assertTrue(r["open"])
+        self.assertLess(r["open_net"], r["upnl"])   # the fee to close (and any fee already paid) comes off

@@ -309,6 +309,7 @@ class DemoPanel:
             rows.append(self.t("सर्वर का ताज़ा जवाब नहीं आया (%s) • पुराने अंक" % st["stale_reason"], 12, c["GOLD"]))
         if st.get("err") and st.get("err") != "NO_KEY":
             rows.append(self.t("Delta से गड़बड़: %s" % st["err"], 12, c["RED"]))
+        rows.append(self.safe(self.total_line, st))   # B687 (owner 22:21 "डेमो पेज का ऊपर प्रॉफिट एंड लॉस नहीं दिख रहा"): both sides added, at the top
         rows.append(self.safe(self.money_box, st))
         rows.append(self.safe(self.mode_row, st))
         for s in ("L", "S"):
@@ -362,6 +363,24 @@ class DemoPanel:
                          self.t("अभी चालू: %s • Delta पर लगा स्टॉप दोनों में रहता है" % ("अपने-आप (चेतावनी 1 मिनट रहे तो बोट काटेगा)" if auto else "हाथ से (ऐप बताएगा, काटेंगे आप)"),
                                 12, c["MUTED"])])
 
+    def total_line(self, st):
+        """B687: one tile with both sides added - total = booked (closed trades, fees and funding taken off) + open now (fees paid so far and the fee to close taken off)"""
+        ft, c = self.ft, self.c
+        sides = st.get("sides") or {}
+        f = lambda s, k: float((sides.get(s) or {}).get(k) or 0)
+        booked = f("L", "pnl") + f("S", "pnl")
+        opn = sum(f(s, "open_net") if (sides.get(s) or {}).get("open") else 0.0 for s in ("L", "S"))
+        day = st.get("day") or {}
+        today = float(day.get("L") or 0) + float(day.get("S") or 0)
+        tot = booked + opn
+        g = lambda x: c["GREEN"] if x > 0 else c["RED"] if x < 0 else c["WHITE"]
+        return ft.Container(content=ft.Column([
+            ft.Row([self.t("दोनों तरफ़ कुल (पक्का + खुला)", 12, c["MUTED"]), self.t("%s (%s)" % (_m(tot), _r(tot)), 17, g(tot), True)], spacing=6, wrap=True),
+            ft.Row([self.t("पक्का (बंद सौदे) %s" % _m(booked), 12, g(booked)), self.t("अभी खुला %s" % _m(opn), 12, g(opn)),
+                    self.t("आज का पक्का %s" % _m(today), 12, g(today))], spacing=10, wrap=True),
+            self.t("सब फ़ीस और funding कटकर • खुला = अभी काटें तो", 11, c["MUTED"])], spacing=2),
+            border=ft.border.all(1, c["MUTED"]), border_radius=8, padding=6)
+
     def side_card(self, st, s):
         ft, c = self.ft, self.c
         d = (st.get("sides") or {}).get(s) or {}
@@ -372,8 +391,9 @@ class DemoPanel:
         bal = d.get("bal") or {}
         rows = [ft.Row([ft.Container(content=self.t(name, 12, c["BG"], True), bgcolor=col, border_radius=12, padding=ft.padding.symmetric(horizontal=7, vertical=3)),
                         self.t("%sx • रेंज %s%% • %s औसत" % (cf.get("lev", "—"), cf.get("range", "—"), cf.get("max_avg", "—")), 14, None, True),
-                        self.t("कुल", 11, c["MUTED"]), self.t(_m(d.get("pnl")), 15, g(d.get("pnl")), True),
-                        self.t("अभी खुला", 11, c["MUTED"]), self.t(_m(d.get("upnl")) if d.get("open") else "—", 15, g(d.get("upnl")) if d.get("open") else c["MUTED"], True)],
+                        self.t("पक्का", 11, c["MUTED"]), self.t(_m(d.get("pnl")), 15, g(d.get("pnl")), True),
+                        self.t("अभी खुला", 11, c["MUTED"]), self.t(_m(d.get("open_net", d.get("upnl"))) if d.get("open") else "—", 15,
+                                                                g(d.get("open_net", d.get("upnl"))) if d.get("open") else c["MUTED"], True)],
                        spacing=5, wrap=True),
                 self.t("खाते में $%.0f • चाहिए $%.0f • %s" % (float(bal.get("total") or 0), float(d.get("need") or 0),
                                                          ("ख़ाली " + _m(d.get("spare"))) if (d.get("spare") or 0) >= 0 else ("कमी " + _m(d.get("spare")))), 12,

@@ -1032,7 +1032,10 @@ class Demo:
             upnl = round((self.px - ent) * sz * cv * (1 if s == "L" else -1), 2) if sz and ent and self.px and cv else 0.0
             stp = stop_price(sd["first"], cf, s) if sd["first"] else None
             at_stop = round(-((ent - stp) * sz * cv * (1 if s == "L" else -1)) - stp * sz * cv * FEE_TAKER, 2) if sz and ent and stp and cv else None
-            rows[s] = {"upnl": upnl, "at_stop": at_stop, "cv": cv,"cf": cf, "plan": plan_check(cf), "open": sd["open"], "first": sd["first"], "n": sd["n"], "max": cf["max_avg"],
+            open_net = upnl   # B687: the open part as it would book now: fees and funding already paid since the open (wallet change) + price gain - the fee to close
+            if sd["open"] and bal and sd.get("bal_open") is not None and sz and cv and self.px:
+                open_net = round(float(bal.get("total") or 0) - sd["bal_open"] + upnl - self.px * sz * cv * FEE_TAKER, 2)
+            rows[s] = {"upnl": upnl, "open_net": open_net if sd["open"] else 0.0, "at_stop": at_stop, "cv": cv,"cf": cf, "plan": plan_check(cf), "open": sd["open"], "first": sd["first"], "n": sd["n"], "max": cf["max_avg"],
                        "size": abs(pos.get("size") or 0), "avg": pos.get("entry"), "liq": pos.get("liq"),
                        "liq_pct": round(abs(pos["liq"] / self.px - 1) * 100, 1) if pos.get("liq") and self.px else None,
                        "stop": round(stop_price(sd["first"], cf, s), 4) if sd["first"] else None,
