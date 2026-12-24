@@ -164,6 +164,16 @@ class Lab:
         self.rows.append({"t": int(now), "n": name, "px": px, "v": votes, "adx": a})
         self.last[name] = now
         self.resolve({name: px}, now)
+        cut = self.rows[:-KEEP]
+        if cut and self.path:   # B676: the cut vote rows go to keep/filter-lab-YYYYMM.jsonl first - nothing recorded is lost
+            try:
+                d = os.path.join(os.path.dirname(os.path.abspath(self.path)), "keep")
+                os.makedirs(d, exist_ok=True)
+                with open(os.path.join(d, "filter-lab-%s.jsonl" % datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).strftime("%Y%m")), "a", encoding="utf-8") as fh:
+                    for r in cut:
+                        fh.write(json.dumps(r, separators=(",", ":"), default=str) + "\n")
+            except Exception:
+                pass
         del self.rows[:-KEEP]
         self.save()
         return True
