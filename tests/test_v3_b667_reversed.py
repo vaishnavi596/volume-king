@@ -122,6 +122,61 @@ class Reversed(unittest.TestCase):
         w = next(x for x in self.bot.state["twins"] if x["kind"] == "S15")
         self.assertEqual((w["exit"]["reason"], w["exit"]["pnl"]), ("BOT_SQUARE_OFF", -275.0))
 
+    def ten(self):
+        self.enter()
+        w = next(x for x in self.bot.state["twins"] if x["kind"] == "S10")
+        self.assertEqual((w["side"], w["entry"], w["stop"], w["target"]), ("CE", 100.0, 90.0, 107.0))
+        return w
+
+    def go(self, px, s=3):
+        self.px["CE"] = px
+        self.t[0] += s
+        self.bot.fast_manage()
+
+    def test_stop_ten_with_two_targets_out_of_one_record(self):
+        w = self.ten()
+        self.bot.deps["quote_raw"] = lambda seg, sid: {"bid": self.px["CE"] - 0.5, "ltp": self.px["CE"], "t": self.t[0]}
+        self.go(92.0)
+        self.end_real(-575.0)                                       # the real trade is out at 7%, both pairs go on
+        self.go(91.0)
+        d = self.bot.duel()
+        self.assertEqual([(d[k]["open"], d[k]["net"]) for k in "pq"], [(1, -725), (1, -725)])
+        self.go(105.4)
+        d = self.bot.duel()
+        self.assertEqual([(d[k]["open"], d[k]["w"], d[k]["net"]) for k in "pq"], [(0, 1, 325), (1, 0, 355)])   # +5%: one pair is done, at its target; the other runs
+        self.go(88.0)                                               # back through the stop, never saw +7%
+        d = self.bot.duel()
+        self.assertEqual([(d[k]["n"], d[k]["open"], d[k]["net"], d[k]["tnet"], d[k]["from"]) for k in "pq"], [(1, 0, 325, 325, d["d"]), (1, 0, -950, -950, d["d"])])
+        self.assertEqual((w["bid"], w["t5"]["bid"], sorted(w["hit"])), (87.5, 104.9, ["-7", "5"]))
+        j = self.bot.state["journal"][-1]["s10"]
+        self.assertEqual((j["pnl"], j["t5"]["pnl"], j["x"][2]), (-950.0, 325.0, "STOP_LOSS"))
+        with open(os.path.join(self.bot.deep.folder, "duel-days.jsonl"), encoding="utf-8") as fh:
+            r = [x for x in map(json.loads, fh) if x["kind"] == "S10"]
+        self.assertEqual([(x["rid"], x["x"][3], x["t5"]["pnl"], x["bid"]) for x in r], [("p1", -950.0, 325.0, 87.5)])
+        self.assertEqual((len(self.opened), self.bot.duel()["o"]["net"]), (1, -575))
+        self.t[0] += 86400
+        self.assertEqual([(self.bot.duel()[k]["n"], self.bot.duel()[k]["tnet"]) for k in "pq"], [(0, 325), (0, -950)])
+
+    def test_stop_ten_without_a_target_is_the_same_for_both(self):
+        self.ten()
+        self.go(89.0)
+        d = self.bot.duel()
+        self.assertEqual([(d[k]["l"], d[k]["net"]) for k in "pq"], [(1, -875), (1, -875)])
+
+    def test_stop_ten_a_jump_over_both_targets(self):
+        self.ten()
+        self.go(109.0)
+        d = self.bot.duel()
+        self.assertEqual([(d[k]["w"], d[k]["net"]) for k in "pq"], [(1, 325), (1, 475)])
+
+    def test_stop_ten_ends_at_1515(self):
+        self.ten()
+        self.go(106.0)
+        self.t[0] = T.ts(15, 15)
+        self.go(101.0, 1)
+        d = self.bot.duel()
+        self.assertEqual([(d[k]["w"], d[k]["net"]) for k in "pq"], [(1, 325), (1, 25)])
+
     def five(self):
         self.enter()
         return next(x for x in self.bot.state["twins"] if x["kind"] == "X5")
@@ -237,7 +292,7 @@ class Reversed(unittest.TestCase):
             self.bot._twin_add({"id": "z%d" % k, "kind": "CS", "name": "NIFTY", "t": self.t[0], "mv": 0})
         tw = self.bot.state["twins"]
         self.assertTrue(any(x is w for x in tw))
-        self.assertEqual(len(tw), ab.TWIN_KEEP + 3)   # the reversed, the wide-stop and the 5-minute record of the running trade stay
+        self.assertEqual(len(tw), ab.TWIN_KEEP + 4)   # the reversed, the wide-stop, the 5-minute and the 10%-stop record of the running trade stay
 
 
 if __name__ == "__main__":
