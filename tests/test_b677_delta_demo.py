@@ -559,6 +559,42 @@ class B677DemoTests(unittest.TestCase):
         self.assertEqual(res[True][0], 0)         # with spare money moved in: still open, the stop decides
         self.assertGreater(res[True][1], 0)
 
+    def test_b679_settings_change_log(self):
+        import re
+        import textwrap
+        import time as _time
+        src = open(os.path.join(ROOT, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
+        m = re.search(r"\n(    def _settings_log\(.*?)\n    @app\.get", src, re.S)
+        ns = {"os": os, "json": json, "time": _time}
+        exec(textwrap.dedent(m.group(1)), ns)
+        self.assertEqual(src.count("_settings_log(_crypto_dir()"), 1)
+        self.assertEqual(src.count("_settings_log(_demo_dir()"), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            old = {"coin_cfg": {"SOL": {"L": {"stop_pct": 10, "lev": 15}}}}
+            new = {"coin_cfg": {"SOL": {"L": {"stop_pct": 15, "lev": 15}}}}
+            ns["_settings_log"](tmp, old, new, "phone")
+            ns["_settings_log"](tmp, new, new, "phone")            # nothing changed: no line
+            ns["_settings_log"](tmp, new, old, "phone")
+            rows = [json.loads(x) for x in open(os.path.join(tmp, "settings-log.jsonl"))]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["changed"], {"coin_cfg.SOL.L.stop_pct": [10, 15]})
+            self.assertIn("at", rows[0])
+
+    def test_b679_backup_chain_adds_settings_logs(self):
+        sys.path.insert(0, os.path.join(ROOT, "ops"))
+        import backup_b676_patch as b6
+        import backup_b677_patch as b7
+        import backup_b679_patch as b9
+        base = ('import glob as _g\nFILES = []\nPRIV = "/p"\nRUNTIME = "/r"\n'
+                'def put(name, raw):\n    c = 200\n    data = raw\n    print(("OK " if c in (200, 201) else "FAIL %s " % c) + name, len(data))\n'
+                'for f, d in FILES:\n    p = os.path.join(d, f)\n    if os.path.isfile(p): put(f, open(p, "rb").read())\n    else: print("MISSING", p)\n')
+        s = b9.patch(b7.patch(b6.patch(base)))
+        self.assertIn("crypto/settings-log.jsonl", s)
+        self.assertIn("delta-demo/settings-log.jsonl", s)
+        self.assertIn("delta-demo/trades.jsonl", s)
+        compile(s, "x", "exec")
+        self.assertIsNone(b9.patch(s))
+
     def test_no_key_never_crashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = dd.Demo(tmp, {"L": None, "S": None})
