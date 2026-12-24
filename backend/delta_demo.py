@@ -56,12 +56,16 @@ def key_problem(msg):
     m = str(msg or "").lower()
     if "ip" in m.split("_") or "ip_" in m or "whitelist" in m:
         return "IP मना: key में सर्वर IP 130.210.80.24 डालें"
-    if "invalid_api_key" in m or "api_key" in m or m.startswith("http_401"):
-        return "key ग़लत या Demo की नहीं (असली खाते की key यहाँ नहीं चलती)"
-    if "unauthorized" in m or "permission" in m or m.startswith("http_403"):
-        return "key में Trading की अनुमति नहीं: नई key बनाते समय Trading चुनें"
+    if "expired" in m and "signature" in m:   # B681: Delta's own code first - a 401 alone does not say which part is wrong
+        return "समय का मेल नहीं (signature पुराना): सर्वर की घड़ी देखनी होगी, key ठीक हो सकती है"
     if "signature" in m:
         return "secret ग़लत लगता है: key और secret फिर से डालें"
+    if "invalid_api_key" in m or "api_key" in m:
+        return "Delta इस key को नहीं पहचानता: key Demo (testnet) की नहीं या ग़लत कॉपी हुई (असली खाते की key यहाँ नहीं चलती)"
+    if "unauthorized" in m or "permission" in m or m.startswith("http_403"):
+        return "key में Trading की अनुमति नहीं: नई key बनाते समय Trading चुनें"
+    if m.startswith("http_401"):
+        return "key ग़लत या Demo की नहीं (असली खाते की key यहाँ नहीं चलती)"
     return None
 
 

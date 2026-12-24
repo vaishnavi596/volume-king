@@ -95,11 +95,38 @@ class DemoPanel:
         self.running = False
         self.draft = self.cache.setdefault("demo_draft", {})
         self.key_fields = {}
+        self.folds = {}   # B681 (owner 24 Dec "पेज रुक नहीं रहा ... बार बार हिडन"): folds are made once; a repaint never closes them
+        self.key_focus = False
+        self._keys_status = None
+        self._keys_box = None
 
     # ---------- small helpers
     def t(self, text, size=13, color=None, bold=False):
         size = max(9, size + int(self.c.get("SCALE", 0) or 0))
         return self.ft.Text(str(text), size=size, color=color or self.c["WHITE"], weight=self.ft.FontWeight.BOLD if bold else None)
+
+    def fold(self, name, title, controls, default_open=False):
+        """one ExpansionTile per name, made ONCE: a repaint only changes its contents, and its open state is kept in the cache,
+        so the 5-s repaint never closes it, never drops what is typed in it and never moves the page"""
+        ft = self.ft
+        tile = self.folds.get(name)
+        if tile is None:
+            key = "demo_fold_" + name
+            if key not in self.cache:
+                self.cache[key] = bool(default_open)
+
+            def remember(e, k=key):
+                self.cache[k] = str(getattr(e, "data", "")).lower() == "true"
+            tile = ft.ExpansionTile(title=self.t(title, 14, self.c["GOLD"], True), controls=controls, tile_padding=0, initially_expanded=bool(self.cache[key]),
+                                    maintain_state=True, on_change=remember)
+            self.folds[name] = tile
+        else:
+            tile.controls = controls
+        return tile
+
+    def keys_editing(self):
+        """a key field has focus or holds text: that part of the page is not rebuilt"""
+        return self.key_focus or any((f.value or "") for pair in self.key_fields.values() for f in pair)
 
     def safe(self, fn, *a):
         """B677 hotfix: one card that cannot be built never takes the page with it - a small fixed-height line instead"""
@@ -172,6 +199,10 @@ class DemoPanel:
                         break
         finally:
             self.running = False
+            if not self.visible():   # left the page: typed key text is not kept
+                for pair in self.key_fields.values():
+                    for f in pair:
+                        f.value = ""
 
     async def refresh(self):
         if not getattr(self.gw, "connected", False):
@@ -388,9 +419,9 @@ class DemoPanel:
         changed = self.changes(st)
         out.append(self.box([more, dl, cl, tc, tl] + [self.t(x, 12, c["GOLD"]) for x in changed] +
                             [ft.Row([self.btn("बदलाव लगाओ", self.ask_apply), self.btn("वापस पहले जैसा", self.reset_draft)], spacing=6)]))
-        return [ft.ExpansionTile(title=self.t("सेटिंग: लीवरेज, रेंज, औसत, सीमाएँ", 14, c["GOLD"], True), controls=out, tile_padding=0,
-                                 initially_expanded=bool(self.cache.get("demo_set_open")), maintain_state=True,
-                                 on_change=lambda e: self.cache.__setitem__("demo_set_open", str(getattr(e, "data", "")).lower() == "true"))]
+        if "demo_fold_settings" not in self.cache and "demo_set_open" in self.cache:
+            self.cache["demo_fold_settings"] = bool(self.cache.get("demo_set_open"))
+        return [self.fold("settings", "सेटिंग: लीवरेज, रेंज, औसत, सीमाएँ", out)]
 
     def plan_rows(self, st, s, cf):
         """B682 (owner 24 Dec 15:09-15:10): a wider range on a RUNNING side - four ways, each with its money; a way the money cannot
@@ -554,26 +585,34 @@ class DemoPanel:
 
     # ---------- keys: typed once, hidden, sent over HTTPS, never shown again
     def keys_box(self, st):
+        """B681: built once (fields, buttons, the fold); a repaint only changes the status lines, and not even those while a key field
+        has focus or holds text - so pasting a key is never interrupted"""
         ft, c = self.ft, self.c
         have = st.get("keys") or {}
-        rows = [self.t("Demo खाते की key (हर तरफ़ अलग सब-अकाउंट, या अलग Demo खाता)", 13, c["GOLD"], True),
-                self.t("LONG: %s • SHORT: %s" % ("जुड़ी ✓" if have.get("L") else "नहीं", "जुड़ी ✓" if have.get("S") else "नहीं"), 13, c["WHITE"], True),
-                *[self.t("%s key: Delta खाता id %s" % ("LONG" if x == "L" else "SHORT", u), 12, c["MUTED"])
-                  for x, u in ((x, ((st.get("sides") or {}).get(x) or {}).get("uid")) for x in ("L", "S")) if u],
-                *[self.t("%s key: %s" % ("LONG" if x == "L" else "SHORT", e), 12, c["RED"], True)
-                  for x, e in ((x, ((st.get("sides") or {}).get(x) or {}).get("key_err")) for x in ("L", "S")) if e],
-                self.t("key और secret सिर्फ़ यहीं डालें, चैट में कभी नहीं। भेजने के बाद ये फ़ोन पर नहीं रहतीं और वापस नहीं दिखतीं।", 11, c["MUTED"])]
-        for s in ("L", "S"):
-            f = self.key_fields.get(s)
-            if f is None:
-                f = (ft.TextField(label="%s key" % ("LONG" if s == "L" else "SHORT"), password=True, can_reveal_password=False, dense=True, autocorrect=False,
-                                  enable_suggestions=False, color=c["WHITE"], border_color=c["BORDER"]),
-                     ft.TextField(label="%s secret" % ("LONG" if s == "L" else "SHORT"), password=True, can_reveal_password=False, dense=True, autocorrect=False,
-                                  enable_suggestions=False, color=c["WHITE"], border_color=c["BORDER"]))
-                self.key_fields[s] = f
-            rows += [f[0], f[1], self.btn("%s key भेजें" % ("LONG" if s == "L" else "SHORT"), lambda s=s: self.ask_keys(s), expand=False)]
-        return [ft.ExpansionTile(title=self.t("Demo key जोड़ें", 14, c["GOLD"], True), controls=[self.box(rows)], tile_padding=0,
-                                 initially_expanded=not (have.get("L") and have.get("S")), maintain_state=True)]
+        status = [self.t("Demo खाते की key (हर तरफ़ अलग सब-अकाउंट, या अलग Demo खाता)", 13, c["GOLD"], True),
+                  self.t("LONG: %s • SHORT: %s" % ("जुड़ी ✓" if have.get("L") else "नहीं", "जुड़ी ✓" if have.get("S") else "नहीं"), 13, c["WHITE"], True),
+                  *[self.t("%s key: Delta खाता id %s" % ("LONG" if x == "L" else "SHORT", u), 12, c["MUTED"])
+                    for x, u in ((x, ((st.get("sides") or {}).get(x) or {}).get("uid")) for x in ("L", "S")) if u],
+                  *[self.t("%s key: %s" % ("LONG" if x == "L" else "SHORT", e), 12, c["RED"], True)
+                    for x, e in ((x, ((st.get("sides") or {}).get(x) or {}).get("key_err")) for x in ("L", "S")) if e],
+                  self.t("key और secret सिर्फ़ यहीं डालें, चैट में कभी नहीं। भेजने के बाद ये फ़ोन पर नहीं रहतीं और वापस नहीं दिखतीं।", 11, c["MUTED"])]
+        if self._keys_box is None:
+            self._keys_status = ft.Column(status, spacing=2)
+            rows = [self._keys_status]
+            for s in ("L", "S"):
+                f = self.key_fields.get(s)
+                if f is None:
+                    mk = lambda label: ft.TextField(label=label, password=True, can_reveal_password=False, dense=True, autocorrect=False,
+                                                    enable_suggestions=False, color=c["WHITE"], border_color=c["BORDER"],
+                                                    on_focus=lambda _e: setattr(self, "key_focus", True), on_blur=lambda _e: setattr(self, "key_focus", False))
+                    name = "LONG" if s == "L" else "SHORT"
+                    f = (mk("%s key" % name), mk("%s secret" % name))
+                    self.key_fields[s] = f
+                rows += [f[0], f[1], self.btn("%s key भेजें" % ("LONG" if s == "L" else "SHORT"), lambda s=s: self.ask_keys(s), expand=False)]
+            self._keys_box = self.box(rows)
+        elif not self.keys_editing():
+            self._keys_status.controls = status
+        return [self.fold("keys", "Demo key जोड़ें", [self._keys_box], default_open=not (have.get("L") and have.get("S")))]
 
     def ask_keys(self, s):
         k, sec = self.key_fields[s][0].value or "", self.key_fields[s][1].value or ""

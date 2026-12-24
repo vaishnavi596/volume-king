@@ -388,6 +388,10 @@ class B677DemoTests(unittest.TestCase):
         self.assertIn("ग़लत", dd.key_problem("HTTP_401 invalid_api_key"))
         self.assertIn("Trading", dd.key_problem("HTTP_403 UnauthorizedApiAccess"))
         self.assertIn("secret", dd.key_problem("Signature Mismatch"))
+        self.assertIn("secret", dd.key_problem("HTTP_401 Signature Mismatch"))   # B681: the 401 no longer hides a wrong secret
+        self.assertIn("नहीं पहचानता", dd.key_problem("HTTP_401 invalid_api_key"))
+        self.assertIn("घड़ी", dd.key_problem("HTTP_401 expired_signature"))
+        self.assertIn("ग़लत", dd.key_problem("HTTP_401"))
         self.assertIsNone(dd.key_problem("insufficient_margin"))
         with tempfile.TemporaryDirectory() as tmp:
             d, L, S, clock = make(tmp)
@@ -868,3 +872,48 @@ class B677HotfixPageStates(B677PageTests):
         walk(p.control)
         self.assertEqual(texts.count("यह हिस्सा नहीं दिख पाया"), 2)
         self.assertIn("Demo key जोड़ें", texts)
+
+
+class B681KeyBoxStaysOpen(B677HotfixPageStates):
+    """B681 (owner 24 Dec 19:52 "पेज रुक नहीं रहा है ... बार बार हिडन हो जा रहा है"): the key fold closed at every 5-s repaint once both keys were attached"""
+
+    def test_open_type_half_a_key_three_repaints(self):
+        st = self._states()["keys_no_trade"]
+        ft, p = self._panel(st)
+        tile = p.folds["keys"]
+        self.assertFalse(tile.initially_expanded)   # both keys attached: starts closed
+        tile.on_change(type("E", (), {"data": "true"})())   # the user opens it
+        f = p.key_fields["S"][0]
+        f.on_focus(None)
+        f.value = "abc123"   # half a key
+        status = p._keys_status.controls
+        st2 = json.loads(json.dumps(st)); st2["sides"]["S"]["key_err"] = "नई गड़बड़"
+        for _ in range(3):
+            p.state = st2
+            p.paint()
+        self.assertIs(p.folds["keys"], tile)
+        self.assertIn(tile, p.live.controls)
+        self.assertTrue(p.cache["demo_fold_keys"])
+        self.assertIs(p.key_fields["S"][0], f)
+        self.assertEqual(f.value, "abc123")
+        self.assertTrue(p.key_focus)
+        self.assertIs(p._keys_status.controls, status)   # not rebuilt while typing
+        f.on_blur(None)
+        f.value = ""
+        p.paint()
+        self.assertTrue(any("नई गड़बड़" in (getattr(x, "value", "") or "") for x in p._keys_status.controls))
+
+    def test_settings_fold_is_made_once_and_remembers(self):
+        st = self._states()["keys_no_trade"]
+        ft, p = self._panel(st)
+        tile = p.folds["settings"]
+        tile.on_change(type("E", (), {"data": "true"})())
+        for _ in range(3):
+            p.paint()
+        self.assertIs(p.folds["settings"], tile)
+        self.assertTrue(p.cache["demo_fold_settings"])
+        # a new panel (page opened again) opens it the same way
+        import delta_demo_page as dp
+        p2 = dp.DemoPanel(ft, p.page, object(), p.c, lambda: False, cache=p.cache)
+        p2.paint()
+        self.assertTrue(p2.folds["settings"].initially_expanded)
