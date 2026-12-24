@@ -1,0 +1,461 @@
+"""B672 (owner 24 Dec "10x, 15%"): the Demo page - SOL hedge on the Delta TESTNET (play money), its own swipe page.
+
+Looks different from the paper pages at a glance (thick white frame, "DEMO • नक़ली पैसा" on top), so nobody presses a button here
+thinking it is paper. Numbers come from Delta (balance, position, orders); the server's Demo service does the work. The owner:
+  * turns the Demo on/off, closes a side or everything (each after a "पक्का?" question),
+  * picks leverage 5/10/15x, range 5-35 % and the number of averages per side; before applying sees the money needed, the loss at
+    the stop ($ and Rs) and the liquidation distance; a pair where liquidation comes before the stop is red and cannot be applied,
+  * on a running trade sees what changes now and what only from the next trade, and confirms,
+  * chooses how a side is cut on a one-way warning: by hand (default) or automatically; the stop on Delta stays in both,
+  * types each testnet key once into a hidden box; it goes over the HTTPS link and is never shown again.
+Paper pages and totals are separate; nothing here is added to the paper numbers."""
+import asyncio
+import time
+
+INR = 88
+LEVS = (5, 10, 15)
+RANGES = (5, 10, 15, 20, 25, 30, 35)
+AVGS = (5, 6, 7, 8, 9, 10, 12, 15)
+MAINT = 0.005
+
+
+def _m(x, nd=2, dash="—"):
+    try:
+        x = round(float(x), nd)
+    except (TypeError, ValueError):
+        return dash
+    return ("+" if x > 0 else "-" if x < 0 else "") + "$" + ("%." + str(nd) + "f") % abs(x)
+
+
+def _r(x):
+    try:
+        return "₹{:,.0f}".format(abs(float(x)) * INR)
+    except (TypeError, ValueError):
+        return "—"
+
+
+def ladder_cap(cf, n=None):
+    n = int(cf.get("max_avg", 10)) if n is None else int(n)
+    return float(cf.get("base", 15)) + sum(float(cf.get("avg", 11)) * float(cf.get("mult", 1.1)) ** i for i in range(n))
+
+
+def plan(cf):
+    """same walk as the server (delta_demo.plan_check): money for all averages, loss at the stop, liquidation distance, safe?"""
+    lev, base, am, mult, n, rng = float(cf["lev"]), float(cf.get("base", 15)), float(cf.get("avg", 11)), float(cf.get("mult", 1.1)), int(cf["max_avg"]), float(cf["range"])
+    st = rng / (n + 0.5)
+
+    def walk(lv):
+        q, cost, mg, last, filled = base * lv / 100.0, base * lv, base, 100.0, 0
+        for i in range(n):
+            trig = last * (1 - st / 100)
+            liq = (cost - mg) / ((1 - MAINT) * q)
+            if liq >= trig:
+                return False, round(100 - liq, 1), mg, filled, cost, q
+            m = am * mult ** i
+            q, cost, mg, last, filled = q + m * lv / trig, cost + m * lv, mg + m, trig, filled + 1
+        liq = (cost - mg) / ((1 - MAINT) * q)
+        return liq < 100 - rng, round(100 - liq, 1), mg, filled, cost, q
+    safe, liqd, mg, filled, cost, q = walk(lev)
+    loss = (cost - q * (100 - rng) + cost * 0.001) if safe else mg
+    return {"need": ladder_cap(cf), "loss": loss, "liq": liqd, "safe": safe, "filled": filled,
+            "ok_levs": [lv for lv in LEVS if lv != int(lev) and walk(float(lv))[0]]}
+
+
+class DemoPanel:
+    def __init__(self, ft, page, gw, colors, visible, log_error=None, cache=None):
+        self.ft, self.page, self.gw, self.c = ft, page, gw, colors
+        colors.setdefault("CALL", "#35C9C0")
+        colors.setdefault("PUT", "#C792FF")
+        self.visible = visible
+        self.log_error = log_error or (lambda *_a: None)
+        self.cache = cache if isinstance(cache, dict) else {}
+        self.state = self.cache.get("demo_state") or {}
+        self.live = ft.Column(spacing=5, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        self.frame = ft.Container(content=self.live, border=ft.border.all(3, colors["WHITE"]), border_radius=10, padding=6)
+        self.control = ft.Column([self.frame], spacing=6)
+        self.running = False
+        self.draft = self.cache.setdefault("demo_draft", {})
+        self.key_fields = {}
+
+    # ---------- small helpers
+    def t(self, text, size=13, color=None, bold=False):
+        size = max(9, size + int(self.c.get("SCALE", 0) or 0))
+        return self.ft.Text(str(text), size=size, color=color or self.c["WHITE"], weight=self.ft.FontWeight.BOLD if bold else None)
+
+    def box(self, controls, pad=6, border=None):
+        return self.ft.Container(content=self.ft.Column(controls, spacing=2), bgcolor=self.c["PANEL"], border_radius=8, padding=pad,
+                                 border=self.ft.border.all(*(border or (1, self.c["BORDER"]))))
+
+    def btn(self, label, fn, strong=False, color=None):
+        ft, c = self.ft, self.c
+        return ft.Container(content=self.t(label, 14, color or (c["BG"] if strong else c["WHITE"]), True), alignment=ft.alignment.center,
+                            bgcolor=(color and None) or (c["WHITE"] if strong else c["PANEL2"]), border=ft.border.all(2, color or c["WHITE"]),
+                            border_radius=8, padding=ft.padding.symmetric(horizontal=10, vertical=8), on_click=lambda _e: fn(), expand=True)
+
+    def chip(self, label, on, fn, bad=False):
+        ft, c = self.ft, self.c
+        col = c["RED"] if bad else (c["GOLD"] if on else c["PANEL2"])
+        return ft.Container(content=self.t(label, 13, c["BG"] if on else (c["RED"] if bad else c["WHITE"]), on), bgcolor=col if on else c["PANEL2"],
+                            border=ft.border.all(1, c["RED"] if bad else c["BORDER"]), border_radius=12,
+                            padding=ft.padding.symmetric(horizontal=9, vertical=5), on_click=lambda _e: fn())
+
+    def snack(self, text):
+        try:
+            self.page.open(self.ft.SnackBar(content=self.ft.Text(text)))
+        except Exception:
+            pass
+
+    def confirm(self, title, text, fn):
+        ft = self.ft
+        dlg = ft.AlertDialog(modal=True, title=ft.Text(title), content=ft.Text(text))
+
+        def go(_e):
+            self.page.close(dlg)
+            fn()
+        dlg.actions = [ft.TextButton("नहीं", on_click=lambda _e: self.page.close(dlg)), ft.TextButton("हाँ, पक्का", on_click=go)]
+        self.page.open(dlg)
+
+    # ---------- life cycle
+    def start(self):
+        try:
+            self.paint()
+        except Exception as exc:
+            self.log_error("demo_paint_first", exc)
+        if not self.running:
+            self.running = True
+            self.page.run_task(self.loop)
+        return self.control
+
+    async def loop(self):
+        try:
+            for _ in range(50):
+                if self.visible():
+                    break
+                await asyncio.sleep(0.1)
+            while self.visible():
+                await self.refresh()
+                for _ in range(5):
+                    await asyncio.sleep(1)
+                    if not self.visible():
+                        break
+        finally:
+            self.running = False
+
+    async def refresh(self):
+        if not getattr(self.gw, "connected", False):
+            new = {"reason": "DISCONNECTED"}
+        else:
+            try:
+                new = await asyncio.to_thread(self.gw.demo_state) or {}
+            except Exception as exc:
+                self.log_error("demo_state", exc)
+                new = {"reason": type(exc).__name__}
+        if new.get("sides"):
+            self.cache["demo_state"] = new
+            self.state = new
+        elif (self.state or {}).get("sides"):
+            self.state = dict(self.state, stale_reason=new.get("reason") or "NO_REPLY", keys=new.get("keys") or self.state.get("keys"))
+        else:
+            self.state = new
+        try:
+            self.paint()
+        except Exception as exc:
+            self.log_error("demo_paint", exc)
+            self.live.controls = [self.t("Demo पेज बनाने में गड़बड़: %s" % type(exc).__name__, 13, self.c["RED"], True)]
+        try:
+            self.control.update()
+        except Exception:
+            pass
+
+    # ---------- the page
+    def paint(self):
+        ft, c, st = self.ft, self.c, self.state or {}
+        head = ft.Row([self.t("DEMO • SOL हेज", 18, c["WHITE"], True), self.t("नक़ली पैसा (Delta testnet)", 12, c["GOLD"], True)],
+                      alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)
+        rows = [head]
+        if not st.get("sides"):
+            why = st.get("reason") or "डेटा आ रहा है"
+            msg = {"DISCONNECTED": "सर्वर से जुड़ा नहीं • Settings में जोड़ें", "DEMO_NOT_RUNNING": "Demo सेवा अभी शुरू नहीं हुई • आज रात के सर्वर अपडेट के बाद",
+                   "HTTP_404": "सर्वर पर Demo अभी नहीं पहुँचा • आज रात के अपडेट के बाद"}.get(why, "Demo: " + str(why))
+            rows += [self.t(msg, 14, c["MUTED"])] + self.keys_box(st)
+            self.live.controls = rows
+            return
+        on = bool(st.get("demo_on"))
+        age = st.get("age")
+        rows.append(self.t("अंक Delta से • %ss पुराना • Delta तक %s ms • %s" % (age if age is not None else "—", st.get("ms") or "—",
+                                                                              "Demo चालू" if on else "Demo बंद"), 12, c["GREEN"] if on else c["MUTED"]))
+        if st.get("stale_reason"):
+            rows.append(self.t("सर्वर का ताज़ा जवाब नहीं आया (%s) • पुराने अंक" % st["stale_reason"], 12, c["GOLD"]))
+        if st.get("err") and st.get("err") != "NO_KEY":
+            rows.append(self.t("Delta से गड़बड़: %s" % st["err"], 12, c["RED"]))
+        rows.append(self.money_box(st))
+        rows.append(self.mode_row(st))
+        for s in ("L", "S"):
+            rows.append(self.side_card(st, s))
+        rows.append(self.compare_line(st))
+        day = st.get("day") or {}
+        dsum = float(day.get("L") or 0) + float(day.get("S") or 0)
+        lim = (st.get("settings") or {}).get("day_loss", 40)
+        rows.append(self.t("आज का पक्का %s / घाटा सीमा $%.0f%s" % (_m(dsum), lim, " • सीमा पूरी, आज नया सौदा नहीं" if st.get("day_hit") else ""), 13,
+                           c["RED"] if st.get("day_hit") else c["WHITE"]))
+        rows.append(ft.Row([self.btn("Demo बंद करो" if on else "Demo चालू करो", self.ask_onoff),
+                            self.btn("सब बंद करो", self.ask_close_all, strong=True)], spacing=6))
+        rows += self.settings_box(st)
+        rows += self.keys_box(st)
+        ev = st.get("events") or []
+        if ev:
+            rows.append(ft.ExpansionTile(title=self.t("Demo की घटनाएँ", 13, c["GOLD"], True), controls=[self.t(x, 12, c["MUTED"]) for x in reversed(ev[-10:])],
+                                         tile_padding=0, initially_expanded=False))
+        self.live.controls = rows
+
+    def money_box(self, st):
+        ft, c = self.ft, self.c
+        sides = st.get("sides") or {}
+        tot = sum(float((sides.get(s) or {}).get("bal", {}).get("total") or 0) for s in ("L", "S") if (sides.get(s) or {}).get("bal"))
+        need = float(st.get("need_total") or 0)
+        spare = tot - need
+        ceil = float((st.get("settings") or {}).get("ceiling") or 0)
+
+        def tile(label, value, sub, col=None):
+            return ft.Container(content=ft.Column([self.t(label, 12, c["MUTED"]), self.t(value, 20, col or c["WHITE"], True), self.t(sub, 12, c["MUTED"])], spacing=0),
+                                bgcolor=c["PANEL2"], border_radius=8, padding=6, expand=True)
+        rows = [ft.Row([tile("खाते में (Delta)", "$%.0f" % tot, _r(tot)), tile("सारे औसत पर चाहिए", "$%.0f" % need, _r(need))], spacing=6),
+                self.t(("ख़ाली बचा %s (%s)" % (_m(spare), _r(spare))) if spare >= 0 else ("कमी %s (%s) • पैसा डालें, तब तक नया सौदा नहीं" % (_m(spare), _r(spare))), 14,
+                       c["GREEN"] if spare >= 0 else c["RED"], True),
+                self.t("आपकी सीमा $%.0f तक%s" % (ceil, " • ⚠ ज़रूरत सीमा से ज़्यादा" if need > ceil else ""), 12, c["RED"] if need > ceil else c["MUTED"])]
+        return self.box(rows)
+
+    def mode_row(self, st):
+        ft, c = self.ft, self.c
+        auto = st.get("close_mode") == "auto"
+        return self.box([ft.Row([self.t("एक तरफ़ भागने पर काटना", 14, c["GOLD"], True),
+                                 ft.Row([self.chip("हाथ से", not auto, lambda: self.ask_mode("manual")), self.chip("अपने-आप", auto, lambda: self.ask_mode("auto"))], spacing=4)],
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True),
+                         self.t("अभी चालू: %s • Delta पर लगा स्टॉप दोनों में रहता है" % ("अपने-आप (चेतावनी 1 मिनट रहे तो बोट काटेगा)" if auto else "हाथ से (ऐप बताएगा, काटेंगे आप)"),
+                                12, c["MUTED"])])
+
+    def side_card(self, st, s):
+        ft, c = self.ft, self.c
+        d = (st.get("sides") or {}).get(s) or {}
+        cf = d.get("cf") or {}
+        name = "LONG" if s == "L" else "SHORT"
+        col = c["CALL"] if s == "L" else c["PUT"]
+        g = lambda x: c["GREEN"] if (x or 0) >= 0 else c["RED"]
+        bal = d.get("bal") or {}
+        rows = [ft.Row([ft.Container(content=self.t(name, 12, c["BG"], True), bgcolor=col, border_radius=12, padding=ft.padding.symmetric(horizontal=7, vertical=3)),
+                        self.t("%sx • रेंज %s%% • %s औसत" % (cf.get("lev", "—"), cf.get("range", "—"), cf.get("max_avg", "—")), 14, None, True),
+                        ft.Container(expand=True), self.t("कुल", 11, c["MUTED"]), self.t(_m(d.get("pnl")), 15, g(d.get("pnl")), True),
+                        self.t("अभी खुला", 11, c["MUTED"]), self.t(_m(d.get("upnl")) if d.get("open") else "—", 15, g(d.get("upnl")) if d.get("open") else c["MUTED"], True)],
+                       spacing=5, wrap=True),
+                self.t("खाते में $%.0f • चाहिए $%.0f • %s" % (float(bal.get("total") or 0), float(d.get("need") or 0),
+                                                         ("ख़ाली " + _m(d.get("spare"))) if (d.get("spare") or 0) >= 0 else ("कमी " + _m(d.get("spare")))), 12,
+                       c["MUTED"] if (d.get("spare") or 0) >= 0 else c["RED"])]
+        if d.get("open"):
+            lp = d.get("liq_pct")
+            rows.append(self.t("औसत %s/%s • भाव %s • TP %s • स्टॉप %s • liq %s" % (d.get("n", 0), d.get("max", 0), d.get("avg") or "—", d.get("tp") or "—", d.get("stop") or "—",
+                                                                                ("%s%% दूर" % lp) if lp is not None else "—"), 12, c["GOLD"] if (lp or 99) < 5 else c["WHITE"]))
+            rows.append(self.t("Delta पर लगे ऑर्डर: %s • स्टॉप और TP हमेशा" % d.get("orders", 0), 12, c["MUTED"]))
+        else:
+            rows.append(self.t("अभी कोई सौदा खुला नहीं", 12, c["MUTED"]))
+        if d.get("unfunded"):
+            rows.append(self.t("औसत %s: पैसा कम ✕ (Delta पर नहीं लगे)" % ", ".join(str(x) for x in d["unfunded"]), 12, c["RED"]))
+        for k in ("mismatch", "block"):
+            if d.get(k) and (k == "mismatch" or st.get("demo_on")):
+                rows.append(self.t(("⚠ हिसाब नहीं मिल रहा: " if k == "mismatch" else "नया सौदा नहीं: ") + str(d[k]), 12, c["RED"]))
+        w = d.get("warn") or {}
+        if d.get("open") and w.get("why"):
+            extra = ladder_cap(cf) - ladder_cap(cf, d.get("n", 0)) if cf else 0
+            rows.append(ft.Container(content=ft.Column([
+                self.t("⚠ %s: पैसा मत डालें, काट देना बेहतर" % name, 15, c["RED"], True),
+                self.t("क्यों: " + " • ".join(w["why"]), 12, c["WHITE"]),
+                self.t("अभी काटें तो %s (%s) • स्टॉप तक रुकें तो %s (%s)" % (_m(d.get("upnl")), _r(d.get("upnl")), _m(d.get("at_stop")), _r(d.get("at_stop"))), 13, c["WHITE"], True),
+                self.t("चलाते रहने में और बँधेगा: $%.0f (%s)" % (extra, _r(extra)), 12, c["MUTED"]),
+                self.btn("यह तरफ़ अभी काटो", lambda s=s: self.ask_close(s), color=c["RED"])], spacing=3),
+                border=ft.border.all(2, c["RED"]), border_radius=8, padding=6))
+        return self.box(rows, border=(2, col))
+
+    def compare_line(self, st):
+        c = self.c
+        demo = sum(float(((st.get("sides") or {}).get(s) or {}).get("pnl") or 0) + float(((st.get("sides") or {}).get(s) or {}).get("upnl") or 0) for s in ("L", "S"))
+        cmp = st.get("cmp") or {}
+        paper = sum(float((cmp.get(s) or {}).get("net") or 0) for s in ("L", "S"))
+        if not st.get("started_at"):
+            return self.t("paper से तुलना: Demo चालू होने के बाद, उसी समय से, उन्हीं सेटिंग पर", 12, c["MUTED"])
+        since = time.strftime("%d %b %H:%M", time.localtime(st["started_at"]))
+        return self.t("paper से तुलना (%s से, वही सेटिंग): Demo %s • paper %s • फ़र्क़ %s (फ़ीस, फिसलन, testnet भाव)" % (since, _m(demo), _m(paper), _m(demo - paper)), 12, c["WHITE"])
+
+    # ---------- settings with the before-apply check
+    def settings_box(self, st):
+        ft, c = self.ft, self.c
+        cur = (st.get("settings") or {})
+        sides_cur = cur.get("sides") or {}
+        if not self.draft.get("sides"):
+            self.draft.update({"sides": {s: dict(sides_cur.get(s) or {"lev": 10, "range": 15, "max_avg": 10}) for s in ("L", "S")},
+                               "rest_avg": cur.get("rest_avg", 2), "day_loss": cur.get("day_loss", 40), "ceiling": cur.get("ceiling", 600)})
+        out = []
+        for s in ("L", "S"):
+            cf = self.draft["sides"][s]
+            p = plan(cf)
+            name = "LONG" if s == "L" else "SHORT"
+            row = [self.t("%s की सेटिंग (बदलें, फिर नीचे लगाओ)" % name, 13, c["GOLD"], True),
+                   ft.Row([self.t("लीवरेज", 12, c["MUTED"])] + [self.chip("%dx" % lv, cf.get("lev") == lv, lambda s=s, lv=lv: self.set_draft(s, "lev", lv)) for lv in LEVS], wrap=True, spacing=4),
+                   ft.Row([self.t("रेंज", 12, c["MUTED"])] + [self.chip("%d%%" % x, cf.get("range") == x, lambda s=s, x=x: self.set_draft(s, "range", x),
+                                                                       bad=not plan(dict(cf, range=x))["safe"]) for x in RANGES], wrap=True, spacing=4),
+                   ft.Row([self.t("औसत", 12, c["MUTED"])] + [self.chip(str(n), cf.get("max_avg") == n, lambda s=s, n=n: self.set_draft(s, "max_avg", n)) for n in AVGS], wrap=True, spacing=4)]
+            if p["safe"]:
+                row.append(self.t("चाहिए $%.0f (%s) • स्टॉप पर घाटा करीब $%.0f (%s) • liq %.1f%% दूर (स्टॉप %d%% पर)" % (p["need"], _r(p["need"]), p["loss"], _r(p["loss"]), p["liq"], cf["range"]),
+                                  12, c["WHITE"]))
+            else:
+                row.append(self.t("✕ liq स्टॉप से पहले (%.1f%% पर, %d औसत के बाद) • यह जोड़ी नहीं चलेगी%s" % (
+                    p["liq"], p["filled"], (" • %s पर सुरक्षित" % "/".join("%dx" % x for x in p["ok_levs"])) if p["ok_levs"] else ""), 12, c["RED"], True))
+            out.append(self.box(row))
+        more = ft.Row([self.t("Delta पर पहले से औसत", 12, c["MUTED"])] + [self.chip(str(k), self.draft.get("rest_avg") == k, lambda k=k: self.set_top("rest_avg", k)) for k in (1, 2, 3)],
+                      wrap=True, spacing=4)
+        dl = ft.Row([self.t("रोज़ घाटा सीमा", 12, c["MUTED"])] + [self.chip("$%d" % k, self.draft.get("day_loss") == k, lambda k=k: self.set_top("day_loss", k)) for k in (20, 40, 60, 100)],
+                    wrap=True, spacing=4)
+        cl = ft.Row([self.t("कुल पैसे की सीमा", 12, c["MUTED"])] + [self.chip("$%d" % k, self.draft.get("ceiling") == k, lambda k=k: self.set_top("ceiling", k)) for k in (400, 600, 800, 1000, 1500)],
+                    wrap=True, spacing=4)
+        changed = self.changes(st)
+        out.append(self.box([more, dl, cl] + [self.t(x, 12, c["GOLD"]) for x in changed] +
+                            [ft.Row([self.btn("बदलाव लगाओ", self.ask_apply), self.btn("वापस पहले जैसा", self.reset_draft)], spacing=6)]))
+        return [ft.ExpansionTile(title=self.t("सेटिंग: लीवरेज, रेंज, औसत, सीमाएँ", 14, c["GOLD"], True), controls=out, tile_padding=0,
+                                 initially_expanded=bool(self.cache.get("demo_set_open")), maintain_state=True,
+                                 on_change=lambda e: self.cache.__setitem__("demo_set_open", str(getattr(e, "data", "")).lower() == "true"))]
+
+    def changes(self, st):
+        """what the change does: now (running trade) and from the next trade"""
+        cur = (st.get("settings") or {}).get("sides") or {}
+        rows = []
+        for s in ("L", "S"):
+            a, b = cur.get(s) or {}, self.draft["sides"][s]
+            d = (st.get("sides") or {}).get(s) or {}
+            name = "LONG" if s == "L" else "SHORT"
+            if not a:
+                continue
+            now, nxt = [], []
+            if a.get("range") != b.get("range"):
+                (now if d.get("open") else nxt).append("स्टॉप %s%% → %s%% (पहली entry से)" % (a.get("range"), b.get("range")))
+                if d.get("open") and d.get("first") and st.get("px"):
+                    f, px = float(d["first"]), float(st["px"])
+                    newstop = f * (1 - b["range"] / 100.0) if s == "L" else f * (1 + b["range"] / 100.0)
+                    if (s == "L" and px <= newstop) or (s == "S" and px >= newstop):
+                        now.append("⚠ भाव नया स्टॉप पार कर चुका: यह तरफ़ तुरंत कटेगी")
+            if a.get("max_avg") != b.get("max_avg"):
+                (now if d.get("open") else nxt).append("औसत %s → %s" % (a.get("max_avg"), b.get("max_avg")))
+            if a.get("lev") != b.get("lev"):
+                nxt.append("लीवरेज %sx → %sx (खुला सौदा अपना रखेगा)" % (a.get("lev"), b.get("lev")))
+            if now:
+                rows.append("%s अभी से: %s" % (name, " • ".join(now)))
+            if nxt:
+                rows.append("%s अगले सौदे से: %s" % (name, " • ".join(nxt)))
+        return rows
+
+    def set_draft(self, s, k, v):
+        self.draft["sides"][s][k] = v
+        self.paint()
+        self._update()
+
+    def set_top(self, k, v):
+        self.draft[k] = v
+        self.paint()
+        self._update()
+
+    def reset_draft(self):
+        self.draft.clear()
+        self.paint()
+        self._update()
+
+    def _update(self):
+        try:
+            self.control.update()
+        except Exception:
+            pass
+
+    def ask_apply(self):
+        bad = [("LONG" if s == "L" else "SHORT") for s in ("L", "S") if not plan(self.draft["sides"][s])["safe"]]
+        if bad:
+            self.snack("%s: liq स्टॉप से पहले आएगा • लीवरेज घटाएँ या रेंज छोटी करें" % ", ".join(bad))
+            return
+        need = sum(plan(self.draft["sides"][s])["need"] for s in ("L", "S"))
+        lines = self.changes(self.state or {}) or ["कोई बड़ा बदलाव नहीं"]
+        text = "\n".join(lines) + "\n\nदोनों तरफ़ सारे औसत पर चाहिए: $%.0f (%s)%s" % (need, _r(need), " • ⚠ आपकी सीमा से ज़्यादा" if need > float(self.draft.get("ceiling") or 0) else "")
+        self.confirm("Demo सेटिंग लगाएँ?", text, lambda: self.page.run_task(self.save_settings))
+
+    async def save_settings(self):
+        body = {"sides": self.draft["sides"], "rest_avg": self.draft.get("rest_avg", 2), "day_loss": self.draft.get("day_loss", 40),
+                "ceiling": self.draft.get("ceiling", 600), "close_mode": (self.state or {}).get("close_mode", "manual")}
+        out = await asyncio.to_thread(self.gw.demo_settings_save, body)
+        self.snack("सेटिंग लग गई" if out.get("ok") else "सेटिंग नहीं लगी: %s" % (out.get("reason") or "?"))
+        if out.get("ok"):
+            self.draft.clear()
+        await self.refresh()
+
+    # ---------- the owner's buttons
+    async def send(self, action, ok_text):
+        out = await asyncio.to_thread(self.gw.demo_cmd, action)
+        self.snack(ok_text if out.get("ok") else "नहीं हुआ: %s" % (out.get("reason") or "?"))
+        await self.refresh()
+
+    def ask_onoff(self):
+        on = bool((self.state or {}).get("demo_on"))
+        if on:
+            self.confirm("Demo बंद करें?", "नया सौदा नहीं खुलेगा। खुले सौदों के स्टॉप और TP Delta पर लगे रहेंगे।",
+                         lambda: self.page.run_task(self.send, "demo_off", "Demo बंद"))
+        else:
+            self.confirm("Demo चालू करें?", "यह Delta के Demo (testnet) खाते में नक़ली पैसे से सौदे खोलेगा। असली पैसा नहीं लगेगा।",
+                         lambda: self.page.run_task(self.send, "demo_on", "Demo चालू"))
+
+    def ask_close_all(self):
+        self.confirm("सब बंद करें?", "दोनों तरफ़ के सौदे अभी बंद, सारे ऑर्डर हटेंगे, और Demo बंद हो जाएगा।",
+                     lambda: self.page.run_task(self.send, "close_all", "सब बंद"))
+
+    def ask_close(self, s):
+        name = "LONG" if s == "L" else "SHORT"
+        self.confirm("%s अभी काटें?" % name, "%s का सौदा अभी बाज़ार भाव पर बंद होगा और उसके बचे ऑर्डर हटेंगे। उसके बाद यह तरफ़ 30 मिनट रुकेगी।" % name,
+                     lambda: self.page.run_task(self.send, "close_" + s, "%s बंद करने को भेजा" % name))
+
+    def ask_mode(self, mode):
+        if mode == (self.state or {}).get("close_mode", "manual"):
+            return
+        text = ("चेतावनी 1 मिनट बनी रहे तो बोट उस तरफ़ को अपने-आप काट देगा। Delta पर लगा स्टॉप भी रहेगा।" if mode == "auto"
+                else "चेतावनी पर ऐप सिर्फ़ बताएगा, काटेंगे आप। Delta पर लगा स्टॉप रहेगा।")
+        self.confirm("काटने का तरीका: %s?" % ("अपने-आप" if mode == "auto" else "हाथ से"), text,
+                     lambda: self.page.run_task(self.send, "mode_" + mode, "तरीका बदला"))
+
+    # ---------- keys: typed once, hidden, sent over HTTPS, never shown again
+    def keys_box(self, st):
+        ft, c = self.ft, self.c
+        have = st.get("keys") or {}
+        rows = [self.t("Demo खाते की key (हर तरफ़ का अलग सब-अकाउंट)", 13, c["GOLD"], True),
+                self.t("LONG: %s • SHORT: %s" % ("जुड़ी ✓" if have.get("L") else "नहीं", "जुड़ी ✓" if have.get("S") else "नहीं"), 13, c["WHITE"], True),
+                self.t("key और secret सिर्फ़ यहीं डालें, चैट में कभी नहीं। भेजने के बाद ये फ़ोन पर नहीं रहतीं और वापस नहीं दिखतीं।", 11, c["MUTED"])]
+        for s in ("L", "S"):
+            f = self.key_fields.get(s)
+            if f is None:
+                f = (ft.TextField(label="%s key" % ("LONG" if s == "L" else "SHORT"), password=True, can_reveal_password=False, dense=True, autocorrect=False,
+                                  enable_suggestions=False, color=c["WHITE"], border_color=c["BORDER"]),
+                     ft.TextField(label="%s secret" % ("LONG" if s == "L" else "SHORT"), password=True, can_reveal_password=False, dense=True, autocorrect=False,
+                                  enable_suggestions=False, color=c["WHITE"], border_color=c["BORDER"]))
+                self.key_fields[s] = f
+            rows += [f[0], f[1], self.btn("%s key भेजें" % ("LONG" if s == "L" else "SHORT"), lambda s=s: self.ask_keys(s))]
+        return [ft.ExpansionTile(title=self.t("Demo key जोड़ें", 14, c["GOLD"], True), controls=[self.box(rows)], tile_padding=0,
+                                 initially_expanded=not (have.get("L") and have.get("S")), maintain_state=True)]
+
+    def ask_keys(self, s):
+        k, sec = self.key_fields[s][0].value or "", self.key_fields[s][1].value or ""
+        if len(k.strip()) < 8 or len(sec.strip()) < 8:
+            self.snack("key और secret दोनों डालें")
+            return
+        self.confirm("%s key भेजें?" % ("LONG" if s == "L" else "SHORT"),
+                     "यह key Delta के Demo (testnet) सब-अकाउंट की होनी चाहिए, असली खाते की नहीं। यह ताले वाले (https) रास्ते से सर्वर पर एक बार जाएगी।",
+                     lambda: self.page.run_task(self.send_keys, s))
+
+    async def send_keys(self, s):
+        f = self.key_fields[s]
+        k, sec = (f[0].value or "").strip(), (f[1].value or "").strip()
+        f[0].value = f[1].value = ""
+        self._update()
+        out = await asyncio.to_thread(self.gw.demo_keys, s, k, sec)
+        del k, sec
+        self.snack("key भेज दी • कुछ सेकंड में 'जुड़ी ✓' दिखेगा" if out.get("ok") else "key नहीं गई: %s" % (out.get("reason") or out.get("detail") or "?"))
+        await self.refresh()

@@ -459,6 +459,10 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
         _close(sd, px, 0.5, fee, "half", t, out, coin, track, gap, sl)
         sd["half"] = True
         return
+    if cfg.get("fixed_tp") and gain >= cfg["tp_target"]:   # B672: the Demo comparison line books at the target like the resting TP order on Delta (paper tracks never set this)
+        _close(sd, px, 1.0, fee, "tp", t, out, coin, track, gap, sl)
+        sd["tp"] += 1
+        return
     if gain >= cfg["tp_target"] and not sd["armed"]:
         sd["armed"], sd["peak"] = True, px
     if sd["armed"]:
