@@ -967,31 +967,34 @@ class PaperBooks:
     """B667: the paper book (old bot, hand trades) and the 09:31 version's own paper book, seen as one by the price loops only. Money, limits and order
     lists stay apart, so nothing in one book can stop a trade in the other."""
 
-    def __init__(self, main, m9):
-        self.main, self.m9 = main, m9
-        m9.get_settings = main.get_settings      # same square-off rule; the day's loss limit counts the first book alone
-        m9.daily_loss_limit = lambda: None
+    def __init__(self, main, *more):
+        self.main, self.more = main, more       # B675: any number of side books (the 09:31 version's, the five-a-day one's)
+        for b in more:
+            b.get_settings = main.get_settings   # same square-off rule; the day's loss limit counts the first book alone
+            b.daily_loss_limit = lambda: None
 
     def all(self):
-        return (self.main, self.m9)
+        return (self.main,) + tuple(self.more)
 
     def of(self, pos_id):
         """The book that holds this position (the paper book when nobody knows it)."""
-        with self.m9.lock:
-            if any(p.get("id") == pos_id for p in reversed(self.m9.positions)):
-                return self.m9
+        for b in self.more:
+            with b.lock:
+                if any(p.get("id") == pos_id for p in reversed(b.positions)):
+                    return b
         return self.main
 
     def open_instruments(self):
-        out = dict(self.m9.open_instruments())
-        out.update(self.main.open_instruments())
+        out = {}
+        for b in reversed(self.all()):
+            out.update(b.open_instruments())
         return out
 
     def open_symbols(self):
-        return list(dict.fromkeys(list(self.main.heartbeat()["open_symbols"]) + sorted(self.m9.open_instruments())))
+        return list(dict.fromkeys(list(self.main.heartbeat()["open_symbols"]) + sorted({k for b in self.more for k in b.open_instruments()})))
 
     def pending_positions(self):
-        return self.main.pending_positions() + self.m9.pending_positions()
+        return [p for b in self.all() for p in b.pending_positions()]
 
     def observe(self, prices, lows=None):
         out = []
@@ -1005,4 +1008,4 @@ class PaperBooks:
         return out
 
     def expire_due(self):
-        return self.main.expire_due() + self.m9.expire_due()
+        return [p for b in self.all() for p in b.expire_due()]

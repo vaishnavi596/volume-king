@@ -165,6 +165,20 @@ assert "B668" in s and line in s
 open(p, "w").write(s)
 PYB
 fi   # B668 (owner 23 Dec "हाँ, इसको लगा दे"): decision tape, RAM / chain-stall logs and the deep record go to the nightly backup too
+_bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q 'B675' "$_bk"; then sudo -n /usr/bin/python3.9 - "$_bk" <<'PYC' && echo "BACKUP_LIST_B675 ok" || echo "NOTE: backup list B675 not changed"
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+m = re.search(r"^FILES = \[(.*)\]$", s, re.M)
+add = "".join(', ("%s", %s)' % w for w in (("top5-state.json", "PRIV"), ("top5-days.jsonl", "PRIV"), ("paper_state.json.top5.json", "RUNTIME")) if '"%s"' % w[0] not in m.group(1))
+s = s[:m.end(1)] + add + s[m.end(1):]
+put = '    c, _ = api("PUT", path, body)\n'
+again = '    if c == 409:   # B675: another file was saved in the same second\n        time.sleep(4); g, j = api("GET", path); body.update({"sha": j["sha"]} if g == 200 else {}); c, _ = api("PUT", path, body)\n'
+s = s.replace(put, put + again, 1) if s.count(put) == 1 else s + "\n# B675\n"
+compile(s, p, "exec")
+assert "B675" in s
+open(p, "w").write(s)
+PYC
+fi   # B675: the five-a-day version's record and paper book are backed up too; a save refused because another one came in the same second is tried once more (a backup by hand lost paper_state.json on 24 Dec)
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/oci_arm_retry.py" -o "$WORK/oci_arm_retry.py" && python3 -m py_compile "$WORK/oci_arm_retry.py" && for _arm in /home/opc/oci_arm_retry.py /home/opc/ops/oci_arm_retry.py /home/opc/botking-clone-v2-runtime/oci_arm_retry.py; do [ -f "$_arm" ] && cp -p "$_arm" "$_arm.rollback-$TS" && install -m 750 "$WORK/oci_arm_retry.py" "$_arm"; done; true   # B552: the retry script (where a copy already runs) also writes its latest result
 for f in filter_lab.py server_doctor.py; do [ -f "$SIG/$f" ] && cp -p "$SIG/$f" "$SIG/$f.rollback-$TS"; install -m 600 "$WORK/$f" "$SIG/$f"; done   # B318 (runner imports)
 [ -f "$ROOT/trade_review.py" ] && cp -p "$ROOT/trade_review.py" "$ROOT/trade_review.py.rollback-$TS"; install -m 640 "$WORK/trade_review.py" "$ROOT/trade_review.py"
@@ -182,7 +196,7 @@ python3 -m py_compile "$ROOT/market_flow.py"
 # B427: prove the exact module used by AutoBot exists in the runtime and imports before restarting the gateway.
 test -s "$ROOT/market_flow.py" || { echo "BLOCKED: market_flow.py missing after runtime install"; undo_run; exit 1; }
 PYTHONPATH="$ROOT" /usr/bin/python3.9 -c 'import market_flow, wv_engine; from auto_bot import AutoBot; assert callable(market_flow.flow) and callable(market_flow.trade_view) and callable(wv_engine.decide) and AutoBot' || { echo "BLOCKED: runtime market_flow/AutoBot import smoke test failed"; undo_run; exit 1; }
-PYTHONPATH="$ROOT" /usr/bin/python3.9 -c 'import morning_pick; from server_paper_positions import PaperBooks, PaperEngine; assert morning_pick.MorningBot and morning_pick.EveningJob and PaperBooks(PaperEngine(), PaperEngine())' || { echo "BLOCKED: runtime morning_pick import smoke test failed"; undo_run; exit 1; }   # B667
+PYTHONPATH="$ROOT" /usr/bin/python3.9 -c 'import morning_pick; from server_paper_positions import PaperBooks, PaperEngine; assert morning_pick.MorningBot and morning_pick.FiveBot and morning_pick.EveningJob and PaperBooks(PaperEngine(), PaperEngine())' || { echo "BLOCKED: runtime morning_pick import smoke test failed"; undo_run; exit 1; }   # B667
 if ! sudo systemctl cat "$RUNNER" >/dev/null 2>&1; then
   sudo tee /etc/systemd/system/$RUNNER >/dev/null <<'U'
 [Unit]

@@ -44,6 +44,12 @@ def first(v):
     return [t for t in v.get("picks") or [] if not t.get("two")]
 
 
+def five(v):
+    """The block of the five shares bought every day (B675), or None (old server, or switched off)."""
+    f = v.get("five")
+    return f if isinstance(f, dict) else None
+
+
 def rest_line(v):
     """The one line under the chosen names: what happened to the others."""
     picks = first(v)
@@ -107,13 +113,13 @@ class Page:
         return ft.Container(content=self.pair(self.ctxt(parts, 11, True), self.txt("सब ›", 11, self.GOLD, True)), bgcolor=self.PANEL2, padding=ft.padding.symmetric(horizontal=8, vertical=5),
                             border_radius=8, border=ft.border.all(1, self.BORDER), on_click=go_watch)
 
-    def pick(self, t, ask_close=None):
+    def pick(self, t, ask_close=None, mark=None):
         ft, net, real = self.ft, t.get("net"), bool(t.get("id"))
         money = "भाव का इंतज़ार" if not num(net) else rs(net) + ((" (%+.0f%%)" % t["pct"]) if num(t.get("pct")) else "")
         rows = [ft.Row([self.txt(t.get("n", ""), 14, self.NAME, True), self.badge(t.get("s")), ft.Container(expand=True), self.txt(money, 14, self.sgn_col(net) if num(net) else self.MUTED, True)],
                        spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)]
         now_ = t.get("out") if num(t.get("out")) else t.get("px")
-        rows.append(self.pair(self.ctxt([("सुबह वॉल्यूम %s गुना" % px(t.get("x")), self.MUTED), ("    चाल %+.1f%%" % t["mv"] if num(t.get("mv")) else "", self.MUTED)], 11, False),
+        rows.append(self.pair(self.ctxt([("सुबह वॉल्यूम %s गुना" % px(t.get("x")), self.GOLD if mark and num(t.get("x")) and t["x"] > mark else self.MUTED), ("    चाल %+.1f%%" % t["mv"] if num(t.get("mv")) else "", self.MUTED)], 11, False),
                               self.ctxt([("₹" + px(t.get("in")), self.NAME), (" → ", self.MUTED), ("₹" + px(now_), self.LIVE)], 12, True)))
         a, s, n = t.get("in"), t.get("stop"), now_
         bar = min(1.0, max(0.0, (n - s) / (2.0 * (a - s)))) if num(a) and num(s) and num(n) and a > s else 0.0   # stop at the left end, entry in the middle
@@ -139,35 +145,70 @@ class Page:
             out.append(self.fold("m9_two", "स्टॉप के बाद दूसरा सौदा: %d, सिर्फ़ रिकॉर्ड" % len(two), [self.pick(t) for t in two]))
         return out
 
+    def fives(self, v, ask_close=None):
+        """B675 (owner 24 Dec): the five shares with the most volume, every day; the 3-times rule beside it, folded, with its own count."""
+        f, big = five(v), v.get("vol_x") or 3
+        real = [t for t in f.get("picks") or [] if t.get("id")]
+        wait = [t for t in f.get("picks") or [] if not t.get("id") and not t.get("two")]
+        st, sp, of = f.get("st"), f.get("split") or [0, 0], f.get("of") or 5
+        out = [self.head("आज के %d नाम" % (len(real) or of) if st in ("picked", "done") else "आज के %d नाम" % of, "09:31 पर • सबसे ज़्यादा वॉल्यूम वाले")]
+        out += [self.pick(t, ask_close, big) for t in real] + [self.pick(t, None, big) for t in wait]
+        if st == "wait":
+            a, b = "सुबह 09:31 पर चुने जाएँगे, रोज़ पक्के %d" % of, "पहले 16 मिनट का वॉल्यूम अपने आम दिन के मुक़ाबले सबसे ज़्यादा हो"
+        elif st in ("noready", "nodata"):
+            a, b = "आज सौदा नहीं", "आज के लिए तैयार सूची नहीं बनी थी" if st == "noready" else "09:31 पर लाइव डेटा पूरा नहीं था"
+        else:
+            a, b = "दिशा: CALL %d, PUT %d" % (sp[0], sp[1]), "हर नाम में दिन का एक सौदा, सुनहरा वॉल्यूम = %g गुना से ऊपर" % big
+        rows = [self.txt(a, 12, self.WHITE, True), self.txt(b, 11, self.MUTED)]
+        for n, why in (f.get("miss") or [])[:4]:
+            rows.append(self.txt("%s की जगह अगला नाम आया: %s" % (n, why), 11, self.MUTED))
+        if f.get("left"):
+            rows.append(self.txt("वॉल्यूम ज़्यादा था पर नहीं लिए: " + ", ".join("%s (%s)" % (n, why) for n, _x, why in f["left"][:4]), 11, self.MUTED))
+        out.append(self.box(rows))
+        two = [t for t in f.get("picks") or [] if t.get("two")]
+        if two:
+            out.append(self.fold("m5_two", "स्टॉप के बाद दूसरा सौदा: %d, सिर्फ़ रिकॉर्ड" % len(two), [self.pick(t) for t in two]))
+        n = len([t for t in first(v) if t.get("id")])
+        out.append(self.fold("m9_big", "%g गुना वाला नियम, अलग हिसाब: आज %s" % (big, "%d सौदे" % n if v.get("st") != "wait" else "09:31 पर"), self.chosen(v, ask_close)))
+        if f.get("err"):
+            out.append(self.txt("रोज़ के %d वाले हिस्से में गड़बड़: %s" % (of, str(f["err"])[:60]), 10, self.RED))
+        return out
+
     def paper_check(self, v):
         s, w = v.get("sum") or {}, (44, 44, 62, 52)
         rows = [self.cells([self.txt(" ", 11, self.MUTED)] + [self.txt(x, 11, self.MUTED) for x in ("सौदे", "जीत", "औसत", "खर्च")], w)]
         o = (v.get("both") or {}).get("o") or {}
         old = {"n": o.get("tn") or 0, "w": o.get("tw") or 0, "avg": round(o["tnet"] / float(o["tn"])) if o.get("tn") else None}
-        for name, d, bold in (("सुबह वाला नियम", s.get("m") or {}, True), ("पुराना बोट", old, False)):
+        f = five(v)
+        names = (("सुबह वाला नियम", s.get("m") or {}, True), ("पुराना बोट", old, False)) if not f else \
+            (("रोज़ के %d" % (f.get("of") or 5), (f.get("sum") or {}).get("m") or {}, True), ("%g गुना वाला नियम" % (v.get("vol_x") or 3), s.get("m") or {}, True), ("पुराना बोट", old, False))
+        for name, d, bold in names:
             n = d.get("n") or 0
             rows.append(self.cells([self.txt(name, 12, self.WHITE if bold else self.MUTED, bold), self.txt(n, 12, self.WHITE, bold), self.txt("%d%%" % round(100.0 * d["w"] / n) if n and num(d.get("w")) else "–", 12, self.WHITE, bold),
                                     self.txt(rs(d.get("avg")) if n else "–", 12, self.sgn_col(d.get("avg")) if n else self.MUTED, bold), self.txt(rs(d.get("cost"), False) if n and num(d.get("cost")) else "–", 12, self.MUTED, bold)], w))
-        d = s.get("two") or {}
+        d = ((f.get("sum") or {}) if f else s).get("two") or {}
         n = d.get("n") or 0
         rows.append(self.cells([self.txt("स्टॉप के बाद दूसरा (सिर्फ़ रिकॉर्ड)", 12, self.MUTED), self.txt(n, 12, self.WHITE), self.txt("%d%%" % round(100.0 * (d.get("w") or 0) / n) if n else "–", 12, self.WHITE),
                                 self.txt(rs(d.get("avg")) if n else "–", 12, self.sgn_col(d.get("avg")) if n else self.MUTED), self.txt("–", 12, self.MUTED)], w))
-        c = v.get("check") or {}
+        c = (f if f else v).get("check") or {}
         n, of = c.get("n") or 0, c.get("of") or 60
-        rows.append(self.pair(self.txt("पहली जाँच %d सौदों पर" % of, 11, self.MUTED), self.txt("%d / %d" % (n, of), 12, self.WHITE, True)))
+        rows.append(self.pair(self.txt(("रोज़ के %d की पहली जाँच %d सौदों पर" % (f.get("of") or 5, of)) if f else "पहली जाँच %d सौदों पर" % of, 11, self.MUTED), self.txt("%d / %d" % (n, of), 12, self.WHITE, True)))
         rows.append(self.ft.ProgressBar(value=min(1.0, n / float(of)), height=6, color=self.GOLD, bgcolor=self.BORDER))
-        if c.get("paused"):
-            rows.append(self.txt("पहली जाँच में औसत बहुत कमज़ोर रहा, इसलिए नए सौदे रुके हैं, रिकॉर्ड चालू है", 11, self.RED, True))
+        if (v.get("check") or {}).get("paused"):
+            rows.append(self.txt(("%g गुना वाला नियम: " % (v.get("vol_x") or 3) if f else "") + "पहली जाँच में औसत बहुत कमज़ोर रहा, इसलिए नए सौदे रुके हैं, रिकॉर्ड चालू है", 11, self.RED, True))
         return [self.head("पेपर जाँच का हाल"), self.box(rows)]
 
     # ---- the two bots side by side ----
     def both(self, v):
         """One table under the day's account: the old bot, the same trades the other way round, the ones its direction rule stopped, its trades with a 15% or 10% stop and sold after 5 minutes (all record only), the 09:31 version."""
-        b, w = v.get("both") or {}, (28, 44, 58, 62)
+        b, w, f = v.get("both") or {}, (28, 44, 58, 62), five(v)
         if not b.get("m"):
             return []
+        if f:
+            b = dict(b, f=f.get("today"))
+        morning = (("रोज़ के %d (09:31)" % (f.get("of") or 5), "f", True), ("%g गुना वाला (09:31)" % (v.get("vol_x") or 3), "m", True)) if f else (("सुबह 09:31", "m", True),)
         rows = [self.cells([self.txt(" ", 11, self.MUTED)] + [self.txt(x, 11, self.MUTED) for x in ("सौदे", "जीत/हार", "आज नेट", "कुल नेट")], w)]
-        for name, k, bold in (("पुराना बोट", "o", True), ("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("स्टॉप 10 / टारगेट 5", "p", False), ("स्टॉप 10 / टारगेट 7", "q", False), ("5 मिनट पर निकलना", "x", False), ("सुबह 09:31", "m", True)):
+        for name, k, bold in (("पुराना बोट", "o", True), ("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("स्टॉप 10 / टारगेट 5", "p", False), ("स्टॉप 10 / टारगेट 7", "q", False), ("5 मिनट पर निकलना", "x", False)) + morning:
             d = b.get(k) or {}
             n, tn, col = d.get("n") or 0, d.get("tn") or 0, self.WHITE if bold else self.GOLD
             rows.append(self.cells([self.txt(name, 12 if bold else 11, col, bold), self.txt(n, 12, self.WHITE, bold), self.txt("%d/%d" % (d.get("w") or 0, d.get("l") or 0), 12, self.WHITE, bold),
@@ -235,7 +276,7 @@ class Page:
         ft, n, skip = self.ft, list(r.get("n") or [36, 0, 0]), set(r.get("skip") or [])
         cell = lambda a, b: ft.Column([self.txt(a, 16, self.WHITE, True), self.txt(b, 10, self.MUTED)], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
         out = [self.txt("%s के लिए • डेटा: %s के बंद तक" % (day_words(r.get("for"), today), day_words(r.get("data"), None)), 11, self.MUTED),
-               self.box([ft.Row([cell(n[0], "कुल शेयर"), self.txt("›", 14, self.MUTED), cell(n[1], "डेटा साफ़"), self.txt("›", 14, self.MUTED), cell(n[2], "ऑप्शन ठीक"), self.txt("›", 14, self.MUTED), cell("0-5", "सुबह 09:31 पर")],
+               self.box([ft.Row([cell(n[0], "कुल शेयर"), self.txt("›", 14, self.MUTED), cell(n[1], "डेटा साफ़"), self.txt("›", 14, self.MUTED), cell(n[2], "ऑप्शन ठीक"), self.txt("›", 14, self.MUTED), cell(five(v).get("of") or 5 if five(v) else "0-5", "सुबह 09:31 पर")],
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN)]),
                self.head("सबसे ज़्यादा चलने वाले %d" % len(r.get("top") or []), "नज़र रखें, दिशा सुबह")]
         small = lambda a, b: ft.Container(content=ft.Column([self.txt(a, 10, self.MUTED), self.txt(b, 12, self.WHITE, True)], spacing=0), expand=True)
@@ -252,7 +293,11 @@ class Page:
                               border=ft.border.all(1, self.BORDER), on_click=lambda e, k=k: ask_skip(k, k not in skip)) for k in ok]
         out.append(self.fold("m9_rest", "बाकी %d तैयार शेयर" % len(ok), [ft.Row(chips, wrap=True, spacing=4, run_spacing=4)]))
         out.append(self.txt("सुबह 09:31 पर कौन चुना जाएगा", 13, self.ORANGE, True))
-        for i, s in enumerate(("पहले 16 मिनट का वॉल्यूम आम दिन से %g गुना से ज़्यादा" % (v.get("vol_x") or 3), "खुलने से भाव ऊपर तो CALL, नीचे तो PUT", "सबसे बड़ी चाल वाले पहले, ज़्यादा से ज़्यादा 5, एक तरफ़ 3", "ऑप्शन में ख़रीद-बिक्री का फ़र्क़ 1% तक"), 1):
+        big = v.get("vol_x") or 3
+        rules = ("पहले 16 मिनट का वॉल्यूम आम दिन से %g गुना से ज़्यादा" % big, "खुलने से भाव ऊपर तो CALL, नीचे तो PUT", "सबसे बड़ी चाल वाले पहले, ज़्यादा से ज़्यादा 5, एक तरफ़ 3", "ऑप्शन में ख़रीद-बिक्री का फ़र्क़ 1% तक")
+        if five(v):
+            rules = ("पहले 16 मिनट का वॉल्यूम आम दिन के मुक़ाबले सबसे ज़्यादा, रोज़ पक्के %d" % (five(v).get("of") or 5), rules[1], rules[3] + ", नहीं तो अगला नाम", "%g गुना से ऊपर वाला नियम साथ में, हिसाब अलग (एक तरफ़ 3 तक)" % big)
+        for i, s in enumerate(rules, 1):
             out.append(self.txt("%d.  %s" % (i, s), 12, self.WHITE))
         bad = {}
         for k, why in r.get("out") or []:
@@ -272,8 +317,9 @@ class Page:
         """act: go_watch(e), ask_skip(name, on), ask_close(id, name)."""
         ft = self.ft
         out = self.both(v) + [self.market(v, act["go_watch"])]
-        out += self.chosen(v, act.get("ask_close"))
-        out.append(self.fold("m9_hedge", self.hedge_title(v), self.hedge(v), True))
+        out += self.fives(v, act.get("ask_close")) if five(v) else self.chosen(v, act.get("ask_close"))
+        hv = dict(v, picks=five(v).get("picks") or [], sum=five(v).get("sum") or {}) if five(v) else v      # the hedge record of the five; the 3-times rule's own is in the report
+        out.append(self.fold("m9_hedge", self.hedge_title(hv), self.hedge(hv), True))
         out += self.paper_check(v)
         d = (v.get("ready") or {}).get("for")
         title = "आज की तैयार सूची (कल की शाम 7 बजे के बाद)" if d == today else "अगले दिन की तैयार सूची" if d and d > today else "कल की तैयार सूची (शाम 7 बजे के बाद)"

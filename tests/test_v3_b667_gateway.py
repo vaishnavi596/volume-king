@@ -49,6 +49,14 @@ out["bad"] = c.post("/clone-v2/morning/skip", headers=h, json={"name": "XX", "on
 out["noauth"] = c.post("/clone-v2/morning/skip", json={"name": "BSE"}).status_code
 out["nomode"] = c.post("/clone-v2/morning/mode", headers=h, json={"mode": "old4"}).status_code
 out["files"] = sorted(f for f in os.listdir(os.path.dirname(os.environ["BOTKING_PAPER_STATE_FILE"])) if "paper" in f)
+five, p5 = app.state.five_bot, app.state.paper_five
+a = five.deps["open"]("BSE", "2026-12-29", 2700.0, "PE", ct, 60.0, 45.0, [59.5, 60.0])
+b = bot.deps["open"]("BSE", "2026-12-29", 2700.0, "PE", ct, 60.0, 45.0, [59.5, 60.0])   # the same option in both versions: once in each book
+out["five"] = (len(p5.open_positions()), len(m9.open_positions()), len(p5.positions), a["id"] != b["id"], p5.positions[0]["tag"])
+p5.last_price["BSE 2700 PE 29Dec26"] = 66.0
+out["five_hand"] = (c.post("/clone-v2/paper/close", headers=h, json={"id": a["id"]}).json()["position"]["status"], len(m9.open_positions()))
+five.step(); v = c.get("/clone-v2/paper/cards", headers=h).json()["morning"]["five"]
+out["five_card"] = (v["of"], v["st"], v["today"]["n"], v["check"]["paused"])
 print("OUT" + json.dumps(out))
 sys.stdout.flush()
 os._exit(0)
@@ -74,6 +82,10 @@ class Gateway(unittest.TestCase):
         self.assertEqual((o["skip"], o["bad"], o["nomode"]), (["BSE"], 422, 404))
         self.assertIn(o["noauth"], (401, 403))
         self.assertIn("paper.json.m931.json", o["files"])
+        self.assertEqual(o["five"], [1, 1, 1, True, "रोज़ के 5"])
+        self.assertEqual(o["five_hand"], ["CLOSED", 1])
+        self.assertEqual(o["five_card"], [5, "wait", 0, False])
+        self.assertIn("paper.json.top5.json", o["files"])
 
 
 if __name__ == "__main__":

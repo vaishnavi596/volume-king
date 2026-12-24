@@ -30,6 +30,7 @@ def _env(name, default):
 
 SRC = "M931"                                        # mark on every paper position this module opens
 VOL_X = _env("BOTKING_M931_VOL_X", 3.0)             # first 16 minutes' volume must be more than this many times the 20-day average
+FIVE, FIVE_LAST_M = int(_env("BOTKING_TOP5_N", 5)), 9 * 60 + 38       # B675: the fixed five of every day; the last minute a name may take a free place
 MAX_PICKS = int(_env("BOTKING_M931_MAX", 5))
 SIDE_MAX = int(_env("BOTKING_M931_SIDE_MAX", 3))
 STOP_PCT = _env("BOTKING_M931_STOP", 25.0)
@@ -52,7 +53,7 @@ READY_FILE, VOL_FILE, SPREAD_FILE, STATE_FILE, DAYS_FILE, CARD_FILE = (
 WHY = {"day": "आज का भाव नहीं आया", "bars": "कैंडल अधूरी", "vol": "वॉल्यूम का इतिहास कम", "contract": "ऑप्शन की सूची में नहीं", "costly": "लॉट महँगा", "cheap": "लॉट बहुत सस्ता",
        "spread": "ख़रीद-बिक्री का फ़र्क़ बड़ा", "skip": "आपने हटाया", "side": "एक तरफ़ 3 पहले से", "max": "5 पहले से", "noquote": "ऑप्शन का भाव नहीं मिला",
        "engine": "पेपर इंजन ने मना किया", "paused": "पहली जाँच में रुका", "ready": "तैयार सूची से बाहर",
-       "second": "स्टॉप के बाद दूसरा, सिर्फ़ रिकॉर्ड"}
+       "second": "स्टॉप के बाद दूसरा, सिर्फ़ रिकॉर्ड", "flat": "भाव खुलने वाले भाव पर ही"}
 
 
 # ---------------- small helpers ----------------
@@ -444,6 +445,9 @@ class MorningBot:
     | quote(seg, sid) -> {"bid","ask","ltp","t"} | want(seg, sid) | alive(now) -> bool | trading_day(now) -> bool | open(...) -> position
     | position(id) -> position or None | close(id, price, reason) | index(name) -> % move or None | vix() | old(since) -> stats of the recorded old bot."""
 
+    state_file, days_file, day_keys = STATE_FILE, DAYS_FILE, ("d", "at", "st", "rows", "snap", "trades")
+    five = None                                     # FiveBot, when it runs beside this one
+
     def __init__(self, base, deps, clock=time.time):
         self.base, self.deps, self.clock = base, deps, clock
         self.lock = threading.RLock()
@@ -454,7 +458,7 @@ class MorningBot:
         self.err = None
         self.s = {"v": 1, "since": None, "day": {}, "closed": [], "skip": {}}
         if base:
-            d = read_json(os.path.join(base, STATE_FILE))
+            d = read_json(os.path.join(base, self.state_file))
             if d.get("v") == 1:
                 self.s.update(d)
             sp = read_json(os.path.join(base, SPREAD_FILE))
@@ -467,7 +471,7 @@ class MorningBot:
     def save(self, now, force=True):
         if self.base and (force or now - self.saved >= 30):
             self.saved = now
-            write_json(self.path(STATE_FILE), self.s)
+            write_json(self.path(self.state_file), self.s)
 
     def load_ready(self):
         if not self.base:
@@ -557,6 +561,8 @@ class MorningBot:
             return
         if not good:
             day["st"] = "noready"
+        elif m > TRY_LAST_M:                        # the server was off at 09:31: hours later is not this rule any more
+            day["st"] = "nodata"
         elif not self.deps["alive"](now) and m < PICK_LAST_M:
             return
         else:
@@ -770,7 +776,7 @@ class MorningBot:
             h["no"] = "noquote"
         if why == "TIME_1514":
             t["hold"] = [t["net"], h.get("net") if "out" in h else None]
-        self.s["closed"].append({"d": t["d"], "n": t["n"], "s": t["s"], "real": bool(t.get("id")), "miss": t.get("miss"), "in": t["in"], "lot": t["lot"], "net": t["net"],
+        self.s["closed"].append({"d": t["d"], "n": t["n"], "s": t["s"], "real": bool(t.get("id")), "miss": t.get("miss"), "x": t.get("x"), "in": t["in"], "lot": t["lot"], "net": t["net"],
                                  "cost": t["cost"], "gap": t["gap0"], "why": why, "two": t.get("two"), "h": h.get("net") if "out" in h else None, "low": t["low"], "hl": h.get("low") if "out" in h else None})
         del self.s["closed"][:-1500]
         self.save(now)
@@ -794,8 +800,8 @@ class MorningBot:
         if self.base and not day.get("kept"):
             day["kept"] = 1
             try:
-                with open(self.path(DAYS_FILE), "a", encoding="utf-8") as fh:
-                    fh.write(json.dumps({k: day.get(k) for k in ("d", "at", "st", "rows", "snap", "trades")}, separators=(",", ":"), ensure_ascii=False) + "\n")
+                with open(self.path(self.days_file), "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({k: day.get(k) for k in self.day_keys}, separators=(",", ":"), ensure_ascii=False) + "\n")
             except OSError as exc:
                 self.err = type(exc).__name__
         self.save(now)
@@ -871,7 +877,106 @@ class MorningBot:
                              "out": [[n, WHY.get((rows[n].get("why") or ["?"])[0], "?")] for n in rows if not rows[n].get("ok")],
                              "skip": self.s["skip"].get(r.get("for")) or []} if rows else None,
                    "card": [len(card), round(sum(v[0] for v in card) / len(card), 2), round(sum(v[1] for v in card) / len(card), 2)] if card else None}
+            if self.five is not None:
+                pub["five"] = self.five.block()
             return json.loads(json.dumps(pub))
+        finally:
+            self.lock.release()
+
+
+class FiveBot(MorningBot):
+    """B675 (owner 24 Dec "5 शेयर चुनेंगे जिसमें सबसे ज़्यादा हो और उसी में अपना वो ट्रेड करे"): five shares EVERY day, PAPER ONLY - at 09:31 the five with the most
+    first-16-minute volume against their own 20-day average, whether or not that is above 3 times; CALL above the day's open, PUT below, one ATM lot, one trade
+    per name, the same exits as the 3-times version. A name whose option cannot be bought (gap, lot price, no quote) makes room for the next one of the ranking.
+    All five may be on one side; the split is kept. Paper book, state and result are its own, so the 3-times version counts exactly as before - a share both
+    of them take is bought once in each book. The numbers of the morning are the 3-times version's own: one measurement for both."""
+    state_file, days_file, day_keys = "top5-state.json", "top5-days.jsonl", ("d", "at", "st", "rank", "left", "trades")
+
+    def __init__(self, base, deps, main, clock=time.time):
+        MorningBot.__init__(self, base, deps, clock)
+        self.main = main
+        main.five = self
+
+    def load_ready(self):
+        return self.main.load_ready()
+
+    def check(self):
+        return dict(MorningBot.check(self), paused=False)       # five every day is the owner's wish: the first check is shown, it stops nothing
+
+    def _rank(self, rows, r, day):
+        """([[name, x, % since the open]] most volume first, only names with a usable option; [[name, x, why]] the ones left out)."""
+        skip, ok, left = self.main.s["skip"].get(day) or (), [], []
+        for n in sorted((n for n, x in rows.items() if num(x.get("x"))), key=lambda n: (-rows[n]["x"], n)):
+            rr, x = (r.get("rows") or {}).get(n) or {}, rows[n]
+            why = "skip" if n in skip else (rr.get("why") or ["ready"])[0] if not rr.get("ok") else "flat" if not num(x.get("mv")) or x["mv"] == 0 else None
+            if why:
+                left.append([n, x["x"], why])
+            else:
+                ok.append([n, x["x"], x["mv"], x["px"]])
+        return ok, left
+
+    def _before(self, now, m, day, r):
+        md = self.main.s["day"]
+        if m < PICK_M - 4 or md.get("d") != day["d"]:
+            return
+        if m < PICK_M:
+            if r.get("for") == day["d"] and now - self.want_at >= 20:   # the likely options get on the live feed a few minutes early
+                self.want_at = now
+                for n, _x, mv, px in self._rank(self.main._measure(now, md, r), r, day["d"])[0][:FIVE + 2]:
+                    self._legs({"n": n, "s": "CE" if mv > 0 else "PE"}, px, day["d"])
+            return
+        if md["st"] == "wait":
+            return                                  # it is still waiting for the feed, at most until 09:34
+        if md["st"] in ("noready", "nodata"):
+            day["st"] = md["st"]
+        elif m > FIVE_LAST_M:
+            day["st"] = "nodata"
+        else:
+            rank, left = self._rank(md.get("rows") or {}, r, day["d"])
+            self.s["since"] = self.s.get("since") or day["d"]
+            day["rank"], day["next"] = rank[:20], 0
+            day["left"] = [x for x in left if len(rank) < FIVE or x[1] > rank[FIVE - 1][1]]     # more volume than the fifth name, but no usable option
+            day["st"] = "picked" if rank else "none"
+            for _ in range(FIVE):
+                self._add(day, m)
+        day["at"] = int(now)
+        self.save(now)
+
+    def _add(self, day, m):
+        i = day["next"]
+        if i >= len(day["rank"]):
+            return
+        day["next"] = i + 1
+        n, x, mv, px = day["rank"][i]
+        day["trades"].append({"n": n, "s": "CE" if mv > 0 else "PE", "d": day["d"], "st": "try", "miss": None, "x": x, "mv": mv, "spot": px, "dl": m + 2,
+                              "nf": self.deps["index"]("NIFTY"), "vix": (self.deps["vix"]() or {}).get("ltp")})
+
+    def _try(self, t, now, m):
+        MorningBot._try(self, t, now, m)
+        if t["st"] == "open" and not t.get("id") and not t.get("two"):      # not bought: no record is followed, the next name gets the place
+            t["st"] = "miss"
+
+    def _after(self, now, m, day):
+        MorningBot._after(self, now, m, day)
+        for t in list(day["trades"]):
+            if t["st"] == "miss" and not t.get("two") and not t.get("gone") and t["d"] == day["d"]:
+                t["gone"] = 1
+                if m <= FIVE_LAST_M:
+                    self._add(day, m)
+                self.save(now)
+
+    def block(self):
+        """Its part of the phone's page."""
+        if not self.lock.acquire(timeout=1.0):
+            return None
+        try:
+            day = self.s["day"] if self.s["day"].get("d") == day_of(self.clock()) else {}
+            t = [x for x in day.get("trades") or [] if x["d"] == day.get("d") or x["st"] == "open"]
+            real = [x for x in t if x.get("id")]
+            return {"st": day.get("st") or "wait", "pick_at": day.get("at"), "of": FIVE, "picks": [self._show(x) for x in t if x["st"] != "miss"], "today": self.today(day),
+                    "miss": [[x["n"], WHY.get(x.get("miss"), x.get("miss"))] for x in t if x["st"] == "miss" and not x.get("two")],
+                    "left": [[n, x, WHY.get(w, w)] for n, x, w in day.get("left") or []], "split": [sum(1 for x in real if x["s"] == s) for s in ("CE", "PE")],
+                    "sum": self.totals(), "check": self.check(), "since": self.s.get("since"), "err": self.err}
         finally:
             self.lock.release()
 
@@ -900,4 +1005,26 @@ def report_lines(base, now):
     out.append("M9S|%s से|सौदे %s|रिकॉर्ड %s|स्टॉप के बाद दूसरा %s|खर्च औसत %s|हेज जोड़ी: ख़रीद %s, हेज %s" % (
         str(s.get("since") or "-")[5:], one([x["net"] for x in real]), one([x["net"] for x in rec]), one([x["net"] for x in c if x.get("two")]), round(sum(x["cost"] for x in real) / float(len(real))) if real else "-",
         one([x["net"] for x in real if num(x.get("h"))]), one([x["h"] for x in real if num(x.get("h"))])))
+    return out
+
+
+def five_lines(base):
+    """B675: M5 = the five of every day: today, M5T = one line per trade, M5S = totals, split by volume and by side."""
+    s = read_json(os.path.join(base, FiveBot.state_file))
+    if not s:
+        return ["M5|रोज़ के 5: अभी शुरू नहीं"]
+    day, c = s.get("day") or {}, [x for x in s.get("closed") or [] if x.get("real")]
+    t = day.get("trades") or []
+    real = [x for x in t if x.get("id")]
+    one = lambda v: "n%d w%d %+d" % (len(v), sum(1 for x in v if x > 0), round(sum(v))) if v else "n0"
+    out = ["M5|रोज़ के 5|आज %s %s @%s|सौदे %d (CALL %d PUT %d)|जगह बदली %s|ऊपर थे पर ऑप्शन ठीक नहीं %s" % (
+        str(day.get("d") or "-")[5:], day.get("st") or "-", ist(day["at"]).strftime("%H:%M") if day.get("at") else "-", len(real), sum(1 for x in real if x["s"] == "CE"), sum(1 for x in real if x["s"] == "PE"),
+        ",".join("%s:%s" % (x["n"], x.get("miss")) for x in t if x["st"] == "miss" and not x.get("two")) or "-", ",".join("%s x%s:%s" % tuple(x) for x in (day.get("left") or [])[:5]) or "-")]
+    for x in real:
+        h = x.get("h") or {}
+        out.append("M5T|%s %s %s|x%s चाल %s%%|%s -> %s %s|फ़र्क़ %s%%|नेट %s निचला %s|हेज %s" % (
+            x["n"], x["s"], "%g" % x["k"], x.get("x"), x.get("mv"), x.get("in"), x.get("out", x.get("px", "-")), x.get("why") or x["st"], x.get("gap0", "-"), x.get("net", "-"), x.get("low", "-"), h.get("net", h.get("no") or "-")))
+    out.append("M5S|%s से|कुल %s|3 गुना से ऊपर %s|नीचे %s|CALL %s|PUT %s|हेज जोड़ी %s बनाम %s" % (
+        str(s.get("since") or "-")[5:], one([x["net"] for x in c]), one([x["net"] for x in c if (x.get("x") or 0) > VOL_X]), one([x["net"] for x in c if (x.get("x") or 0) <= VOL_X]),
+        one([x["net"] for x in c if x["s"] == "CE"]), one([x["net"] for x in c if x["s"] == "PE"]), one([x["net"] for x in c if num(x.get("h"))]), one([x["h"] for x in c if num(x.get("h"))])))
     return out

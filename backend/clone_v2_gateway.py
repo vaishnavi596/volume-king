@@ -1577,8 +1577,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     # B667 (owner 23 Dec 12:59 "हाँ, जोड़ दो"): the 09:31 version trades in a paper book of its own, beside the old four-name bot. Two books, so an open
     # trade, a limit or a loss of one never stops the other, and the two results never mix. Hand trades and board taps are in the first book as always.
     paper_m9 = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".m931.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)
-    books = PaperBooks(paper, paper_m9)
-    m9 = {"bot": None}
+    paper_five = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".top5.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)   # B675: the five shares of every day, a third book for the same reason
+    books = PaperBooks(paper, paper_m9, paper_five)
+    m9 = {"bot": None, "five": None}
 
     def m9_base():
         return os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
@@ -4086,16 +4087,19 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _m9_ch.update(key=(contract_cache["mtime"], names), by={n: {e: sorted(ks) for e, ks in v.items()} for n, v in by.items()})
         return _m9_ch["by"].get(name)
 
-    def m9_open(name, exp, strike, side, contract, entry, stop, ba):
-        pos = paper_m9.open_option("%s %g %s %s" % (name, strike, side, date.fromisoformat(exp).strftime("%d%b%y")),
-                              {"seg": contract["seg"], "sid": contract["sid"]}, contract["lot"], 1, entry, stop, None)
-        paper_m9.set_carry(pos["id"], False)   # if this module ever misses 15:14, the engine's own 15:15 square-off closes it
-        paper_m9.mark(pos["id"], src=mpick.SRC, at_bid=True, ba=ba, tag="सुबह 09:31")
-        return pos
+    def m9_book(book, tag):
+        """The three functions a morning version trades its own paper book with."""
+        def open_(name, exp, strike, side, contract, entry, stop, ba):
+            pos = book.open_option("%s %g %s %s" % (name, strike, side, date.fromisoformat(exp).strftime("%d%b%y")),
+                                   {"seg": contract["seg"], "sid": contract["sid"]}, contract["lot"], 1, entry, stop, None)
+            book.set_carry(pos["id"], False)   # if this module ever misses 15:14, the engine's own 15:15 square-off closes it
+            book.mark(pos["id"], src=mpick.SRC, at_bid=True, ba=ba, tag=tag)
+            return pos
 
-    def m9_position(pos_id):
-        with paper_m9.lock:
-            return next((dict(x) for x in paper_m9.positions if x["id"] == pos_id), None)
+        def position(pos_id):
+            with book.lock:
+                return next((dict(x) for x in book.positions if x["id"] == pos_id), None)
+        return {"open": open_, "position": position, "close": book.close}
 
     def m9_index(name):
         k = known.get(name)
@@ -4115,22 +4119,26 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def m9_want(seg, sid):
         bank_want[(str(seg), str(sid))] = time.time() + 600
 
-    paper.quote_fn = paper_m9.quote_fn = m9_row
+    paper.quote_fn = paper_m9.quote_fn = paper_five.quote_fn = m9_row
     auto.deps["quote_raw"] = m9_row   # B673: bid / ask / last / time of one contract, for the record that is sold after 5 minutes
     if os.environ.get("BOTKING_PAPER_POLL") == "1" and os.environ.get("BOTKING_M931", "1") != "0":
-        m9["bot"] = mpick.MorningBot(m9_base(), {
-            "stock": m9_stock, "chain": m9_chain, "contract": option_contract, "quote": m9_row, "want": m9_want, "position": m9_position, "open": m9_open,
-            "alive": lambda now: ws_feed.get("obj") is not None and _ws_alive(ws_feed["obj"], now), "trading_day": m9_trading_day,
-            "close": paper_m9.close, "index": m9_index, "vix": auto_vix, "duel": auto.duel})
+        _m9_deps = {"stock": m9_stock, "chain": m9_chain, "contract": option_contract, "quote": m9_row, "want": m9_want,
+                    "alive": lambda now: ws_feed.get("obj") is not None and _ws_alive(ws_feed["obj"], now), "trading_day": m9_trading_day,
+                    "index": m9_index, "vix": auto_vix, "duel": auto.duel}
+        m9["bot"] = mpick.MorningBot(m9_base(), dict(_m9_deps, **m9_book(paper_m9, "सुबह 09:31")))
+        if os.environ.get("BOTKING_TOP5", "1") != "0":   # B675 (owner 24 Dec): the five shares with the most volume, every day; BOTKING_TOP5=0 switches it off
+            m9["five"] = mpick.FiveBot(m9_base(), dict(_m9_deps, **m9_book(paper_five, "रोज़ के 5")), m9["bot"])
 
     def m9_loop():
         while True:
             time.sleep(1)
-            try:
-                m9["bot"].step()
-            except Exception as exc:
-                m9["bot"].err = "%s %s" % (type(exc).__name__, datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %H:%M"))
-                time.sleep(2)
+            for b in (m9["bot"], m9["five"]):   # B675: the five a day read the morning's numbers right after the 3-times version has measured them
+                try:
+                    if b is not None:
+                        b.step()
+                except Exception as exc:
+                    b.err = "%s %s" % (type(exc).__name__, datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %H:%M"))
+                    time.sleep(2)
 
     @app.get("/clone-v2/snapshot/move-history")
     def snapshot_move_history(x_botking_key: Optional[str] = Header(default=None)):
@@ -4206,6 +4214,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     app.state.auto_bot = auto
     app.state.morning_bot = m9["bot"]
     app.state.paper_m9, app.state.books = paper_m9, books
+    app.state.five_bot, app.state.paper_five = m9["five"], paper_five   # B675
     app.state.brain_memory = brain
     app.state.paper_poll_once = paper_poll_once
     app.state.paper_fast_once = paper_fast_once
