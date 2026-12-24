@@ -55,6 +55,8 @@ def run(bars, lev, rng, max_avg=10, base=15.0, avg=11.0, mult=1.1, tp=1.6, side=
     res = []   # one row per warned trade: (cut_pnl, wait_pnl, wait_end)
     i, n = 0, len(bars)
     trades = 0
+    total = {"tp": 0, "stop": 0, "pnl": 0.0, "worst_run": 0.0}
+    run_pnl = peak = 0.0
     while i < n - 2:
         first = bars[i][4]
         q, cost, filled = base * lev / first, base * lev, 0
@@ -97,10 +99,15 @@ def run(bars, lev, rng, max_avg=10, base=15.0, avg=11.0, mult=1.1, tp=1.6, side=
         if end is None:
             break
         trades += 1
+        total[end[0]] += 1
+        total["pnl"] += end[1]
+        run_pnl += end[1]
+        peak = max(peak, run_pnl)
+        total["worst_run"] = min(total["worst_run"], run_pnl - peak)
         if warned_at is not None:
             res.append((round(warned_at[1], 2), round(end[1], 2), end[0]))
         i = j + 1
-    return trades, res
+    return trades, res, total
 
 
 def main():
@@ -117,14 +124,15 @@ def main():
     out = {"src": src, "bars": len(bars), "from": bars[0][0], "to": bars[-1][0], "rows": []}
     for lev, rng in ((10, 15), (15, 10), (5, 30)):
         for side in ("L", "S"):
-            trades, res = run(bars, lev, rng, side=side)
+            trades, res, total = run(bars, lev, rng, side=side)
             better = sum(1 for cut, wait, e in res if cut > wait)
             back = sum(1 for cut, wait, e in res if e == "tp")
             cut_sum = round(sum(x[0] for x in res), 2)
             wait_sum = round(sum(x[1] for x in res), 2)
             row = {"lev": lev, "range": rng, "side": side, "trades": trades, "warned": len(res), "cut_better": better, "came_back": back,
-                   "cut_total": cut_sum, "wait_total": wait_sum}
+                   "cut_total": cut_sum, "wait_total": wait_sum, "all": total}
             out["rows"].append(row)
+            print("ALL %dx %d%% %s: %d TP, %d stops, net $%.2f, worst fall $%.2f" % (lev, rng, side, total["tp"], total["stop"], total["pnl"], total["worst_run"]))
             print("R %dx %d%% %s: trades %d, warned %d, cut better %d, came back to TP %d, cut total $%.2f vs wait total $%.2f" % (
                 lev, rng, side, trades, len(res), better, back, cut_sum, wait_sum))
     print("NOTE: by hand and auto both close at the next hour's open on hourly data; auto's 1-minute wait cannot be told apart here")
