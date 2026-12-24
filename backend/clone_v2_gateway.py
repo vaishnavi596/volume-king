@@ -4116,6 +4116,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         bank_want[(str(seg), str(sid))] = time.time() + 600
 
     paper.quote_fn = paper_m9.quote_fn = m9_row
+    auto.deps["quote_raw"] = m9_row   # B673: bid / ask / last / time of one contract, for the record that is sold after 5 minutes
     if os.environ.get("BOTKING_PAPER_POLL") == "1" and os.environ.get("BOTKING_M931", "1") != "0":
         m9["bot"] = mpick.MorningBot(m9_base(), {
             "stock": m9_stock, "chain": m9_chain, "contract": option_contract, "quote": m9_row, "want": m9_want, "position": m9_position, "open": m9_open,

@@ -836,12 +836,12 @@ class MorningBot:
                 "net": sum(x["net"] for x in t if num(x.get("net"))), "tn": tot["n"], "tw": tot.get("w", 0), "tnet": tot.get("sum", 0)}
 
     def both(self, day):
-        """{"m": the 09:31 version, "o": the old bot, "r": the old bot's trades the other way round, "b": trades its direction rule stopped, "w": its trades with a 15% stop (all three record only)}"""
+        """{"m": the 09:31 version, "o": the old bot, "r": the old bot's trades the other way round, "b": trades its direction rule stopped, "w": its trades with a 15% stop, "x": its trades sold after 5 minutes (all four record only)}"""
         try:
             d = self.deps["duel"]() or {}
         except Exception:
             d = {}
-        return {"m": self.today(day), "o": d.get("o"), "r": d.get("r"), "b": d.get("b"), "w": d.get("w"), "since": d.get("since")}
+        return {"m": self.today(day), "o": d.get("o"), "r": d.get("r"), "b": d.get("b"), "w": d.get("w"), "x": d.get("x"), "since": d.get("since")}
 
     def _show(self, t):
         h = t.get("h") or {}

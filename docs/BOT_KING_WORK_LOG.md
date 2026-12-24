@@ -3761,3 +3761,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Watchlist (owner's screenshot 23 Dec 18:46): a card without a side now has its bar too - an exact tie says "बराबर 50%" with a 50/50 bar, a share with an empty box says "3/4 डेटा" with a plain grey bar (both read "वोट नहीं" without a bar before). Same words on the Scanner's top strip. Display only; votes, order and counts unchanged.
 - test_v3_b552_arm_watch.py: one test read the real clock and failed whenever the gate ran in market hours; it has a fixed hour now.
 - No trading rule changed. Tests: test_v3_momentum_paper.py, test_v3_momentum_routes.py, test_v3_b547_watch_bot_boxes.py.
+
+## B673 (24 Dec 2026, owner 11:34 "हाँ, रिकॉर्ड में जोड़ो") - record "5 मिनट पर निकलना" beside the old bot (record only)
+- New twin kind X5 for every trade of the old 4-name bot: same contract and side, the real fill, stop 7%, no target, sold 5 minutes after the entry at the buyer's price (bid) of the live feed, Rs 50 off. A quote older than 5 s is not used: the next fresh one is taken and "late" keeps the seconds after the 5 minutes; no believable bid for 30 s -> the last traded price ("src": "ltp"). The last price at that moment is kept too ("ltp"), because the real trades are booked on it. A stop inside the 5 minutes is booked as in the real trades.
+- Home, "दोनों बोट, अलग-अलग": one more golden line; it says since which day it counts (younger than the others). Report: M9D "5मिनट", K|X5. Kept in the trade itself ("x5"), in the totals and in duel-days.jsonl (nightly backup).
+- The real bot stays 7/5; no vote, trade, data call or data path changed (both options are on the live feed already). Tests: test_v3_b667_reversed.py, test_v3_b667_phone_page.py.

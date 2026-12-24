@@ -60,7 +60,7 @@ class Runner(unittest.TestCase):
             (rt / "paper_state.json.m931.json").write_text(json.dumps({"positions": [{"status": "CLOSED", "closed_at": now, "net_pnl": -200.0, "spread_cost": 40.0}]}))
             (rt / "paper_state.json.auto.json").write_text(json.dumps({"duel": {"since": "2026-12-24", "d": "2026-12-24", "o": {"a": -400.0, "b": 250.0, "c": None}, "r": {"a": 300.0}, "tot": {"o": [2, 1, 10.0], "r": [2, 0, -90.0]}}}))
             out = sr._m9_lines(base, now)
-            self.assertIn("M9D|12-24|सीधा n2 w1 -150 कुल n4 w2 -140|उल्टा5/5 n1 w1 +300 कुल n3 w1 +210|नियम-रोका n0 w0 +0 कुल n0 w0 +0|स्टॉप15/5 n0 w0 +0 कुल n0 w0 +0|12-24 से", out)
+            self.assertIn("M9D|12-24|सीधा n2 w1 -150 कुल n4 w2 -140|उल्टा5/5 n1 w1 +300 कुल n3 w1 +210|नियम-रोका n0 w0 +0 कुल n0 w0 +0|स्टॉप15/5 n0 w0 +0 कुल n0 w0 +0|5मिनट n0 w0 +0 कुल n0 w0 +0|12-24 से", out)
             self.assertIn("तैयार 31/35/36", out[0])
             self.assertIn("M9R|09:31-किताब आज n1 w0 नेट -200|भाव-फ़र्क़ का खर्च औसत ₹40 (1 नापे)", out)
 

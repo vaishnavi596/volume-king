@@ -122,6 +122,84 @@ class Reversed(unittest.TestCase):
         w = next(x for x in self.bot.state["twins"] if x["kind"] == "S15")
         self.assertEqual((w["exit"]["reason"], w["exit"]["pnl"]), ("BOT_SQUARE_OFF", -275.0))
 
+    def five(self):
+        self.enter()
+        return next(x for x in self.bot.state["twins"] if x["kind"] == "X5")
+
+    def test_sold_after_five_minutes_at_the_buyers_price(self):
+        w = self.five()
+        t0 = w["t0"]
+        self.assertEqual((w["side"], w["entry"], w["stop"], w["target"]), ("CE", 100.0, round(100 - ab.SIMPLE_STOP_PCT, 2), None))
+        q = {"bid": 107.5, "ask": 108.5, "ltp": 108.0, "t": 0}
+        self.bot.deps["quote_raw"] = lambda seg, sid: dict(q)
+        self.px["CE"] = 108.0                                       # past the real target: this record goes on
+        self.t[0] = t0 + 297
+        q["t"] = self.t[0]
+        self.bot.fast_manage()
+        self.assertIsNone(w["exit"])
+        self.assertEqual((self.bot.duel()["x"]["open"], self.bot.duel()["x"]["net"]), (1, 550))
+        self.t[0] = t0 + 300                                        # to the second, but the quote is 6 s old: wait for the next one
+        q["t"] = self.t[0] - 6
+        self.bot.fast_manage()
+        self.assertIsNone(w["exit"])
+        self.px["CE"] = 90.0                                        # under the stop while waiting: still sold at the next fresh price, not at the stop
+        self.bot.fast_manage()
+        self.assertIsNone(w["exit"])
+        self.t[0] = t0 + 304
+        q.update(bid=89.5, ltp=90.0, t=self.t[0])
+        self.bot.fast_manage()
+        self.assertEqual((w["exit"]["reason"], w["exit"]["px"], w["exit"]["pnl"], w["late"], w["src"], w["ltp"]), ("TIME_5M", 89.5, round(-10.5 * 75 - 50, 2), 4, "bid", 90.0))
+        self.end_real(325.0)
+        d = self.bot.duel()
+        self.assertEqual({k: d["x"][k] for k in ("n", "open", "w", "l", "net", "tn", "tnet", "from")},
+                         {"n": 1, "open": 0, "w": 0, "l": 1, "net": -838, "tn": 1, "tnet": -838, "from": d["d"]})
+        self.assertNotIn("from", d["w"])
+        self.assertEqual(d["o"]["net"], 325)                        # the real trade keeps its own result
+        j = self.bot.state["journal"][-1]["x5"]
+        self.assertEqual((j["e"], j["late"], j["src"], j["x"][2]), (100.0, 4, "bid", "TIME_5M"))
+        with open(os.path.join(self.bot.deep.folder, "duel-days.jsonl"), encoding="utf-8") as fh:
+            r = [x for x in map(json.loads, fh) if x["kind"] == "X5"]
+        self.assertEqual([(x["rid"], x["late"], x["src"], x["x"][1]) for x in r], [("p1", 4, "bid", 89.5)])
+        self.assertEqual(len(self.opened), 1)                       # nothing is traded for the record
+        self.t[0] += 86400
+        self.assertEqual((self.bot.duel()["x"]["n"], self.bot.duel()["x"]["tnet"]), (0, -838))
+
+    def test_the_stop_still_counts_inside_the_five_minutes(self):
+        w = self.five()
+        self.t[0] = w["t0"] + 120
+        self.px["CE"] = 91.0
+        self.bot.fast_manage()
+        self.assertEqual((w["exit"]["reason"], w["exit"]["px"]), ("STOP_LOSS", 91.0))
+
+    def test_no_buyers_price_for_half_a_minute_takes_the_last_trade(self):
+        w = self.five()
+        self.bot.deps["quote_raw"] = lambda seg, sid: {"bid": 0, "ask": 101.0, "ltp": 101.0, "t": self.t[0]}
+        self.px["CE"] = 101.0
+        for late, done in ((0, False), (29, False), (30, True)):
+            self.t[0] = w["t0"] + 300 + late
+            self.bot.fast_manage()
+            self.assertEqual(w["exit"] is not None, done)
+        self.assertEqual((w["exit"]["px"], w["src"], w["late"]), (101.0, "ltp", 30))
+
+    def test_no_price_at_all_ends_at_1515_with_the_last_seen_one(self):
+        w = self.five()
+        self.t[0] = w["t0"] + 60
+        self.px["CE"] = 103.0
+        self.bot.fast_manage()
+        self.px["CE"] = None
+        self.t[0] = w["t0"] + 900
+        self.bot.fast_manage()
+        self.assertIsNone(w["exit"])
+        self.t[0] = T.ts(15, 15) + 1
+        self.bot.fast_manage()
+        self.assertEqual((w["exit"]["reason"], w["exit"]["px"], w["exit"]["no_tick"]), ("BOT_SQUARE_OFF", 103.0, True))
+
+    def test_a_page_from_before_the_update_goes_on(self):
+        self.bot.state["duel"] = {"since": "2026-12-23", "d": "2026-12-24", "o": {"a": 5.0}, "r": {}, "b": {}, "w": {}, "tot": {k: [1, 1, 10.0] for k in "orbw"}}
+        self.enter()
+        d = self.bot.duel()
+        self.assertEqual((d["since"], d["x"]["tn"], d["o"]["tnet"]), ("2026-12-23", 0, 15))
+
     def blocked(self, **flow):
         """Two CALL trades run, the third signal (NIFTY CALL) is stopped by the direction rule."""
         self.live |= {"a", "b"}
@@ -159,7 +237,7 @@ class Reversed(unittest.TestCase):
             self.bot._twin_add({"id": "z%d" % k, "kind": "CS", "name": "NIFTY", "t": self.t[0], "mv": 0})
         tw = self.bot.state["twins"]
         self.assertTrue(any(x is w for x in tw))
-        self.assertEqual(len(tw), ab.TWIN_KEEP + 2)   # the reversed and the wide-stop record of the running trade stay
+        self.assertEqual(len(tw), ab.TWIN_KEEP + 3)   # the reversed, the wide-stop and the 5-minute record of the running trade stay
 
 
 if __name__ == "__main__":
