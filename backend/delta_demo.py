@@ -274,6 +274,15 @@ def _write(path, obj):
     os.replace(tmp, path)
 
 
+def _append(path, obj):
+    """B677: every closed trade is also added to an append-only day book (never trimmed, never overwritten) for the nightly backup"""
+    try:
+        with open(path, "a") as f:
+            f.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
 def new_side_state():
     return {"open": False, "first": None, "n": 0, "opened_at": 0, "bal_open": None, "closed_at": 0, "warn_since": 0, "warn_ok": False,
             "mismatch": "", "last_size": 0, "pnl": 0.0, "fees": 0.0, "cycles": 0, "tp": 0, "stops": 0, "manual": 0}
@@ -441,6 +450,7 @@ class Demo:
                 self.day_reset()
                 self.day[s] = round(self.day.get(s, 0.0) + pnl, 4)
                 self.trades.append({"t": int(self.now()), "side": s, "why": why, "pnl": pnl})
+                _append(os.path.join(self.dir, "trades.jsonl"), dict(self.trades[-1], line="demo"))
                 self.trades = self.trades[-200:]
                 self.note("%s बंद: %s %+.2f$" % ("LONG" if s == "L" else "SHORT", {"tp": "TP", "stop": "स्टॉप", "manual": "हाथ से", "auto": "अपने-आप"}.get(why, why), pnl))
                 return
@@ -578,7 +588,10 @@ class Demo:
             cfg = {"lev": cf["lev"], "base": cf["base"], "avg": cf["avg"], "mult": cf["mult"], "max_avg": cf["max_avg"], "steps": [step_pct(cf)],
                    "tp_floor": cf["tp"], "tp_target": cf["tp"], "part_tp": 0.0, "cooldown": self.settings["cooldown"], "guard": False,
                    "stop_pct": cf["range"], "fee_pct": 0.059, "wallet_side": 650.0, "fixed_tp": True}
-            ce.step_side(sd, px, t, cfg, {"may_open": cf.get("on", True) and may_open, "slip": slip}, [], COIN, key)
+            out = []
+            ce.step_side(sd, px, t, cfg, {"may_open": cf.get("on", True) and may_open, "slip": slip}, out, COIN, key)
+            for ev in out:
+                _append(os.path.join(self.dir, "trades.jsonl"), dict(ev, line=key, side=s))
 
     def cmp_step(self):
         row = self.real_row()
