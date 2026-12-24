@@ -97,6 +97,9 @@ curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/wv_engine.py" -o "$WORK/wv_engine
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/morning_pick.py" -o "$WORK/morning_pick.py" && python3 -m py_compile "$WORK/morning_pick.py" && grep -q "class MorningBot" "$WORK/morning_pick.py" || { echo "BLOCKED: morning_pick.py download/compile failed"; exit 1; }   # B667: the 09:31 version (gateway + runner import it)
 # B623 (owner 19 Dec): crypto segment (Delta, paper only). Never blocks the NSE install: a failed crypto download only skips the crypto part.
 CRYPTO_OK=0; curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/crypto_engine.py" -o "$WORK/crypto_engine.py" && python3 -m py_compile "$WORK/crypto_engine.py" && grep -q "^LIVE_ORDERS_ENABLED = False" "$WORK/crypto_engine.py" && grep -q "class Engine" "$WORK/crypto_engine.py" && CRYPTO_OK=1 || echo "NOTE: crypto_engine.py skipped"
+# B672 (owner 24 Dec "10x, 15%"): SOL hedge on the Delta TESTNET (Demo, play money). Like crypto, a failed download only skips this part.
+# The file must keep its testnet-only guard (DEMO_ONLY + the testnet address); otherwise it is not installed.
+DEMO_OK=0; curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/delta_demo.py" -o "$WORK/delta_demo.py" && python3 -m py_compile "$WORK/delta_demo.py" && grep -q "^DEMO_ONLY = True" "$WORK/delta_demo.py" && grep -q '^TESTNET = "https://cdn-ind.testnet.deltaex.org"' "$WORK/delta_demo.py" && ! grep -q "api.india.delta.exchange" "$WORK/delta_demo.py" && curl -fsSL -m 40 --retry 3 "$BASE/$SRC/ops/delta_demo_keymove.py" -o "$WORK/delta_demo_keymove.py" && python3 -m py_compile "$WORK/delta_demo_keymove.py" && DEMO_OK=1 || echo "NOTE: delta_demo.py skipped"
 # momentum shares (owner 23 Dec, paper only): like crypto, a failed download only skips this part
 MOM_OK=0; curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/momentum_paper.py" -o "$WORK/momentum_paper.py" && python3 -m py_compile "$WORK/momentum_paper.py" && grep -q "^LIVE_ORDERS_ENABLED = False" "$WORK/momentum_paper.py" && grep -q "def day_job" "$WORK/momentum_paper.py" && MOM_OK=1 || echo "NOTE: momentum_paper.py skipped"
 python3 -m py_compile "$WORK/clone_replay.py"
@@ -140,6 +143,7 @@ for f in auto_bot.py filter_lab.py server_doctor.py journal_stats.py; do [ -f "$
 [ -f "$ROOT/morning_pick.py" ] && cp -p "$ROOT/morning_pick.py" "$ROOT/morning_pick.py.rollback-$TS"; install -m 640 "$WORK/morning_pick.py" "$ROOT/morning_pick.py"   # B667
 [ -f "$SIG/morning_pick.py" ] && cp -p "$SIG/morning_pick.py" "$SIG/morning_pick.py.rollback-$TS"; install -m 600 "$WORK/morning_pick.py" "$SIG/morning_pick.py"   # B667
 if [ "$CRYPTO_OK" = 1 ]; then [ -f "$ROOT/crypto_engine.py" ] && cp -p "$ROOT/crypto_engine.py" "$ROOT/crypto_engine.py.rollback-$TS"; install -m 640 "$WORK/crypto_engine.py" "$ROOT/crypto_engine.py"; fi   # B623 (gateway + crypto unit import it)
+if [ "$DEMO_OK" = 1 ]; then [ -f "$ROOT/delta_demo.py" ] && cp -p "$ROOT/delta_demo.py" "$ROOT/delta_demo.py.rollback-$TS"; install -m 640 "$WORK/delta_demo.py" "$ROOT/delta_demo.py"; fi   # B672 (gateway + Demo unit import it)
 if [ "$MOM_OK" = 1 ]; then for _d in "$ROOT:640" "$SIG:600"; do [ -f "${_d%%:*}/momentum_paper.py" ] && cp -p "${_d%%:*}/momentum_paper.py" "${_d%%:*}/momentum_paper.py.rollback-$TS"; install -m "${_d##*:}" "$WORK/momentum_paper.py" "${_d%%:*}/momentum_paper.py"; done; fi   # gateway (card) + runner (evening job)
 _bk=/usr/local/bin/botking-journal-backup.py; if [ -f "$_bk" ] && ! grep -q '"momentum-paper.json"' "$_bk"; then sudo -n sed -i 's/("digest.json", PRIV)/("digest.json", PRIV), ("momentum-paper.json", PRIV)/' "$_bk" || true; fi   # nightly backup keeps the holdings
 [ -f "$ROOT/app_prefs.py" ] && cp -p "$ROOT/app_prefs.py" "$ROOT/app_prefs.py.rollback-$TS"; install -m 640 "$WORK/app_prefs.py" "$ROOT/app_prefs.py"   # B550
@@ -260,6 +264,18 @@ if [ "$CRYPTO_OK" = 1 ] || [ -f "$ROOT/crypto_engine.py" ]; then
   # nightly GitHub backup also keeps the crypto ledger and ladders (adds two rows to the existing list once)
   [ -f /usr/local/bin/botking-journal-backup.py ] && ! grep -q 'crypto/ledger.jsonl' /usr/local/bin/botking-journal-backup.py && sudo cp -p /usr/local/bin/botking-journal-backup.py /usr/local/bin/botking-journal-backup.py.rollback-$TS && sudo sed -i 's|("digest.json", PRIV)\]|("digest.json", PRIV), ("crypto/ledger.jsonl", PRIV), ("crypto/engine.json", PRIV)]|' /usr/local/bin/botking-journal-backup.py && sudo python3 -m py_compile /usr/local/bin/botking-journal-backup.py && echo "NOTE: crypto backup rows added" || true
 fi
+# B672 (owner 24 Dec): Demo service - own unit, RAM cap 40 MB, killed first if memory runs out, low priority. Keys come from a
+# root-only file (EnvironmentFile is read by systemd as root; the service itself runs as opc). A root path unit moves a key the
+# phone sent into that file at once. Every step is "|| NOTE": the NSE install never fails because of the Demo.
+if [ "$DEMO_OK" = 1 ] || [ -f "$ROOT/delta_demo.py" ]; then
+  _DPRIV="$(systemctl show "$SERVICE" -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^BOTKING_PRIVATE_DIR=//p' | head -1)"; _DPRIV="${_DPRIV:-/home/opc/botking-clone-v2-private}"
+  { sudo mkdir -p /etc/botking-delta-demo /usr/local/lib/botking && sudo chmod 700 /etc/botking-delta-demo && mkdir -p "$_DPRIV/delta-demo" && chmod 700 "$_DPRIV/delta-demo"; } || echo "NOTE: demo dirs skipped"
+  [ "$DEMO_OK" = 1 ] && { sudo install -m 700 -o root -g root "$WORK/delta_demo_keymove.py" /usr/local/lib/botking/delta_demo_keymove.py || echo "NOTE: demo key helper skipped"; }
+  printf '[Unit]\nDescription=BOT KING Delta TESTNET demo (SOL hedge, play money, no real-money path)\nAfter=network-online.target\n\n[Service]\nType=simple\nUser=opc\nWorkingDirectory=%s\nEnvironment=BOTKING_PRIVATE_DIR=%s\nEnvironment=MALLOC_ARENA_MAX=2\nEnvironmentFile=-/etc/botking-delta-demo/keys.env\nExecStart=/usr/bin/python3.9 -u %s/delta_demo.py\nRestart=always\nRestartSec=30\nNice=15\nCPUQuota=10%%\nMemoryAccounting=yes\nMemoryHigh=32M\nMemoryMax=40M\nOOMScoreAdjust=950\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\n' "$ROOT" "$_DPRIV" "$ROOT" | sudo tee /etc/systemd/system/botking-delta-demo.service >/dev/null || echo "NOTE: demo unit skipped"
+  printf '[Unit]\nDescription=BOT KING demo key moved into the root-only file\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/python3 /usr/local/lib/botking/delta_demo_keymove.py %s\n' "$_DPRIV" | sudo tee /etc/systemd/system/botking-delta-key.service >/dev/null || true
+  printf '[Unit]\nDescription=BOT KING demo key inbox watch\n\n[Path]\nPathExists=%s/delta-demo/inbox-L.json\nPathExists=%s/delta-demo/inbox-S.json\nUnit=botking-delta-key.service\n\n[Install]\nWantedBy=multi-user.target\n' "$_DPRIV" "$_DPRIV" | sudo tee /etc/systemd/system/botking-delta-key.path >/dev/null || true
+  { sudo systemctl daemon-reload && sudo systemctl enable --now botking-delta-key.path >/dev/null 2>&1 && sudo systemctl enable botking-delta-demo.service >/dev/null 2>&1; } || echo "NOTE: demo enable skipped"
+fi
 sudo systemctl restart "$SERVICE" "$RUNNER"
 # B429: the gateway needs more than 5 s to come up on this small server (big state files); wait up to 90 s for health instead of rolling back at once
 HEALTH_OK=0
@@ -270,6 +286,7 @@ done
 if [ "$HEALTH_OK" = 1 ]; then
   echo "SERVER_AWAY_INSTALL_OK gateway=$(systemctl is-active "$SERVICE") runner=$(systemctl is-active "$RUNNER")"
   [ -f /etc/systemd/system/botking-crypto.service ] && { sudo systemctl restart botking-crypto.service && echo "CRYPTO $(systemctl is-active botking-crypto.service)" || echo "NOTE: crypto start skipped"; }   # B623
+  [ -f /etc/systemd/system/botking-delta-demo.service ] && { sudo systemctl restart botking-delta-demo.service && echo "DEMO $(systemctl is-active botking-delta-demo.service)" || echo "NOTE: demo start skipped"; }   # B672
   if [ "$(TZ=Asia/Kolkata date +%H)" -ge 16 ] || [ "$(TZ=Asia/Kolkata date +%u)" -ge 6 ] || [ "$(TZ=Asia/Kolkata date +%H)" -lt 9 ]; then
     sudo systemctl start --no-block botking-replay.service || echo "REPLAY_SKIPPED"
   fi
@@ -283,6 +300,7 @@ else
   _rbn=0
   while IFS= read -r -d '' _rb; do { cp -p "$_rb" "${_rb%.rollback-$TS}" && _rbn=$((_rbn+1)); } || true; done < <(find /home/opc -maxdepth 3 -name "*.rollback-$TS" -print0 2>/dev/null)
   sudo systemctl try-restart botking-crypto.service 2>/dev/null || true   # B623: the crypto service goes back to its old file too
+  sudo systemctl try-restart botking-delta-demo.service 2>/dev/null || true   # B672
   sudo systemctl restart "$SERVICE" "$RUNNER" || true; sleep 3
   echo "ROLLED_BACK files=$_rbn gateway=$(systemctl is-active "$SERVICE") runner=$(systemctl is-active "$RUNNER")"; exit 1
 fi

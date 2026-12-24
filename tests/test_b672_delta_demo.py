@@ -1,0 +1,400 @@
+"""B672: SOL hedge on the Delta TESTNET (Demo) - testnet only, orders resting on Delta, stop always on, paper untouched."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.join(ROOT, "backend"))   # appended: never shadow the phone modules of the same name
+import delta_demo as dd  # noqa: E402
+
+
+class FakeDelta:
+    """a tiny Delta: one product, one account, market orders fill at the price, limits/stops fill when the price crosses"""
+    def __init__(self, side, px=100.0, bal=1000.0):
+        self.side, self.px, self.bal = side, px, bal
+        self.size, self.cost, self.orders_, self.oid, self.fills = 0, 0.0, [], 0, []
+
+    def ok(self):
+        return True
+
+    last_ms = 5
+
+    def product(self):
+        return {"id": 7, "contract_value": "1", "tick_size": "0.01"}
+
+    def ticker(self):
+        return {"mark_price": str(self.px)}
+
+    def position(self, pid):
+        return {"size": self.size, "entry": (self.cost / abs(self.size)) if self.size else None, "liq": None, "margin": 0}
+
+    def orders(self, pid):
+        return [dict(o) for o in self.orders_]
+
+    def balance(self):
+        return {"total": self.bal, "avail": self.bal, "asset": "USD"}
+
+    def set_leverage(self, pid, lev):
+        self.lev = lev
+
+    def _fill(self, side, size, px):
+        sgn = 1 if side == "buy" else -1
+        if self.size and (self.size > 0) != (sgn > 0):   # reducing
+            q = min(abs(self.size), size)
+            avg = self.cost / abs(self.size)
+            self.bal += (px - avg) * q * (1 if self.size > 0 else -1) - px * q * 0.0005
+            self.cost -= avg * q
+            self.size += sgn * q
+        else:
+            self.cost += px * size
+            self.size += sgn * size
+            self.bal -= px * size * 0.0005
+        self.fills.append((side, size, px))
+
+    def place(self, pid, size, side, order_type="limit_order", limit_price=None, stop_price=None, stop_type=None, reduce_only=False, tag=""):
+        if order_type == "market_order" and not stop_type:
+            self._fill(side, size if not reduce_only else min(size, abs(self.size)), self.px)
+            return {}
+        self.oid += 1
+        o = {"id": self.oid, "size": size, "side": side, "order_type": order_type, "reduce_only": reduce_only}
+        if limit_price is not None:
+            o["limit_price"] = str(limit_price)
+        if stop_type:
+            o.update(stop_order_type=stop_type, stop_price=str(stop_price))
+        self.orders_.append(o)
+        return o
+
+    def cancel(self, pid, oid):
+        self.orders_ = [o for o in self.orders_ if o["id"] != oid]
+
+    def cancel_all(self, pid):
+        self.orders_ = []
+
+    def move(self, px):
+        self.px = px
+        for o in list(self.orders_):
+            if o not in self.orders_:
+                continue
+            buy = o["side"] == "buy"
+            if o.get("stop_order_type"):
+                sp = float(o["stop_price"])
+                hit = (px >= sp) if buy else (px <= sp)
+                if hit and self.size:
+                    self.orders_.remove(o)
+                    self._fill(o["side"], min(int(o["size"]), abs(self.size)), px)
+            else:
+                lp = float(o["limit_price"])
+                hit = (px <= lp) if buy else (px >= lp)
+                if hit:
+                    if o["reduce_only"] and not self.size:
+                        continue
+                    self.orders_.remove(o)
+                    self._fill(o["side"], int(o["size"]), lp)
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1_800_000_000.0
+
+    def __call__(self):
+        return self.t
+
+
+def make(tmp, cfg=None):
+    clock = Clock()
+    L, S = FakeDelta("L"), FakeDelta("S")
+    settings = {"sides": {"L": dict(lev=10, range=15, max_avg=10), "S": dict(lev=10, range=15, max_avg=10)}, "ceiling": 600}
+    settings.update(cfg or {})
+    with open(os.path.join(tmp, "settings.json"), "w") as f:
+        json.dump(settings, f)
+    d = dd.Demo(tmp, {"L": L, "S": S}, now=clock)
+    return d, L, S, clock
+
+
+def cmd(tmp, action):
+    with open(os.path.join(tmp, "cmd.json"), "w") as f:
+        json.dump({"action": action}, f)
+
+
+def both(d, L, S, px):
+    L.move(px)
+    S.move(px)
+    d.tick()
+
+
+class B672DemoTests(unittest.TestCase):
+    def test_only_testnet(self):
+        with self.assertRaises(dd.DeltaError):
+            dd.Client("k", "s", base="https://api.india.delta.exchange")
+        c = dd.Client("k", "s")
+        self.assertEqual(c.base, "https://cdn-ind.testnet.deltaex.org")
+        self.assertNotIn("s", repr(c).replace("set", "").replace("testnet", "").replace("Client", "").replace("key", ""))
+        self.assertTrue(dd.DEMO_ONLY)
+
+    def test_signature_and_headers(self):
+        seen = {}
+
+        class R:
+            def __init__(self, body):
+                self.b = body
+
+            def read(self):
+                return self.b
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(req, timeout=8):
+            seen["url"], seen["h"], seen["data"] = req.full_url, dict(req.header_items()), req.data
+            return R(b'{"success":true,"result":[]}')
+        c = dd.Client("KEY123", "SECRET456", opener=opener)
+        c.request("GET", "/v2/orders", {"product_ids": 7, "states": "open,pending"})
+        self.assertTrue(seen["url"].startswith(dd.TESTNET + "/v2/orders?product_ids=7"))
+        h = {k.lower(): v for k, v in seen["h"].items()}
+        self.assertEqual(h["api-key"], "KEY123")
+        import hashlib
+        import hmac
+        msg = "GET" + h["timestamp"] + "/v2/orders" + "?product_ids=7&states=open%2Cpending"
+        self.assertEqual(h["signature"], hmac.new(b"SECRET456", msg.encode(), hashlib.sha256).hexdigest())
+        self.assertNotIn("SECRET456", json.dumps(h))
+
+    def test_settings_cannot_turn_demo_on(self):
+        self.assertFalse(dd.clean_settings({"demo_on": True})["demo_on"])
+        with self.assertRaises(ValueError):
+            dd.clean_cmd({"action": "go_live"})
+
+    def test_plan_check(self):
+        cf = dd.clean_side({"lev": 10, "range": 15, "max_avg": 10})
+        p = dd.plan_check(cf)
+        self.assertTrue(p["safe"])
+        self.assertAlmostEqual(p["need"], 190.3, places=1)
+        self.assertAlmostEqual(p["stop_loss"], 143, delta=3)
+        bad = dd.plan_check(dd.clean_side({"lev": 15, "range": 20, "max_avg": 10}))
+        self.assertFalse(bad["safe"])
+        self.assertIn(5, bad["safe_levs"])
+        self.assertAlmostEqual(dd.ladder_cap(dd.clean_side({"max_avg": 15})), 364.5, places=1)
+
+    def test_off_means_no_orders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            d.tick()
+            self.assertEqual((L.size, S.size, L.orders_, S.orders_), (0, 0, [], []))
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertEqual(st["sides"]["L"]["block"], "Demo बंद")
+            self.assertTrue(st["demo_only"])
+
+    def test_open_puts_stop_tp_and_next_two_averages_on_delta(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            cmd(tmp, "demo_on")
+            d.tick()
+            self.assertGreater(L.size, 0)
+            self.assertLess(S.size, 0)
+            for fk, sgn in ((L, 1), (S, -1)):
+                stops = [o for o in fk.orders_ if o.get("stop_order_type") == "stop_loss_order"]
+                tps = [o for o in fk.orders_ if o["reduce_only"] and not o.get("stop_order_type")]
+                avgs = [o for o in fk.orders_ if not o["reduce_only"]]
+                self.assertEqual(len(stops), 1)
+                self.assertEqual(int(stops[0]["size"]), abs(fk.size))
+                self.assertAlmostEqual(float(stops[0]["stop_price"]), 100 * (1 - sgn * 0.15), places=2)
+                self.assertEqual(len(tps), 1)
+                self.assertAlmostEqual(float(tps[0]["limit_price"]), 100 * (1 + sgn * 0.016), places=2)
+                self.assertEqual(len(avgs), 2)
+
+    def test_average_fill_resizes_stop_and_tp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            cmd(tmp, "demo_on")
+            d.tick()
+            n0 = L.size
+            clock.t += 5
+            both(d, L, S, 98.5)   # one LONG level (step 15/10.5 = 1.43 %)
+            self.assertGreater(L.size, n0)
+            self.assertEqual(d.sides["L"]["n"], 1)
+            stops = [o for o in L.orders_ if o.get("stop_order_type")]
+            tps = [o for o in L.orders_ if o["reduce_only"] and not o.get("stop_order_type")]
+            self.assertEqual(len(stops), 1)
+            self.assertEqual(int(stops[0]["size"]), L.size)
+            self.assertAlmostEqual(float(stops[0]["stop_price"]), 85.0, places=2)   # fixed from the first entry
+            avg = L.cost / L.size
+            self.assertAlmostEqual(float(tps[0]["limit_price"]), round(avg * 1.016, 2), places=2)
+            self.assertEqual(len([o for o in L.orders_ if not o["reduce_only"]]), 2)   # levels 2 and 3 now
+
+    def test_tp_close_cancels_leftovers_and_books(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            cmd(tmp, "demo_on")
+            d.tick()
+            clock.t += 5
+            both(d, L, S, 98.3)   # SHORT reaches its TP (1.6 % below)
+            self.assertEqual(S.size, 0)
+            self.assertEqual(S.orders_, [])
+            self.assertEqual(d.sides["S"]["tp"], 1)
+            self.assertGreater(d.sides["S"]["pnl"], 0)
+            clock.t += 30
+            d.tick()   # after the cooldown the SHORT opens again
+            self.assertLess(S.size, 0)
+
+    def test_stop_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            cmd(tmp, "demo_on")
+            d.tick()
+            px = 100.0
+            while px > 84:
+                px -= 1.0
+                clock.t += 4
+                both(d, L, S, px)
+                if d.sides["L"]["stops"]:
+                    break
+            self.assertEqual(d.sides["L"]["stops"], 1)
+            self.assertLess(d.sides["L"]["pnl"], 0)
+            self.assertEqual([o for o in L.orders_ if not o["reduce_only"] and o.get("side") == "buy" and d.sides["L"]["open"] is False], [])
+
+    def test_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp, {"ceiling": 100})
+            cmd(tmp, "demo_on")
+            d.tick()
+            self.assertEqual(L.size, 0)
+            self.assertIn("सीमा", d.sides["L"]["block"])
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp, {"sides": {"L": dict(lev=15, range=20), "S": dict(lev=15, range=20)}})
+            cmd(tmp, "demo_on")
+            d.tick()
+            self.assertEqual(L.size, 0)
+            self.assertIn("liq", d.sides["L"]["block"])
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            L.bal = S.bal = 100.0   # less than the $190 the 10 averages need
+            cmd(tmp, "demo_on")
+            d.tick()
+            self.assertEqual(L.size, 0)
+            self.assertIn("पैसा कम", d.sides["L"]["block"])
+
+    def test_warning_manual_does_not_close_auto_does(self):
+        for mode, closes in (("mode_manual", False), ("mode_auto", True)):
+            with tempfile.TemporaryDirectory() as tmp:
+                d, L, S, clock = make(tmp, {"rest_avg": 1})
+                cmd(tmp, "demo_on")
+                d.tick()
+                cmd(tmp, mode)
+                d.tick()
+                px = 100.0
+                for _ in range(13):
+                    px = max(px - 1.0, 90.0)   # 10 % of the 15 % range = 67 % used, then it stays there
+                    clock.t += 30
+                    both(d, L, S, px)
+                w = d.sides["L"].get("warn") or {}
+                if closes:
+                    self.assertEqual(L.size, 0)
+                else:
+                    self.assertTrue(w.get("why"))
+                    self.assertGreater(L.size, 0)
+
+    def test_close_all_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp)
+            cmd(tmp, "demo_on")
+            d.tick()
+            cmd(tmp, "close_all")
+            d.tick()
+            self.assertEqual((L.size, S.size, L.orders_, S.orders_), (0, 0, [], []))
+            self.assertFalse(d.demo_on)
+
+    def test_compare_line_uses_shared_price(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pf = os.path.join(tmp, "crypto_state.json")
+            json.dump({"coins": [{"coin": "SOL", "px": 60.0}]}, open(pf, "w"))
+            clock = Clock()
+            L, S = FakeDelta("L"), FakeDelta("S")
+            d = dd.Demo(tmp, {"L": L, "S": S}, now=clock, price_file=pf)
+            cmd(tmp, "demo_on")
+            d.tick()
+            self.assertTrue(d.cmp["L"]["qty"] > 0 and d.cmp["S"]["qty"] > 0)
+            json.dump({"coins": [{"coin": "SOL", "px": 59.0}]}, open(pf, "w"))   # SHORT +1.67 % -> fixed TP books
+            clock.t += 5
+            d.tick()
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertEqual(st["cmp"]["S"]["tp"], 1)
+
+    def test_no_key_never_crashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = dd.Demo(tmp, {"L": None, "S": None})
+            d.tick()
+            st = json.load(open(os.path.join(tmp, "state.json")))
+            self.assertEqual(st["err"], "NO_KEY")
+            self.assertFalse(st["sides"]["L"]["key"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class B672PageTests(unittest.TestCase):
+    def _page_texts(self, st, draft=None):
+        sys.path.insert(0, os.path.join(ROOT, "src"))
+        import flet as ft
+        import delta_demo_page as dp
+
+        class Page:
+            def run_task(self, *a):
+                pass
+
+            def open(self, *a):
+                pass
+
+        cols = {k: "#000000" for k in ("BG", "PANEL", "PANEL2", "GOLD", "GREEN", "RED", "WHITE", "MUTED", "BORDER")}
+        cache = {"demo_state": st}
+        if draft:
+            cache["demo_draft"] = draft
+        p = dp.DemoPanel(ft, Page(), object(), cols, lambda: False, cache=cache)
+        p.paint()
+        texts, fields = [], []
+
+        def walk(c):
+            if isinstance(c, ft.Text):
+                texts.append(c.value)
+            if isinstance(c, ft.TextField):
+                fields.append(c)
+            for ch in c._get_children():
+                walk(ch)
+        walk(p.control)
+        return " | ".join(x for x in texts if x), fields, p
+
+    def _state(self, auto=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, L, S, clock = make(tmp, {"rest_avg": 1})
+            cmd(tmp, "demo_on")
+            d.tick()
+            px = 100.0
+            for _ in range(13):
+                px = max(px - 1.0, 90.0)
+                clock.t += 30
+                both(d, L, S, px)
+            st = json.load(open(os.path.join(tmp, "state.json")))
+        st["keys"] = {"L": True, "S": False}
+        st["age"] = 2
+        return st
+
+    def test_page_shows_money_warning_and_hidden_key_boxes(self):
+        st = self._state()
+        j, fields, p = self._page_texts(st)
+        for w in ("DEMO • SOL हेज", "नक़ली पैसा", "खाते में (Delta)", "सारे औसत पर चाहिए", "पैसा मत डालें, काट देना बेहतर", "अभी काटें तो",
+                  "स्टॉप तक रुकें तो", "यह तरफ़ अभी काटो", "हाथ से", "अपने-आप", "LONG: जुड़ी ✓ • SHORT: नहीं", "paper से तुलना"):
+            self.assertIn(w, j)
+        self.assertTrue(fields and all(f.password for f in fields))
+
+    def test_unsafe_pair_is_red_and_says_which_leverage(self):
+        st = self._state()
+        draft = {"sides": {"L": {"lev": 15, "range": 20, "max_avg": 10}, "S": {"lev": 10, "range": 15, "max_avg": 10}}, "rest_avg": 2, "day_loss": 40, "ceiling": 600}
+        j, _f, p = self._page_texts(st, draft)
+        self.assertIn("liq स्टॉप से पहले", j)
+        self.assertIn("5x पर सुरक्षित", j)
+        self.assertIn("लीवरेज 10x → 15x (खुला सौदा अपना रखेगा)", j)
+        self.assertIn("LONG अभी से: स्टॉप 15% → 20% (पहली entry से)", j)

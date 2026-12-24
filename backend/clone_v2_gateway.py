@@ -1954,6 +1954,91 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         ce._write(os.path.join(_crypto_dir(), "cmd.json"), cmd)
         return paper_json({"ok": True, "cmd": cmd})
 
+    # B672 (owner 24 Dec "10x, 15%"): SOL hedge on the Delta TESTNET (Demo account, play money). The gateway only reads the Demo
+    # service's state file and writes its settings / command file; keys go once into an inbox file (600) that a root-only helper
+    # moves into a root-only file at once. A key is never echoed back, logged or kept in any state.
+    def _demo_mod():
+        try:
+            from . import delta_demo as dm
+        except ImportError:
+            import delta_demo as dm
+        return dm
+
+    def _demo_dir():
+        d = os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "delta-demo")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        return d
+
+    class DemoSettings(BaseModel):
+        settings: dict = {}
+    globals()['DemoSettings'] = DemoSettings
+
+    class DemoCmd(BaseModel):
+        action: str = ""
+    globals()['DemoCmd'] = DemoCmd
+
+    class DemoKeys(BaseModel):
+        side: str = ""
+        key: str = ""
+        secret: str = ""
+
+        def __repr__(self):
+            return "DemoKeys(side=%s)" % self.side
+    globals()['DemoKeys'] = DemoKeys
+    demo_key_calls = []
+
+    @app.get("/clone-v2/delta-demo/state")
+    def demo_state(x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        st = _crypto_mod()._read(os.path.join(_demo_dir(), "state.json"))
+        flags = _crypto_mod()._read(os.path.join(_demo_dir(), "keys-flag.json")) or {}
+        if not isinstance(st, dict):
+            return paper_json({"ok": False, "reason": "DEMO_NOT_RUNNING", "keys": {k: bool(flags.get(k)) for k in ("L", "S")}})
+        st["ok"] = True
+        st["age"] = int(time.time() - (st.get("at") or 0))
+        st["keys"] = {k: bool(flags.get(k)) for k in ("L", "S")}
+        return paper_json(st)
+
+    @app.post("/clone-v2/delta-demo/settings")
+    def demo_settings(body: DemoSettings, x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        dm = _demo_mod()
+        clean = dm.clean_settings(body.settings)
+        dm._write(os.path.join(_demo_dir(), "settings.json"), clean)
+        return paper_json({"ok": True, "settings": clean})
+
+    @app.post("/clone-v2/delta-demo/cmd")
+    def demo_cmd(body: DemoCmd, x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        dm = _demo_mod()
+        try:
+            cmd = dm.clean_cmd({"action": body.action})
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        dm._write(os.path.join(_demo_dir(), "cmd.json"), cmd)
+        return paper_json({"ok": True, "cmd": cmd})
+
+    @app.post("/clone-v2/delta-demo/keys")
+    def demo_keys(body: DemoKeys, x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        now = time.time()
+        demo_key_calls[:] = [t for t in demo_key_calls if now - t < 3600]
+        if len(demo_key_calls) >= 6:
+            raise HTTPException(429, "too many key sends - try again in an hour")
+        demo_key_calls.append(now)
+        side = str(body.side or "")
+        key, secret = str(body.key or "").strip(), str(body.secret or "").strip()
+        ok = lambda v: 8 <= len(v) <= 200 and all(ch.isalnum() or ch in "-_" for ch in v)
+        if side not in ("L", "S") or not ok(key) or not ok(secret):
+            raise HTTPException(422, "key or secret does not look right")
+        p = os.path.join(_demo_dir(), "inbox-%s.json" % side)
+        fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"side": side, "key": key, "secret": secret, "at": int(now)}, f)
+        os.replace(p + ".tmp", p)
+        del key, secret
+        return paper_json({"ok": True, "side": side, "saved": True})
+
     @app.post("/clone-v2/paper/open")
     def paper_open(body: PaperOpen, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)

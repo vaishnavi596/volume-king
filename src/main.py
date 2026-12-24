@@ -3317,7 +3317,7 @@ def app_main(page:ft.Page):
     # B623 (owner 19 Dec "ओके ... बिल्ड करें"): one app, two segments. B624 (owner 19 Dec "हाँ, बनाओ"): crypto is its own 5th bottom tab
     # (page 7, Delta public data, PAPER ONLY, src/crypto_page.py, reads only the server's crypto service); NSE Home is back as it was.
     crypto_gen=[0];crypto_cache={}
-    CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter"}   # B637 (owner 20 Dec): 3 crypto pages - dashboard | hedge | auto bot. B634 (owner 20 Dec "हाँ, ढाँचा बनाओ"): crypto split into five swipe pages
+    CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter",10:"demo"}   # B637 (owner 20 Dec): 3 crypto pages - dashboard | hedge | auto bot. B634 (owner 20 Dec "हाँ, ढाँचा बनाओ"): crypto split into five swipe pages
     def crypto_section(kind="dash",pid=7):
         try:
             import crypto_page
@@ -3328,6 +3328,18 @@ def app_main(page:ft.Page):
         except Exception as exc:
             log_error("crypto_section",exc)
             return note("क्रिप्टो पेज नहीं खुला: "+type(exc).__name__)
+    demo_cache={}
+    def demo_section(pid=10):
+        """B672 (owner 24 Dec "10x, 15%"): the SOL hedge on the Delta TESTNET (Demo, play money) - its own page, apart from paper."""
+        try:
+            import delta_demo_page
+            crypto_gen[0]+=1;gen=crypto_gen[0]
+            panel=delta_demo_page.DemoPanel(ft,page,clone_v2_gateway,{"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER,"CALL":CALL,"PUT":PUT,"SCALE":TEXT_SCALES.get(prefs.get("text_scale","M"),0)},
+                                            lambda:current[0]==pid and crypto_gen[0]==gen,log_error,demo_cache)
+            return panel.start()
+        except Exception as exc:
+            log_error("demo_section",exc)
+            return note("Demo पेज नहीं खुला: "+type(exc).__name__)
     def dashboard():
         # Keep one canonical three-slot index analysis panel. Duplicate market
         # overview, error-monitor and news cards cluttered the Home screen and
@@ -13729,6 +13741,7 @@ console.log('BOT KING Lightweight Charts ready');
     pages.append(crypto_tab);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append("क्रिप्टो")   # B624: page 7 = crypto (Delta, paper)
     for _pid,_kind,_name in ((8,"hedge","हेज बोट"),(9,"filter","ऑटो बोट")):   # B637: 3 crypto pages. B634
         pages.append(lambda k=_kind,p=_pid:[crypto_section(k,p)]);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append(_name)
+    pages.append(lambda:[demo_section(10)]);icons.append(ft.Icons.SCIENCE);names.append("Demo हेज")   # B672: page 10 = SOL hedge on the Delta testnet
     page_switch_at=[0.0]   # B618 fix 1: monotonic time of the last page switch / rebuild
     def remember_scroll(e):
         if time.monotonic()-page_switch_at[0]<0.6:return   # B618 fix 1: the swap itself fires a scroll to 0 - it must not overwrite the page's saved place
@@ -13796,7 +13809,7 @@ console.log('BOT KING Lightweight Charts ready');
             drain_navigation()
     nav_items=[]
     navbar_buttons={}
-    NAV_ORDER=(0,1,4,2,7,8,9)   # B637: 4 share pages + 3 crypto pages. B634: swipe order (the bottom bar is hidden); B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
+    NAV_ORDER=(0,1,4,2,7,8,9,10)   # B672: + the Demo page (SOL hedge, Delta testnet). B637: 4 share pages + 3 crypto pages. B634: swipe order (the bottom bar is hidden); B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
     for j in range(len(pages)):
         icon=ft.Icon(icons[j],color=MUTED,size=19)
         label=ft.Text(names[j],size=13,color=MUTED,max_lines=1,no_wrap=True,overflow=ft.TextOverflow.ELLIPSIS,text_align=ft.TextAlign.CENTER)

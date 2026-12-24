@@ -1,0 +1,74 @@
+#!/usr/bin/python3
+"""B672 (owner 24 Dec): runs as root (systemd path unit) the moment the phone has sent a Delta TESTNET key.
+Moves each inbox file (written 600 by the gateway) into the root-only file /etc/botking-delta-demo/keys.env (600 root:root),
+deletes the inbox file at once, writes a flag file without any secret (which side has a key, when), and restarts the Demo
+service so it reads the new key. Never prints or logs a key or secret."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+PRIV = sys.argv[1] if len(sys.argv) > 1 else "/home/opc/botking-clone-v2-private"
+INBOX = os.path.join(PRIV, "delta-demo")
+ETC = "/etc/botking-delta-demo"
+ENV = os.path.join(ETC, "keys.env")
+OK = re.compile(r"^[A-Za-z0-9_-]{8,200}$")
+
+
+def main():
+    os.makedirs(ETC, mode=0o700, exist_ok=True)
+    os.chmod(ETC, 0o700)
+    cur = {}
+    if os.path.exists(ENV):
+        for line in open(ENV):
+            if "=" in line:
+                k, v = line.rstrip("\n").split("=", 1)
+                cur[k] = v
+    moved = []
+    for side in ("L", "S"):
+        p = os.path.join(INBOX, "inbox-%s.json" % side)
+        if not os.path.exists(p):
+            continue
+        try:
+            d = json.load(open(p))
+        except Exception:
+            d = {}
+        try:
+            os.remove(p)
+        finally:
+            pass
+        k, s = str(d.get("key") or ""), str(d.get("secret") or "")
+        if d.get("side") == side and OK.match(k) and OK.match(s):
+            cur["DELTA_DEMO_%s_KEY" % side] = k
+            cur["DELTA_DEMO_%s_SECRET" % side] = s
+            moved.append(side)
+        del k, s, d
+    if not moved:
+        return 0
+    tmp = ENV + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        for k in sorted(cur):
+            f.write("%s=%s\n" % (k, cur[k]))
+    os.chown(tmp, 0, 0)
+    os.replace(tmp, ENV)
+    flag = {s: bool(cur.get("DELTA_DEMO_%s_KEY" % s)) for s in ("L", "S")}
+    flag["at"] = int(time.time())
+    fp = os.path.join(INBOX, "keys-flag.json")
+    with open(fp + ".tmp", "w") as f:
+        json.dump(flag, f)
+    os.replace(fp + ".tmp", fp)
+    try:
+        st = os.stat(INBOX)
+        os.chown(fp, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+    subprocess.run(["systemctl", "try-restart", "botking-delta-demo.service"], check=False)
+    print("DEMO_KEY_MOVED sides=%s" % ",".join(moved))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
