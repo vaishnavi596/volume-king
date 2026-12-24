@@ -1,4 +1,4 @@
-"""B672 (owner 24 Dec "10x, 15%"): the Demo page - SOL hedge on the Delta TESTNET (play money), its own swipe page.
+"""B677 (owner 24 Dec "10x, 15%"): the Demo page - SOL hedge on the Delta TESTNET (play money), its own swipe page.
 
 Looks different from the paper pages at a glance (thick white frame, "DEMO • नक़ली पैसा" on top), so nobody presses a button here
 thinking it is paper. Numbers come from Delta (balance, position, orders); the server's Demo service does the work. The owner:
@@ -17,7 +17,7 @@ LEVS = (5, 10, 15)
 RANGES = (5, 10, 15, 20, 25, 30, 35)
 AVGS = (5, 6, 7, 8, 9, 10, 12, 15)
 MAINT = 0.005
-# B672 (24 Dec): money the worst period of the last 2 years needed, both sides together (5-minute SOL prices, funding counted;
+# B677 (24 Dec): money the worst period of the last 2 years needed, both sides together (5-minute SOL prices, funding counted;
 # plan file section 10). Only for the settings that were tested; others say "not tested".
 WORST_NEED = {(15, 10, 10): 2100, (15, 10, 15): 4100, (10, 15, 10): 2244, (10, 15, 15): 2991, (5, 30, 10): 663, (5, 30, 15): 1201}
 
@@ -294,7 +294,7 @@ class DemoPanel:
         return self.t("paper से तुलना (%s से, वही सेटिंग): Demo %s • paper %s • फ़र्क़ %s (फ़ीस, फिसलन, testnet भाव)" % (since, _m(demo), _m(paper), _m(demo - paper)), 12, c["WHITE"])
 
     def p5_line(self, st):
-        """B672: record-only paper line 5x / 30 % / 10 averages, both sides (fees, spread, funding counted)"""
+        """B677: record-only paper line 5x / 30 % / 10 averages, both sides (fees, spread, funding counted)"""
         c, p = self.c, st.get("p5") or {}
         if not p.get("since") or "net" not in p:
             return self.t("paper 5x/30%: शुरू होने का इंतज़ार (असली SOL भाव पर, सिर्फ़ रिकॉर्ड)", 12, c["MUTED"])

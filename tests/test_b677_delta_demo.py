@@ -1,4 +1,4 @@
-"""B672: SOL hedge on the Delta TESTNET (Demo) - testnet only, orders resting on Delta, stop always on, paper untouched."""
+"""B677: SOL hedge on the Delta TESTNET (Demo) - testnet only, orders resting on Delta, stop always on, paper untouched."""
 import json
 import os
 import sys
@@ -124,7 +124,7 @@ def both(d, L, S, px):
     d.tick()
 
 
-class B672DemoTests(unittest.TestCase):
+class B677DemoTests(unittest.TestCase):
     def test_only_testnet(self):
         with self.assertRaises(dd.DeltaError):
             dd.Client("k", "s", base="https://api.india.delta.exchange")
@@ -362,7 +362,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class B672PageTests(unittest.TestCase):
+class B677PageTests(unittest.TestCase):
     def _page_texts(self, st, draft=None):
         sys.path.insert(0, os.path.join(ROOT, "src"))
         import flet as ft

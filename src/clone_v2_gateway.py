@@ -124,14 +124,14 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","morning/skip","crypto/state","crypto/settings","crypto/cmd","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B672: Delta TESTNET demo
+        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","morning/skip","crypto/state","crypto/settings","crypto/cmd","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B677: Delta TESTNET demo
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
         origin,key=self._origin,self._key
         if path in ("server-report","server-action","app/prefs","server-action/result","app/heartbeat"):   # B332: the heartbeat route lives at /clone-v2/app/heartbeat (not under /paper/): every slip was a 404
             url=origin+"/clone-v2/"+path
-        elif path.startswith(("crypto/","delta-demo/")):   # B623: /clone-v2/crypto/...; B672: /clone-v2/delta-demo/...
+        elif path.startswith(("crypto/","delta-demo/")):   # B623: /clone-v2/crypto/...; B677: /clone-v2/delta-demo/...
             url=origin+"/clone-v2/"+path
         else:
             url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/","auto/","morning/")) else "paper/"+path)
@@ -291,18 +291,18 @@ class CloneV2Gateway:
         return self._paper_call("POST","crypto/cmd",body={"action":str(action)},timeout=15)
 
     def demo_state(self):
-        """B672: the Delta TESTNET demo (SOL hedge, play money) - read only."""
+        """B677: the Delta TESTNET demo (SOL hedge, play money) - read only."""
         return self._paper_call("GET","delta-demo/state",limit=131072,timeout=12)
 
     def demo_settings_save(self, settings):
         return self._paper_call("POST","delta-demo/settings",body={"settings":dict(settings or {})},timeout=15)
 
     def demo_cmd(self, action):
-        """B672: Demo on/off, close a side, close all, manual/auto - testnet only, the owner's own press."""
+        """B677: Demo on/off, close a side, close all, manual/auto - testnet only, the owner's own press."""
         return self._paper_call("POST","delta-demo/cmd",body={"action":str(action)},timeout=15)
 
     def demo_keys(self, side, key, secret):
-        """B672: send one testnet sub-account key once over the HTTPS link (origin checked https, TLS verified, no proxy, no redirect).
+        """B677: send one testnet sub-account key once over the HTTPS link (origin checked https, TLS verified, no proxy, no redirect).
         Nothing is kept on the phone; the server never sends it back."""
         if not str(self._origin).startswith("https://"):
             return {"ok":False,"reason":"NOT_HTTPS"}

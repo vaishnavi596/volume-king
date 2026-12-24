@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""B672 (owner 24 Dec): runs as root (systemd path unit) the moment the phone has sent a Delta TESTNET key.
+"""B677 (owner 24 Dec): runs as root (systemd path unit) the moment the phone has sent a Delta TESTNET key.
 Moves each inbox file (written 600 by the gateway) into the root-only file /etc/botking-delta-demo/keys.env (600 root:root),
 deletes the inbox file at once, writes a flag file without any secret (which side has a key, when), and restarts the Demo
 service so it reads the new key. Never prints or logs a key or secret."""

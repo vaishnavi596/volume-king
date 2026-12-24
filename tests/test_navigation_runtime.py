@@ -75,7 +75,7 @@ class NavigationRuntimeTests(unittest.TestCase):
         buttons=[c.content for c in v['navbar'].controls]
         expected={0:'एक टैप = पूरी कोड रिपोर्ट',1:'ऑप्शन चेन',2:'उन्नत • बैकअप • लॉगिन • ब्रोकर',4:'नाम जोड़ें',7:'क्रिप्टो (Delta) • सिर्फ़ paper',8:'क्रिप्टो (Delta) • सिर्फ़ paper',9:'क्रिप्टो (Delta) • सिर्फ़ paper',10:'DEMO • SOL हेज',11:'क्रिप्टो (Delta) • सिर्फ़ paper'}
         # B601: bottom bar is Home, Options, Watchlist, Settings
-        self.assertEqual(list(v['NAV_ORDER']),[0,1,4,2,7,8,9,10])   # B672
+        self.assertEqual(list(v['NAV_ORDER']),[0,1,4,2,7,8,9,10])   # B677
         for pos,button in enumerate(buttons):
             i=v['NAV_ORDER'][pos]
             button.on_click(event(button))
