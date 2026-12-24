@@ -290,7 +290,7 @@ class DemoPanel:
         cur = (st.get("settings") or {})
         sides_cur = cur.get("sides") or {}
         if not self.draft.get("sides"):
-            self.draft.update({"sides": {s: dict(sides_cur.get(s) or {"lev": 10, "range": 15, "max_avg": 10}) for s in ("L", "S")},
+            self.draft.update({"sides": {s: dict(sides_cur.get(s) or {"lev": 15, "range": 10, "max_avg": 10}) for s in ("L", "S")},
                                "rest_avg": cur.get("rest_avg", 2), "day_loss": cur.get("day_loss", 40), "ceiling": cur.get("ceiling", 600)})
         out = []
         for s in ("L", "S"):
