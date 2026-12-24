@@ -37,9 +37,9 @@ FILTER_TRACK = "filter_bot"   # B630 (owner 20 Dec "हाँ, दोनों �
 TRACKS = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop", FILTER_TRACK]   # B625: + Anmol with the trend guard (no stop)
 GROUPS = {"T": ("T1", "T4"), "C": ("M15",), "F": ("ADX", "BTC"), "O": ("FUND", "OI")}   # B660 (owner 22 Dec "ओके"): VOL (32% right) no longer votes - still measured in the shadow
 GROUP_NEED = 4   # B660: all 4 groups the same way (was 3) - fewer, better auto bot trades
-F3_TRACK = "filter3_rec"   # B680 (coordinator, 24 Dec: the auto bot took no trade 22 Dec 19:58 - 24 Dec 11:45): record-only twin of the auto bot
+F3_TRACK = "filter3_rec"   # B681 (coordinator, 24 Dec: the auto bot took no trade 22 Dec 19:58 - 24 Dec 11:45): record-only twin of the auto bot
                            # that opens when 3 of 4 groups agree - own book, same size / stop / costs; never counted in the totals or limits
-GOLD_OWN = {"lev": 5, "stop_pct": 30.0, "range": 30, "steps": [round(30 / 10.5, 3)], "tp_floor": 1.0, "tp_target": 1.0}   # B680 (owner 24 Dec "हाँ, दोनों कर दो")
+GOLD_OWN = {"lev": 5, "stop_pct": 30.0, "range": 30, "steps": [round(30 / 10.5, 3)], "tp_floor": 1.0, "tp_target": 1.0}   # B681 (owner 24 Dec "हाँ, दोनों कर दो")
 STOP_PAUSE = 1800   # B660: after a stop the auto bot waits 30 min on that coin (900 s after a TP)
 RANGES = (5, 10, 15, 20, 25, 30, 35)   # B660: hedge range switch - stop at -X % from the first entry, the averages spread inside it
 DAY_LOSS = {"mine": 40.0, "auto": 8.0}   # B660: default daily loss limit per coin ($) - hedge bot / auto bot
@@ -111,7 +111,7 @@ def clean_settings(s):
     out["presets"] = {k: clean_preset(pr.get(k), PRESETS[k]) for k in PRESETS}
     out["wallet_side"] = _num(s.get("wallet_side"), 10, 1e6, DEFAULTS["wallet_side"])
     mg = s.get("migr") if isinstance(s.get("migr"), dict) else {}
-    out["migr"] = {str(k): int(v) for k, v in mg.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}   # B680: one-time server changes done
+    out["migr"] = {str(k): int(v) for k, v in mg.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}   # B681: one-time server changes done
     out["fee_pct"] = _num(s.get("fee_pct"), 0, 1, DEFAULTS["fee_pct"])
     out["stop_pct"] = _num(s.get("stop_pct"), 5, 90, DEFAULTS["stop_pct"])
     out["main_track"] = s.get("main_track") if s.get("main_track") in TRACKS else DEFAULTS["main_track"]
@@ -447,7 +447,7 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
     avgp = side_avg(sd)
     gain = (px / avgp - 1) * 100 * (1 if long_ else -1)
     sd["dd"] = min(sd["dd"], gain)
-    # B679 (opt-in, the Demo's record lines): like the Demo, spare wallet money is moved into the position so the stop comes first
+    # B681 (opt-in, the Demo's record lines): like the Demo, spare wallet money is moved into the position so the stop comes first
     if cfg.get("topup") and cfg.get("stop_pct") and sd["first"]:
         sp = sd["first"] * (1 - cfg["stop_pct"] / 100.0) if long_ else sd["first"] * (1 + cfg["stop_pct"] / 100.0)
         hold = abs(avgp - sp) * sd["qty"] + (MAINT + 0.01) * sd["qty"] * sp
@@ -835,13 +835,13 @@ class Engine:
                     rg = self.regime.get(coin) or {}
                     step_filter({s: self.sides["%s|%s|%s" % (tr, coin, s)] for s in ("L", "S")}, px, t, fs, rg.get("adx"), rg.get("atr"),
                                 may, self.settings["fee_pct"], slip, out, coin, fb)
-                    f3 = (("UP" if fs[1] >= 3 else ("DOWN" if fs[2] >= 3 else None)), fs[1], fs[2])   # B680: 3 of 4, record only
+                    f3 = (("UP" if fs[1] >= 3 else ("DOWN" if fs[2] >= 3 else None)), fs[1], fs[2])   # B681: 3 of 4, record only
                     step_filter({s: self.sides["%s|%s|%s" % (F3_TRACK, coin, s)] for s in ("L", "S")}, px, t, f3, rg.get("adx"), rg.get("atr"),
                                 self.settings["running"] and fb.get("on", True), self.settings["fee_pct"], slip, out, coin, fb, track=F3_TRACK)
                 continue
             for s in only:
                 if coin == "GOLD" and not self.sides["%s|%s|%s" % (tr, coin, s)]["qty"]:
-                    self.gold_switch(s, tr)   # B680: gold's own setting from the next trade of each side
+                    self.gold_switch(s, tr)   # B681: gold's own setting from the next trade of each side
                 cfg = track_cfg(self.settings, tr, coin, s)   # B638: LONG and SHORT have their own numbers
                 if cfg.get("mine") and self.day_hit("mine", coin):
                     cfg["on_coin"] = False   # B660: daily loss limit reached - open positions keep running, no new ones today
@@ -856,7 +856,7 @@ class Engine:
         return out
 
     def gold_switch(self, s, tr):
-        """B680 (owner 24 Dec "हाँ, दोनों कर दो"): gold moves ~1/3 of SOL; its own paper setting 5x / range 30 % / TP 1 % - applied once
+        """B681 (owner 24 Dec "हाँ, दोनों कर दो"): gold moves ~1/3 of SOL; its own paper setting 5x / range 30 % / TP 1 % - applied once
         per side when that side of the coin's own bot is flat (a running trade keeps what it opened with); written to the settings log."""
         migr = self.settings.setdefault("migr", {})
         key = "gold_own_v1_" + s
@@ -1000,7 +1000,7 @@ class Engine:
             tracks[tr] = {"equity": round(eq, 2), "start": start, "net": round(net, 2), "fees": round(fees, 2), "fund": round(fund, 2),
                           "slip": round(slip, 4), "maxdd": round(dm["dd"], 2), "peak": round(dm["peak"], 2),
                           "open": n, "tp": tp, "stops": st, "liq": lq, "cycles": cyc}
-        f3 = {"net": 0.0, "fees": 0.0, "fund": 0.0, "tp": 0, "stops": 0, "open": 0, "cycles": 0}   # B680: record-only 3-of-4 twin
+        f3 = {"net": 0.0, "fees": 0.0, "fund": 0.0, "tp": 0, "stops": 0, "open": 0, "cycles": 0}   # B681: record-only 3-of-4 twin
         for c in COINS:
             for sd_ in (self.sides["%s|%s|%s" % (F3_TRACK, c, x)] for x in ("L", "S")):
                 pxc = (self.tick.get(c) or {}).get("px") or 0

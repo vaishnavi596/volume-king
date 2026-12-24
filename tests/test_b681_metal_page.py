@@ -1,4 +1,4 @@
-"""B680: gold and silver on their own page (owner 24 Dec "हाँ, दोनों कर दो"), gold's own paper setting from the next trade of
+"""B681: gold and silver on their own page (owner 24 Dec "हाँ, दोनों कर दो"), gold's own paper setting from the next trade of
 each side, and the record-only 3-of-4 twin of the crypto auto bot."""
 import json
 import os
@@ -17,7 +17,7 @@ def fake(path, params=None, timeout=15):
     return t623.EngineTests.fake(None, path, params, timeout)
 
 
-class B680Tests(unittest.TestCase):
+class B681Tests(unittest.TestCase):
     def engine(self, d, t):
         ce.mem_avail_mb = lambda: 400
         return ce.Engine(base=d, now=lambda: t[0], fetch=fake)

@@ -13737,7 +13737,7 @@ console.log('BOT KING Lightweight Charts ready');
     for _pid,_kind,_name in ((8,"hedge","हेज बोट"),(9,"filter","ऑटो बोट")):   # B637: 3 crypto pages. B634
         pages.append(lambda k=_kind,p=_pid:[crypto_section(k,p)]);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append(_name)
     pages.append(lambda:[demo_section(10)]);icons.append(ft.Icons.SCIENCE);names.append("Demo हेज")   # B677: page 10 = SOL hedge on the Delta testnet
-    pages.append(lambda:[crypto_section("metal",11)]);icons.append(ft.Icons.DIAMOND);names.append("सोना-चाँदी")   # B680 (owner 24 Dec "हाँ, दोनों कर दो"): page 11 = gold and silver
+    pages.append(lambda:[crypto_section("metal",11)]);icons.append(ft.Icons.DIAMOND);names.append("सोना-चाँदी")   # B681 (owner 24 Dec "हाँ, दोनों कर दो"): page 11 = gold and silver
     page_switch_at=[0.0]   # B618 fix 1: monotonic time of the last page switch / rebuild
     def remember_scroll(e):
         if time.monotonic()-page_switch_at[0]<0.6:return   # B618 fix 1: the swap itself fires a scroll to 0 - it must not overwrite the page's saved place
@@ -13805,7 +13805,7 @@ console.log('BOT KING Lightweight Charts ready');
             drain_navigation()
     nav_items=[]
     navbar_buttons={}
-    NAV_ORDER=(0,1,4,2,7,8,11,9,10)   # B680: + the gold and silver page right after the hedge page. B677: + the Demo page (SOL hedge, Delta testnet). B637: 4 share pages + 3 crypto pages. B634: swipe order (the bottom bar is hidden); B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
+    NAV_ORDER=(0,1,4,2,7,8,11,9,10)   # B681: + the gold and silver page right after the hedge page. B677: + the Demo page (SOL hedge, Delta testnet). B637: 4 share pages + 3 crypto pages. B634: swipe order (the bottom bar is hidden); B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
     for j in range(len(pages)):
         icon=ft.Icon(icons[j],color=MUTED,size=19)
         label=ft.Text(names[j],size=13,color=MUTED,max_lines=1,no_wrap=True,overflow=ft.TextOverflow.ELLIPSIS,text_align=ft.TextAlign.CENTER)

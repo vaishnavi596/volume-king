@@ -13,8 +13,8 @@ WHY = {"tp": "TP", "half": "आधा TP", "stop": "स्टॉप", "liq": "li
 GROUP_NAMES = {"T": "T ट्रेंड", "C": "C रफ़्तार", "F": "F ताक़त", "O": "O पैसा"}
 PRESET_FIELDS = [("base", "शुरू $"), ("avg", "औसत $"), ("mult", "गुणा"), ("max_avg", "अधि. औसत"), ("lev", "लीवरेज"), ("cooldown", "रुकें s"),
                  ("tp_floor", "TP नीचे %"), ("tp_target", "TP लक्ष्य %"), ("part_tp", "आधा TP %"), ("steps", "गिरावट % (कॉमा)")]   # B631: short captions
-KINDS = ("all", "dash", "hedge", "filter", "hset", "pnl", "metal")   # B680: + "metal" = the gold and silver page   # B637 (owner 20 Dec): the app shows 3 - dash | hedge | filter (auto bot)
-METALS = ("GOLD", "SILVER")   # B680 (owner 24 Dec "हाँ, दोनों कर दो"): gold and silver have their own page; the hedge page keeps BTC, ETH, SOL
+KINDS = ("all", "dash", "hedge", "filter", "hset", "pnl", "metal")   # B681: + "metal" = the gold and silver page   # B637 (owner 20 Dec): the app shows 3 - dash | hedge | filter (auto bot)
+METALS = ("GOLD", "SILVER")   # B681 (owner 24 Dec "हाँ, दोनों कर दो"): gold and silver have their own page; the hedge page keeps BTC, ETH, SOL
 KIND_TITLES = {"metal": "सोना-चाँदी", "dash": "क्रिप्टो डैशबोर्ड", "hedge": "हेज बोट", "filter": "ऑटो बोट", "hset": "हेज सेटिंग", "pnl": "क्रिप्टो लाभ-हानि"}
 COIN_FIELDS = [("lev", "लीवरेज"), ("base", "शुरू $"), ("avg", "औसत $"), ("mult", "गुणा"), ("max_avg", "अधि. औसत"), ("steps", "गिरावट % (कॉमा)"),
                ("tp_floor", "TP नीचे %"), ("tp_target", "TP लक्ष्य %"), ("stop_pct", "स्टॉप % (0=नहीं)"), ("part_tp", "आधा TP %"), ("cooldown", "रुकें s")]
@@ -288,7 +288,7 @@ class CryptoPanel:
 
     # ---------- the live part
     def page_state(self, st):
-        """B680: the hedge page shows BTC, ETH, SOL and the metal page GOLD, SILVER - same data, every trade kept; the dashboard counts all"""
+        """B681: the hedge page shows BTC, ETH, SOL and the metal page GOLD, SILVER - same data, every trade kept; the dashboard counts all"""
         if self.kind not in ("hedge", "metal") or not st.get("coins"):
             return st
         keep = (lambda c: c in METALS) if self.kind == "metal" else (lambda c: c not in METALS)
@@ -869,7 +869,7 @@ class CryptoPanel:
         return ft.Column([hedge, fbox, total], spacing=6)
 
     def f3_line(self, st):
-        """B680: the auto bot's record-only twin that opens when 3 of 4 groups agree (own book; not in any total)"""
+        """B681: the auto bot's record-only twin that opens when 3 of 4 groups agree (own book; not in any total)"""
         f = st.get("filter3") or {}
         if not f:
             return self.t("रिकॉर्ड (3 में से 3 वर्ग): सर्वर अपडेट के बाद", 12, self.c["MUTED"])
@@ -882,7 +882,7 @@ class CryptoPanel:
 
     def hedge_pnl(self, st):
         """B638 (owner 20 Dec): the hedge page's own net P&L box on top, like the auto bot page.
-        B680: on the hedge and the metal page the box counts only that page's coins."""
+        B681: on the hedge and the metal page the box counts only that page's coins."""
         ft, c = self.ft, self.c
         if self.kind in ("hedge", "metal"):
             net = cyc = opn = 0

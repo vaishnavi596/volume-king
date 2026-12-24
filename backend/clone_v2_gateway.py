@@ -1924,7 +1924,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     globals()['CryptoCmd'] = CryptoCmd
 
     def _settings_log(folder, old, new, who):
-        """B679 (owner 24 Dec: paper range changed, no record of when): every settings save adds one line - time, what changed,
+        """B681 (owner 24 Dec: paper range changed, no record of when): every settings save adds one line - time, what changed,
         old and new value - to an append-only settings-log.jsonl beside settings.json (never trimmed, in the nightly backup)."""
         def flat(x, pre=""):
             out = {}

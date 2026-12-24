@@ -43,7 +43,7 @@ INR_PER_USD = 85.0   # Delta India's own rupee rate for the wallet
 P5_CF = {"on": True, "lev": 5, "range": 30, "max_avg": 10, "base": 15.0, "avg": 11.0, "mult": 1.1, "tp": 1.6}   # record-only paper line
 SIDE_DEFAULT = {"on": True, "lev": 15, "range": 10, "max_avg": 10, "base": 10.0, "avg": 7.5, "mult": 1.1, "tp": 1.6}   # B677: 2/3 of the Anmol sizes so all 10 averages fit about $150 a side
 DEFAULTS = {"demo_on": False, "rest_avg": 2, "day_loss": 40.0, "ceiling": 600.0, "close_mode": "manual", "cooldown": 15,
-            "trade_loss_cap": 150.0, "total_loss": 200.0, "cap_ok": False,   # B679 safety limits (owner can change on the page)
+            "trade_loss_cap": 150.0, "total_loss": 200.0, "cap_ok": False,   # B681 safety limits (owner can change on the page)
             "sides": {"L": dict(SIDE_DEFAULT), "S": dict(SIDE_DEFAULT)}}
 CMDS = ("demo_on", "demo_off", "close_L", "close_S", "close_all", "mode_manual", "mode_auto", "warn_ok_L", "warn_ok_S")
 WARN_USED = 60.0   # % of the range used
@@ -111,13 +111,13 @@ PLAN_RE = re.compile(r"^plan_([LS])_(5|10|15|20|25|30|35)_([ABCD])(?:_(\d{1,2}))
 
 def clean_cmd(c):
     act = str((c or {}).get("action") or "")
-    if act not in CMDS and not PLAN_RE.match(act):   # B681: plan_<side>_<range>_<choice>[_<part %>][_cap]
+    if act not in CMDS and not PLAN_RE.match(act):   # B682: plan_<side>_<range>_<choice>[_<part %>][_cap]
         raise ValueError("unknown demo command")
     return {"action": act, "at": int(time.time())}
 
 
 def range_choices(pos, cf, px, money, rng, cap=None):
-    """B681 (owner 24 Dec 15:09-15:10): a wider range on a running side, four ways, each with the money it needs.
+    """B682 (owner 24 Dec 15:09-15:10): a wider range on a running side, four ways, each with the money it needs.
     pos = {side, contracts, cv, avg, first, n, lev, placed_margin}; cf = the side's settings; money = what the side's account holds.
     A = keep the remaining averages, spread to the new range; B = the smallest change that fits the money (fewer, then smaller
     averages); C = up to 5 more averages, only when all are filled; D = close the smallest part so the rest reaches the new stop.
@@ -245,7 +245,7 @@ def plan_check(cf):
 
 
 def ladder_loss(cf, n=None):
-    """B679: loss at the stop with the first entry and n averages filled (all when n is None), fees in - liquidation ignored,
+    """B681: loss at the stop with the first entry and n averages filled (all when n is None), fees in - liquidation ignored,
     because spare money is added to the position as margin (isolated) so the stop comes first. Also the margin the position must
     hold at the stop so it is not liquidated there, and how much has to be added on top of the order margins. Price 100."""
     lev, n = float(cf["lev"]), int(cf["max_avg"] if n is None else n)
@@ -342,7 +342,7 @@ class Client:
         return self.request("GET", "/v2/tickers/%s" % SYMBOL, auth=False)
 
     def change_margin(self, pid, delta):
-        """B679: add (or remove, negative) margin on the open isolated position - moves its liquidation price away.
+        """B681: add (or remove, negative) margin on the open isolated position - moves its liquidation price away.
         Delta's 'Add/Remove position margin'; testnet only like every other call."""
         return self.request("POST", "/v2/positions/change_margin", body={"product_id": pid, "delta_margin": "%.4f" % float(delta)})
 
@@ -443,7 +443,7 @@ class Demo:
         self.p5_worst = float(st.get("p5_worst") or 0.0)
         self.fslot = st.get("fslot") or {}
         self.key_err = {"L": None, "S": None}
-        self.synced = {"L": False, "S": False}   # B679: after a (re)start no new entry until that side was read and matched once
+        self.synced = {"L": False, "S": False}   # B681: after a (re)start no new entry until that side was read and matched once
         self.px_age, self.spread = None, None
         self.demo_on = bool(st.get("demo_on", False))
         self.close_mode = st.get("close_mode") or "manual"
@@ -534,7 +534,7 @@ class Demo:
             self.take_plan(PLAN_RE.match(act))
 
     def take_plan(self, m):
-        """B681: the owner picked one way to widen a running side. D reduces FIRST (if that fails nothing else changes, the old stop
+        """B682: the owner picked one way to widen a running side. D reduces FIRST (if that fails nothing else changes, the old stop
         stays); then the side's range is saved, and the next loop places the new stop for the new size before the old one is removed,
         then moves the averages."""
         s, rng, ch, part, cap = m.group(1), int(m.group(2)), m.group(3), int(m.group(4) or 0), bool(m.group(5))
@@ -581,7 +581,7 @@ class Demo:
         self.note("%s: दायरा %s%% → %d%% (योजना %s)" % (name, old, rng, ch))
 
     def choices_for(self, s):
-        """B681: for an open side, every wider range with its four ways and their money (shown on the page)"""
+        """B682: for an open side, every wider range with its four ways and their money (shown on the page)"""
         sd, pos, cf = self.sides[s], self.pos.get(s) or {}, self.cf(s)
         size, ent = abs(int(pos.get("size") or 0)), pos.get("entry")
         if not sd.get("open") or not size or not ent or not self.px or not sd.get("first"):
@@ -640,7 +640,7 @@ class Demo:
         pos, ords = c.position(pid), c.orders(pid)
         self.pos[s], self.ords[s] = pos, ords
         self.bal[s] = c.balance()
-        self.synced[s] = True   # B679: this side was read from Delta at least once since the start
+        self.synced[s] = True   # B681: this side was read from Delta at least once since the start
         size = abs(pos["size"])
         wrong_way = (pos["size"] < 0 and s == "L") or (pos["size"] > 0 and s == "S")
         if wrong_way:
@@ -696,7 +696,7 @@ class Demo:
             sd["bal_open"] = sd["bal_open"] if sd["bal_open"] is not None else (self.bal[s]["total"] if self.bal[s] else None)
         if not sd["first"]:
             sd["first"] = pos["entry"]
-        # B679: the running trade keeps the leverage it opened with; the range may change while it runs (owner 24 Dec), but a
+        # B681: the running trade keeps the leverage it opened with; the range may change while it runs (owner 24 Dec), but a
         # widening whose loss at the stop passes the owner's cap waits for the second yes (cap_ok)
         sd.setdefault("lev", cf["lev"])
         sd.setdefault("range_now", cf["range"])
@@ -713,7 +713,7 @@ class Demo:
                 self.note("%s रेंज %d%% → %d%% (चलता सौदा)" % ("LONG" if s == "L" else "SHORT", sd["range_now"], want_rng))
                 sd["range_now"], sd["hold_why"] = want_rng, ""
         rcf = dict(cf, lev=sd["lev"], range=sd["range_now"], max_avg=sd.get("plan_max") or cf["max_avg"],
-                   avg=float(cf["avg"]) * float(sd.get("plan_scale") or 1.0))   # B681: a widening plan changes this trade only
+                   avg=float(cf["avg"]) * float(sd.get("plan_scale") or 1.0))   # B682: a widening plan changes this trade only
         sd["n"] = self.avg_count(size, sd, rcf, s, cv)
         sd["last_size"] = size
         avg = pos["entry"] or sd["first"]
@@ -731,7 +731,7 @@ class Demo:
             try:
                 c.place(pid, size, sell, order_type="market_order", stop_price=sp, stop_type="stop_loss_order", reduce_only=True, tag="bk-stop")
                 sd["no_stop"] = 0
-            except DeltaError as exc:   # B679: a position must never stand without a stop - two failed tries close it
+            except DeltaError as exc:   # B681: a position must never stand without a stop - two failed tries close it
                 sd["no_stop"] = int(sd.get("no_stop") or 0) + 1
                 self.note("⚠ %s स्टॉप नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
                 if sd["no_stop"] >= 2 and not stops:
@@ -810,12 +810,12 @@ class Demo:
 
     def avg_count(self, size, sd, cf, s, cv):
         """how many averages the position size holds: the first order's contracts + each level's contracts, in order"""
-        if sd.get("n_lock") is not None:   # B681: after a part was closed the count no longer follows the size
+        if sd.get("n_lock") is not None:   # B682: after a part was closed the count no longer follows the size
             return int(sd["n_lock"])
         tot, n = int(sd.get("n0") or size), 0
         placed = sd.get("placed") or {}
         for i in range(1, int(cf["max_avg"]) + 1):
-            if str(i) in placed:   # B679: the size actually placed for that level (a range change moves the levels, not the fills)
+            if str(i) in placed:   # B681: the size actually placed for that level (a range change moves the levels, not the fills)
                 tot += int(placed[str(i)])
             else:
                 lp = level_price(sd["first"], cf, s, i)
@@ -914,7 +914,7 @@ class Demo:
                     self.product = any_c.product()
                 tk = any_c.ticker()
                 self.px = float(tk.get("mark_price") or tk.get("close") or 0) or None
-                try:   # B679: no new entry on a stale price or a wide spread
+                try:   # B681: no new entry on a stale price or a wide spread
                     ts = float(tk.get("timestamp") or 0)
                     self.px_age = max(0.0, self.now() - (ts / 1e6 if ts > 1e12 else ts)) if ts else None
                     qd = tk.get("quotes") or {}
@@ -1001,7 +1001,7 @@ class Demo:
                 "started_at": self.started_at, "cmp": cmp, "cmp_px": cpx, "p5": self.p5_state(cpx), "safety": self.safety(rows)}
 
     def safety(self, rows):
-        """B679: one line at the top - empty list = safe; else what is wrong, most urgent first"""
+        """B681: one line at the top - empty list = safe; else what is wrong, most urgent first"""
         out = []
         for s in ("L", "S"):
             r, sd, name = rows.get(s) or {}, self.sides[s], "LONG" if s == "L" else "SHORT"

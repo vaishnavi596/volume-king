@@ -65,7 +65,7 @@ def plan(cf):
 
 
 def ladder_loss(cf):
-    """B679: same as the server (delta_demo.ladder_loss): loss at the stop with every average filled, the margin the position must
+    """B681: same as the server (delta_demo.ladder_loss): loss at the stop with every average filled, the margin the position must
     hold there, and the money needed = the larger of the order margins and that hold (spare money is added as margin)."""
     lev, base, am, mult, n, rng = float(cf["lev"]), float(cf.get("base", 10)), float(cf.get("avg", 7.5)), float(cf.get("mult", 1.1)), int(cf["max_avg"]), float(cf["range"])
     st = rng / (n + 0.5)
@@ -210,7 +210,7 @@ class DemoPanel:
                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)
         safety = st.get("safety")
         rows = [head, mode]
-        if st.get("sides") is not None and safety is not None:   # B679: one line - safe, or what is wrong
+        if st.get("sides") is not None and safety is not None:   # B681: one line - safe, or what is wrong
             rows.append(self.t("सुरक्षित ✓" if not safety else "⚠ " + " • ".join(safety), 13, c["GREEN"] if not safety else c["RED"], True))
         if not st.get("sides"):
             why = st.get("reason") or "डेटा आ रहा है"
@@ -393,7 +393,7 @@ class DemoPanel:
                                  on_change=lambda e: self.cache.__setitem__("demo_set_open", str(getattr(e, "data", "")).lower() == "true"))]
 
     def plan_rows(self, st, s, cf):
-        """B681 (owner 24 Dec 15:09-15:10): a wider range on a RUNNING side - four ways, each with its money; a way the money cannot
+        """B682 (owner 24 Dec 15:09-15:10): a wider range on a RUNNING side - four ways, each with its money; a way the money cannot
         carry is greyed out with how much is short. A choice is sent only on its own button and a confirm with its figures."""
         ft, c = self.ft, self.c
         d = (st.get("sides") or {}).get(s) or {}
@@ -482,7 +482,7 @@ class DemoPanel:
             pass
 
     def money(self, st, s):
-        """B679: money in that side's Delta account (what a range must fit in)"""
+        """B681: money in that side's Delta account (what a range must fit in)"""
         try:
             return float((((st.get("sides") or {}).get(s) or {}).get("bal") or {}).get("total") or 0)
         except (TypeError, ValueError):
