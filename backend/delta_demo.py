@@ -1,4 +1,4 @@
-"""B672 (owner 24 Dec "10x, 15%"): the SOL hedge on Delta Exchange India's TESTNET (the Demo account, play money). NOT real money.
+"""B677 (owner 24 Dec "10x, 15%"): the SOL hedge on Delta Exchange India's TESTNET (the Demo account, play money). NOT real money.
 
 * DEMO ONLY: the code talks to the Delta testnet address and nothing else; any other address (the real-money one included) is refused here.
   Moving to real money is a later, separate decision of the owner and needs a code change - no setting or command can do it.
@@ -294,7 +294,7 @@ class Demo:
         self.events = list(st.get("events") or [])[-40:]
         self.started_at = st.get("started_at") or 0
         self.cmp = st.get("cmp") or {}
-        # B672: second record-only paper line, fixed 5x / 30 % / 10 averages (user's yes 24 Dec 12:07), runs from its own start
+        # B677: second record-only paper line, fixed 5x / 30 % / 10 averages (user's yes 24 Dec 12:07), runs from its own start
         self.p5 = st.get("p5") or {}
         self.p5_since = st.get("p5_since") or 0
         self.p5_worst = float(st.get("p5_worst") or 0.0)

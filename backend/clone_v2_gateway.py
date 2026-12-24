@@ -1954,7 +1954,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         ce._write(os.path.join(_crypto_dir(), "cmd.json"), cmd)
         return paper_json({"ok": True, "cmd": cmd})
 
-    # B672 (owner 24 Dec "10x, 15%"): SOL hedge on the Delta TESTNET (Demo account, play money). The gateway only reads the Demo
+    # B677 (owner 24 Dec "10x, 15%"): SOL hedge on the Delta TESTNET (Demo account, play money). The gateway only reads the Demo
     # service's state file and writes its settings / command file; keys go once into an inbox file (600) that a root-only helper
     # moves into a root-only file at once. A key is never echoed back, logged or kept in any state.
     def _demo_mod():
