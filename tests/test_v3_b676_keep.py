@@ -92,7 +92,7 @@ class BackupPatch(unittest.TestCase):
         self.assertIn('"top5-state.json"', AWAY)   # B675's book is in the list (its block runs before ours)
         self.assertLess(AWAY.index("grep -q 'B675'"), AWAY.index("grep -q 'B676'"))
         self.assertIn("backup_b676_patch.py", AWAY)
-        self.assertIn('cp -p "$_bk" "$_bk.rollback-$TS"', AWAY.split("grep -q 'B676'", 1)[1].split("\n", 1)[0])
+        self.assertIn('cp -p "$_bk" "$_bk.rollback-$TS"', AWAY.split("! grep -q 'B676' \"$_bk\"; then curl", 1)[1].split("\n", 1)[0])
 
     def _put(self, replies, sizes=None):
         calls = []
