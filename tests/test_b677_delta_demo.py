@@ -346,6 +346,8 @@ class B677DemoTests(unittest.TestCase):
             self.assertLessEqual(p["worst"], 0)
             self.assertGreater(p["fees"], 0)
             self.assertIn("open_margin", p)
+            book = [json.loads(x) for x in open(os.path.join(tmp, "trades.jsonl"))]   # append-only book of every close
+            self.assertTrue(any(r["line"] == "p5" for r in book))
             d2 = dd.Demo(tmp, {"L": None, "S": None}, now=clock, price_file=pf)   # kept across a restart
             self.assertEqual(d2.p5_since, p["since"])
 
