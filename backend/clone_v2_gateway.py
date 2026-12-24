@@ -2020,6 +2020,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         st["ok"] = True
         st["age"] = int(time.time() - (st.get("at") or 0))
         st["keys"] = {k: bool(flags.get(k)) for k in ("L", "S")}
+        try:   # B685 (owner 24 Dec "एक को 10 दूसरे को 15 करने से ये नहीं हो रहा"): the settings as saved, not the engine's copy from its last loop
+            saved = _demo_mod()._read(os.path.join(_demo_dir(), "settings.json"))
+            if isinstance(saved, dict) and saved.get("sides"):
+                st["settings"] = _demo_mod().clean_settings(saved)
+        except Exception:
+            pass
         return paper_json(st)
 
     @app.post("/clone-v2/delta-demo/settings")

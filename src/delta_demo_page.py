@@ -10,6 +10,7 @@ thinking it is paper. Numbers come from Delta (balance, position, orders); the s
   * types each testnet key once into a hidden box; it goes over the HTTPS link and is never shown again.
 Paper pages and totals are separate; nothing here is added to the paper numbers."""
 import asyncio
+import json
 import time
 
 INR = 85   # Delta India's own rupee rate
@@ -467,6 +468,7 @@ class DemoPanel:
                     wrap=True, spacing=4)
         changed = self.changes(st)
         out.append(self.box([more, dl, cl, tc, tl] + [self.t(x, 12, c["GOLD"]) for x in changed] +
+                            self.pending_lines(st) +
                             [ft.Row([self.btn("बदलाव लगाओ", self.ask_apply), self.btn("वापस पहले जैसा", self.reset_draft)], spacing=6)]))
         if "demo_fold_settings" not in self.cache and "demo_set_open" in self.cache:
             self.cache["demo_fold_settings"] = bool(self.cache.get("demo_set_open"))
@@ -511,6 +513,20 @@ class DemoPanel:
                 lambda: self.page.run_task(self.send, act + "_cap", "योजना भेजी")))
             return
         self.confirm("Demo: दायरा-योजना %s?" % k, text, lambda: self.page.run_task(self.send, act, "योजना भेजी"))
+
+    def pending_lines(self, st):
+        """B685: a chip that differs from what is applied says so beside the button, per side, so it is not missed"""
+        cur = (st.get("settings") or {}).get("sides") or {}
+        out = [self.t(self.apply_note, 12, self.c["RED"], True)] if getattr(self, "apply_note", "") else []
+        for s in ("L", "S"):
+            a, b = cur.get(s) or {}, (self.draft.get("sides") or {}).get(s) or {}
+            if not a or not b:
+                continue
+            diff = ["%s %s, अभी लगा %s" % (lbl, fmt % b.get(k), fmt % a.get(k)) for k, lbl, fmt in
+                    (("lev", "लीवरेज चुना", "%sx"), ("range", "रेंज चुनी", "%s%%"), ("max_avg", "औसत चुने", "%s")) if a.get(k) != b.get(k)]
+            if diff:
+                out.append(self.t("%s: %s • बदलाव लगाओ दबाएँ" % ("LONG" if s == "L" else "SHORT", " • ".join(diff)), 12, self.c["GOLD"], True))
+        return out
 
     def changes(self, st):
         """what the change does: now (running trade) and from the next trade"""
@@ -573,8 +589,12 @@ class DemoPanel:
         short = [("LONG" if s == "L" else "SHORT") for s in ("L", "S")
                  if (st.get("sides") or {}).get(s, {}).get("key") and self.money(st, s) < ladder_loss(self.draft["sides"][s])["need"]]
         if short:
-            self.snack("%s: पैसा कम • पैसा डालें या रेंज/औसत घटाएँ" % ", ".join(short))
+            self.apply_note = "नहीं लगा: %s में पैसा कम • पैसा डालें या रेंज/औसत घटाएँ" % ", ".join(short)   # B685: the reason stays on the page
+            self.snack(self.apply_note)
+            self.paint()
+            self._update()
             return
+        self.apply_note = ""
         cap = float(self.draft.get("trade_loss_cap") or 150)
         over = [("LONG" if s == "L" else "SHORT") for s in ("L", "S") if ladder_loss(self.draft["sides"][s])["loss"] > cap]
         self.draft["cap_ok"] = False
@@ -596,8 +616,16 @@ class DemoPanel:
                 "trade_loss_cap": self.draft.get("trade_loss_cap", 150), "total_loss": self.draft.get("total_loss", 200), "cap_ok": bool(self.draft.get("cap_ok"))}
         out = await asyncio.to_thread(self.gw.demo_settings_save, body)
         self.snack("सेटिंग लग गई" if out.get("ok") else "सेटिंग नहीं लगी: %s" % (out.get("reason") or "?"))
+        self.apply_note = "" if out.get("ok") else "सेटिंग नहीं लगी: %s" % (out.get("reason") or out.get("detail") or "?")
         if out.get("ok"):
+            # B685: the chips keep what was just applied (a refresh right after the save could still carry the old settings and the
+            # chips went back to them); the page's "applied" values follow the server's own answer
+            saved = out.get("settings") if isinstance(out.get("settings"), dict) else body
             self.draft.clear()
+            self.draft.update(json.loads(json.dumps(saved)))
+            st = dict(self.state or {})
+            st["settings"] = dict(st.get("settings") or {}, **json.loads(json.dumps(saved)))
+            self.state = st
         await self.refresh()
 
     # ---------- the owner's buttons

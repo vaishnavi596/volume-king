@@ -1354,3 +1354,55 @@ class B685LeverageChip(B677HotfixPageStates):
         p.ask_apply()
         self.assertEqual([saved["b"]["sides"][s]["lev"] for s in ("L", "S")], [10, 10])
         self.assertIn("सेटिंग लग गई", msgs)
+
+
+    def test_mixed_leverage_per_side_through_a_stale_refresh(self):
+        """owner 24 Dec 21:28: LONG 10x with SHORT 15x did not stay; a refresh right after the save carried the engine's old settings"""
+        import asyncio as aio
+        st = self._states()["keys_no_trade"]
+        st = json.loads(json.dumps(st))
+        old = {"sides": {s: {"on": True, "lev": 15, "range": 10, "max_avg": 8} for s in ("L", "S")}, "rest_avg": 2, "day_loss": 40, "ceiling": 800}
+        st["settings"] = old
+        for s in ("L", "S"):
+            st["sides"][s].update(bal={"total": 300.0, "avail": 300.0}, key=True)
+        ft, p = self._panel(st)
+
+        files = {}
+
+        class GW:
+            connected = True
+
+            def demo_settings_save(self, body):
+                files["settings.json"] = dd.clean_settings(body)
+                return {"ok": True, "settings": files["settings.json"]}
+
+            def demo_state(self):
+                out = json.loads(json.dumps(st))   # the engine has not run yet: its state still holds the old settings
+                if files.get("settings.json"):
+                    out["settings"] = files["settings.json"]   # B685: the gateway answers with the settings file as saved
+                return out
+        p.gw = GW()
+        p.page.run_task = lambda fn, *a: aio.run(fn(*a))
+        p.snack = lambda *_a: None
+        p.confirm = lambda title, text, fn: fn()
+        p.set_draft("L", "lev", 10)
+        p.set_draft("S", "range", 15)
+        p.paint()   # a repaint between the taps
+        p.set_draft("S", "max_avg", 7)
+        j = " | ".join(x.value for x in self._texts(ft, p.control))
+        self.assertIn("LONG: लीवरेज चुना 10x, अभी लगा 15x • बदलाव लगाओ दबाएँ", j)
+        self.assertIn("SHORT: रेंज चुनी 15%, अभी लगा 10% • औसत चुने 7, अभी लगा 8", j)
+        p.ask_apply()
+        self.assertEqual((p.draft["sides"]["L"]["lev"], p.draft["sides"]["S"]["lev"]), (10, 15))
+        self.assertEqual((p.draft["sides"]["S"]["range"], p.draft["sides"]["S"]["max_avg"]), (15, 7))
+        self.assertEqual(p.state["settings"]["sides"]["L"]["lev"], 10)
+        j = " | ".join(x.value for x in self._texts(ft, p.control))
+        self.assertNotIn("बदलाव लगाओ दबाएँ", j)
+
+    def _texts(self, ft, c, out=None):
+        out = [] if out is None else out
+        if isinstance(c, ft.Text) and c.value:
+            out.append(c)
+        for k in c._get_children():
+            self._texts(ft, k, out)
+        return out
