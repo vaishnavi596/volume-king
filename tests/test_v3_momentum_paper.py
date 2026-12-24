@@ -389,6 +389,7 @@ class Card(unittest.TestCase):
         t = " ".join(words(self.top(s)))
         for x in ("अभी सिर्फ़ 20 नाम चुने गए हैं, ख़रीदे नहीं", "ऐप %s के बंद भाव पर पेपर में ख़ुद ख़रीदेगी" % mc.day_hi(s["on"]), "हर शेयर में करीब ₹5,000", "आपको हाथ से कुछ नहीं ख़रीदना"):
             self.assertIn(x, t)
+        self.assertEqual([mc.buy_day({"on": "2026-12-28"}, d) for d in ("2026-12-24", "2026-12-28", "2026-12-29")], ["28 दिसंबर के", "आज, 28 दिसंबर के", "अगले कारोबारी दिन के"])
         self.assertIn("अगले कारोबारी दिन के बंद भाव पर", " ".join(words(self.top(dict(s, on=None)))))   # the list of 23 Dec has no date in it
         w.k += 1
         mp.day_job(w, now=w.now(), p=p, sleep=lambda s: None)

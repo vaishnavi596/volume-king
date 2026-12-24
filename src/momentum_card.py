@@ -61,8 +61,12 @@ def evening(at):
         return "—"
 
 
-def buy_day(snap):
-    return "%s के" % day_hi(snap["on"]) if snap.get("on") else "अगले कारोबारी दिन के"
+def buy_day(snap, today=None):
+    """The buy's own date, so the line cannot go stale over a night or a holiday (24 Dec: "कल ख़रीद" was still there on the day itself)."""
+    on, today = snap.get("on"), today or time.strftime("%Y-%m-%d", time.gmtime(time.time() + 19800))
+    if not on or on < today:
+        return "अगले कारोबारी दिन के"
+    return ("आज, " if on == today else "") + day_hi(on) + " के"
 
 
 def ends(rows, most=3):
