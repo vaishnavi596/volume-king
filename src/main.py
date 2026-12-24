@@ -12946,20 +12946,23 @@ console.log('BOT KING Lightweight Charts ready');
         def build():
             text,color=doctor_status_text()
             at=doctor_cache.get("at") or (None if doctor_cache.get("result") else (prefs.get("doctor_last") or {}).get("at"))
-            _nm=doctor_sum.names(doctor_cache["result"]) if doctor_cache.get("result") else [x for x in ((prefs.get("doctor_last") or {}).get("n") or []) if isinstance(x,(list,tuple)) and len(x)==3]
+            _nm=doctor_sum.names(doctor_cache["result"]) if doctor_cache.get("result") else [x for x in ((prefs.get("doctor_last") or {}).get("n") or []) if isinstance(x,(list,tuple)) and len(x)==3 and all(isinstance(y,str) for y in x)]
             _op=bool(doctor_cache.get("home_open"))
             row=ft.Container(content=ft.Row([txt("डॉक्टर: "+text,12,color,True),txt((" • "+at if at else " • अपने-आप जाँच")+((" ▾" if _op else " ›") if _nm else ""),10,MUTED)],spacing=0,wrap=False))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
             # B619 (owner 18 Dec): the temporary ARM line (B552) is gone; the data-age and feed lines always keep their own fixed slot,
             # so Home never moves when they come or go
-            da=paper_hb_cache.get("data_age") or {}
+            da=paper_hb_cache.get("data_age");da=da if isinstance(da,dict) else {}
             age_t=txt(str(da.get("line") or "")[:180],10,GOLD if da.get("warn") else MUTED)
             age_t.max_lines=1;age_t.overflow=ft.TextOverflow.ELLIPSIS
             feed_t=txt(str(da.get("feed") or "")[:150],11,RED,True)
             feed_t.max_lines=1;feed_t.overflow=ft.TextOverflow.ELLIPSIS
             _has=bool(da.get("feed") or da.get("line"))
-            arm=paper_hb_cache.get("arm") or {}   # B671 (owner 23 Dec): only when the free ARM machine is made, asking has stopped or there is a fault; else nothing
-            arm_s=str(arm.get("home") or "")[:160] if isinstance(arm,dict) else ""
-            arm_rows=[txt(arm_s,11,GREEN if arm.get("got") else GOLD,True)] if arm_s else []
+            arm=paper_hb_cache.get("arm") or {}   # B680 (owner 24 Dec): the free ARM machine's line is always here - small and quiet while the ask runs or pauses, bold when it is made, stopped or at fault
+            arm=arm if isinstance(arm,dict) else {}
+            arm_s=str(arm.get("home") or arm.get("cap") or "")[:160]
+            arm_t=txt(arm_s,11,GREEN if arm.get("got") else GOLD,True) if arm.get("home") else txt(arm_s,10,MUTED)
+            if not arm.get("home"):arm_t.max_lines=1;arm_t.overflow=ft.TextOverflow.ELLIPSIS
+            arm_rows=[arm_t] if arm_s else []
             # B678 (owner 24 Dec): a tap opens each error / warning by name, so none can hide behind a number
             name_rows=[txt(("❌ " if lv=="error" else "⚠ ")+wh+(" • "+wy if wy else ""),11,RED if lv=="error" else GOLD) for lv,wh,wy in _nm] if _op else []
             def tapped(e):

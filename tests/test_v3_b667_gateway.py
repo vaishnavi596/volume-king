@@ -27,7 +27,6 @@ app = g.create_app(key_bytes=key, market_feed_factory=lambda: None, market_regis
 c = TestClient(app)
 h = {"X-BotKing-Key": key.decode()}
 bot, paper, m9, out = app.state.morning_bot, app.state.paper_engine, app.state.paper_m9, {}
-type(paper)._square_off_window = lambda self: False   # B679: a run between 15:15 and 15:35 IST closed the test trades by the real clock
 bot.load_ready()
 out["chain"] = bot.deps["chain"]("BSE")
 ct = bot.deps["contract"]("BSE", "2026-12-29", 2500.0, "CE")

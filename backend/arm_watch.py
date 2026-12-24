@@ -104,6 +104,43 @@ def counts_text(c):
     return " • 24 घंटे में %d कोशिश: " % sum(c.values()) + ", ".join("%s %d" % (t, c[k]) for k, t in NAMES if c.get(k))
 
 
+def today_count(home, now):
+    """B680: tries since IST midnight - the script's own day count, else the hour rows that began today (a script from before B680)."""
+    d = _read_json(os.path.join(home, "arm-stats.json"), 65536) or {}
+    today = datetime.fromtimestamp(now, IST)
+    day = d.get("day")
+    if isinstance(day, list) and len(day) == 2 and day[0] == today.date().isoformat() and isinstance(day[1], int):
+        return day[1]
+    start, n = today.replace(hour=0, minute=0, second=0, microsecond=0).timestamp(), 0
+    for k, row in (d.get("h") if isinstance(d.get("h"), dict) else {}).items():
+        try:
+            if start <= int(k) * 3600 <= now:
+                n += sum(int(x) for x in row.values())
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return n
+
+
+SHORT = {"cap": "जगह नहीं", "busy": "Oracle ने रुकने को कहा", "net": "कनेक्शन नहीं", "err": "दूसरी गड़बड़", "auth": "इजाज़त नहीं"}
+
+
+def caption(st, home, now):
+    """B680 (owner 24 Dec "दिख नहीं रहा, ट्राई कर रहा है कि नहीं"): one short line that is always on Home. Made / stopped / fault keep their own words."""
+    if st.get("home"):
+        return st["home"]
+    if st.get("state") == "paused":
+        return "ARM: बाज़ार में रुकी • 15:30 से फिर"
+    last = _read_json(os.path.join(home, "arm-last.json")) or {}
+    at = last.get("at") if isinstance(last.get("at"), (int, float)) else None
+    n = today_count(home, now)
+    if at is None:
+        return "ARM: कोशिश चालू" if st.get("state") == "ok" else "ARM: अभी कोई कोशिश नहीं दिखी"
+    same = datetime.fromtimestamp(at, IST).date() == datetime.fromtimestamp(now, IST).date()
+    parts = ["ARM: कोशिश चालू" if st.get("state") == "ok" else "ARM: अगली कोशिश का इंतज़ार", "आख़िरी " + (_hm(at)[-5:] if same else _hm(at)), "आज %d बार" % n]
+    why = SHORT.get(kind_of(last))
+    return " • ".join(parts + ([why] if why else []))
+
+
 STOP_S = 60 * 60          # no try for this long (outside the market pause) = stopped
 BAD_S = 2 * 3600          # 429 / network / other errors for this long without one normal answer = a fault worth a Home line
 
@@ -170,7 +207,8 @@ def cached(now=None):
         if _cache["val"] is None or now - _cache["at"] >= CACHE_S:
             try:
                 _cache["val"] = status(now)
+                _cache["val"]["cap"] = caption(_cache["val"], _home(), now)   # B680
             except Exception as exc:
-                _cache["val"] = {"got": False, "line": "ARM जाँच नहीं हो सकी (%s)" % type(exc).__name__}
+                _cache["val"] = {"got": False, "line": "ARM जाँच नहीं हो सकी (%s)" % type(exc).__name__, "cap": "ARM: अभी जाँच नहीं हो सकी"}
             _cache["at"] = now
         return dict(_cache["val"])

@@ -3821,4 +3821,9 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - BSE share option: with 0-1 day to its expiry the bot takes the next listed one, the same rule the indices have since B568 (`auto_strikes`, switch BOTKING_BSE_NEXT_EXP, default on). First use 28 and 29 Dec 2026. Price floor and money cap are judged on the new contract; no price = no trade, never a fall back to the expiring one. The chain call and other shares stay on the nearest expiry; the 09:31 list already rolls at 3 days.
 - Bot switched off: only new entries stop. A trade the bot had opened is still closed 15:15-15:35 by `_eod_exit` (`_eod_when_off`); before, step() returned first and it stayed overnight. Board taps the owner keeps overnight stay as they are.
 - Tests: test_v3_b679_expiry_and_off_exit.py.
-- test_v3_b667_gateway.py failed only when GitHub ran it between 15:15 and 15:35 IST (the real square-off closed its trades); the test no longer depends on the hour. The square-off itself has its own tests.
+
+## B680 (24 Dec 2026, owner 15:00 "ये वाला कैप्शन दिख नहीं रहा है, वो ट्राई कर रहा है कि नहीं") [after close]
+- Home, Doctor strip: one small ARM line is always there. Asking: "ARM: कोशिश चालू • आख़िरी 15:33 • आज 12 बार • जगह नहीं"; market hours: "ARM: बाज़ार में रुकी • 15:30 से फिर". Machine made / stopped / fault keep their B671 words (bold).
+- Server: arm_watch adds `cap`; ops/oci_arm_retry.py also keeps today's count (`day`). Nothing about when or what is asked changed.
+- The Doctor strip is drawn with empty, missing and wrong-typed fields (checked after the Demo page's grey block of 24 Dec).
+- Tests: test_v3_b680_arm_caption.py, test_v3_b680_home_strip_empty.py.
