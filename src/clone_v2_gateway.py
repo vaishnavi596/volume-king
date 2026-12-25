@@ -308,6 +308,14 @@ class CloneV2Gateway:
             return {"ok":False,"reason":"NOT_HTTPS"}
         return self._paper_call("POST","delta-demo/keys",body={"side":str(side),"key":str(key),"secret":str(secret)},timeout=15)
 
+    def rules_state(self):
+        """B693: the Demo rules (ETH 3 + 2 hedge, BTC 4-hour trend, gold 2x line, record table) - read only."""
+        return self._paper_call("GET","delta-rules/state",limit=131072,timeout=12)
+
+    def rules_cmd(self, action):
+        """B693: one rule's switch or close - testnet only, the owner's own press."""
+        return self._paper_call("POST","delta-rules/cmd",body={"action":str(action)},timeout=15)
+
     def demo_keys_remove(self, side):
         """B685: remove one side's saved Demo key from the server (refused there while that side has a trade or order)."""
         return self._paper_call("POST","delta-demo/keys-remove",body={"action":str(side)},timeout=15)

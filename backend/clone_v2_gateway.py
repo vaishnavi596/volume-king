@@ -2016,10 +2016,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         st = _crypto_mod()._read(os.path.join(_demo_dir(), "state.json"))
         flags = _crypto_mod()._read(os.path.join(_demo_dir(), "keys-flag.json")) or {}
         if not isinstance(st, dict):
-            return paper_json({"ok": False, "reason": "DEMO_NOT_RUNNING", "keys": {k: bool(flags.get(k)) for k in ("L", "S")}})
+            return paper_json({"ok": False, "reason": "DEMO_NOT_RUNNING", "keys": {k: bool(flags.get(k)) for k in ("L", "S", "A", "B", "C")}})
         st["ok"] = True
         st["age"] = int(time.time() - (st.get("at") or 0))
-        st["keys"] = {k: bool(flags.get(k)) for k in ("L", "S")}
+        st["keys"] = {k: bool(flags.get(k)) for k in ("L", "S", "A", "B", "C")}   # B693: A / B / C = the rules' accounts
         try:   # B685 (owner 24 Dec "एक को 10 दूसरे को 15 करने से ये नहीं हो रहा"): the settings as saved, not the engine's copy from its last loop
             saved = _demo_mod()._read(os.path.join(_demo_dir(), "settings.json"))
             if isinstance(saved, dict) and saved.get("sides"):
@@ -2059,7 +2059,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         side = str(body.side or "")
         key, secret = str(body.key or "").strip(), str(body.secret or "").strip()
         ok = lambda v: 8 <= len(v) <= 200 and all(ch.isalnum() or ch in "-_" for ch in v)
-        if side not in ("L", "S") or not ok(key) or not ok(secret):
+        if side not in ("L", "S", "A", "B", "C") or not ok(key) or not ok(secret):   # B693: A / B / C = the rules' own sub-accounts
             raise HTTPException(422, "key or secret does not look right")
         p = os.path.join(_demo_dir(), "inbox-%s.json" % side)
         fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -2075,18 +2075,62 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         (the root helper takes it out of the key file), refused while that side has an open Demo trade or an order on Delta"""
         authorized(x_botking_key)
         side = str(body.action or "")
-        if side not in ("L", "S"):
-            raise HTTPException(422, "side must be L or S")
-        st = _crypto_mod()._read(os.path.join(_demo_dir(), "state.json")) or {}
-        sd = (st.get("sides") or {}).get(side) or {}
-        if sd.get("open") or int(sd.get("orders") or 0) > 0:
-            return paper_json({"ok": False, "reason": "OPEN_TRADE", "side": side})
+        if side not in ("L", "S", "A", "B", "C"):
+            raise HTTPException(422, "side must be L, S, A, B or C")
+        if side in ("L", "S"):
+            st = _crypto_mod()._read(os.path.join(_demo_dir(), "state.json")) or {}
+            sd = (st.get("sides") or {}).get(side) or {}
+            if sd.get("open") or int(sd.get("orders") or 0) > 0:
+                return paper_json({"ok": False, "reason": "OPEN_TRADE", "side": side})
+        else:   # B693: a rules account's key stays while its rule has a trade open
+            rs = _crypto_mod()._read(os.path.join(_rules_dir(), "state.json")) or {}
+            busy = ((rs.get("eth") or {}).get("sides") or {}).get({"A": "L", "B": "S"}.get(side, "-"), {}).get("open") if side in ("A", "B") else \
+                any((rs.get(k) or {}).get("pos") for k in ("btc", "gold"))
+            if busy:
+                return paper_json({"ok": False, "reason": "OPEN_TRADE", "side": side})
         p = os.path.join(_demo_dir(), "inbox-%s.json" % side)
         fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump({"side": side, "remove": True, "at": int(time.time())}, f)
         os.replace(p + ".tmp", p)
         return paper_json({"ok": True, "side": side, "removed": True})
+
+    # B693 (owner 25 Dec "हाँ, बनाओ"): one rule per coin in the Demo - ETH 3 + 2 hedge, BTC 4-hour trend, gold 2x line - in three
+    # sub-accounts of their own (keys A / B / C through the same key path as the SOL Demo). The gateway only reads the rules service's
+    # state file and writes its command file; each rule's switch is pressed only by the owner on the phone.
+    def _rules_dir():
+        d = os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "delta-rules")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        return d
+
+    def _rules_mod():
+        try:
+            from . import delta_rules as dr
+        except ImportError:
+            import delta_rules as dr
+        return dr
+
+    @app.get("/clone-v2/delta-rules/state")
+    def rules_state(x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        st = _crypto_mod()._read(os.path.join(_rules_dir(), "state.json"))
+        flags = _crypto_mod()._read(os.path.join(_demo_dir(), "keys-flag.json")) or {}
+        keys = {k: bool(flags.get(k)) for k in ("A", "B", "C")}
+        if not isinstance(st, dict):
+            return paper_json({"ok": False, "reason": "RULES_NOT_RUNNING", "keys": keys})
+        st["ok"], st["keys"] = True, keys
+        st["age"] = int(time.time() - (st.get("at") or 0))
+        return paper_json(st)
+
+    @app.post("/clone-v2/delta-rules/cmd")
+    def rules_cmd(body: DemoCmd, x_botking_key: Optional[str] = Header(default=None)):
+        authorized(x_botking_key)
+        try:
+            cmd = _rules_mod().clean_cmd({"action": body.action})
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        _demo_mod()._write(os.path.join(_rules_dir(), "cmd.json"), cmd)
+        return paper_json({"ok": True, "cmd": cmd})
 
     @app.post("/clone-v2/paper/open")
     def paper_open(body: PaperOpen, x_botking_key: Optional[str] = Header(default=None)):

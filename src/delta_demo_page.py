@@ -90,6 +90,8 @@ class DemoPanel:
         self.log_error = log_error or (lambda *_a: None)
         self.cache = cache if isinstance(cache, dict) else {}
         self.state = self.cache.get("demo_state") or {}
+        self.rules = self.cache.get("rules_state") or {}   # B693: the one-rule-per-coin part (its own server service)
+        self.rules_n = 0
         self.live = ft.Column(spacing=5, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.frame = ft.Container(content=self.live, border=ft.border.all(3, colors["WHITE"]), border_radius=10, padding=6)
         self.control = ft.Column([self.frame], spacing=6)
@@ -258,6 +260,15 @@ class DemoPanel:
             except Exception as exc:
                 self.log_error("demo_state", exc)
                 new = {"reason": type(exc).__name__}
+        if getattr(self.gw, "connected", False) and self.rules_n % 2 == 0:   # B693: the rules part every second round (10 s)
+            try:
+                rs = await asyncio.to_thread(self.gw.rules_state) or {}
+                if rs.get("ok") or not self.rules.get("ok"):
+                    self.rules = rs
+                    self.cache["rules_state"] = rs
+            except Exception as exc:
+                self.log_error("rules_state", exc)
+        self.rules_n += 1
         if new.get("sides"):
             self.cache["demo_state"] = new
             self.state = new
@@ -323,12 +334,23 @@ class DemoPanel:
                            c["RED"] if st.get("day_hit") else c["WHITE"]))
         rows.append(ft.Row([self.btn("Demo बंद करो" if on else "Demo चालू करो", self.ask_onoff),
                             self.btn("सब बंद करो", self.ask_close_all, strong=True)], spacing=6))
+        rows += self.safe_list(self.rules_rows, st)   # B693: ETH / BTC / gold rules and the record table, apart from the SOL hedge
         rows += self.safe_list(self.settings_box, st)
         rows += self.safe_list(self.keys_box, st)
         ev = st.get("events") or []
         if ev:
             rows.append(self.fold("events", "Demo की घटनाएँ", [self.t(x, 12, c["MUTED"]) for x in reversed(ev[-10:])]))   # B685: made once, stays open
         self.live.controls = rows
+
+    def rules_rows(self, st):
+        import delta_rules_page
+        return delta_rules_page.rows(self, self.rules or {}, st)
+
+    def key_name(self, s):
+        if s in ("L", "S"):
+            return "LONG" if s == "L" else "SHORT"
+        import delta_rules_page
+        return delta_rules_page.KEY_NAMES[s]
 
     def money_box(self, st):
         ft, c = self.ft, self.c
@@ -694,25 +716,35 @@ class DemoPanel:
                     if u and ((st.get("sides") or {}).get(x) or {}).get("key_state", "ok") == "ok"],
                   *[self.t("%s key: %s" % ("LONG" if x == "L" else "SHORT", e), 12, c["RED"], True)
                     for x, e in ((x, ((st.get("sides") or {}).get(x) or {}).get("key_err")) for x in ("L", "S")) if e],
+                  self.t("नए नियमों के 3 खाते (ETH LONG, ETH SHORT, BTC + सोना): हर एक अलग सब-अकाउंट, SOL वाले दोनों से अलग", 12, c["GOLD"], True),
+                  *[self.t("%s key: %s" % (self.key_name(x), self.rule_key_word(x)), 12, c["GREEN"] if self.rule_key_word(x).startswith("चल रही") else
+                           (c["RED"] if "नहीं मान" in self.rule_key_word(x) else c["WHITE"]), True) for x in ("A", "B", "C")],
                   self.t("key और secret सिर्फ़ यहीं डालें, चैट में कभी नहीं। भेजने के बाद ये फ़ोन पर नहीं रहतीं और वापस नहीं दिखतीं।", 11, c["MUTED"])]
         if self._keys_box is None:
             self._keys_status = ft.Column(status, spacing=2)
             rows = [self._keys_status]
-            for s in ("L", "S"):
+            for s in ("L", "S", "A", "B", "C"):
                 f = self.key_fields.get(s)
                 if f is None:
                     mk = lambda label: ft.TextField(label=label, password=True, can_reveal_password=False, dense=True, autocorrect=False,
                                                     enable_suggestions=False, color=c["WHITE"], border_color=c["BORDER"],
                                                     on_focus=lambda _e: setattr(self, "key_focus", True), on_blur=lambda _e: setattr(self, "key_focus", False))
-                    name = "LONG" if s == "L" else "SHORT"
+                    name = self.key_name(s)
                     f = (mk("%s key" % name), mk("%s secret" % name))
                     self.key_fields[s] = f
-                rows += [f[0], f[1], ft.Row([self.btn("%s key भेजें" % ("LONG" if s == "L" else "SHORT"), lambda s=s: self.ask_keys(s)),
+                rows += [f[0], f[1], ft.Row([self.btn("%s key भेजें" % self.key_name(s), lambda s=s: self.ask_keys(s)),
                                              self.btn("key हटाओ", lambda s=s: self.ask_remove_key(s), color=c["RED"])], spacing=6)]
             self._keys_box = self.box(rows)
         elif not self.keys_editing():
             self._keys_status.controls = status
         return [self.fold("keys", "Demo key जोड़ें", [self._keys_box])]   # B692 (owner 25 Dec): always closed at start - the first paint has no state yet and read as "no key"
+
+    def rule_key_word(self, s):
+        import delta_rules_page
+        rs = self.rules or {}
+        if rs.get("keys") is None and (self.state or {}).get("keys") is not None:   # the SOL Demo's answer carries the same key flags
+            rs = dict(rs, keys=(self.state or {}).get("keys"))
+        return delta_rules_page.key_word(rs, s)
 
     def key_word(self, st, s):
         """B685: the real state of one side's key - from the Demo service when it reports it, else from the saved-key flag"""
@@ -730,7 +762,11 @@ class DemoPanel:
 
     def ask_remove_key(self, s):
         sd = ((self.state or {}).get("sides") or {}).get(s) or {}
-        name = "LONG" if s == "L" else "SHORT"
+        name = self.key_name(s)
+        if s in ("A", "B"):   # B693
+            sd = (((self.rules or {}).get("eth") or {}).get("sides") or {}).get("L" if s == "A" else "S") or {}
+        elif s == "C":
+            sd = {"open": any(((self.rules or {}).get(k) or {}).get("pos") for k in ("btc", "gold"))}
         if sd.get("open") or int(sd.get("orders") or 0) > 0:
             self.snack("%s पर Demo सौदा या ऑर्डर खुला है: पहले उसे बंद करें, फिर key हटेगी" % name)
             return
@@ -752,7 +788,7 @@ class DemoPanel:
         if len(k.strip()) < 8 or len(sec.strip()) < 8:
             self.snack("key और secret दोनों डालें")
             return
-        self.confirm("%s key भेजें?" % ("LONG" if s == "L" else "SHORT"),
+        self.confirm("%s key भेजें?" % self.key_name(s),
                      "यह key Delta के Demo (testnet) सब-अकाउंट की होनी चाहिए, असली खाते की नहीं। यह ताले वाले (https) रास्ते से सर्वर पर एक बार जाएगी।",
                      lambda: self.page.run_task(self.send_keys, s))
 

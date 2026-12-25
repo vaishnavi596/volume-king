@@ -550,6 +550,24 @@ def liq_price(sd, maint=MAINT, lev=15):
     return p if p > 0 else None
 
 
+def h4_bars(h1, now):
+    """B693: 4-hour bars [t, o, h, l, c] from 1-hour bars; only bars that have closed and hold all four hours"""
+    cur = int(now) - int(now) % 14400
+    out = {}
+    for b in h1 or []:
+        k = int(b[0]) - int(b[0]) % 14400
+        if k >= cur:
+            continue
+        g = out.setdefault(k, [k, float(b[1]), float(b[2]), float(b[3]), float(b[4]), 0, int(b[0])])
+        g[2], g[3] = max(g[2], float(b[2])), min(g[3], float(b[3]))
+        if int(b[0]) >= g[6]:
+            g[4], g[6] = float(b[4]), int(b[0])
+        if int(b[0]) <= k:
+            g[1] = float(b[1])
+        g[5] += 1
+    return [v[:5] for k, v in sorted(out.items()) if v[5] >= 4]
+
+
 def side_net(sd, px):
     """B627: true net of one side = wallet + running P&L - money put in; every fee, funding and slippage is already inside."""
     return sd["wallet"] + side_upnl(sd, px) - sd.get("dep", sd["wallet"])
@@ -781,6 +799,14 @@ class Engine:
         if self.tick:
             self.feed_ok_at = t
 
+    def write_h4(self, t):
+        bars = {c: h4_bars(self.h1[c], t) for c in COINS if self.h1.get(c)}
+        last = max((b[-1][0] for b in bars.values() if b), default=0)
+        if not last or last == getattr(self, "h4_last", 0):
+            return
+        self.h4_last = last
+        _write(os.path.join(self.dir, "h4.json"), {"at": int(t), "bars": {c: b[-80:] for c, b in bars.items()}})
+
     def run_votes(self):
         t = self.now()
         btc_t1 = None
@@ -806,6 +832,10 @@ class Engine:
             self.fgroups[c] = g
             self.fsig[c] = (sg, up, dn)
             self.snaps[c].append((t, self.tick[c]["px"], v, self.lean[c][0]))
+        try:   # B693: completed 4-hour bars of every coin for the Demo rules' record table (4-hour trend), written when a new one closes
+            self.write_h4(t)
+        except Exception as exc:
+            self.note("h4 fail " + type(exc).__name__)
         self.score_shadow(t)
         try:
             self.rec_signals(t)
@@ -1122,9 +1152,11 @@ class Engine:
         lines = {}
         for name in NEW_LINES:   # B690
             b = {"net": 0.0, "fees": 0.0, "fund": 0.0, "tp": 0, "stops": 0, "open": 0, "cycles": 0}
+            by = {}
             for c in COINS:
                 pxc = (self.tick.get(c) or {}).get("px") or 0
                 for sd_ in (self.sides["%s|%s|%s" % (name, c, x)] for x in ("L", "S")):
+                    by[c] = by.get(c, 0.0) + side_net(sd_, pxc)   # B693: per coin, for the Demo rules' record table
                     b["net"] += side_net(sd_, pxc)
                     b["fees"] += sd_["fees"]
                     b["fund"] += sd_["fund"]
@@ -1134,6 +1166,7 @@ class Engine:
                     b["open"] += 1 if sd_["qty"] else 0
             lines[name] = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in b.items()}
             lines[name]["since"] = self.lines_since
+            lines[name]["coins"] = {c: round(v, 2) for c, v in by.items()}
         main = self.settings["main_track"]
         coins = []
         for c in COINS:

@@ -302,10 +302,11 @@ def _round_tick(px, tick):
 
 # ---------------------------------------------------------------- the signed testnet client
 class Client:
-    def __init__(self, key, secret, base=TESTNET, opener=None):
+    def __init__(self, key, secret, base=TESTNET, opener=None, sym=SYMBOL):
         if base != TESTNET:
             raise DeltaError("DEMO_ONLY: only the Delta testnet address is allowed")
         self.base, self._key, self._secret = base, str(key or ""), str(secret or "")
+        self.sym = str(sym or SYMBOL)   # B693: the coin this client trades (SOL unless the rules service gives another)
         self.opener = opener or urllib.request.urlopen
         self.last_ms = None
 
@@ -349,10 +350,10 @@ class Client:
 
     # -- reads
     def product(self):
-        return self.request("GET", "/v2/products/%s" % SYMBOL, auth=False)
+        return self.request("GET", "/v2/products/%s" % self.sym, auth=False)
 
     def ticker(self):
-        return self.request("GET", "/v2/tickers/%s" % SYMBOL, auth=False)
+        return self.request("GET", "/v2/tickers/%s" % self.sym, auth=False)
 
     def change_margin(self, pid, delta):
         """B681: add (or remove, negative) margin on the open isolated position - moves its liquidation price away.
@@ -437,7 +438,11 @@ def new_side_state():
 
 # ---------------------------------------------------------------- the Demo engine
 class Demo:
-    def __init__(self, base_dir, clients=None, now=time.time, price_file=None):
+    def __init__(self, base_dir, clients=None, now=time.time, price_file=None, coin=COIN, staged=None, records=True):
+        """B693: coin / staged / records let the rules service run its own ETH hedge with this same, tested order code; the SOL service
+        calls it with none of them, so SOL works exactly as before. staged = {"max": 9}: start with the settings' averages (3) and,
+        each time the last one has filled, add 2 more one step further on and move the stop out by the same 2 steps."""
+        self.coin, self.staged, self.records = coin, staged, records
         self.dir = base_dir
         os.makedirs(self.dir, exist_ok=True)
         self.now = now
@@ -505,7 +510,7 @@ class Demo:
         if getattr(self, "_row_mt", None) == mt:
             return self._row
         st = _read(self.price_file, {})
-        row = next((r for r in (st or {}).get("coins") or [] if isinstance(r, dict) and r.get("coin") == COIN and r.get("px")), None)
+        row = next((r for r in (st or {}).get("coins") or [] if isinstance(r, dict) and r.get("coin") == self.coin and r.get("px")), None)
         del st
         self._row_mt, self._row = mt, row
         return row
@@ -733,7 +738,7 @@ class Demo:
             sd["opened_at"] = self.now()   # B685: the trade's own mark is in every order id of this trade
             self.send(s, "open", pid, n0, buy, order_type="market_order", price_key="open")
             sd.update(open=True, first=None, n=0, n0=n0, opened_at=sd["opened_at"], last_size=0, mismatch="", lev=cf["lev"], range_now=cf["range"],
-                      placed={}, widened=0, margin_added=0.0, short=0.0, no_stop=0, plan_max=None, plan_scale=1.0, n_lock=None)
+                      placed={}, widened=0, margin_added=0.0, short=0.0, no_stop=0, plan_max=None, plan_scale=1.0, n_lock=None, stage=0, stage_hold="")
             self.note("%s खुला: %d contract, %dx, रेंज %d%%" % ("LONG" if s == "L" else "SHORT", n0, cf["lev"], cf["range"]))
             pos, ords = c.position(pid), c.orders(pid)   # put the stop on at once, in the same loop
             self.pos[s], self.ords[s] = pos, ords
@@ -764,7 +769,11 @@ class Demo:
                 sd["range_now"], sd["hold_why"] = want_rng, ""
         rcf = dict(cf, lev=sd["lev"], range=sd["range_now"], max_avg=sd.get("plan_max") or cf["max_avg"],
                    avg=float(cf["avg"]) * float(sd.get("plan_scale") or 1.0))   # B682: a widening plan changes this trade only
+        base_rcf = rcf
+        rcf = self.stage_cf(sd, base_rcf)
         sd["n"] = self.avg_count(size, sd, rcf, s, cv)
+        if self.staged:
+            rcf = self.stage_up(s, sd, base_rcf, rcf)
         sd["last_size"] = size
         avg = pos["entry"] or sd["first"]
         stops = [o for o in ords if o.get("stop_order_type") == "stop_loss_order"]
@@ -895,6 +904,31 @@ class Demo:
             if o is not keep:
                 self.drop(s, pid, o["id"])
 
+    def stage_cf(self, sd, rcf):
+        """B693: the running ladder with its added pairs: 2 more averages and the stop 2 steps further out per pair, same step"""
+        k = int(sd.get("stage") or 0) if self.staged else 0
+        if not k:
+            return rcf
+        step = float(rcf["range"]) / (int(rcf["max_avg"]) + 0.5)
+        return dict(rcf, max_avg=int(rcf["max_avg"]) + 2 * k, range=round(float(rcf["range"]) + 2 * k * step, 4))
+
+    def stage_up(self, s, sd, base_rcf, rcf):
+        """B693: the last average has filled - add the next pair, unless the day's loss limit is reached (then no pair, the stop stays
+        where it is), the stop loss of the bigger ladder passes the loss cap, or the ladder is at its most"""
+        sd["stage_hold"] = ""
+        if sd["n"] < int(rcf["max_avg"]) or int(rcf["max_avg"]) + 2 > int(self.staged.get("max", 9)):
+            return rcf
+        if self.day_hit():
+            sd["stage_hold"] = "आज की घाटा सीमा पूरी: अगली 2 औसत नहीं, स्टॉप वहीं"
+            return rcf
+        nxt = self.stage_cf(dict(sd, stage=int(sd.get("stage") or 0) + 1), base_rcf)
+        if ladder_loss(nxt)["loss"] > self.settings["trade_loss_cap"]:
+            sd["stage_hold"] = "अगली 2 औसत पर स्टॉप घाटा $%.0f > सीमा $%.0f: नहीं जोड़ीं" % (ladder_loss(nxt)["loss"], self.settings["trade_loss_cap"])
+            return rcf
+        sd["stage"] = int(sd.get("stage") or 0) + 1
+        self.note("%s: %d औसत भरे, 2 और जोड़ीं (कुल %d), स्टॉप %.1f%%" % ("LONG" if s == "L" else "SHORT", sd["n"], nxt["max_avg"], nxt["range"]))
+        return nxt
+
     def avg_count(self, size, sd, cf, s, cv):
         """how many averages the position size holds: the first order's contracts + each level's contracts, in order"""
         if sd.get("n_lock") is not None:   # B682: after a part was closed the count no longer follows the size
@@ -974,6 +1008,8 @@ class Demo:
                 _append(os.path.join(self.dir, "trades.jsonl"), dict(ev, line=key, side=s))
 
     def cmp_step(self):
+        if not self.records:   # B693: the rules service keeps its own record table
+            return
         row = self.real_row()
         if not row:
             return
@@ -1086,6 +1122,12 @@ class Demo:
                        "hold_why": sd.get("hold_why") or "", "loss_cap_line": ladder_loss(cf)["loss"],
                        "choices": {str(k): v for k, v in self.choices_for(s).items()} if sd["open"] else {},
                        "plan_max": sd.get("plan_max"), "plan_scale": sd.get("plan_scale") or 1.0}
+            if self.staged:   # B693: the ladder as it runs now (pairs added), for the rules page
+                run = self.stage_cf(sd, dict(cf, range=sd.get("range_now") or cf["range"])) if sd["open"] else cf
+                rows[s].update(stage=int(sd.get("stage") or 0) if sd["open"] else 0, stage_hold=sd.get("stage_hold") or "", max=run["max_avg"],
+                               run_range=run["range"] if sd["open"] else None,
+                               stop=round(stop_price(sd["first"], run, s), 4) if sd["first"] and sd["open"] else rows[s]["stop"],
+                               loss_now=ladder_loss(run, min(sd["n"], run["max_avg"]))["loss"] if sd["open"] else None)
         cmp = {}
         cpx = getattr(self, "cmp_px", None)
         for s, sd in (self.cmp or {}).items():

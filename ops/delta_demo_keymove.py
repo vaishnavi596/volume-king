@@ -15,6 +15,11 @@ INBOX = os.path.join(PRIV, "delta-demo")
 ETC = "/etc/botking-delta-demo"
 ENV = os.path.join(ETC, "keys.env")
 OK = re.compile(r"^[A-Za-z0-9_-]{8,200}$")
+SIDES = ("L", "S", "A", "B", "C")   # B693: L / S = the SOL hedge's two sub-accounts; A / B / C = the rules' three (ETH LONG, ETH SHORT, BTC + gold)
+
+
+def env_name(side):
+    return ("DELTA_DEMO_%s" if side in ("L", "S") else "DELTA_RULES_%s") % side
 
 
 def main():
@@ -27,7 +32,7 @@ def main():
                 k, v = line.rstrip("\n").split("=", 1)
                 cur[k] = v
     moved = []
-    for side in ("L", "S"):
+    for side in SIDES:
         p = os.path.join(INBOX, "inbox-%s.json" % side)
         if not os.path.exists(p):
             continue
@@ -41,12 +46,12 @@ def main():
             pass
         k, s = str(d.get("key") or ""), str(d.get("secret") or "")
         if d.get("side") == side and d.get("remove") is True:   # B685: the owner removed this side's key from the phone
-            cur.pop("DELTA_DEMO_%s_KEY" % side, None)
-            cur.pop("DELTA_DEMO_%s_SECRET" % side, None)
+            cur.pop("%s_KEY" % env_name(side), None)
+            cur.pop("%s_SECRET" % env_name(side), None)
             moved.append(side + "-")
         elif d.get("side") == side and OK.match(k) and OK.match(s):
-            cur["DELTA_DEMO_%s_KEY" % side] = k
-            cur["DELTA_DEMO_%s_SECRET" % side] = s
+            cur["%s_KEY" % env_name(side)] = k
+            cur["%s_SECRET" % env_name(side)] = s
             moved.append(side)
         del k, s, d
     if not moved:
@@ -58,7 +63,7 @@ def main():
             f.write("%s=%s\n" % (k, cur[k]))
     os.chown(tmp, 0, 0)
     os.replace(tmp, ENV)
-    flag = {s: bool(cur.get("DELTA_DEMO_%s_KEY" % s)) for s in ("L", "S")}
+    flag = {s: bool(cur.get("%s_KEY" % env_name(s))) for s in SIDES}
     flag["at"] = int(time.time())
     fp = os.path.join(INBOX, "keys-flag.json")
     with open(fp + ".tmp", "w") as f:
@@ -69,7 +74,10 @@ def main():
         os.chown(fp, st.st_uid, st.st_gid)
     except OSError:
         pass
-    subprocess.run(["systemctl", "try-restart", "botking-delta-demo.service"], check=False)
+    if any(m[0] in "LS" for m in moved):
+        subprocess.run(["systemctl", "try-restart", "botking-delta-demo.service"], check=False)
+    if any(m[0] in "ABC" for m in moved):   # B693: the rules service reads keys A / B / C
+        subprocess.run(["systemctl", "try-restart", "botking-delta-rules.service"], check=False)
     print("DEMO_KEY_MOVED sides=%s" % ",".join(moved))   # "L-" = removed
     return 0
 

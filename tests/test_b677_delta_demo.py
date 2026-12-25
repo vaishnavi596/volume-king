@@ -877,7 +877,7 @@ class B677HotfixPageStates(B677PageTests):
         j, fields, _p = self._page_texts(st)
         for w in ("LONG", "SHORT", "अभी कोई सौदा खुला नहीं", "Demo key जोड़ें", "LONG key भेजें", "SHORT key भेजें", "Demo चालू करो"):
             self.assertIn(w, j)
-        self.assertEqual(len(fields), 4)
+        self.assertEqual(len(fields), 10)   # B693: 2 SOL keys + the 3 rule accounts' keys, key and secret each
 
     def test_a_card_that_fails_shows_one_small_line(self):
         st = self._states()["no_key"]
