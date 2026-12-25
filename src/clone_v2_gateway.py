@@ -152,6 +152,8 @@ class CloneV2Gateway:
                 out=json.loads(raw.decode("utf-8"))
             if not isinstance(out,dict) or out.get("live_orders_enabled") is not False:
                 raise ValueError("Invalid paper contract")
+            if path.startswith(("delta-demo/","delta-rules/")) and out.get("ok") is False:
+                return dict(out)   # B694: the server's own "no" (rules not running, a key kept for an open trade) stays a no on the phone
             return dict(out,ok=True)
         except HTTPError as exc:
             detail=""
