@@ -896,10 +896,28 @@ class CryptoPanel:
             return self.t("रिकॉर्ड (3 में से 3 वर्ग): सर्वर अपडेट के बाद", 12, self.c["MUTED"])
         since = time.strftime("%d %b %H:%M", time.gmtime((f.get("since") or 0) + 19800)) if f.get("since") else "—"
         n = float(f.get("net") or 0)
-        return self.box([self.t("रिकॉर्ड • 4 में से 3 वर्ग एक तरफ़ हों तो (असली ऑटो बोट 4 में से 4 पर ही चलता है)", 13, self.c["GOLD"], True),
+        old = self.box([self.t("रिकॉर्ड • 4 में से 3 वर्ग एक तरफ़ हों तो (असली ऑटो बोट 4 में से 4 पर ही चलता है)", 13, self.c["GOLD"], True),
                          self.t("%s से: नेट %s • सौदे %s • TP %s • स्टॉप %s • खुले %s • फ़ीस $%s • funding %s • किसी कुल में नहीं जुड़ता" % (
                              since, _m(n), f.get("cycles", 0), f.get("tp", 0), f.get("stops", 0), f.get("open", 0), _f(f.get("fees")), _m(f.get("fund"))),
                                 12, self.c["GREEN"] if n >= 0 else self.c["RED"])], pad=8)
+        return self.ft.Column([old, self.lines_box(st)], spacing=4)
+
+    def lines_box(self, st):
+        """B690 (owner 25 Dec "दोनों शुरू करो"): two paper lines beside the auto bot - 3 of 4, no early trail, target 2x / 3x the stop;
+        own books, in no total"""
+        ln = st.get("fb_lines") or {}
+        if not ln:
+            return self.t("नई paper लाइनें (लक्ष्य 2 गुना / 3 गुना): सर्वर अपडेट के बाद", 12, self.c["MUTED"])
+        since = next((v.get("since") for v in ln.values() if v.get("since")), None)
+        rows = [self.t("नई paper लाइनें • 4 में से 3 वर्ग, बिना trail%s • किसी कुल में नहीं" % (
+            time.strftime(" • %d %b %H:%M से", time.gmtime(since + 19800)) if since else ""), 12, self.c["GOLD"], True)]
+        for k, name in (("f3_rr2", "लक्ष्य 2 गुना"), ("f3_rr3", "लक्ष्य 3 गुना")):
+            v = ln.get(k) or {}
+            n = float(v.get("net") or 0)
+            rows.append(self.t("%s: नेट %s • सौदे %s • TP %s • स्टॉप %s • खुले %s • फ़ीस $%s" % (
+                name, _m(n), v.get("cycles", 0), v.get("tp", 0), v.get("stops", 0), v.get("open", 0), _f(v.get("fees"))), 12,
+                self.c["GREEN"] if n > 0 else self.c["RED"] if n < 0 else self.c["MUTED"]))
+        return self.box(rows, pad=6)
 
     def hedge_pnl(self, st):
         """B638 (owner 20 Dec): the hedge page's own net P&L box on top, like the auto bot page.
