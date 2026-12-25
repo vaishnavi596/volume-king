@@ -296,6 +296,11 @@ def fills_net(fills, cv):
 
 
 # ---------------------------------------------------------------- the service
+def refused(exc):
+    """Delta said no to this order; its being down (5xx) or busy (429) is not a no"""
+    return isinstance(exc, dd.DeltaError) and not str(exc).startswith(("HTTP_5", "HTTP_429"))
+
+
 class Rules:
     def __init__(self, base_dir, keys=None, now=time.time, price_file=None, h4_file=None):
         self.dir, self.now, self.price_file, self.h4_file = base_dir, now, price_file, h4_file
@@ -433,8 +438,14 @@ class Rules:
         try:
             ps = c.position(p["id"])
             if ps["size"]:
-                c.place(p["id"], abs(ps["size"]), "sell" if ps["size"] > 0 else "buy", order_type="market_order", reduce_only=True,
-                        tag=("bkx%s%d" % (k[:2], int(self.now())))[:32])
+                out = lambda again: c.place(p["id"], abs(ps["size"]), "sell" if ps["size"] > 0 else "buy", order_type="market_order", reduce_only=True,
+                                            tag=("bkx%s%d%s" % (k[:2], int(self.now()), again))[:32])
+                try:
+                    out("")
+                except dd.DeltaError as exc:
+                    if not refused(exc) or not self.target_off(k):
+                        raise
+                    out("b")   # the full-size target was in the way: once more without it, the stop stays on
                 ps = c.position(p["id"])
         except dd.DeltaError as exc:
             self.err[k] = "close: %s" % str(exc)[:60]
@@ -444,6 +455,17 @@ class Rules:
             return False
         self.book(k, m["closing"])
         return True
+
+    def target_off(self, k):
+        """takes only the target (the reduce-only limit order) off Delta, never the stop; True when one was there. The page then says it is off"""
+        c, p, m = self.c[k], self.products[k], self.m[k]
+        tgts = [o for o in c.orders(p["id"]) if o.get("reduce_only") and o.get("order_type") == "limit_order" and not o.get("stop_order_type")]
+        for o in tgts:
+            c.cancel(p["id"], o["id"])
+        if tgts:
+            m["pos"]["tgt"] = None
+            self.note("%s: बंद करने के लिए लक्ष्य हटाया, स्टॉप लगा है" % ("BTC" if k == "btc" else "सोना"))
+        return bool(tgts)
 
     def guard(self, k, ps):
         """B700: every loop, for an open trade: which stop does Delta really hold? The page shows that one; a missing stop goes back on at once
@@ -483,10 +505,15 @@ class Rules:
         c, p, m = self.c[k], self.products[k], self.m[k]
         op = m.get("opening")
         if op and not m["pos"]:   # the opening order went out but its answer was lost: if it filled, it is ours, with its stop
-            m["opening"] = None
+            m["opening"], m["note"] = None, ""
+            name = "BTC चाल" if k == "btc" else "सोना"
             if ps["size"] and (ps["size"] > 0) == (op["side"] > 0):
+                self.note("%s खुला: %s %d lot (Delta ने देर से बताया)" % (name, "LONG" if op["side"] > 0 else "SHORT", abs(ps["size"])))
                 self.adopt(k, ps, op)
                 return False
+            if not ps["size"]:
+                m["note"] = "खुलने का ऑर्डर नहीं भरा"
+                self.note("%s: खुलने का ऑर्डर नहीं भरा" % name)
         if m["pos"] and not ps["size"]:
             self.book(k, m.get("closing"))   # the stop or target on Delta took it, or our own close filled late
         if m.get("sweep") and not m["pos"] and not ps["size"]:   # a leftover order that did not come off: first that, then a new trade
@@ -526,10 +553,10 @@ class Rules:
         self.save()   # B700: noted on disk before the order, so a lost answer or a restart never leaves a trade without its stop
         c.place(pid, size, "buy" if side > 0 else "sell", order_type="market_order", tag=("bko%s%d" % (k[:2], t0))[:32])
         ps = c.position(pid)
-        self.m[k]["opening"] = None
-        if not ps["size"]:
-            self.note("%s: खुलने का ऑर्डर नहीं भरा" % k)
+        if not ps["size"]:   # maybe Delta shows it a moment late: "opening" stays, the next loop takes it over with its stop or drops it (settle)
+            self.m[k]["note"] = "ऑर्डर गया, Delta की पुष्टि का इंतज़ार"
             return False
+        self.m[k]["opening"] = None
         self.adopt(k, ps, op)
         return True
 
@@ -566,7 +593,7 @@ class Rules:
                     stop_type="stop_loss_order", reduce_only=True, tag=("bks%s%d%s" % (k[:2], int(self.now()), str(sp)[-4:]))[:32])
             po["stop"], po["no_stop"] = sp, 0
         except dd.DeltaError as exc:
-            if not str(exc).startswith(("HTTP_5", "HTTP_429")):   # B700: a refusal counts; Delta being down does not (it is tried again every loop)
+            if refused(exc):   # B700: a refusal counts; Delta being down does not (it is tried again every loop)
                 po["no_stop"] = int(po.get("no_stop") or 0) + 1
             self.note("⚠ %s स्टॉप नहीं लगा (%s)" % (k, str(exc)[:40]))
             if not old and int(po.get("no_stop") or 0) >= 2:
@@ -645,6 +672,8 @@ class Rules:
                         continue
                     if self.open(k, e[1], size, e[4] - e[1] * TREND["safety_atr"] * m["rule"]["atr"]):
                         self.note("BTC चाल खुली: %s %d lot, स्टॉप %.0f" % ("LONG" if e[1] > 0 else "SHORT", size, e[4]))
+                    if m.get("opening"):   # not known yet whether it filled: any later bar waits for the next loop
+                        return
         if m["pos"] and m["rule"].get("pos") == m["pos"]["side"]:   # the safety stop follows the trail, 1 ATR further out
             self.set_stop(k, m["rule"]["stop"] - m["pos"]["side"] * TREND["safety_atr"] * m["rule"]["atr"])
 

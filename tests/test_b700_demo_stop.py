@@ -24,6 +24,9 @@ class Shaky(Fake):
     half_close = False
     lose_answer = False
     fail_cancel = False
+    refuse_with_target = False   # Delta says no to a reduce-only close while a full-size target is open
+    refuse_all = False
+    lag = 0                      # that many position reads after an opening order still show the old size
     log = None
 
     def place(self, pid, size, side, **k):
@@ -33,13 +36,25 @@ class Shaky(Fake):
         if plain and k.get("reduce_only"):
             if self.fail_close:
                 raise dd.DeltaError("HTTP_503 upstream")
+            if self.refuse_all or self.refuse_with_target and any(o.get("order_type") == "limit_order" and o.get("reduce_only") for o in self.orders_):
+                raise dd.DeltaError("HTTP_400 reduce_only_exceeds_position")
             if self.half_close:
                 size = max(1, size // 2)
         out = super().place(pid, size, side, **k)
+        if plain and not k.get("reduce_only"):
+            self.lag_left = self.lag
         if plain and self.lose_answer:
             self.lose_answer = False
             raise TimeoutError("read timed out")
         return out
+
+    lag_left = 0
+
+    def position(self, pid):
+        if self.lag_left > 0:
+            self.lag_left -= 1
+            return {"size": 0, "entry": None, "liq": None, "margin": 0}
+        return super().position(pid)
 
     def cancel_all(self, pid):
         if self.log is not None:
@@ -195,6 +210,84 @@ class DemoStop(unittest.TestCase):
         self.step()
         self.assertIsNotNone(self.r.m["btc"]["pos"])   # was "position without a record", for ever without a stop
         self.assertEqual(len(self.b.stops()), 1)
+
+    def gold_open(self):
+        self.on(gold=True)
+        self.step(0)
+        self.assertNotEqual(self.g.size, 0)
+        self.assertEqual(len(self.g.stops()), 1)
+        self.assertEqual(len(self.targets()), 1)
+
+    def targets(self):
+        return [o for o in self.g.orders_ if o.get("order_type") == "limit_order" and o.get("reduce_only")]
+
+    def test_close_refused_because_of_the_target_goes_through_without_it(self):
+        self.gold_open()
+        self.g.refuse_with_target = True
+        self.press("close_gold")
+        self.step()
+        self.assertEqual(self.g.size, 0)   # was: refused for ever, by a press and by a flip
+        self.assertEqual(self.r.m["gold"]["last_why"], "manual")
+        self.assertEqual(self.r.m["gold"]["trades"], 1)
+
+    def test_close_refused_even_without_the_target_keeps_the_stop_and_says_so(self):
+        self.gold_open()
+        self.g.refuse_all = True
+        self.press("close_gold")
+        self.step()
+        self.assertNotEqual(self.g.size, 0)
+        self.assertEqual(len(self.g.stops()), 1)
+        self.assertEqual(self.targets(), [])
+        st = self.r.state()["gold"]
+        self.assertTrue(st["closing"])
+        self.assertIsNone(st["pos"]["tgt"])   # the page's line says "नहीं लगा"
+        self.assertTrue([x for x in self.r.events if "लक्ष्य हटाया" in x])
+        self.g.refuse_all = False
+        self.step()
+        self.assertEqual(self.g.size, 0)
+
+    def test_delta_down_leaves_the_target_on(self):
+        self.gold_open()
+        self.g.fail_close = True   # 503, not a refusal
+        self.press("close_gold")
+        self.step()
+        self.assertEqual(len(self.targets()), 1)
+        self.assertEqual(len(self.g.stops()), 1)
+
+    def test_position_shown_a_moment_late_is_taken_over_with_its_stop(self):
+        self.btc_warm()
+        self.b.lag = 1
+        self.step(dr.H4)
+        self.assertIsNone(self.r.m["btc"]["pos"])
+        self.assertIn("इंतज़ार", self.r.m["btc"]["note"])
+        self.step()
+        po = self.r.m["btc"]["pos"]
+        self.assertIsNotNone(po)   # was "बिना रिकॉर्ड की position", with no stop
+        self.assertEqual(len(self.b.stops()), 1)
+        self.assertEqual(self.r.m["btc"]["note"], "")
+        self.assertEqual(self.r.m["btc"]["rule"]["pos"], po["side"])
+        size = self.b.size
+        self.step()
+        self.assertEqual(self.b.size, size)   # opened once
+
+    def test_gold_position_shown_late_gets_stop_and_target(self):
+        self.g.lag = 1
+        self.on(gold=True)
+        self.step(0)
+        size = self.g.size
+        self.step()
+        self.assertEqual(self.g.size, size)
+        self.assertEqual((len(self.g.stops()), len(self.targets())), (1, 1))
+
+    def test_opening_order_that_never_filled_is_dropped(self):
+        self.btc_warm()
+        self.b._fill = lambda *a: None
+        self.step(dr.H4)
+        self.step()
+        self.assertIsNone(self.r.m["btc"]["pos"])
+        self.assertIsNone(self.r.m["btc"]["opening"])
+        self.assertIn("नहीं भरा", self.r.m["btc"]["note"])
+        self.assertEqual(self.b.orders_, [])
 
     def test_leftover_orders_come_off_before_a_new_trade(self):
         self.btc_open()

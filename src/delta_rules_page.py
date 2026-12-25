@@ -78,7 +78,7 @@ def rows(p, rs, sol):
     o = rs.get("gold") or {}
     po = o.get("pos")
     lines = ["%s %s lot @ %s • अभी %s • स्टॉप (Delta) %s • लक्ष्य %s" % ("LONG" if po["side"] > 0 else "SHORT", po.get("size"), po.get("entry"), _m(o.get("upnl")),
-                                                             po.get("stop"), po.get("tgt")) if po and po.get("stop") else NO_STOP % (po.get("size"), po.get("entry"), _m(o.get("upnl"))) if po
+                                                             po.get("stop"), po.get("tgt") or "नहीं लगा") if po and po.get("stop") else NO_STOP % (po.get("size"), po.get("entry"), _m(o.get("upnl"))) if po
              else (o.get("note") or "इंतज़ार: 4 में से 3 वोट एक तरफ़")]
     if o.get("closing"):
         lines.append(CLOSING)
