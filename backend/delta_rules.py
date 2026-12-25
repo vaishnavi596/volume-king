@@ -124,6 +124,20 @@ def f3_dist(fb, atr_pct):
 
 
 # ---------------------------------------------------------------- paper books for the record table (real price)
+def px_fresh(row, st, now, limit=120):
+    """B695: a price is fresh when its own age (crypto_engine writes 0 for a price seen this second) plus the age of the crypto
+    state file is at most `limit` seconds; no age, a bad age or no file time means too old. B693 read `px_age or 999`, so a
+    fresh price (age 0) was taken as old: the record table stayed empty and the gold rule would not open."""
+    try:
+        age = float(row.get("px_age"))
+        at = float((st or {}).get("at"))
+    except (TypeError, ValueError):
+        return False
+    if age != age or at != at:   # NaN
+        return False
+    return age + max(0.0, now - at) <= limit
+
+
 class PaperHedge:
     """one coin, both sides always on, the Demo's own ladder maths (dd.level_price / stop_price): 10x, 10 %, TP 1.6 %, $10 first,
     averages $7.5 x1.1; staged: start 3, when the last has filled add 2 (stop out 2 steps), up to 9; else 8 averages in 10 %.
@@ -546,7 +560,7 @@ class Rules:
             return
         rows, st = self.rows()
         row = rows.get("GOLD") or {}
-        if not row.get("px") or (row.get("px_age") or 999) > 120 or self.now() - float(st.get("at") or 0) > 120:
+        if not row.get("px") or not px_fresh(row, st, self.now()):
             m["note"] = "सोने का असली भाव पुराना: नया सौदा नहीं"
             return
         sig = f3_signal(row)
@@ -606,7 +620,8 @@ class Rules:
         for coin in COINS:
             row = rows.get(coin) or {}
             px = row.get("px")
-            if not px or (row.get("px_age") or 999) > 120:
+            fresh = px_fresh(row, st, t)
+            if not px or not fresh:
                 continue
             px = float(px)
             book = self.paper.setdefault(coin, {})
