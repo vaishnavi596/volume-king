@@ -943,7 +943,7 @@ def _w3_line(base, now):
     return "W3|35 का कनेक्शन %s|कॉन्ट्रैक्ट %s|O %s/%s|दोबारा जुड़ा %s|रुका %s|पैकेट %s|कमी %s|RAM %sMB|%s%s" % (
         "ON" if o.get("connected") else "OFF", o.get("subs", "-"), o.get("ok", "-"), o.get("names", "-"), max(0, (o.get("connects") or 1) - 1),
         ("%ds" % o["down_s"]) if o.get("down_s") else "0", o.get("packets", "-"),
-        " ".join("%s:%s" % (nm.get(k, k), v) for k, v in sorted(why.items())) or "0", o.get("mem", "-"),
+        " ".join("%s:%s" % (nm.get(k, k), v) for k, v in sorted(why.items())) or "0", (o.get("mem") or "-"),
         ("बंद: %s" % ("हाथ से" if o["off"] == "hand" else o["off"])) if o.get("off") else "चालू",
         ("|गड़बड़ी %s" % o["err"]) if o.get("err") else "")
 
