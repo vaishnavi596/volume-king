@@ -1974,7 +1974,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             cmd = ce.clean_cmd({"action": body.action})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        ce._write(os.path.join(_crypto_dir(), "cmd.json"), cmd)
+        ce.push_cmd(_crypto_dir(), cmd)   # B700: a queue - a quick second press waits its turn
         return paper_json({"ok": True, "cmd": cmd})
 
     # B677 (owner 24 Dec "10x, 15%"): SOL hedge on the Delta TESTNET (Demo account, play money). The gateway only reads the Demo
@@ -2045,7 +2045,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             cmd = dm.clean_cmd({"action": body.action})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        dm._write(os.path.join(_demo_dir(), "cmd.json"), cmd)
+        _crypto_mod().push_cmd(_demo_dir(), cmd)   # B700
         return paper_json({"ok": True, "cmd": cmd})
 
     @app.post("/clone-v2/delta-demo/keys")
@@ -2129,7 +2129,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             cmd = _rules_mod().clean_cmd({"action": body.action})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        _demo_mod()._write(os.path.join(_rules_dir(), "cmd.json"), cmd)
+        _crypto_mod().push_cmd(_rules_dir(), cmd)   # B700
         return paper_json({"ok": True, "cmd": cmd})
 
     @app.post("/clone-v2/paper/open")

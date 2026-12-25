@@ -3906,3 +3906,12 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 ## B692 (25 Dec 2026, owner 09:53 "बोटकिंग नया खोलने से की वाला पेज खुला ही रह रहा है, जबकि उसको हिडन हो जाना चाहिए था डिफ़ॉल्ट में") - Demo key section closed at start (phone page only)
 - The first paint has no server state yet, which counted as "no key" and opened "Demo key जोड़ें" on every fresh start. It now always starts closed (the user's own open/close is kept while the app runs).
 - Until the server's state arrives, LONG key / SHORT key read "देख रहा है…" in place of "नहीं". Nothing else on the page changes.
+
+## B700 (26 Dec 2026, owner 25 Dec 22:46 "6 सुधार बनाओ" after the full scan) - six fixes, no trade rule changed
+- 1 BTC / gold Demo: close first (reduce only), read the position again, only then take the leftovers off; a failed or half-filled close is noted ("closing") and tried again every loop; every loop reads which stop Delta holds and puts a missing one back; the opening order is noted on disk first, so a lost answer never leaves a trade without a stop; page: "स्टॉप (Delta)", red when there is none. SOL / ETH ladders untouched.
+- 2 Crypto candles: the running hour is carried on from 1-minute candles, the download comes one minute after every full hour (same number of calls), 4-hour bars only from hours downloaded whole. Old records unchanged; state / engine "votes_ok_since" and report line CO say from when the votes are right.
+- 3 1-minute candle window 5 days (gateway / Dhan limit) only on days whose last 4 days hold fewer than two sessions (28 and 29 Dec); every other day asks for the same days. Futures calls unchanged.
+- 6 Presses: one file each (cmd.json, then cmd-<time>.json), carried out in order, each answered on the page.
+- 7 Page says when a Demo service stands still; health checks crypto_fresh, demo_fresh, rules_fresh (state older than 5 minutes). Only told: no restart by the Doctor.
+- 8 Filter page: the choice applies to the phone's own analysis only.
+- Tests: test_b700_demo_stop, test_b700_crypto_hours, test_b700_candle_window, test_b700_presses_age_words (red on 3162e08, green here); test_b694 now expects the queue.

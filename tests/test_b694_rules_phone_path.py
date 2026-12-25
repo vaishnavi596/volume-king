@@ -114,8 +114,10 @@ class RulesPhonePath(unittest.TestCase):
         for a in dr.CMDS:
             out = g.rules_cmd(a)
             self.assertTrue(out["ok"], (a, out))
-            self.assertEqual(json.load(open(os.path.join(self.tmp, "delta-rules", "cmd.json")))["action"], a)
         self.assertFalse(g.rules_cmd("live_on")["ok"])   # refused by the server (422), never written
+        import crypto_engine as ce
+        got = [c["action"] for c in ce.pop_cmds(os.path.join(self.tmp, "delta-rules"))]
+        self.assertEqual(got, list(dr.CMDS))   # B700: every press waits its turn, none replaces another
         self.assertIn(("POST", "/clone-v2/delta-rules/cmd"), op.calls)
 
     def test_keys_and_remove_for_the_rule_accounts(self):

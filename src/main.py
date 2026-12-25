@@ -11278,7 +11278,7 @@ console.log('BOT KING Lightweight Charts ready');
             filter_choice.value=None
         filter_feedback.value=filter_feedback.value or "Choose a filter • "+str(len(filter_selected))+"/"+str(MAX_ACTIVE_FILTERS)+" active"
         filter_body=section("CENTRAL FILTER SETTINGS",ft.Column([
-            note("Shared by Scanner, Watchlist, Super Five and selected-timeframe analysis. New installs have 17 active filters; the 18th can be added."),
+            note("यह पसंद सिर्फ़ फ़ोन के अपने विश्लेषण पर लगती है (चुना हुआ टाइम फ्रेम, या जब सर्वर की तालिका न मिले)। Scanner, Watchlist, Super Five और बोट सर्वर की अपनी तय फ़िल्टर-सूची से चलते हैं; यहाँ बदलने से वे नहीं बदलते।"),   # B700: said plainly; the server never read this choice
             filter_coverage_panel(),
             section("ACTIVE ANALYSIS FILTERS • "+str(len(filter_selected))+"/"+str(MAX_ACTIVE_FILTERS),
                 ft.Column([txt(str(len(filter_selected))+"/"+str(MAX_ACTIVE_FILTERS)+" active • खाली "+str(MAX_ACTIVE_FILTERS-len(filter_selected))+" • ✕ से हटाएँ • सब विश्लेषण-ओनली; सिर्फ़ EMA 9/21 चार्ट पर बनता है. All supported filter slots; remove any active filter to free a slot.",10,MUTED),

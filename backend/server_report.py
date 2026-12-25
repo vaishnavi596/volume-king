@@ -118,6 +118,10 @@ def _days_update(base, day_iso, ks, extra):
     return out
 
 
+SERVICE_STALE_S = 300
+SERVICE_STATES = (("crypto_fresh", "crypto", "क्रिप्टो सेवा"), ("demo_fresh", "delta-demo", "Demo SOL सेवा"), ("rules_fresh", "delta-rules", "Demo ETH / BTC / सोना सेवा"))
+
+
 def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health", memory=None, guard=None):
     base = Path(base)
     code = kind == "code"   # B582 (owner 15 Dec): the one-button coded report = the health build, cut to its coded lines (+ server, day totals, open orders)
@@ -281,6 +285,14 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     qa = int(now - q["at"]) if isinstance(q.get("at"), (int, float)) else None
     lines.append("भाव: %s नाम • %s सेकंड पुराना" % (q.get("count", "?"), qa if qa is not None else "?"))
     check("quotes_fresh", qa is not None and (qa <= 20 if market_open else qa <= 900), "age=%s" % qa)
+    # B700: the crypto engine and the two Delta Demo services write their state every 5-30 s; older than 5 minutes = that service stands still.
+    # Only told (page, report, Doctor): nothing restarts by itself for these
+    for _nm, _dir, _hi in SERVICE_STATES:
+        _ss = _json(base / _dir / "state.json")
+        if isinstance(_ss, dict):   # a service that was never installed is no fault
+            _sa = int(now - _ss["at"]) if isinstance(_ss.get("at"), (int, float)) else None
+            lines.append("%s: %s सेकंड पुराना" % (_hi, _sa if _sa is not None else "?"))
+            check(_nm, _sa is not None and _sa <= SERVICE_STALE_S, "age=%s" % _sa)
 
     b = _json(base / "boxes-latest.json") or {}
     miss = (b.get("missing") or {}) if isinstance(b, dict) else {}
@@ -1424,7 +1436,7 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
         _cs = _json(Path(base) / "crypto" / "state.json") or {}
         if _cs.get("lines"):
             _ca = int(now - (_cs.get("at") or now))
-            out.extend([(l + "|age %ss" % _ca) if l.startswith("CR|") else l for l in _cs["lines"]][:10])
+            out.extend([(l + "|age %ss" % _ca) if l.startswith("CR|") else l for l in _cs["lines"]][:12])   # B700: 12, the error line was the 11th and never came through
         else:
             out.append("CR|क्रिप्टो सेवा की फ़ाइल नहीं (सेवा अभी शुरू नहीं हुई)")
     except Exception as exc:

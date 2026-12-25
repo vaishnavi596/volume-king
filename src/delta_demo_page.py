@@ -319,12 +319,16 @@ class DemoPanel:
             return
         on = bool(st.get("demo_on"))
         age = st.get("age")
+        if not st.get("stale_reason") and (age or 0) > 60:   # B700: the service writes every 3-30 s
+            import delta_rules_page as rp
+            rows.append(self.t("⚠ Demo सेवा रुकी है: नीचे के अंक %s पुराने • लगे स्टॉप और TP Delta पर रहते हैं" % rp.old_word(age), 13, c["RED"], True))
         rows.append(self.t("अंक Delta से • %ss पुराना • Delta तक %s ms • %s" % (age if age is not None else "—", st.get("ms") or "—",
                                                                               "Demo चालू" if on else "Demo बंद"), 12, c["GREEN"] if on else c["MUTED"]))
         if st.get("stale_reason"):
             rows.append(self.t("सर्वर का ताज़ा जवाब नहीं आया (%s) • पुराने अंक" % st["stale_reason"], 12, c["GOLD"]))
         if st.get("err") and st.get("err") != "NO_KEY":
             rows.append(self.t("Delta से गड़बड़: %s" % st["err"], 12, c["RED"]))
+        rows += self.safe_list(self.pressed_rows, st)   # B700: the answer to each press
         rows.append(self.safe(self.total_line, st))   # B687 (owner 22:21 "डेमो पेज का ऊपर प्रॉफिट एंड लॉस नहीं दिख रहा"): both sides added, at the top
         rows.append(self.safe(self.money_box, st))
         rows.append(self.safe(self.mode_row, st))
@@ -346,6 +350,12 @@ class DemoPanel:
         if ev:
             rows.append(self.fold("events", "Demo की घटनाएँ", [self.t(x, 12, c["MUTED"]) for x in reversed(ev[-10:])]))   # B685: made once, stays open
         self.live.controls = rows
+
+    def pressed_rows(self, st):
+        import delta_rules_page as rp
+        out = []
+        rp.pressed(self, st, out)
+        return out
 
     def rules_rows(self, st):
         import delta_rules_page

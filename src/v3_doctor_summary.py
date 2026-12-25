@@ -21,6 +21,10 @@ SERVER_CHECK_TEXT = {
     "daily": ("सर्वर दैनिक इतिहास", "दैनिक कैंडल के नाम कम हैं", "रनर रीस्टार्ट करें (12 घंटे में खुद भरता है)", None),   # B443: informational only - a runner restart does not refill the nightly daily history (it killed the simulator on 07 Dec 18:34)
     "token": ("Dhan टोकन", "Dhan ने सर्वर का टोकन नहीं माना या घड़ियाँ कम", "सर्वर 10 मिनट में ख़ुद नया टोकन बनाता है (B531); न बने तो पर्ची token_health देखें", None),
     "chain_calls": ("सर्वर ऑप्शन चेन कॉल", "बाज़ार खुला है और चेन के सारे कॉल फेल (Dhan 502/429)", "गेटवे रीस्टार्ट करें; न सुधरे तो कुछ मिनट रुककर दोबारा जाँचें", "server:restart_gateway"),
+    # B700: only told, never repaired by itself (fix None): a restart in the middle of open Demo trades is the owner's decision
+    "crypto_fresh": ("क्रिप्टो सेवा", "क्रिप्टो सेवा 5 मिनट से रुकी है, उसके अंक पुराने हैं", "रिपोर्ट भेजें", None),
+    "demo_fresh": ("Demo SOL सेवा", "SOL Demo की सेवा 5 मिनट से रुकी है; स्टॉप और TP Delta पर लगे रहते हैं", "रिपोर्ट भेजें", None),
+    "rules_fresh": ("Demo ETH / BTC / सोना सेवा", "यह Demo सेवा 5 मिनट से रुकी है; लगे स्टॉप Delta पर रहते हैं", "रिपोर्ट भेजें", None),
     "paper_error": ("सर्वर पेपर इंजन", "पेपर इंजन ने त्रुटि दर्ज की", "गेटवे रीस्टार्ट करें; लॉग देखें", "server:restart_gateway"),
 }
 PHONE_LANE_POINTS = ("CONNECTION", "EQUITY_QUOTE_COVERAGE", "WATCHLIST_FAIR_REFRESH", "CONTINUOUS_QUOTE_AND_CANDLE_FRESHNESS", "HISTORICAL_INDEX_WORKER")

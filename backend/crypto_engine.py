@@ -182,6 +182,46 @@ def clean_cmd(body):
     return {"action": act, "id": "%d" % int(time.time() * 1000), "at": int(time.time())}
 
 
+# ---------------------------------------------------------------- the phone's presses (B700: a queue, so a quick second press never replaces the first)
+
+def push_cmd(folder, cmd):
+    """one file per press: cmd.json when it is free (as before), else a file of its own beside it; q = the order they were pressed in"""
+    cmd = dict(cmd, q=time.time_ns())
+    tmp = os.path.join(folder, ".cmd-%d-%d.tmp" % (cmd["q"], os.getpid()))
+    with open(tmp, "w") as f:
+        json.dump(cmd, f, separators=(",", ":"))
+    try:
+        os.link(tmp, os.path.join(folder, "cmd.json"))   # only one writer can win the free place
+        os.remove(tmp)
+    except OSError:
+        os.replace(tmp, os.path.join(folder, "cmd-%d.json" % cmd["q"]))
+    return cmd
+
+
+def pop_cmds(folder):
+    """every waiting press, oldest first; each file is taken off before it is carried out, so a press never runs twice"""
+    try:
+        names = [n for n in os.listdir(folder) if n == "cmd.json" or (n.startswith("cmd-") and n.endswith(".json"))]
+    except OSError:
+        return []
+    got = []
+    for n in names:
+        p = os.path.join(folder, n)
+        c = _read(p)
+        try:
+            os.remove(p)
+        except OSError:
+            continue
+        if isinstance(c, dict) and c:
+            got.append(c)
+    return sorted(got, key=lambda c: c.get("q") or 0)
+
+
+def answer(done, cmd, now, why=""):
+    """what became of a press, for the page: the last six"""
+    return (list(done or []) + [{"a": str(cmd.get("action") or "")[:40], "t": int(now), "ok": not why, "why": str(why)[:60]}])[-6:]
+
+
 # ---------------------------------------------------------------- maths (pure, tested)
 def ema(vals, n):
     if not vals:
@@ -694,7 +734,8 @@ class Engine:
         st = _read(os.path.join(self.dir, "engine.json"), {}) or {}
         self.sides = st.get("sides") if isinstance(st.get("sides"), dict) else {}
         self.shadow = st.get("shadow") if isinstance(st.get("shadow"), dict) else {}
-        self.last_cmd = st.get("last_cmd")
+        self.last_cmd = self.boot_cmd = st.get("last_cmd")
+        self.pressed = []
         self.fund_at = st.get("fund_at", 0)
         self.pauses = st.get("pauses", 0)
         self.gap_min = st.get("gap_min", 0)
@@ -1107,9 +1148,18 @@ class Engine:
         return mins
 
     def apply_cmd(self):
-        cmd = _read(os.path.join(self.dir, "cmd.json"))
-        if not isinstance(cmd, dict) or cmd.get("id") == self.last_cmd:
-            return
+        for cmd in pop_cmds(self.dir):
+            if cmd.get("id") is not None and cmd.get("id") == self.boot_cmd:   # already carried out before B700 (its file was left in place then)
+                continue
+            why = ""
+            try:
+                self.apply_one(cmd)
+            except Exception as exc:   # one bad press never takes the next one with it
+                why = "%s %s" % (type(exc).__name__, str(exc)[:40])
+                self.note("cmd %s fail %s" % (cmd.get("action"), why))
+            self.pressed = answer(self.pressed, cmd, self.now(), why)
+
+    def apply_one(self, cmd):
         self.last_cmd = cmd.get("id")
         act = cmd.get("action")
         s = dict(self.settings)
@@ -1267,7 +1317,7 @@ class Engine:
         st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,
               "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
-              "coins": coins, "tracks": tracks, "mine": mine, "filter3": f3, "fb_lines": lines, "shadow": acc, "votes_ok_since": self.votes_ok_since, "settings": self.settings, "events": list(self.events), "live_orders": False,
+              "coins": coins, "tracks": tracks, "mine": mine, "filter3": f3, "fb_lines": lines, "shadow": acc, "votes_ok_since": self.votes_ok_since, "pressed": self.pressed, "settings": self.settings, "events": list(self.events), "live_orders": False,
               "recent": keep_recent(self.recent, 60), "pause": self.pause_info}
         st["lines"] = report_lines(st)
         return st

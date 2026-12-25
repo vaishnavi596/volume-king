@@ -577,6 +577,7 @@ class Demo:
         self.trades = list(st.get("trades") or [])[-200:]
         self.day = st.get("day") or {"d": "", "L": 0.0, "S": 0.0}
         self.events = list(st.get("events") or [])[-40:]
+        self.pressed = []   # B700: what became of the last presses
         self.started_at = st.get("started_at") or 0
         self.cmp = st.get("cmp") or {}
         # B677: second record-only paper line, fixed 5x / 30 % / 10 averages (user's yes 24 Dec 12:07), runs from its own start
@@ -647,14 +648,16 @@ class Demo:
 
     # -- commands from the phone
     def take_cmd(self):
-        p = os.path.join(self.dir, "cmd.json")
-        cmd = _read(p)
-        if not cmd:
-            return
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+        for cmd in ce.pop_cmds(self.dir):   # B700: every waiting press, in the order it was pressed
+            why = ""
+            try:
+                why = self.do_cmd(cmd) or ""
+            except Exception as exc:
+                why = "%s %s" % (type(exc).__name__, str(exc)[:40])
+                self.note("⚠ बटन %s नहीं चला (%s)" % (str(cmd.get("action"))[:20], why))
+            self.pressed = ce.answer(self.pressed, cmd, self.now(), why)
+
+    def do_cmd(self, cmd):
         act = str(cmd.get("action") or "")
         if act == "demo_on":
             if not self.started_at:
@@ -665,11 +668,12 @@ class Demo:
             self.demo_on = False
             self.note("Demo बंद: नया सौदा नहीं, खुले सौदों के स्टॉप/TP Delta पर लगे रहेंगे")
         elif act in ("close_L", "close_S"):
-            self.close_side(act[-1], "manual")
+            return self.close_side(act[-1], "manual")
         elif act == "close_all":
             self.demo_on = False
-            for s in ("L", "S"):
-                self.close_side(s, "manual")
+            why = [x for x in (self.close_side(s, "manual") for s in ("L", "S")) if x]
+            if why:
+                return why[0]
             self.note("सब बंद: दोनों तरफ़ बंद, सारे ऑर्डर हटे, Demo बंद")
         elif act in ("mode_manual", "mode_auto"):
             self.close_mode = act[5:]
@@ -741,21 +745,27 @@ class Demo:
 
     # -- one side
     def close_side(self, s, why):
+        """a manual close answers with the reason when it did not go through ("" = done)"""
         c = self.clients.get(s)
-        pid = (self.product or {}).get("id")
-        if not c or not c.ok() or not pid:
-            return
+        if not c or not c.ok():
+            return ""
         try:
+            self.product = self.product or c.product()   # B700: a press right after a restart is not lost
+            pid = (self.product or {}).get("id")
+            if not pid:
+                return "Delta से कॉइन नहीं मिला"
             c.cancel_all(pid)
             if not self.sides[s]["open"]:
-                return
+                return ""
             pos = c.position(pid)
             if pos["size"]:
                 self.send(s, "close", pid, abs(pos["size"]), "sell" if pos["size"] > 0 else "buy", order_type="market_order", reduce_only=True, price_key=int(self.now()))
             self.sides[s]["close_why"] = why
             self.note("%s बंद (%s)" % ("LONG" if s == "L" else "SHORT", "आपने" if why == "manual" else "चेतावनी पर अपने-आप"))
+            return ""
         except DeltaError as exc:
             self.err = "close %s: %s" % (s, exc)
+            return "Delta: %s" % str(exc)[:40]
 
     def warning(self, s, px):
         sd, cf = self.sides[s], self.cf(s)
@@ -1392,7 +1402,7 @@ class Demo:
                       "tp": sd.get("tp", 0), "stops": sd.get("stops", 0), "open": bool(sd.get("qty")), "n": sd.get("n", 0)}
         return {"ver": 1, "demo_only": True, "net": "testnet", "at": int(self.now()), "demo_on": self.demo_on, "close_mode": self.close_mode,
                 "px": self.px, "ms": self.ms, "err": self.err, "settings": self.settings, "sides": rows, "day": self.day,
-                "day_hit": self.day_hit(), "need_total": round(self.need_total(), 2), "trades": self.trades[-20:], "events": self.events[-15:],
+                "day_hit": self.day_hit(), "need_total": round(self.need_total(), 2), "trades": self.trades[-20:], "events": self.events[-15:], "pressed": self.pressed,
                 "started_at": self.started_at, "cmp": cmp, "cmp_px": cpx, "p5": self.p5_state(cpx), "safety": self.safety(rows)}
 
     def key_state(self, s):

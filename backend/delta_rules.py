@@ -316,6 +316,7 @@ class Rules:
         self.since = int(st.get("since") or 0)
         self.fslot = int(st.get("fslot") or 0)
         self.events = list(st.get("events") or [])[-40:]
+        self.pressed = []   # B700: what became of the last presses
         self.products, self.px, self.err = {}, {}, {}
         self.key_err = {"A": None, "B": None, "C": None}
         self.key_ok_c, self.mode_c, self.mode_c_at, self.lev_note = 0, None, 0, {"btc": "", "gold": ""}
@@ -355,17 +356,19 @@ class Rules:
 
     # -- commands from the phone
     def take_cmd(self):
-        p = os.path.join(self.dir, "cmd.json")
-        cmd = dd._read(p)
-        if not cmd:
-            return
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+        for cmd in dd.ce.pop_cmds(self.dir):   # B700: every waiting press, in the order it was pressed
+            why = ""
+            try:
+                why = self.do_cmd(cmd) or ""
+            except Exception as exc:
+                why = "%s %s" % (type(exc).__name__, str(exc)[:40])
+                self.note("⚠ बटन %s नहीं चला (%s)" % (str(cmd.get("action"))[:20], why))
+            self.pressed = dd.ce.answer(self.pressed, cmd, self.now(), why)
+
+    def do_cmd(self, cmd):
         a = str(cmd.get("action") or "")
         if a in ("eth_on", "eth_off", "close_eth"):
-            dd._write(os.path.join(self.eth.dir, "cmd.json"), {"action": {"eth_on": "demo_on", "eth_off": "demo_off", "close_eth": "close_all"}[a]})
+            dd.ce.push_cmd(self.eth.dir, {"action": {"eth_on": "demo_on", "eth_off": "demo_off", "close_eth": "close_all"}[a]})
             return
         k = a.split("_")[1] if a.startswith("close_") else a.split("_")[0]
         if k not in ("btc", "gold"):
@@ -378,7 +381,8 @@ class Rules:
             self.settings = st
             self.note("%s %s" % ("BTC चाल" if k == "btc" else "सोना 2 गुना", "चालू (आपने)" if st["on"][k] else "बंद (आपने)"))
         elif a.startswith("close_"):
-            self.close(k, "manual")
+            if self.m[k]["pos"] and not self.close(k, "manual"):
+                return "Delta ने अभी पूरा बंद नहीं किया, सर्वर ख़ुद फिर कोशिश कर रहा है"
 
     # -- Demo: one position of one coin on account C
     def pos(self, k):
@@ -562,7 +566,7 @@ class Rules:
                     stop_type="stop_loss_order", reduce_only=True, tag=("bks%s%d%s" % (k[:2], int(self.now()), str(sp)[-4:]))[:32])
             po["stop"], po["no_stop"] = sp, 0
         except dd.DeltaError as exc:
-            if not str(exc).startswith("HTTP_5"):   # B700: a refusal counts; Delta being down does not (it is tried again every loop)
+            if not str(exc).startswith(("HTTP_5", "HTTP_429")):   # B700: a refusal counts; Delta being down does not (it is tried again every loop)
                 po["no_stop"] = int(po.get("no_stop") or 0) + 1
             self.note("⚠ %s स्टॉप नहीं लगा (%s)" % (k, str(exc)[:40]))
             if not old and int(po.get("no_stop") or 0) >= 2:
@@ -783,6 +787,10 @@ class Rules:
             self.eth.tick()
         except Exception as exc:
             self.err["eth"] = "%s %s" % (type(exc).__name__, str(exc)[:60])
+        bad = [d for d in self.eth.pressed if not d["ok"] and self.now() - d["t"] <= 60]
+        mine = [x for x in self.pressed if x["a"] == "close_eth"]
+        if bad and mine:   # B700: an ETH press is carried out by the ETH hedge; its refusal is this press's answer
+            mine[-1].update(ok=False, why=bad[-1]["why"])
         self.demo()
         try:
             self.paper_step()
@@ -813,7 +821,7 @@ class Rules:
                 "eth": {"on": eth["demo_on"], "px": eth["px"], "sides": eth_sides, "day": eth["day"], "day_hit": eth["day_hit"],
                         "day_limit": eth["settings"]["day_loss"], "cap": eth["settings"]["trade_loss_cap"], "err": eth["err"],
                         "trades": eth["trades"][-10:], "events": eth["events"][-6:]},
-                "btc": ms["btc"], "gold": ms["gold"], "table": self.table(st), "events": self.events[-12:],
+                "btc": ms["btc"], "gold": ms["gold"], "table": self.table(st), "events": self.events[-12:], "pressed": self.pressed,
                 "key_err": self.key_err, "err": {k: v for k, v in self.err.items() if v},
                 "key_c": self.key_state_c(), "mode_c": self.mode_c, "lev_note": {k: v for k, v in self.lev_note.items() if v}}
 

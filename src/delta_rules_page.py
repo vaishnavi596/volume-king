@@ -27,6 +27,9 @@ def rows(p, rs, sol):
         return out
     if rs.get("stale_reason"):
         out.append(p.t("सर्वर का ताज़ा जवाब नहीं आया (%s) • पुराने अंक" % rs["stale_reason"], 12, c["GOLD"]))
+    if not rs.get("stale_reason") and (rs.get("age") or 0) > 60:   # B700: the service writes every 5-20 s
+        out.append(p.t("⚠ नियम सेवा रुकी है: नीचे के अंक %s पुराने • लगे स्टॉप Delta पर रहते हैं" % old_word(rs["age"]), 13, c["RED"], True))
+    pressed(p, rs, out)
     g = lambda x: c["GREEN"] if (x or 0) > 0 else c["RED"] if (x or 0) < 0 else c["WHITE"]
     # 1. SOL as it is now (its own service)
     sides = (sol or {}).get("sides") or {}
@@ -137,6 +140,27 @@ def ask_close(p, key):
     name = {"btc": "BTC चाल", "gold": "सोना"}[key]
     p.confirm("%s का सौदा अभी काटें?" % name, "सौदा अभी बाज़ार भाव पर बंद होगा और उसके बचे ऑर्डर हटेंगे।",
               lambda: p.page.run_task(send, p, "close_" + key, name + " बंद करने को भेजा"))
+
+
+def old_word(sec):
+    sec = int(sec)
+    return "%d सेकंड" % sec if sec < 120 else "%d मिनट" % (sec // 60) if sec < 7200 else "%d घंटे" % (sec // 3600)
+
+
+PRESS = {"eth_on": "ETH चालू", "eth_off": "ETH बंद", "btc_on": "BTC चालू", "btc_off": "BTC बंद", "gold_on": "सोना चालू", "gold_off": "सोना बंद",
+         "close_eth": "ETH सौदे काटो", "close_btc": "BTC सौदा काटो", "close_gold": "सोने का सौदा काटो", "demo_on": "Demo चालू", "demo_off": "Demo बंद",
+         "close_L": "LONG काटो", "close_S": "SHORT काटो", "close_all": "सब बंद", "mode_manual": "हाथ से काटना", "mode_auto": "अपने-आप काटना",
+         "warn_ok_L": "LONG चेतावनी देखी", "warn_ok_S": "SHORT चेतावनी देखी"}
+
+
+def pressed(p, st, out):
+    """B700: what became of each press of the last 10 minutes - every one, in the order it was pressed"""
+    from datetime import datetime, timedelta, timezone
+    ist, at = timezone(timedelta(hours=5, minutes=30)), st.get("at") or 0
+    for d in [x for x in st.get("pressed") or [] if isinstance(x, dict) and at - (x.get("t") or 0) < 600][-4:]:
+        name = PRESS.get(d.get("a"), "दायरा बदलना" if str(d.get("a")).startswith("plan_") else str(d.get("a")))
+        when = datetime.fromtimestamp(d.get("t") or 0, ist).strftime("%H:%M")
+        out.append(p.t("%s बटन \"%s\": %s" % (when, name, "हो गया ✓" if d.get("ok") else d.get("why") or "नहीं हुआ"), 12, p.c["GREEN"] if d.get("ok") else p.c["RED"]))
 
 
 async def send(p, action, done):
