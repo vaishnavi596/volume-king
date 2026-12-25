@@ -550,6 +550,29 @@ def liq_price(sd, maint=MAINT, lev=15):
     return p if p > 0 else None
 
 
+def roll_h1(h1, m1, loaded_to=0):
+    """B700: the hours carried on from the 1-minute bars since the last download, so the running hour is always the real running hour and the one
+    before it has its real close. An hour that was still running at the download keeps no volume (it was only a part of it)."""
+    out = [b if int(b[0]) + 3600 <= loaded_to or len(b) < 6 else b[:5] for b in h1]
+    if not out:
+        return out
+    last = int(out[-1][0])
+    hours = {}
+    for b in m1:
+        k = int(b[0]) - int(b[0]) % 3600
+        if k < last or k + 3600 <= loaded_to:
+            continue
+        g = hours.get(k)
+        if g is None:
+            hours[k] = [k, b[1], b[2], b[3], b[4]]
+        else:
+            g[2], g[3], g[4] = max(g[2], b[2]), min(g[3], b[3]), b[4]
+    if last in hours:
+        a, g = out[-1], hours.pop(last)
+        out[-1] = [last, a[1], max(a[2], g[2]), min(a[3], g[3]), g[4]]
+    return out + [hours[k] for k in sorted(hours)]
+
+
 def h4_bars(h1, now):
     """B693: 4-hour bars [t, o, h, l, c] from 1-hour bars; only bars that have closed and hold all four hours"""
     cur = int(now) - int(now) % 14400
@@ -699,6 +722,10 @@ class Engine:
         self.feed_ok_at = 0
         self.last_vote = 0
         self.last_h1 = 0
+        self.h1_to, self.h1_try = {}, 0   # B700: per coin, up to when its hours were downloaded
+        if not st.get("votes_ok_since"):   # B700: before this moment the hourly / 4-hour votes could be up to an hour old; old records stay as they are
+            self.votes_new = True
+        self.votes_ok_since = st.get("votes_ok_since") or int(self.now())
         self.last_save = 0
         self.beat = time.time()
         self.events = deque(st.get("events") or [], maxlen=20)
@@ -729,6 +756,8 @@ class Engine:
         self.lines_since = st.get("lines_since") or int(self.now())   # B690
         self.shadow_day = st.get("shadow_day") if isinstance(st.get("shadow_day"), dict) else {"d": "", "k": {}}   # B690: per day and coin
         self.sig3_last, self.sig_wait = {}, []   # B690: last 3-of-4 signal per coin; signals waiting for their 1 h / 4 h price
+        if getattr(self, "votes_new", False) and st:
+            self.note("1 और 4 घंटे के वोट अब से सही कैंडल पर")
         for sd in self.sides.values():   # B627: sides from before the "money put in" field: start money = the wallet size then
             sd.setdefault("dep", self.settings["wallet_side"] if st.get("ver", 1) >= 3 else (650.0 if st.get("ver", 1) >= 2 or sd.get("wallet", 0) > 550 else self.settings["wallet_side"]))
             sd.setdefault("slip", 0.0)
@@ -747,8 +776,10 @@ class Engine:
         end = int(self.now())
         if since is None:
             h = self.fetch("/v2/history/candles", {"resolution": "1h", "symbol": sym, "start": end - 30 * 86400, "end": end})
-            self.h1[coin] = [[int(x["time"]), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"]), float(x.get("volume") or 0)]
-                             for x in sorted((h or {}).get("result") or [], key=lambda x: x["time"])]
+            got = [[int(x["time"]), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"]), float(x.get("volume") or 0)]
+                   for x in sorted((h or {}).get("result") or [], key=lambda x: x["time"])]
+            if got:   # B700: an empty answer never wipes the hours we have
+                self.h1[coin], self.h1_to[coin] = got, end
             since = end - 600 * 60
         m = self.fetch("/v2/history/candles", {"resolution": "1m", "symbol": sym, "start": int(since), "end": end})
         rows = [[int(x["time"]), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])]
@@ -800,9 +831,10 @@ class Engine:
             self.feed_ok_at = t
 
     def write_h4(self, t):
-        bars = {c: h4_bars(self.h1[c], t) for c in COINS if self.h1.get(c)}
-        last = max((b[-1][0] for b in bars.values() if b), default=0)
-        if not last or last == getattr(self, "h4_last", 0):
+        """B700: only from hours that had ended when they were downloaded, never from a part of an hour"""
+        bars = {c: h4_bars(self.h1[c], min(t, self.h1_to.get(c, 0))) for c in COINS if self.h1.get(c)}
+        last = {c: b[-1][0] for c, b in bars.items() if b}
+        if not last or last == getattr(self, "h4_last", None):
             return
         self.h4_last = last
         _write(os.path.join(self.dir, "h4.json"), {"at": int(t), "bars": {c: b[-80:] for c, b in bars.items()}})
@@ -813,12 +845,8 @@ class Engine:
         for c in COINS:
             if c not in self.tick:
                 continue
-            h1 = list(self.h1[c])
             m1 = list(self.m1[c])
-            if m1:
-                hb = int(m1[-1][0]) - int(m1[-1][0]) % 3600
-                if h1 and h1[-1][0] == hb:
-                    h1[-1] = [hb, h1[-1][1], max(h1[-1][2], max(b[2] for b in m1 if b[0] >= hb)), min(h1[-1][3], min(b[3] for b in m1 if b[0] >= hb)), m1[-1][4]]
+            h1 = self.h1[c] = roll_h1(self.h1[c], m1, self.h1_to.get(c, 0))
             old = [x for x in self.oi_hist[c] if x[0] <= t - 3600]
             oi_then, px_then = (old[-1][1], old[-1][2]) if old else (None, None)
             v, a, atr = votes(h1, m1, self.tick[c].get("fund"), self.tick[c].get("oi"), oi_then, px_then,
@@ -1239,7 +1267,7 @@ class Engine:
         st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,
               "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
-              "coins": coins, "tracks": tracks, "mine": mine, "filter3": f3, "fb_lines": lines, "shadow": acc, "settings": self.settings, "events": list(self.events), "live_orders": False,
+              "coins": coins, "tracks": tracks, "mine": mine, "filter3": f3, "fb_lines": lines, "shadow": acc, "votes_ok_since": self.votes_ok_since, "settings": self.settings, "events": list(self.events), "live_orders": False,
               "recent": keep_recent(self.recent, 60), "pause": self.pause_info}
         st["lines"] = report_lines(st)
         return st
@@ -1252,7 +1280,8 @@ class Engine:
                                                            "pauses": self.pauses, "gap_min": self.gap_min, "paused_since": self.paused_since, "pause_info": self.pause_info,
                                                            "gap_trades": self.gap_trades, "ddmax": self.ddmax, "day": self.day, "saved_at": int(t),
                                                            "events": list(self.events), "recent": list(self.recent), "f3_since": self.f3_since,
-                                                           "lines_since": self.lines_since, "shadow_day": self.shadow_day})
+                                                           "lines_since": self.lines_since, "shadow_day": self.shadow_day,
+                                                           "votes_ok_since": self.votes_ok_since})
             self.last_save = t
 
     # -- one loop pass; returns seconds to sleep
@@ -1294,10 +1323,20 @@ class Engine:
         if self.mode != "LOW":
             self.mode = "LIGHT" if nse_hours(t_ist) else "FULL"
         try:
-            if not self.h1["BTC"] or (heavy_ok and t - self.last_h1 > 3600):   # hourly: 30 days of 1h + the last 10 h of 1m (10 calls)
-                for c in COINS:
-                    self.load_history(c, None)
-                self.last_h1 = t
+            # hourly: 30 days of 1h + the last 10 h of 1m (10 calls). B700: one minute after every full hour, so the closed hour is read whole;
+            # an attempt that failed is repeated after a minute, prices go on meanwhile
+            due = int(t) // 3600 != int(self.last_h1) // 3600 and int(t) % 3600 >= 60 and t - self.h1_try >= 60
+            if not self.h1["BTC"] or (heavy_ok and (due or t - self.last_h1 > 7200 and t - self.h1_try >= 60)):
+                self.h1_try, had = t, bool(self.h1["BTC"])
+                try:
+                    for c in COINS:
+                        self.load_history(c, None)
+                    self.last_h1 = t
+                except Exception as exc:
+                    if not had:
+                        raise
+                    self.err += 1
+                    self.last_err = "h1 %s %s" % (type(exc).__name__, str(exc)[:60])
                 if self.boot_gap_from and t - self.boot_gap_from > 120:
                     try:
                         self.note("off-gap replay %d min" % self.replay_gap(self.boot_gap_from, boot=True))
@@ -1406,6 +1445,8 @@ def report_lines(st):
     sh = st.get("shadow") or {}
     out.append("CF|" + " ".join("%s %s/%d" % (f, ("%d%%" % sh[f]["pct"]) if sh[f].get("pct") is not None else "-", sh[f]["n"])
                                for f in FILTERS + ["LEAN"] if f in sh) if sh else "CF|अभी नमूना नहीं (60 मिनट बाद)")
+    if st.get("votes_ok_since"):   # B700: rows older than this have votes from partly wrong hourly candles
+        out.append("CO|वोट सही " + datetime.fromtimestamp(st["votes_ok_since"], IST).strftime("%d-%m %H:%M") + " से")
     if st.get("last_err"):
         out.append("CE|" + st["last_err"][:120])
     return out

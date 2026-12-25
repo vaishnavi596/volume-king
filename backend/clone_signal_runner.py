@@ -166,6 +166,16 @@ def in_session(now):
 QUIET_OFF = os.environ.get("BOTKING_QUIET_OFF", "0") == "1"
 
 
+def candle_from(now):
+    """B700: first day of a 1-minute candle download: 4 days back as always, 5 when a holiday beside a weekend leaves fewer than two trading days
+    in those 4 (Mon 28 and Tue 29 Dec 2026: only one, so no 15-minute opinion before 10:30). Dhan's limit is 5 days a call."""
+    d = datetime.fromtimestamp(now, IST)
+    days = 4
+    if regular_equity_day is not None and sum(1 for k in range(1, 5) if regular_equity_day(d - timedelta(days=k))) < 2:
+        days = 5
+    return (d.date() - timedelta(days=days)).isoformat()
+
+
 def last_close_end(now):
     """Epoch of the most recent trading-day 15:45 IST that is <= now (None when no trading day in the last 10 days)."""
     if regular_equity_day is None:
@@ -1574,7 +1584,8 @@ def order_lane_loop(key):
                 continue
             now = time.time()
             today_iso = datetime.fromtimestamp(now, IST).date().isoformat()
-            lo = (datetime.fromtimestamp(now, IST).date() - timedelta(days=4)).isoformat()
+            lo = candle_from(now)
+            lo_f = (datetime.fromtimestamp(now, IST).date() - timedelta(days=4)).isoformat()   # futures: unchanged
             for name in focus:
                 try:
                     resp = with_integrity(post("/clone-v2/market/candles", {
@@ -1595,7 +1606,7 @@ def order_lane_loop(key):
                 _fut = load_futures()
                 _livef = market_flow.read_live(str(OUT_FILE.parent / market_flow.LIVE_FILE_NAME), time.time())   # B417: names with seconds-old live futures need no candle call
                 for name in market_flow.due([n for n in focus if n in _fut and n not in _livef], {k: (v or {}).get("t") for k, v in STOCK_STATE["fut"].items()}, time.time(), 30, 3):
-                    fut_refresh_name(key, name, _fut, lo, today_iso, time.time())
+                    fut_refresh_name(key, name, _fut, lo_f, today_iso, time.time())
                     time.sleep(0.4)
             except Exception:
                 pass
@@ -2533,7 +2544,7 @@ def telegram_loop(key):
 
 
 TICK_API_CHECK_S = int(os.environ.get("BOTKING_TICK_API_CHECK_S", "900"))   # B564: the Data API is still asked per name for check + gap fill; B586 S4: every 15 min (was 5) while live-tick candles cover the newest minutes
-_API_RAW = {}   # name -> the last API candles (4 days), the base the tick candles are added to
+_API_RAW = {}   # name -> the last API candles (4 days, 5 around a holiday), the base the tick candles are added to
 
 
 def tick_candles_use(name, tbars, now):
@@ -2568,7 +2579,7 @@ def box_fetch_loop(key):
             continue
         sweep += 1
         today_iso = datetime.fromtimestamp(started, IST).date().isoformat()
-        lo = (datetime.fromtimestamp(started, IST).date() - timedelta(days=4)).isoformat()
+        lo = candle_from(started)
         _open_now = bool((BOX_STATE.get("last_out") or {}).get("market_open"))
         _tier_a = set(SYMBOLS)   # B422 tiers: A = indices + names with an open/waiting trade + the bot's shortlist (candles every sweep); B = the other shares (every 6th sweep, only for ranking)
         if market_flow:
