@@ -38,6 +38,7 @@ TRACKS = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_no
 RECENT_PER_TRACK = 15   # B684: closed trades every method always keeps in the short list the phone shows
 GROUPS = {"T": ("T1", "T4"), "C": ("M15",), "F": ("ADX", "BTC"), "O": ("FUND", "OI")}   # B660 (owner 22 Dec "ओके"): VOL (32% right) no longer votes - still measured in the shadow
 GROUP_NEED = 4   # B660: all 4 groups the same way (was 3) - fewer, better auto bot trades
+NEW_LINES = {"f3_rr2": {"rr": 2.0, "trail_at": 99.0}, "f3_rr3": {"rr": 3.0, "trail_at": 99.0}}   # B690 (owner 25 Dec "दोनों शुरू करो"): paper lines beside the auto bot, 3 of 4, no early trail, target 2x / 3x the stop
 F3_TRACK = "filter3_rec"   # B681 (coordinator, 24 Dec: the auto bot took no trade 22 Dec 19:58 - 24 Dec 11:45): record-only twin of the auto bot
                            # that opens when 3 of 4 groups agree - own book, same size / stop / costs; never counted in the totals or limits
 GOLD_OWN = {"lev": 5, "stop_pct": 30.0, "range": 30, "steps": [round(30 / 10.5, 3)], "tp_floor": 1.0, "tp_target": 1.0}   # B681 (owner 24 Dec "हाँ, दोनों कर दो")
@@ -53,6 +54,13 @@ MAINT = 0.005   # maintenance margin share of notional for the paper liquidation
 
 def priv_dir():
     return os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), "crypto")
+
+
+def _append_lines(path, rows):
+    """B690: append-only records (never rewritten, never cut)"""
+    with open(path, "a", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r, separators=(",", ":"), ensure_ascii=False) + "\n")
 
 
 def _read(path, default=None):
@@ -333,7 +341,7 @@ def step_filter(sides, px, t, sig, adx_val, atr_pct, may_open, fee, slip, out, c
             sd["peak"] = min(sd["peak"] or px, px)
         dist = sd.get("fdist") or 1.0
         gain = (px / sd["first"] - 1) * 100 * sgn[s]
-        if gain >= FB["trail_at"]:   # trail: the stop follows the best price at the same distance
+        if gain >= float((fb or {}).get("trail_at", FB["trail_at"])):   # trail: the stop follows the best price at the same distance (B690: a line may switch it off)
             trail = sd["peak"] * (1 - sgn[s] * dist / 100)
             sd["fstop"] = max(sd["fstop"], trail) if s == "L" else min(sd["fstop"], trail)
             sd["armed"] = True
@@ -695,16 +703,19 @@ class Engine:
                     sd["wallet"] = sd.get("wallet", 600.0) + 50.0
                     sd["dep"] = sd.get("dep", 600.0) + 50.0
                 self.note("wallet 600 -> 650 per side")
-        for tr in TRACKS + [F3_TRACK]:
+        for tr in TRACKS + [F3_TRACK] + list(NEW_LINES):
             for c in COINS:
                 for s in ("L", "S"):
                     self.sides.setdefault("%s|%s|%s" % (tr, c, s), new_side(s, self.settings["wallet_side"]))
         self.f3_since = st.get("f3_since") or int(self.now())
+        self.lines_since = st.get("lines_since") or int(self.now())   # B690
+        self.shadow_day = st.get("shadow_day") if isinstance(st.get("shadow_day"), dict) else {"d": "", "k": {}}   # B690: per day and coin
+        self.sig3_last, self.sig_wait = {}, []   # B690: last 3-of-4 signal per coin; signals waiting for their 1 h / 4 h price
         for sd in self.sides.values():   # B627: sides from before the "money put in" field: start money = the wallet size then
             sd.setdefault("dep", self.settings["wallet_side"] if st.get("ver", 1) >= 3 else (650.0 if st.get("ver", 1) >= 2 or sd.get("wallet", 0) > 550 else self.settings["wallet_side"]))
             sd.setdefault("slip", 0.0)
         for k, sd in self.sides.items():   # B638: open positions from before B638 - margin = notional / their leverage
-            if sd.get("qty") and not sd.get("margin") and not k.startswith(F3_TRACK + "|"):
+            if sd.get("qty") and not sd.get("margin") and not k.startswith(F3_TRACK + "|") and k.split("|")[0] not in NEW_LINES:
                 tr, c = k.split("|")[0], k.split("|")[1]
                 sd["margin"] = side_avg(sd) * sd["qty"] / max(1.0, float(track_cfg(self.settings, tr, c, sd["side"])["lev"]))
 
@@ -796,6 +807,10 @@ class Engine:
             self.fsig[c] = (sg, up, dn)
             self.snaps[c].append((t, self.tick[c]["px"], v, self.lean[c][0]))
         self.score_shadow(t)
+        try:
+            self.rec_signals(t)
+        except Exception as exc:
+            self.note("sig %s" % type(exc).__name__)
         self.last_vote = t
 
     def score_shadow(self, t):
@@ -819,7 +834,20 @@ class Engine:
                     k = self.shadow.setdefault(f, {"n": 0, "hit": 0})
                     k["n"] += 1
                     k["hit"] += 1 if x == d else 0
+                    self.shadow_add(t, c, f, x == d)
             self.snaps[c] = keep
+
+    def shadow_add(self, t, c, f, hit):
+        """B690: the shadow count per IST day and coin; a finished day goes whole to shadow-days.jsonl"""
+        d = datetime.fromtimestamp(t, IST).strftime("%Y-%m-%d")
+        sd = self.shadow_day
+        if sd.get("d") != d:
+            if sd.get("d") and sd.get("k"):
+                _append_lines(os.path.join(self.dir, "shadow-days.jsonl"), [{"d": sd["d"], "k": sd["k"]}])
+            self.shadow_day = sd = {"d": d, "k": {}}
+        k = sd["k"].setdefault("%s|%s" % (c, f), [0, 0])
+        k[0] += 1
+        k[1] += 1 if hit else 0
 
     # -- paper work engine
     def work(self, coin, px, t, gap=False, only=("L", "S")):
@@ -834,11 +862,16 @@ class Engine:
                     fb = (self.settings.get("coin_fb") or {}).get(coin) or dict(FB, on=True)
                     may = self.settings["running"] and fb.get("on", True) and not self.day_hit("auto", coin)   # B660: daily loss limit
                     rg = self.regime.get(coin) or {}
+                    was = self.rec_before(coin)
                     step_filter({s: self.sides["%s|%s|%s" % (tr, coin, s)] for s in ("L", "S")}, px, t, fs, rg.get("adx"), rg.get("atr"),
                                 may, self.settings["fee_pct"], slip, out, coin, fb)
                     f3 = (("UP" if fs[1] >= 3 else ("DOWN" if fs[2] >= 3 else None)), fs[1], fs[2])   # B681: 3 of 4, record only
                     step_filter({s: self.sides["%s|%s|%s" % (F3_TRACK, coin, s)] for s in ("L", "S")}, px, t, f3, rg.get("adx"), rg.get("atr"),
                                 self.settings["running"] and fb.get("on", True), self.settings["fee_pct"], slip, out, coin, fb, track=F3_TRACK)
+                    for name, ov in NEW_LINES.items():   # B690: paper only, own books, in no total
+                        step_filter({s: self.sides["%s|%s|%s" % (name, coin, s)] for s in ("L", "S")}, px, t, f3, rg.get("adx"), rg.get("atr"),
+                                    self.settings["running"] and fb.get("on", True), self.settings["fee_pct"], slip, out, coin, dict(fb, **ov), track=name)
+                    self.rec_after(coin, px, t, was, rg)
                 continue
             for s in only:
                 if coin == "GOLD" and not self.sides["%s|%s|%s" % (tr, coin, s)]["qty"]:
@@ -892,6 +925,73 @@ class Engine:
         lim = float(((self.settings.get(part) or {}).get(coin) or {}).get("day_loss") or 0)
         return lim > 0 and self.day_pnl(bot, coin) <= -lim
 
+    REC_TRACKS = (FILTER_TRACK, F3_TRACK) + tuple(NEW_LINES)
+
+    def rec_before(self, coin):
+        return {(tr, s): bool(self.sides["%s|%s|%s" % (tr, coin, s)]["qty"]) for tr in self.REC_TRACKS for s in ("L", "S")}
+
+    def rec_after(self, coin, px, t, was, rg):
+        """B690: every auto-bot-style trade gets a record: the votes and groups at entry, ADX/ATR, stop and target, best and worst price,
+        and the 5-minute prices while open (288 at most); written whole to lines.jsonl when it closes"""
+        for (tr, s), w in was.items():
+            sd = self.sides["%s|%s|%s" % (tr, coin, s)]
+            if not sd["qty"]:
+                continue
+            r = sd.get("rec")
+            if not w or not isinstance(r, dict):
+                r = sd["rec"] = {"t0": int(t), "px0": round(side_avg(sd), 6), "stop": round(sd.get("fstop") or 0, 6), "tgt": round(sd.get("ftgt") or 0, 6),
+                                 "votes": dict(self.votes.get(coin) or {}), "groups": dict(self.fgroups.get(coin) or {}), "adx": rg.get("adx"), "atr": rg.get("atr"),
+                                 "fund0": round(sd.get("fund", 0.0), 6), "fee_in": round(side_avg(sd) * sd["qty"] * self.settings["fee_pct"] / 100, 6),
+                                 "hi": px, "lo": px, "path": [round(px, 6)], "pt": int(t)}
+            r["hi"], r["lo"] = max(r.get("hi", px), px), min(r.get("lo", px), px)
+            if t - r.get("pt", 0) >= 300 and len(r.get("path", [])) < 288:
+                r.setdefault("path", []).append(round(px, 6))
+                r["pt"] = int(t)
+
+    def rec_write(self, out):
+        rows = []
+        for r in out:
+            if r.get("track") not in self.REC_TRACKS:
+                continue
+            sd = self.sides.get("%s|%s|%s" % (r["track"], r["coin"], r["side"])) or {}
+            rec = sd.pop("rec", None) or {}
+            row = dict(r, kind="trade", fund=round(sd.get("fund", 0.0) - rec.get("fund0", sd.get("fund", 0.0)), 6), **{k: v for k, v in rec.items() if k not in ("pt", "fund0")})
+            row["exit"] = row.get("px")
+            rows.append(row)
+        if rows:
+            _append_lines(os.path.join(self.dir, "lines.jsonl"), rows)
+
+    def rec_signals(self, t):
+        """B690: a row each time a coin's 3-of-4 signal changes (votes, groups, ADX, ATR, price), and the price 1 h and 4 h later"""
+        rows = []
+        for c, (sg, up, dn) in self.fsig.items():
+            s3 = "UP" if up >= 3 else ("DOWN" if dn >= 3 else None)
+            px = (self.tick.get(c) or {}).get("px")
+            if not px:
+                continue
+            if c in self.sig3_last and self.sig3_last[c] != s3:
+                rg = self.regime.get(c) or {}
+                rows.append({"kind": "signal", "t": int(t), "coin": c, "px": px, "sig3": s3, "sig4": sg, "up": up, "dn": dn,
+                             "votes": dict(self.votes.get(c) or {}), "groups": dict(self.fgroups.get(c) or {}), "adx": rg.get("adx"), "atr": rg.get("atr")})
+                if s3:
+                    self.sig_wait.append([int(t), c, px, s3, 0])
+            self.sig3_last[c] = s3
+        keep = []
+        for w in self.sig_wait:
+            t0, c, px0, s3, done = w
+            px = (self.tick.get(c) or {}).get("px")
+            for i, h in enumerate((1, 4)):
+                if not done & (1 << i) and px and t - t0 >= h * 3600:
+                    rows.append({"kind": "after", "t": int(t), "t0": t0, "coin": c, "sig3": s3, "h": h, "px0": px0, "px": px,
+                                 "mv": round((px / px0 - 1) * 100 * (1 if s3 == "UP" else -1), 3)})
+                    done |= 1 << i
+            w[4] = done
+            if done != 3 and t - t0 < 6 * 3600:
+                keep.append(w)
+        self.sig_wait = keep[-200:]
+        if rows:
+            _append_lines(os.path.join(self.dir, "signals.jsonl"), rows)
+
     def log_closed(self, out):
         for r in out:   # B660: today's closed P&L per coin and bot, for the daily loss limit
             bot = "auto" if r.get("track") == FILTER_TRACK else ("mine" if r.get("track") == ((self.settings.get("coin_cfg") or {}).get(r.get("coin")) or {}).get("track") else None)
@@ -899,6 +999,10 @@ class Engine:
                 self.day_pnl(bot, r.get("coin"))
                 k = "%s|%s" % (bot, r.get("coin"))
                 self.day["pnl"][k] = round(self.day["pnl"].get(k, 0.0) + float(r.get("pnl") or 0), 4)
+        try:
+            self.rec_write(out)   # B690: never stops the ledger below
+        except Exception as exc:
+            self.note("rec %s" % type(exc).__name__)
         if out:
             self.recent = keep_recent(self.recent + list(out), 120)   # B684
         with open(os.path.join(self.dir, "ledger.jsonl"), "a", encoding="utf-8") as fh:
@@ -1015,6 +1119,21 @@ class Engine:
                 f3["open"] += 1 if sd_["qty"] else 0
         f3 = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in f3.items()}
         f3["since"] = self.f3_since
+        lines = {}
+        for name in NEW_LINES:   # B690
+            b = {"net": 0.0, "fees": 0.0, "fund": 0.0, "tp": 0, "stops": 0, "open": 0, "cycles": 0}
+            for c in COINS:
+                pxc = (self.tick.get(c) or {}).get("px") or 0
+                for sd_ in (self.sides["%s|%s|%s" % (name, c, x)] for x in ("L", "S")):
+                    b["net"] += side_net(sd_, pxc)
+                    b["fees"] += sd_["fees"]
+                    b["fund"] += sd_["fund"]
+                    b["tp"] += sd_["tp"]
+                    b["stops"] += sd_["stops"]
+                    b["cycles"] += sd_["cycles"]
+                    b["open"] += 1 if sd_["qty"] else 0
+            lines[name] = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in b.items()}
+            lines[name]["since"] = self.lines_since
         main = self.settings["main_track"]
         coins = []
         for c in COINS:
@@ -1087,7 +1206,7 @@ class Engine:
         st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,
               "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
-              "coins": coins, "tracks": tracks, "mine": mine, "filter3": f3, "shadow": acc, "settings": self.settings, "events": list(self.events), "live_orders": False,
+              "coins": coins, "tracks": tracks, "mine": mine, "filter3": f3, "fb_lines": lines, "shadow": acc, "settings": self.settings, "events": list(self.events), "live_orders": False,
               "recent": keep_recent(self.recent, 60), "pause": self.pause_info}
         st["lines"] = report_lines(st)
         return st
@@ -1099,7 +1218,8 @@ class Engine:
             _write(os.path.join(self.dir, "engine.json"), {"ver": 3, "sides": self.sides, "shadow": self.shadow, "last_cmd": self.last_cmd, "fund_at": self.fund_at,
                                                            "pauses": self.pauses, "gap_min": self.gap_min, "paused_since": self.paused_since, "pause_info": self.pause_info,
                                                            "gap_trades": self.gap_trades, "ddmax": self.ddmax, "day": self.day, "saved_at": int(t),
-                                                           "events": list(self.events), "recent": list(self.recent), "f3_since": self.f3_since})
+                                                           "events": list(self.events), "recent": list(self.recent), "f3_since": self.f3_since,
+                                                           "lines_since": self.lines_since, "shadow_day": self.shadow_day})
             self.last_save = t
 
     # -- one loop pass; returns seconds to sleep
