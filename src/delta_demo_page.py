@@ -263,11 +263,16 @@ class DemoPanel:
         if getattr(self.gw, "connected", False) and self.rules_n % 2 == 0:   # B693: the rules part every second round (10 s)
             try:
                 rs = await asyncio.to_thread(self.gw.rules_state) or {}
-                if rs.get("ok") or not self.rules.get("ok"):
-                    self.rules = rs
-                    self.cache["rules_state"] = rs
-            except Exception as exc:
+            except Exception as exc:   # B694: a failed call shows its reason on the row, never "डेटा आ रहा है" for ever
                 self.log_error("rules_state", exc)
+                rs = {"ok": False, "reason": type(exc).__name__}
+            if rs.get("ok"):
+                self.rules = rs
+                self.cache["rules_state"] = rs
+            elif self.rules.get("ok"):   # keep the last good numbers, marked old
+                self.rules = dict(self.rules, stale_reason=rs.get("reason") or "NO_REPLY")
+            else:
+                self.rules = {"ok": False, "reason": rs.get("reason") or "NO_REPLY"}
         self.rules_n += 1
         if new.get("sides"):
             self.cache["demo_state"] = new
