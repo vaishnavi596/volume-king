@@ -814,7 +814,7 @@ def _ws2_line(base, now):
 
     def one(x, tag):
         return "%s %s subs%s re%s down%s drop%s hटा%s" % (tag, "ON" if x.get("connected") else "OFF", x.get("subs", "-"), max(0, (x.get("connects") or 1) - 1),
-                                                    ("%ds" % x["down_s"]) if x.get("down_s") else "0", x.get("drops_n", 0), x.get("unsubs", 0))
+                                                    ("%ds" % x["down_s"]) if x.get("down_s") else "0", x.get("drops_n", 0), (x.get("unsubs") or 0))
     return "WS|%s|%s|बैंक hit%s miss%s rest%s रोक%s%s|विंडो %s+%s|fbREST pp%s be%s ho%s|फ़ोन-रोका %s" % (
         one(w, "मुख्य"), one(o, "ऑप्शन") if o else "ऑप्शन -", b.get("hit", 0), b.get("miss_plan", 0), b.get("rest", 0), b.get("gate", 0),
         ("(%s)" % b["gate_why"]) if b.get("gate_why") else "", b.get("win", "-"), b.get("wide", "-"),
