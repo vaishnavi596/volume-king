@@ -405,7 +405,7 @@ class DemoPanel:
             ft.Row([self.t("दोनों तरफ़ कुल (पक्का + खुला)", 12, c["MUTED"]), self.t("%s (%s)" % (_m(tot), _r(tot)), 17, g(tot), True)], spacing=6, wrap=True),
             ft.Row([self.t("पक्का (बंद सौदे) %s" % _m(booked), 12, g(booked)), self.t("अभी खुला %s" % _m(opn), 12, g(opn)),
                     self.t("आज का पक्का %s" % _m(today), 12, g(today))], spacing=10, wrap=True),
-            self.t("सब फ़ीस और funding कटकर • खुला = अभी काटें तो", 11, c["MUTED"])], spacing=2),
+            self.t("फ़ीस कटकर, Delta के अपने fills से (funding नहीं गिना; पैसा डालना/निकालना मुनाफ़ा नहीं) • खुला = अभी काटें तो", 11, c["MUTED"])], spacing=2),
             border=ft.border.all(1, c["MUTED"]), border_radius=8, padding=6)
 
     def side_card(self, st, s):

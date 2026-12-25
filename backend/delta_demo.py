@@ -69,6 +69,94 @@ def key_problem(msg):
     return None
 
 
+FIX_FROM = 1798197000   # B697: 25 Dec 2026 16:40 IST - Demo money was moved into accounts with open trades after this; trades booked from the
+                        # wallet after it get a correction record beside them (the wrong record stays as it is)
+
+
+def _fill_time(f):
+    """B697: a fill's time in seconds from Delta's created_at (ISO text or microseconds); None when it cannot be read"""
+    v = f.get("created_at")
+    try:
+        if isinstance(v, (int, float)) or (isinstance(v, str) and v.isdigit()):
+            v = float(v)
+            return v / 1e6 if v > 1e12 else v
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def trade_net(fills, cv):
+    """B697: profit of one finished trade from that coin's own fills: sells - buys - commission (funding is not in fills and is left
+    out). None when the fills cannot be read or do not add up to a flat trade (bought and sold contracts differ)."""
+    out, buy, sell, ok = 0.0, 0, 0, False
+    for f in fills or []:
+        try:
+            n, px = abs(int(float(f.get("size") or 0))), float(f.get("price") or 0)
+            if not n or px <= 0 or f.get("side") not in ("buy", "sell"):
+                continue
+            out += n * cv * px * (1 if f["side"] == "sell" else -1) - float(f.get("commission") or 0)
+            buy, sell = buy + (n if f["side"] == "buy" else 0), sell + (n if f["side"] == "sell" else 0)
+            ok = True
+        except (TypeError, ValueError):
+            continue
+    return round(out, 4) if ok and buy == sell else None
+
+
+def fills_fees(fills):
+    """B697: commission paid on the fills so far"""
+    out = 0.0
+    for f in fills or []:
+        try:
+            out += float(f.get("commission") or 0)
+        except (TypeError, ValueError):
+            continue
+    return round(out, 4)
+
+
+def close_reason(prev_ords, ords, fills, px, guard=None):
+    """B697: why a trade closed, from which order did it - never from the sign of the profit. A fill that names our stop or TP order
+    decides; else the one of the two that is gone while the other still stands; else the one nearer to the last price."""
+    stop = [o for o in prev_ords if o.get("stop_order_type") == "stop_loss_order"]
+    tp = [o for o in prev_ords if o.get("reduce_only") and o.get("order_type") == "limit_order" and not o.get("stop_order_type")]
+    sid, tid = {str(o.get("id")) for o in stop}, {str(o.get("id")) for o in tp}
+    for f in reversed(fills or []):
+        oid = str(f.get("order_id") or "")
+        if oid and oid in sid:
+            return "stop"
+        if oid and oid in tid:
+            return "tp"
+    now_ids = {str(o.get("id")) for o in ords or []}
+    if sid and tid:
+        if sid & now_ids and not tid & now_ids:
+            return "tp"
+        if tid & now_ids and not sid & now_ids:
+            return "stop"
+    guard = guard or {}
+    sp = float(stop[0].get("stop_price") or 0) if stop else float(guard.get("sp") or 0)
+    tpp = float(tp[0].get("limit_price") or 0) if tp else float(guard.get("tpp") or 0)
+    if px and sp and tpp:
+        return "stop" if abs(px - sp) < abs(px - tpp) else "tp"
+    return "tp" if tpp and not sp else "stop"
+
+
+def est_net(prev_pos, prev_ords, why, px, cv, s, guard=None):
+    """B697: a closed trade's profit when its fills cannot be read: from the last position and the price of the order that closed it,
+    fees at the taker rate; the wallet (which money moved in or out changes) is never used"""
+    size, ent = abs(int(prev_pos.get("size") or 0)), prev_pos.get("entry")
+    if not size or not ent:
+        return 0.0
+    guard = guard or {}
+    exit_px = guard.get("sp") if why == "stop" and guard.get("sp") else guard.get("tpp") if why == "tp" and guard.get("tpp") else px
+    for o in prev_ords or []:
+        if why == "stop" and o.get("stop_order_type") == "stop_loss_order":
+            exit_px = float(o.get("stop_price") or px or ent)
+        if why == "tp" and o.get("reduce_only") and o.get("order_type") == "limit_order" and not o.get("stop_order_type"):
+            exit_px = float(o.get("limit_price") or px or ent)
+    exit_px = float(exit_px or ent)
+    d = 1 if s == "L" else -1
+    return round((exit_px - float(ent)) * size * cv * d - (float(ent) + exit_px) * size * cv * FEE_TAKER, 4)
+
+
 def _b36(n):
     n, out = int(abs(n)), ""
     while True:
@@ -384,6 +472,11 @@ class Client:
         return {"total": float(best.get("balance") or 0) * k, "avail": float(best.get("available_balance") or 0) * k, "asset": sym(best),
                 "uid": str(uid) if uid not in (None, "") else None}
 
+    def fills(self, pid, since):
+        """B697: this coin's own fills since a time (seconds) - a trade's profit from them never moves when money is put in or taken out"""
+        r = self.request("GET", "/v2/fills", {"product_ids": pid, "start_time": int(float(since) * 1e6), "page_size": 100})
+        return [x for x in (r or []) if isinstance(x, dict)] if isinstance(r, list) else []
+
     # -- writes (testnet only)
     def set_leverage(self, pid, lev):
         return self.request("POST", "/v2/products/%s/orders/leverage" % pid, body={"leverage": int(lev)})
@@ -461,6 +554,8 @@ class Demo:
         self.p5_worst = float(st.get("p5_worst") or 0.0)
         self.fslot = st.get("fslot") or {}
         self.key_err = {"L": None, "S": None}
+        self.fees_now = {"L": None, "S": None}   # B697: (time read, commission so far) of the open trade, from its fills
+        self.fixed = st.get("fixed_b697") or {}   # B697: sides whose old wallet-booked trades were checked once
         self.key_ok_at = {"L": 0, "S": 0}   # B685: when Delta last answered this side's key (its wallet read worked)
         self.synced = {"L": False, "S": False}   # B681: after a (re)start no new entry until that side was read and matched once
         self.px_age, self.spread = None, None
@@ -691,8 +786,10 @@ class Demo:
         c, sd, cf = self.clients.get(s), self.sides[s], self.cf(s)
         pid, cv, tick = self.product["id"], float(self.product.get("contract_value") or 1), self.product.get("tick_size") or 0.001
         buy, sell = ("buy", "sell") if s == "L" else ("sell", "buy")
+        prev_ords, prev_pos = list(self.ords.get(s) or []), dict(self.pos.get(s) or {})   # B697: what stood before this read (why a trade closed)
         pos, ords = c.position(pid), c.orders(pid)
         self.pos[s], self.ords[s] = pos, ords
+        self.fix_old(s, c, pid, float(self.product.get("contract_value") or 1))
         self.bal[s] = c.balance()
         self.synced[s] = True   # B681: this side was read from Delta at least once since the start
         size = abs(pos["size"])
@@ -708,10 +805,13 @@ class Demo:
             return
         if not size:
             if sd["open"]:   # the side just closed (TP, stop, or by hand): cancel every leftover order at once
+                fl = self.trade_fills(c, pid, sd)
+                why = sd.pop("close_why", None) or close_reason(prev_ords, ords, fl, self.px, sd.get("guard"))
                 c.cancel_all(pid)
-                bal = self.bal[s]["total"] if self.bal[s] else None
-                pnl = round(bal - sd["bal_open"], 4) if bal is not None and sd["bal_open"] is not None else 0.0
-                why = sd.pop("close_why", None) or ("tp" if pnl >= 0 else "stop")
+                pnl = trade_net(fl, cv) if fl is not None else None
+                est = pnl is None
+                if est:   # B697: no fills read: an estimate from the last position and the order that closed it - never the wallet
+                    pnl = est_net(prev_pos, prev_ords, why, self.px, cv, s, sd.get("guard"))
                 sd.update(open=False, first=None, n=0, closed_at=self.now(), last_size=0, warn_since=0, warn_ok=False, mismatch="")
                 sd["pnl"] += pnl
                 sd["cycles"] += 1
@@ -719,10 +819,13 @@ class Demo:
                 sd["tp" if why == "tp" else "stops" if why == "stop" else "manual"] += 1
                 self.day_reset()
                 self.day[s] = round(self.day.get(s, 0.0) + pnl, 4)
-                self.trades.append({"t": int(self.now()), "side": s, "why": why, "pnl": pnl})
+                self.trades.append({"t": int(self.now()), "side": s, "why": why, "pnl": pnl, "src": "estimate" if est else "fills",
+                                    "opened_at": int(sd.get("opened_at") or 0), "funding": "not counted"})
                 _append(os.path.join(self.dir, "trades.jsonl"), dict(self.trades[-1], line="demo"))
                 self.trades = self.trades[-200:]
-                self.note("%s बंद: %s %+.2f$" % ("LONG" if s == "L" else "SHORT", {"tp": "TP", "stop": "स्टॉप", "manual": "हाथ से", "auto": "अपने-आप"}.get(why, why), pnl))
+                self.note("%s बंद: %s %+.2f$%s" % ("LONG" if s == "L" else "SHORT", {"tp": "TP", "stop": "स्टॉप", "manual": "हाथ से", "auto": "अपने-आप"}.get(why, why), pnl,
+                                                 " (अनुमान: Delta के fills नहीं मिले)" if est else ""))
+                self.fees_now[s] = None
                 return
             if ords:   # nothing open but orders rest: leftovers from a close or a restart - clear them before anything new
                 c.cancel_all(pid)
@@ -826,6 +929,7 @@ class Demo:
                 sd["short"] = round(add - free, 2)
         # 2. the take-profit: limit at tp % from the average, whole position
         tpp = _round_tick(avg * (1 + cf["tp"] / 100.0) if s == "L" else avg * (1 - cf["tp"] / 100.0), tick)
+        sd["guard"] = {"sp": float(sp), "tpp": float(tpp)}   # B697: where the stop and the TP stand now (why a trade closed, if Delta's orders do not say)
         good = [o for o in tps if int(float(o.get("size") or 0)) == size and abs(float(o.get("limit_price") or 0) - tpp) <= float(tick)]
         if not good:
             placed = False
@@ -945,6 +1049,69 @@ class Demo:
                 break
             n = i
         return n
+
+    def trade_fills(self, c, pid, sd):
+        """B697: this trade's own fills since it opened; None when they cannot be read"""
+        try:
+            if not callable(getattr(c, "fills", None)):
+                return None
+            return c.fills(pid, float(sd.get("opened_at") or self.now()) - 5)
+        except Exception:
+            return None
+
+    def read_fees(self, s, c):
+        """B697: commission paid so far on the open trade, read from its fills at most once a minute"""
+        sd, pid = self.sides[s], (self.product or {}).get("id")
+        if not sd.get("open") or not pid:
+            self.fees_now[s] = None
+            return
+        f = self.fees_now.get(s)
+        if f and self.now() - f[0] < 60:
+            return
+        fl = self.trade_fills(c, pid, sd)
+        self.fees_now[s] = (self.now(), fills_fees(fl)) if fl is not None else None
+
+    def fix_old(self, s, c, pid, cv):
+        """B697, once per side: a trade booked from the wallet after money was moved in (from FIX_FROM) gets a correction record beside
+        it, worked out from that trade's own fills; the wrong record stays as it is. The side's total and the day are put right."""
+        if self.fixed.get(s):
+            return
+        rows = sorted([r for r in self.trades if r.get("side") == s], key=lambda r: r.get("t", 0))
+        todo = [r for r in rows if int(r.get("t") or 0) >= FIX_FROM and not r.get("src") and r.get("line") != "correction"]
+        done = {r.get("fixes_t") for r in rows if r.get("line") == "correction"}
+        if not callable(getattr(c, "fills", None)):
+            self.fixed[s] = "no fills call"
+            return
+        try:
+            for r in todo:
+                if r.get("t") in done:
+                    continue
+                before = [x.get("t", 0) for x in rows if x.get("t", 0) < r["t"] and x.get("line") != "correction"]
+                start = (max(before) if before else r["t"] - 7 * 86400) + 1
+                fl = [f for f in c.fills(pid, start) if (_fill_time(f) or 0) <= r["t"] + 5]
+                right = trade_net(fl, cv)
+                if right is None:
+                    self.note("⚠ %s %s का सौदा: fills से सही अंक नहीं बना, पुराना रिकॉर्ड जैसा है" % ("LONG" if s == "L" else "SHORT",
+                                                                                         datetime.fromtimestamp(r["t"], IST).strftime("%d %H:%M")))
+                    continue
+                delta = round(right - float(r.get("pnl") or 0), 4)
+                why = r.get("why") if r.get("why") in ("manual", "auto", "no_stop") else ("tp" if right >= 0 else "stop")
+                row = {"t": int(self.now()), "side": s, "why": why, "pnl": delta, "line": "correction", "fixes_t": r["t"], "was": r.get("pnl"),
+                       "right": right, "src": "fills", "funding": "not counted"}
+                self.trades.append(row)
+                _append(os.path.join(self.dir, "trades.jsonl"), dict(row))
+                self.sides[s]["pnl"] = round(self.sides[s]["pnl"] + delta, 4)
+                self.day_reset()
+                if datetime.fromtimestamp(r["t"], IST).strftime("%Y-%m-%d") == self.day.get("d"):
+                    self.day[s] = round(self.day.get(s, 0.0) + delta, 4)
+                if r.get("why") == "tp" and why == "stop":   # the counts follow the right reason
+                    self.sides[s]["tp"] = max(0, self.sides[s]["tp"] - 1)
+                    self.sides[s]["stops"] += 1
+                self.note("%s %s का सौदा सुधारा: %+.2f$ → %+.2f$ (पैसा डालना मुनाफ़ा नहीं)" % (
+                    "LONG" if s == "L" else "SHORT", datetime.fromtimestamp(r["t"], IST).strftime("%d %H:%M"), float(r.get("pnl") or 0), right))
+            self.fixed[s] = int(self.now())
+        except DeltaError:
+            return   # fills not readable now: try again next loop
 
     def may_open(self, s):
         sd, cf = self.sides[s], self.cf(s)
@@ -1077,6 +1244,7 @@ class Demo:
                         try:   # one side's bad key never stops the other side
                             self.manage(s)
                             self.sides[s]["order_err"] = ""
+                            self.read_fees(s, c)
                         except DeltaError as exc:
                             self.key_err[s] = key_problem(str(exc))
                             if not self.key_err[s]:   # B685: an order Delta refuses stops only that step of that side, never the other side
@@ -1104,8 +1272,11 @@ class Demo:
             stp = stop_price(sd["first"], cf, s) if sd["first"] else None
             at_stop = round(-((ent - stp) * sz * cv * (1 if s == "L" else -1)) - stp * sz * cv * FEE_TAKER, 2) if sz and ent and stp and cv else None
             open_net = upnl   # B687: the open part as it would book now: fees and funding already paid since the open (wallet change) + price gain - the fee to close
-            if sd["open"] and bal and sd.get("bal_open") is not None and sz and cv and self.px:
-                open_net = round(float(bal.get("total") or 0) - sd["bal_open"] + upnl - self.px * sz * cv * FEE_TAKER, 2)
+            if sd["open"] and sz and cv and self.px and ent:   # B697: fees from the trade's own fills (else an estimate), never the wallet
+                fees = (self.fees_now.get(s) or (0, None))[1]
+                if fees is None:
+                    fees = ent * sz * cv * FEE_TAKER
+                open_net = round(upnl - fees - self.px * sz * cv * FEE_TAKER, 2)
             rows[s] = {"upnl": upnl, "open_net": open_net if sd["open"] else 0.0, "at_stop": at_stop, "cv": cv,"cf": cf, "plan": plan_check(cf), "open": sd["open"], "first": sd["first"], "n": sd["n"], "max": cf["max_avg"],
                        "size": abs(pos.get("size") or 0), "avg": pos.get("entry"), "liq": pos.get("liq"),
                        "liq_pct": round(abs(pos["liq"] / self.px - 1) * 100, 1) if pos.get("liq") and self.px else None,
@@ -1185,7 +1356,7 @@ class Demo:
         _write(os.path.join(self.dir, "demo.json"), {"sides": self.sides, "trades": self.trades, "day": self.day, "events": self.events,
                                                     "started_at": self.started_at, "cmp": self.cmp, "demo_on": self.demo_on,
                                                     "p5": self.p5, "p5_since": self.p5_since, "p5_worst": self.p5_worst, "fslot": self.fslot,
-                                                    "close_mode": self.close_mode, "hist": self.hist[-1500:]})
+                                                    "close_mode": self.close_mode, "hist": self.hist[-1500:], "fixed_b697": self.fixed})
         _write(os.path.join(self.dir, "state.json"), self.state())
 
 
