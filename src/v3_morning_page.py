@@ -5,6 +5,16 @@ The server does everything; this file only turns the "morning" part of the cards
 
 
 LATE_LINES, LATE_FROM, LATE_TEXT = ("s", "s2", "f2", "m4", "m6", "p", "q", "x", "f"), 1798396200, "28 दिसं से"   # B688: lines whose first day is Monday 28 Dec 2026 (00:00 IST, against the server's own time in the block)
+# B691 (owner 25 Dec "जो हम लोग का डेटा पीछे से भी है उससे भी तो गणना करके उसमें डेटा डाला जा सकता है"): the same lines worked out on the old bot's
+# 246 trades of 11-24 Dec (10 days, hand trades left out, costs taken off) - frozen history, shown apart, never added to the live record above.
+# (name, trades, won, lost, net, worst day, estimate from the price path?) - day lines by the server's own rules (day_stop_pick / day_lots_pick).
+PAST = (("पुराना बोट (असली)", 246, 126, 120, -18486, -8472, False), ("₹500 पर रुकता तो", 96, 55, 41, -2754, -8472, False),
+        ("₹500 / −₹1,000 पर रुकना", 20, 14, 6, 5088, -1307, False), ("रोज़ पहले 2 सौदे", 20, 15, 5, 6974, -579, False),
+        ("1-2-4 लॉट", 19, 15, 4, 9718, 170, False), ("1-3-6 लॉट", 19, 15, 4, 12125, 498, False),
+        ("उल्टा होता तो", 246, 128, 118, -14219, -6598, True), ("स्टॉप 15 / टारगेट 5", 246, 161, 85, -33712, -18438, True),
+        ("स्टॉप 10 / टारगेट 5", 246, 152, 94, -22300, -10784, True), ("स्टॉप 10 / टारगेट 7", 246, 129, 117, -29516, -14991, True),
+        ("5 मिनट पर निकलना", 192, 87, 105, -1865, -4298, True))
+PAST_DAYS = "11-24 दिसं, 10 दिन"
 
 
 def data(cards):
@@ -253,7 +263,20 @@ class Page:
         for d, names in late.items():
             rows.append(self.txt("कुल की गिनती %s से: %s" % (d, ", ".join(names)), 10, self.MUTED))
         rows.append(self.txt("नियम ने रोके: एक दिशा में 2 खुले थे, इसलिए छूटे (स्टॉप 7% टारगेट 5%)", 10, self.MUTED))
-        return [self.head("दोनों बोट, अलग-अलग", "पेपर • खर्च काटकर"), self.box(rows)]
+        return [self.head("दोनों बोट, अलग-अलग", "पेपर • खर्च काटकर"), self.box(rows)] + self.past(w)
+
+    def past(self, w):
+        """B691: the past of the same lines (11-24 Dec), a separate small table under the live one - never mixed into its totals."""
+        rows = [self.cells([self.txt(" ", 11, self.MUTED)] + [self.txt(x, 11, self.MUTED) for x in ("सौदे", "जीत/हार", "कुल नेट", "बुरा दिन")], w)]
+        for name, n, won, lost, net, worst, est in PAST:
+            col = self.WHITE if n == 246 and not est else self.GOLD
+            rows.append(self.cells([self.txt(name + (" *" if est else ""), 11, col), self.txt(n, 11, self.WHITE), self.txt("%d/%d" % (won, lost), 11, self.WHITE),
+                                    self.txt(rs(net), 11, self.sgn_col(net), True), self.txt(rs(worst), 11, self.sgn_col(worst))], w))
+        for t in ("नियम ने रोके, रोज़ के 5 और 3 गुना वाला: पीछे का डेटा नहीं (रुके सौदे 24 दिसं से लिखे जाते हैं; उन शेयरों के ऑप्शन के पुराने असली भाव नहीं)",
+                  "पुराने बोट के वही सौदे, खर्च काटकर; ऊपर की गिनती में नहीं जुड़ते • * भाव के रास्ते से अनुमान, खुला रहा तो आख़िरी भाव • 5 मिनट: 192 सौदों का रास्ता मिला",
+                  "1-2-4 / 1-3-6: इन 10 दिन में लगातार 3 घाटे वाला दिन नहीं आया; आता तो उस दिन करीब ₹5,800 / ₹8,300 जाते"):
+            rows.append(self.txt(t, 10, self.MUTED))
+        return [self.fold("past_lines", "पीछे का हिसाब • %s" % PAST_DAYS, [self.box(rows)], True)]
 
     # ---- hedge record ----
     def hedge_title(self, v):
