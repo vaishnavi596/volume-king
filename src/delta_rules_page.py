@@ -22,8 +22,11 @@ def rows(p, rs, sol):
     if not rs.get("ok"):
         why = rs.get("reason") or "डेटा आ रहा है"
         out.append(p.t({"RULES_NOT_RUNNING": "नियम सेवा अभी शुरू नहीं हुई • सर्वर अपडेट के बाद", "HTTP_404": "सर्वर पर अभी नहीं पहुँचा • अपडेट के बाद",
-                        "DISCONNECTED": "सर्वर से जुड़ा नहीं"}.get(why, "नियम: %s" % why), 13, c["MUTED"]))
+                        "DISCONNECTED": "सर्वर से जुड़ा नहीं", "NO_REPLY": "सर्वर से जवाब नहीं आया"}.get(why, "नियम: %s" % why), 13,
+                       c["MUTED"] if why in ("डेटा आ रहा है", "RULES_NOT_RUNNING") else c["GOLD"]))
         return out
+    if rs.get("stale_reason"):
+        out.append(p.t("सर्वर का ताज़ा जवाब नहीं आया (%s) • पुराने अंक" % rs["stale_reason"], 12, c["GOLD"]))
     g = lambda x: c["GREEN"] if (x or 0) > 0 else c["RED"] if (x or 0) < 0 else c["WHITE"]
     # 1. SOL as it is now (its own service)
     sides = (sol or {}).get("sides") or {}
