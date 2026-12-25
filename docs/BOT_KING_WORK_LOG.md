@@ -3915,3 +3915,8 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - 7 Page says when a Demo service stands still; health checks crypto_fresh, demo_fresh, rules_fresh (state older than 5 minutes). Only told: no restart by the Doctor.
 - 8 Filter page: the choice applies to the phone's own analysis only.
 - Tests: test_b700_demo_stop, test_b700_crypto_hours, test_b700_candle_window, test_b700_presses_age_words (red on 3162e08, green here); test_b694 now expects the queue.
+
+## B701 (26 Dec 2026) - the server's gate reads the green feed right
+- B700 had all five test parts green and ci-green stood on it, but the publish step for the phone bundle got a 403 from GitHub, so the whole run counted as failed. The installer has a fallback for that (the ci-green feed), but "curl | grep -q" under pipefail turned every hit into a miss (12 of 12 tries). Now the feed is read whole first and searched after, still for the full commit id; an empty or failed download stays blocked.
+- The updater's other gate lines take the first id out of the feed inside $( ) without "&&", so they are not hit by this.
+- Test: test_b701_green_feed_gate (red on 38bb9e0, green here). No app, bot or trade code touched.
