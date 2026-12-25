@@ -391,8 +391,9 @@ class Rules:
         po = m["pos"] or {}
         try:   # the stop or target left over on a flat position goes at once
             c.cancel_all(p["id"])
+            m["sweep"] = False
         except dd.DeltaError:
-            pass
+            m["sweep"] = True   # B700: tried again every loop, before any new trade
         net = None
         try:
             net = fills_net(c.fills(p["id"], po.get("opened_at") or self.now() - 86400), float(p.get("contract_value") or 1))
@@ -413,26 +414,91 @@ class Rules:
                "entry": po.get("entry"), "size": po.get("size"), "net": net, "est": est, "opened_at": po.get("opened_at"), "line": "demo"}
         dd._append(os.path.join(self.dir, "trades.jsonl"), row)
         self.note("%s बंद: %s %+.2f$%s" % ("BTC चाल" if k == "btc" else "सोना", why, net, " (अनुमान)" if est else ""))
-        m["pos"] = None
+        m["pos"], m["closing"] = None, ""
 
     def close(self, k, why):
+        """B700: close FIRST (reduce only, so neither this order nor a stop that fires meanwhile can open the opposite side), read the position
+        again, and only when Delta shows it flat take the leftover stop and target off (book). A close that fails or fills in part leaves the
+        stop on Delta and stays noted in m["closing"]: every loop tries it again until the position is flat."""
         c, p, m = self.c[k], self.products.get(k), self.m[k]
-        if not c or not p or not m["pos"]:
-            return
+        if not c or not m["pos"]:
+            return False
+        m["closing"] = m.get("closing") or why
+        if not p:   # pressed right after a restart: the loop closes it as soon as it knows the coin's product
+            return False
         try:
-            c.cancel_all(p["id"])
             ps = c.position(p["id"])
             if ps["size"]:
                 c.place(p["id"], abs(ps["size"]), "sell" if ps["size"] > 0 else "buy", order_type="market_order", reduce_only=True,
                         tag=("bkx%s%d" % (k[:2], int(self.now())))[:32])
-            self.book(k, why)
+                ps = c.position(p["id"])
         except dd.DeltaError as exc:
             self.err[k] = "close: %s" % str(exc)[:60]
+            return False
+        if ps["size"]:
+            self.err[k] = "close: %d lot बाकी, फिर कोशिश" % abs(ps["size"])
+            return False
+        self.book(k, m["closing"])
+        return True
 
-    def open(self, k, side, size, stop_px, tgt_px=None):
+    def guard(self, k, ps):
+        """B700: every loop, for an open trade: which stop does Delta really hold? The page shows that one; a missing stop goes back on at once
+        (at the last wanted price), a second one left over comes off. A price already past the wanted stop closes the trade, as the stop would have."""
+        c, p, m = self.c[k], self.products[k], self.m[k]
+        po, pid, tick = m["pos"], p["id"], float(p.get("tick_size") or 0.01)
+        want = po.get("want") or po.get("stop")
+        if not want and k == "gold" and m.get("dist"):
+            want = po["entry"] * (1 - po["side"] * float(m["dist"]) / 100)
+        out = "sell" if po["side"] > 0 else "buy"
+        held = [o for o in c.orders(pid) if o.get("stop_order_type") == "stop_loss_order" and o.get("side", out) == out]
+        if held:
+            near = min(held, key=lambda o: abs(float(o.get("stop_price") or 0) - float(want or 0)))
+            po["stop"], po["no_stop"] = float(near.get("stop_price") or 0) or None, 0
+            for o in held:
+                if o is not near:
+                    try:
+                        c.cancel(pid, o["id"])
+                    except dd.DeltaError:
+                        pass   # still a closing-only order: the next loop tries again
+            if want and po["stop"] and abs(po["stop"] - float(want)) >= tick and self.now() >= float(po.get("move_at") or 0) \
+                    and po["side"] * (float(self.px[k]) - float(want)) > tick:   # the trail's move did not reach Delta: again, at most every 5 minutes
+                po["move_at"] = self.now() + 300
+                self.set_stop(k, want, abs(ps["size"]))
+            return
+        po["stop"] = None
+        if not want:
+            return
+        if po["side"] * (float(self.px[k]) - float(want)) <= tick:
+            self.close(k, "stop")
+            return
+        self.note("⚠ %s स्टॉप Delta पर नहीं था, फिर लगाया जा रहा है" % ("BTC" if k == "btc" else "सोना"))
+        self.set_stop(k, want, abs(ps["size"]))
+
+    def settle(self, k, ps):
+        """B700: what comes before any new decision in a loop. True = the loop goes on, False = nothing else this time"""
+        c, p, m = self.c[k], self.products[k], self.m[k]
+        op = m.get("opening")
+        if op and not m["pos"]:   # the opening order went out but its answer was lost: if it filled, it is ours, with its stop
+            m["opening"] = None
+            if ps["size"] and (ps["size"] > 0) == (op["side"] > 0):
+                self.adopt(k, ps, op)
+                return False
+        if m["pos"] and not ps["size"]:
+            self.book(k, m.get("closing"))   # the stop or target on Delta took it, or our own close filled late
+        if m.get("sweep") and not m["pos"] and not ps["size"]:   # a leftover order that did not come off: first that, then a new trade
+            c.cancel_all(p["id"])
+            m["sweep"] = False
+        if m["pos"]:
+            self.guard(k, ps)
+            if m["pos"] and m.get("closing"):
+                self.close(k, m["closing"])
+                return not m["pos"]
+        return True
+
+    def open(self, k, side, size, stop_px):
         """market in, then the stop at once (and the target for gold); a stop Delta refuses twice closes the position again"""
         c, p = self.c[k], self.products[k]
-        pid, tick = p["id"], p.get("tick_size") or 0.01
+        pid = p["id"]
         lev = TREND["lev"] if k == "btc" else int(self.f3cfg()["lev"])
         shared = self.mode_c in ("cross", "portfolio")
         try:
@@ -452,42 +518,54 @@ class Rules:
                 self.m[k]["note"] = "साझा margin वाला खाता: स्टॉप तक घाटा + margin के लिए $%.0f चाहिए, है $%.0f" % (want, money)
                 return False
         t0 = int(self.now())
+        op = self.m[k]["opening"] = {"side": side, "size": size, "stop": stop_px, "t0": t0}
+        self.save()   # B700: noted on disk before the order, so a lost answer or a restart never leaves a trade without its stop
         c.place(pid, size, "buy" if side > 0 else "sell", order_type="market_order", tag=("bko%s%d" % (k[:2], t0))[:32])
         ps = c.position(pid)
+        self.m[k]["opening"] = None
         if not ps["size"]:
             self.note("%s: खुलने का ऑर्डर नहीं भरा" % k)
             return False
-        ent = ps["entry"] or self.px[k]
-        self.m[k]["pos"] = {"side": side, "size": abs(ps["size"]), "entry": ent, "opened_at": t0, "stop": None, "tgt": None}
+        self.adopt(k, ps, op)
+        return True
+
+    def adopt(self, k, ps, op):
+        """a filled opening order becomes the open trade: the stop at once, then the target for gold"""
+        c, p, side = self.c[k], self.products[k], op["side"]
+        ent, stop_px, tgt_px = ps["entry"] or self.px[k], op["stop"], None
+        self.m[k]["pos"] = {"side": side, "size": abs(ps["size"]), "entry": ent, "opened_at": op["t0"], "stop": None, "tgt": None}
+        self.m[k]["closing"] = ""
         if k == "gold":   # stop and target from the Demo fill, same % as the paper line
             d = self.m[k]["dist"]
             stop_px, tgt_px = ent * (1 - side * d / 100), ent * (1 + side * d * F3["rr"] / 100)
         self.set_stop(k, stop_px)
-        if tgt_px:
+        if tgt_px and self.m[k]["pos"]:
+            tick = p.get("tick_size") or 0.01
             try:
-                c.place(pid, abs(ps["size"]), "sell" if side > 0 else "buy", limit_price=str(dd._round_tick(tgt_px, tick)), reduce_only=True,
-                        tag=("bkt%s%d" % (k[:2], t0))[:32])
+                c.place(p["id"], abs(ps["size"]), "sell" if side > 0 else "buy", limit_price=str(dd._round_tick(tgt_px, tick)), reduce_only=True,
+                        tag=("bkt%s%d" % (k[:2], op["t0"]))[:32])
                 self.m[k]["pos"]["tgt"] = dd._round_tick(tgt_px, tick)
             except dd.DeltaError as exc:
                 self.note("⚠ %s लक्ष्य नहीं लगा (%s)" % (k, str(exc)[:40]))
-        return True
 
-    def set_stop(self, k, stop_px):
+    def set_stop(self, k, stop_px, size=None):
         """the new stop goes on first; only then the old one comes off - never a moment without a stop"""
         c, p, po = self.c[k], self.products[k], self.m[k]["pos"]
         pid, tick = p["id"], p.get("tick_size") or 0.01
         sp = dd._round_tick(stop_px, tick)
-        if po.get("stop") == sp:
+        po["want"] = sp   # B700: kept, so a stop that is missing on Delta can go back on
+        if po.get("stop") and abs(float(po["stop"]) - sp) < float(tick):
             return
         old = [o for o in c.orders(pid) if o.get("stop_order_type") == "stop_loss_order"]
         try:
-            c.place(pid, po["size"], "sell" if po["side"] > 0 else "buy", order_type="market_order", stop_price=str(sp),
+            c.place(pid, size or po["size"], "sell" if po["side"] > 0 else "buy", order_type="market_order", stop_price=str(sp),
                     stop_type="stop_loss_order", reduce_only=True, tag=("bks%s%d%s" % (k[:2], int(self.now()), str(sp)[-4:]))[:32])
             po["stop"], po["no_stop"] = sp, 0
         except dd.DeltaError as exc:
-            po["no_stop"] = int(po.get("no_stop") or 0) + 1
+            if not str(exc).startswith("HTTP_5"):   # B700: a refusal counts; Delta being down does not (it is tried again every loop)
+                po["no_stop"] = int(po.get("no_stop") or 0) + 1
             self.note("⚠ %s स्टॉप नहीं लगा (%s)" % (k, str(exc)[:40]))
-            if not old and po["no_stop"] >= 2:
+            if not old and int(po.get("no_stop") or 0) >= 2:
                 self.close(k, "no_stop")
             return
         for o in old:
@@ -525,9 +603,9 @@ class Rules:
         p = self.products[k]
         cv = float(p.get("contract_value") or 0.001)
         ps = c.position(p["id"])
-        if m["pos"] and not ps["size"]:
-            self.book(k, None)   # the safety stop on Delta took it
-        if not m["pos"] and ps["size"]:
+        if not self.settle(k, ps):
+            return
+        if not m["pos"] and ps["size"] and self.c[k].position(p["id"])["size"]:
             m["note"] = "बिना रिकॉर्ड की position मिली: स्टॉप देखें, नया सौदा नहीं"
             return
         now = self.now()
@@ -571,9 +649,9 @@ class Rules:
         p = self.products[k]
         cv = float(p.get("contract_value") or 0.001)
         ps = c.position(p["id"])
-        if m["pos"] and not ps["size"]:
-            self.book(k, None)
-        if not m["pos"] and ps["size"]:
+        if not self.settle(k, ps):
+            return
+        if not m["pos"] and ps["size"] and self.c[k].position(p["id"])["size"]:
             m["note"] = "बिना रिकॉर्ड की position मिली: स्टॉप देखें, नया सौदा नहीं"
             return
         rows, st = self.rows()
@@ -720,7 +798,7 @@ class Rules:
             cv = float((self.products.get(k) or {}).get("contract_value") or 0)
             po, px = m["pos"], self.px.get(k)
             upnl = round((px - po["entry"]) * po["size"] * cv * po["side"], 2) if po and px and cv else 0.0
-            ms[k] = {"on": self.settings["on"][k], "key": bool(c and c.ok()), "pos": po, "upnl": upnl, "pnl": round(m["pnl"], 2), "trades": m["trades"],
+            ms[k] = {"on": self.settings["on"][k], "key": bool(c and c.ok()), "pos": po, "closing": bool(m.get("closing")), "upnl": upnl, "pnl": round(m["pnl"], 2), "trades": m["trades"],
                      "wins": m["wins"], "day": m["day"], "day_limit": self.settings["day_loss"][k], "day_hit": self.day_hit(k), "note": m.get("note") or "",
                      "err": self.err.get(k) or "", "px": px, "lot_usd": round(px * cv, 2) if px and cv else None,
                      "rule": {x: (round(v, 4) if isinstance(v, float) else v) for x, v in (m.get("rule") or {}).items()}}

@@ -63,7 +63,9 @@ def rows(p, rs, sol):
     b = rs.get("btc") or {}
     po, ru = b.get("pos"), b.get("rule") or {}
     lines = ["%s %s lot @ %s • अभी %s • स्टॉप (Delta) %s" % ("LONG" if po["side"] > 0 else "SHORT", po.get("size"), po.get("entry"), _m(b.get("upnl")), po.get("stop"))
-             if po else "इंतज़ार: 7 दिन की ऊँचाई / निचाई टूटे तो सौदा • %s" % ("नियम की तरफ़ %s" % {1: "LONG", -1: "SHORT"}.get(ru.get("pos"), "कोई नहीं"))]
+             if po and po.get("stop") else NO_STOP % (po.get("size"), po.get("entry"), _m(b.get("upnl"))) if po else "इंतज़ार: 7 दिन की ऊँचाई / निचाई टूटे तो सौदा • %s" % ("नियम की तरफ़ %s" % {1: "LONG", -1: "SHORT"}.get(ru.get("pos"), "कोई नहीं"))]
+    if b.get("closing"):
+        lines.append(CLOSING)
     if b.get("note"):
         lines.append(b["note"])
     lines.append("आज %s • पक्का कुल %s (%s सौदे) • सीमा $%s • पूँजी $%s • एक lot $%s" % (_m((b.get("day") or {}).get("pnl")), _m(b.get("pnl")), b.get("trades", 0),
@@ -72,8 +74,11 @@ def rows(p, rs, sol):
     # 4. gold 2x line
     o = rs.get("gold") or {}
     po = o.get("pos")
-    lines = ["%s %s lot @ %s • अभी %s • स्टॉप %s • लक्ष्य %s" % ("LONG" if po["side"] > 0 else "SHORT", po.get("size"), po.get("entry"), _m(o.get("upnl")),
-                                                             po.get("stop"), po.get("tgt")) if po else (o.get("note") or "इंतज़ार: 4 में से 3 वोट एक तरफ़")]
+    lines = ["%s %s lot @ %s • अभी %s • स्टॉप (Delta) %s • लक्ष्य %s" % ("LONG" if po["side"] > 0 else "SHORT", po.get("size"), po.get("entry"), _m(o.get("upnl")),
+                                                             po.get("stop"), po.get("tgt")) if po and po.get("stop") else NO_STOP % (po.get("size"), po.get("entry"), _m(o.get("upnl"))) if po
+             else (o.get("note") or "इंतज़ार: 4 में से 3 वोट एक तरफ़")]
+    if o.get("closing"):
+        lines.append(CLOSING)
     if rs.get("mode_c"):
         lines.append("BTC + सोना खाता: %s margin" % MODE_WORD.get(rs["mode_c"], rs["mode_c"]))
     for k in ("btc", "gold"):
@@ -92,7 +97,7 @@ def card(p, title, on, key, lines, col, close=None):
     ft, c = p.ft, p.c
     head = [p.t(title, 14, c["WHITE"], True), p.t("चालू" if on else "बंद", 12, c["GREEN"] if on else c["MUTED"], True)]
     ctr = [ft.Row(head, alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)]
-    ctr += [p.t(x, 12, col if i == len(lines) - 1 and col else c["WHITE"]) for i, x in enumerate(lines)]
+    ctr += [p.t(x, 12, c["RED"] if x[:1] == "⚠" else col if i == len(lines) - 1 and col else c["WHITE"]) for i, x in enumerate(lines)]
     btns = []
     if key:
         btns.append(p.btn("बंद करो" if on else "चालू करो", lambda: ask_switch(p, key, on)))
@@ -141,6 +146,8 @@ async def send(p, action, done):
     await p.refresh()
 
 
+NO_STOP = "⚠ Delta पर स्टॉप नहीं है: %s lot @ %s • अभी %s • सर्वर फिर लगा रहा है"   # B700: red; the stop shown is the one Delta really holds
+CLOSING = "⚠ बंद हो रहा है: Delta ने अभी पूरा बंद नहीं किया, सर्वर हर कुछ सेकंड में फिर कोशिश कर रहा है"
 MODE_WORD = {"isolated": "Isolated (हर सौदे का अपना)", "cross": "Cross (पूरा खाता साझा)", "portfolio": "Portfolio (पूरा खाता साझा)"}
 
 
