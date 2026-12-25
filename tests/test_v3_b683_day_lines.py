@@ -121,7 +121,7 @@ class Phone(ph.Phone):
         for s in ("+₹549", "बुरा दिन -₹1,307", "बुरा दिन -₹649", "बुरा दिन +₹170", "बुरा दिन –", "+₹1,520", "आज 09:34 पर रुकता", "आज 09:50 पर रुकता",
                   "दिन का बंद फ़ायदा ₹500 होते ही आगे के नए सौदे नहीं", "पहले फ़ायदे या लगातार तीसरे घाटे पर दिन बंद", "+₹2,100", "बुरा दिन +₹498", "ये पाँच लाइनें", "गिनती 28/12 से, नियम 1-2 जनवरी तक तय"):
             self.assertIn(s, t)
-        t0 = self.home()   # an older server without the lines
+        t0 = self.home().split("पीछे का हिसाब")[0]   # an older server without the lines (B690's past table below it names them on its own)
         self.assertNotIn("1-2-4 लॉट", t0)
         self.assertNotIn("बुरा दिन –", t0)
 
@@ -202,3 +202,18 @@ class RealLayout(unittest.TestCase):
             ctrls = p.both(dict(ph.V, both=both))
             for c in ctrls:
                 self.assertEqual(_layout_faults(ft, c), [], name)
+
+
+class PastLines(ph.Phone):
+    """B690 (owner 25 Dec): the same lines worked out on 11-24 Dec, a separate table under the live one."""
+
+    def test_past_table_is_apart_and_readable(self):
+        import v3_morning_page as mpg
+        for name, n, won, lost, net, worst, est in mpg.PAST:
+            self.assertEqual(won + lost, n, name)
+        t = self.home()
+        self.assertGreater(t.index("पीछे का हिसाब • 11-24 दिसं, 10 दिन"), t.index("दोनों बोट, अलग-अलग"))
+        for s in ("पुराना बोट (असली)", "-₹18,486", "+₹12,125", "+₹9,718", "+₹6,974", "+₹5,088", "-₹2,754", "स्टॉप 10 / टारगेट 7 *", "-₹29,516", "-₹1,865",
+                  "पीछे का डेटा नहीं", "ऊपर की गिनती में नहीं जुड़ते", "192 सौदों", "₹5,800 / ₹8,300"):
+            self.assertIn(s, t)
+        self.assertEqual(t.count("+₹12,125"), 1)   # never copied into the live table's own cells
