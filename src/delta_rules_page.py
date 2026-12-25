@@ -149,7 +149,18 @@ def refusal_word(err):
     e = str(err or "").strip()
     if not e:
         return ""
+    step, _, e = e.rpartition("|") if "|" in e else ("", "", e)   # B698: "step|Delta's words"
+    pre = (STEP_WORD.get(step, step) + " पर: ") if step else ""
+    return pre + _refusal(e.strip())
+
+
+STEP_WORD = {"leverage": "leverage बदलना", "open": "खुलने का ऑर्डर", "stop": "स्टॉप", "tp": "TP", "avg": "औसत", "read": "Delta से पढ़ना"}
+
+
+def _refusal(e):
     m = e.lower()
+    if m.split()[-1:] == ["unsupported"]:
+        return "Delta इस खाते में यह नहीं मानता (%s)" % e
     if "insufficient_margin" in m:
         return "खाते में margin कम (%s)" % e
     if "portfolio" in m or "cross" in m or "margin_mode" in m:

@@ -122,6 +122,14 @@ def mode_refusal(msg):
     return any(w in m for w in MODE_WORDS)
 
 
+def lev_unsupported(msg):
+    """B698: Delta's bare code "unsupported" (seen on the leverage call in a portfolio account, 25 Dec); used only for that call"""
+    return str(msg or "").strip().lower().split()[-1:] == ["unsupported"]
+
+
+STEP_WORD = {"leverage": "leverage बदलना", "open": "खुलने का ऑर्डर", "stop": "स्टॉप", "tp": "TP", "avg": "औसत", "read": "Delta से पढ़ना"}
+
+
 def close_reason(prev_ords, ords, fills, px, guard=None):
     """B697: why a trade closed, from which order did it - never from the sign of the profit. A fill that names our stop or TP order
     decides; else the one of the two that is gone while the other still stands; else the one nearer to the last price."""
@@ -809,6 +817,7 @@ class Demo:
         c, sd, cf = self.clients.get(s), self.sides[s], self.cf(s)
         pid, cv, tick = self.product["id"], float(self.product.get("contract_value") or 1), self.product.get("tick_size") or 0.001
         buy, sell = ("buy", "sell") if s == "L" else ("sell", "buy")
+        self.step = "read"
         prev_ords, prev_pos = list(self.ords.get(s) or []), dict(self.pos.get(s) or {})   # B697: what stood before this read (why a trade closed)
         pos, ords = c.position(pid), c.orders(pid)
         self.pos[s], self.ords[s] = pos, ords
@@ -860,12 +869,21 @@ class Demo:
             px = self.px
             n0 = contracts(cf["base"], cf["lev"], px, cv)
             self.lev_note[s] = ""
+            self.step = "leverage"
+            shared = False
             try:
                 c.set_leverage(pid, cf["lev"])
             except DeltaError as exc:   # B696: only a refusal about the margin mode is passed over (cross / portfolio keep their own leverage)
-                if not (mode_refusal(str(exc)) or self.mode.get(s) in ("cross", "portfolio")):
+                if not (mode_refusal(str(exc)) or lev_unsupported(str(exc)) or self.mode.get(s) in ("cross", "portfolio")):
                     raise
+                shared = True   # B698: such an account pays a loss from the whole account - the money check holds before the order goes out
                 self.lev_note[s] = "Delta ने leverage %dx नहीं बदला (%s): इस खाते में leverage Delta ख़ुद रखता है, आकार contract में वही" % (cf["lev"], str(exc)[:40])
+            sd["shared"] = shared
+            why = self.shared_short(s, cf)
+            if why:
+                sd["block"] = why
+                return
+            self.step = "open"
             sd["bal_open"] = self.bal[s]["total"] if self.bal[s] else None
             sd["opened_at"] = self.now()   # B685: the trade's own mark is in every order id of this trade
             self.send(s, "open", pid, n0, buy, order_type="market_order", price_key="open")
@@ -920,6 +938,7 @@ class Demo:
         good = [o for o in stops if int(float(o.get("size") or 0)) == size and abs(float(o.get("stop_price") or 0) - sp) <= float(tick)]
         sd["stop_part"] = ""
         if not good:
+            self.step = "stop"
             try:   # the new stop for the WHOLE position goes on first; only then the old (smaller) one comes off
                 self.send(s, "stop", pid, size, sell, order_type="market_order", stop_price=sp, stop_type="stop_loss_order", reduce_only=True)
                 sd["no_stop"] = 0
@@ -962,6 +981,7 @@ class Demo:
         good = [o for o in tps if int(float(o.get("size") or 0)) == size and abs(float(o.get("limit_price") or 0) - tpp) <= float(tick)]
         if not good:
             placed = False
+            self.step = "tp"
             try:
                 self.send(s, "tp", pid, size, sell, limit_price=tpp, reduce_only=True)
                 placed = True
@@ -977,6 +997,7 @@ class Demo:
         # 3. the next averages: only the next `rest_avg` levels rest on Delta, and only those the money in the account covers;
         # Delta's available balance already has the margin of the averages resting now taken out - add it back; real contract sizes
         want = []
+        self.step = "avg"
         avail = (self.bal[s] or {}).get("avail") or 0.0
         avail += sum(float(o.get("size") or 0) * float(o.get("limit_price") or 0) * cv / float(sd["lev"]) for o in avgs)
         if self.budget:   # B696: in an account shared with another coin, this coin uses only its own share
@@ -1150,8 +1171,9 @@ class Demo:
 
     def shared_short(self, s, cf):
         """B696: in a cross or portfolio account a loss is paid from the whole account (no liquidation price of its own), so the account
-        must hold the ladder's loss at the stop plus its margin; returns the reason when it does not, else ''"""
-        if self.mode.get(s) not in ("cross", "portfolio"):
+        must hold the ladder's loss at the stop plus its margin; returns the reason when it does not, else ''. B698: an account whose
+        leverage call Delta refused for its mode counts as such an account too, though Delta does not tell its mode."""
+        if self.mode.get(s) not in ("cross", "portfolio") and not self.sides[s].get("shared"):
             return ""
         ll = ladder_loss(cf)
         money = float((self.bal.get(s) or {}).get("total") or 0)
@@ -1160,7 +1182,7 @@ class Demo:
         want = ll["loss"] + ll["need"]
         if money < want:
             return "%s खाता: स्टॉप तक घाटा $%.0f + margin $%.0f के लिए $%.0f चाहिए, है $%.0f" % (
-                "Portfolio" if self.mode[s] == "portfolio" else "Cross", ll["loss"], ll["need"], want, money)
+                {"portfolio": "Portfolio", "cross": "Cross"}.get(self.mode.get(s), "साझा margin वाला"), ll["loss"], ll["need"], want, money)
         return ""
 
     def read_mode(self, s, c):
@@ -1311,7 +1333,7 @@ class Demo:
                         except DeltaError as exc:
                             self.key_err[s] = key_problem(str(exc))
                             if not self.key_err[s]:   # B685: an order Delta refuses stops only that step of that side, never the other side
-                                self.sides[s]["order_err"] = str(exc)[:80]
+                                self.sides[s]["order_err"] = ("%s|%s" % (getattr(self, "step", "") or "", str(exc)))[:90]   # B698: which step
                                 self.err = self.err or "%s: %s" % ("LONG" if s == "L" else "SHORT", str(exc)[:60])
         except DeltaError as exc:
             self.err = str(exc)[:80]

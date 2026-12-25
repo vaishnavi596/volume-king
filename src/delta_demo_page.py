@@ -457,7 +457,8 @@ class DemoPanel:
 
     def compare_line(self, st):
         c = self.c
-        demo = sum(float(((st.get("sides") or {}).get(s) or {}).get("pnl") or 0) + float(((st.get("sides") or {}).get(s) or {}).get("upnl") or 0) for s in ("L", "S"))
+        sd = lambda s: (st.get("sides") or {}).get(s) or {}   # B698: the same open figure as the head (after fees), not the bare price gain
+        demo = sum(float(sd(s).get("pnl") or 0) + (float(sd(s).get("open_net", sd(s).get("upnl")) or 0) if sd(s).get("open") else 0.0) for s in ("L", "S"))
         cmp = st.get("cmp") or {}
         paper = sum(float((cmp.get(s) or {}).get("net") or 0) for s in ("L", "S"))
         if not st.get("started_at"):

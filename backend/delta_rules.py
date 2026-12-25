@@ -433,13 +433,24 @@ class Rules:
         """market in, then the stop at once (and the target for gold); a stop Delta refuses twice closes the position again"""
         c, p = self.c[k], self.products[k]
         pid, tick = p["id"], p.get("tick_size") or 0.01
+        lev = TREND["lev"] if k == "btc" else int(self.f3cfg()["lev"])
+        shared = self.mode_c in ("cross", "portfolio")
         try:
-            c.set_leverage(pid, TREND["lev"] if k == "btc" else int(self.f3cfg()["lev"]))
+            c.set_leverage(pid, lev)
             self.lev_note[k] = ""
         except dd.DeltaError as exc:   # B696: account C may be cross: only a refusal about the margin mode is passed over
-            if not (dd.mode_refusal(str(exc)) or self.mode_c in ("cross", "portfolio")):
+            if not (dd.mode_refusal(str(exc)) or dd.lev_unsupported(str(exc)) or shared):
                 raise
+            shared = True
             self.lev_note[k] = "leverage Delta ख़ुद रखता है (%s): आकार contract में वही" % str(exc)[:40]
+        if shared:   # B698: a loss is paid from the whole account - the loss at the stop plus the margin must be there before the order
+            px, cv = float(self.px[k]), float(p.get("contract_value") or 1)
+            dist = abs(px - float(stop_px)) if stop_px else px * float(self.m[k].get("dist") or 3) / 100
+            want = size * cv * (dist + px / lev)
+            money = float((c.balance() or {}).get("total") or 0)
+            if money < want:
+                self.m[k]["note"] = "साझा margin वाला खाता: स्टॉप तक घाटा + margin के लिए $%.0f चाहिए, है $%.0f" % (want, money)
+                return False
         t0 = int(self.now())
         c.place(pid, size, "buy" if side > 0 else "sell", order_type="market_order", tag=("bko%s%d" % (k[:2], t0))[:32])
         ps = c.position(pid)
