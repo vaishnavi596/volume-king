@@ -107,17 +107,17 @@ class Modes(unittest.TestCase):
 
     def test_cross_account_too_small_for_the_loss_at_the_stop_opens_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            L, S = FillsDelta("L", bal=1000.0), FillsDelta("S", bal=150.0, mode="cross")
+            L, S = FillsDelta("L", bal=1000.0), FillsDelta("S", bal=120.0, mode="cross")   # need $129.53
             d, clock = mk(tmp, L, S)
             cmd(tmp, "demo_on")
             d.tick()
             self.assertEqual(S.size, 0)
-            self.assertIn("Cross खाता", d.sides["S"]["block"])
+            self.assertIn("$130 चाहिए", d.sides["S"]["block"])   # B699: need $129.53 (loss counted once)
             self.assertGreater(L.size, 0)
 
     def test_eth_staged_pair_held_when_portfolio_money_runs_short(self):
         with tempfile.TemporaryDirectory() as tmp:
-            L, S = FillsDelta("L", bal=1000.0), FillsDelta("S", bal=100.0, mode="portfolio")
+            L, S = FillsDelta("L", bal=1000.0), FillsDelta("S", bal=50.0, mode="portfolio")   # 3 averages need $34.83, 5 need $55.79
             cfg = {"sides": {x: dict(lev=10, range=10, max_avg=3, base=10.0, avg=7.5, mult=1.1, tp=1.6) for x in ("L", "S")},
                    "trade_loss_cap": 180.0, "ceiling": 600}
             with open(os.path.join(tmp, "settings.json"), "w") as f:
@@ -126,7 +126,7 @@ class Modes(unittest.TestCase):
             d = dd.Demo(tmp, {"L": L, "S": S}, now=clock, coin="ETH", staged={"max": 9})
             cmd(tmp, "demo_on")
             d.tick()
-            self.assertLess(S.size, 0, "3 averages need about $56 here and fit in $100: the SHORT opens")
+            self.assertLess(S.size, 0, "3 averages need $34.83 and fit in $50: the SHORT opens")
             for px in (102.9, 105.85, 108.9):   # the price climbs through the three averages (levels 102.86, 105.8, 108.82)
                 clock.t += 5
                 both(d, L, S, px)

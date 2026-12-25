@@ -1179,10 +1179,10 @@ class Demo:
         money = float((self.bal.get(s) or {}).get("total") or 0)
         if self.budget:
             money = min(money, self.budget)
-        want = ll["loss"] + ll["need"]
+        want = ll["need"]   # B699: need = the larger of the orders' margin and (loss at the stop + maintenance) - the loss is already in it
         if money < want:
-            return "%s खाता: स्टॉप तक घाटा $%.0f + margin $%.0f के लिए $%.0f चाहिए, है $%.0f" % (
-                {"portfolio": "Portfolio", "cross": "Cross"}.get(self.mode.get(s), "साझा margin वाला"), ll["loss"], ll["need"], want, money)
+            return "%s खाता: स्टॉप तक घाटा $%.0f और margin के लिए $%.0f चाहिए, है $%.0f" % (
+                {"portfolio": "Portfolio", "cross": "Cross"}.get(self.mode.get(s), "साझा margin वाला"), ll["loss"], want, money)
         return ""
 
     def read_mode(self, s, c):

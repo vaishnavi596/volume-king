@@ -47,13 +47,13 @@ class Demo(unittest.TestCase):
 
     def test_unsupported_leverage_with_too_little_money_sends_no_order(self):
         with tempfile.TemporaryDirectory() as tmp:
-            L, S = FillsDelta("L"), FillsDelta("S", bal=150.0, lev_error="HTTP_400 unsupported")
+            L, S = FillsDelta("L"), FillsDelta("S", bal=120.0, lev_error="HTTP_400 unsupported")   # need $129.53
             d, clock = mk(tmp, L, S)
             cmd(tmp, "demo_on")
             d.tick()
             self.assertEqual(S.size, 0)
             self.assertEqual(S.fills_, [], "no order went out")
-            self.assertIn("साझा margin वाला खाता", d.sides["S"]["block"])
+            self.assertIn("$130 चाहिए", d.sides["S"]["block"])   # B699: need $129.53 (loss counted once)
             self.assertGreater(L.size, 0)
 
     def test_unsupported_on_the_opening_order_still_stops_and_names_the_step(self):
