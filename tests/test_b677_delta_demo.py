@@ -1562,3 +1562,39 @@ class B689TpGoneOnDelta(unittest.TestCase):
         self.assertEqual(kinds.count("stop"), 1)
         self.assertEqual(kinds.count("tp"), 1)
         self.assertGreaterEqual(kinds.count("avg"), 1)
+
+
+class B692KeyFoldClosed(B677HotfixPageStates):
+    """B692 (owner 25 Dec): on every fresh start the "Demo key जोड़ें" section opened by itself - the first paint has no state yet and
+    counted as "no key". It starts closed always, and until the server's state arrives both keys read "देख रहा है…", never "नहीं"."""
+
+    def _texts(self, ctrl):
+        out = []
+
+        def walk(c):
+            if hasattr(c, "value") and isinstance(getattr(c, "value", None), str):
+                out.append(c.value)
+            for k in c._get_children():
+                walk(k)
+        walk(ctrl)
+        return " | ".join(out)
+
+    def test_first_paint_empty_then_both_keys_stays_closed(self):
+        ft, p = self._panel({})
+        self.assertFalse(p.folds["keys"].initially_expanded)
+        j = self._texts(p.folds["keys"])
+        self.assertIn("LONG key: देख रहा है…", j)
+        self.assertIn("SHORT key: देख रहा है…", j)
+        self.assertNotIn("LONG key: नहीं", j)
+        both_k = self._states()["keys_no_trade"]
+        p.state = both_k
+        p.paint()
+        self.assertFalse(p.folds["keys"].initially_expanded)
+        self.assertNotIn("देख रहा है", self._texts(p.folds["keys"]))
+
+    def test_loaded_state_without_keys_is_closed_and_says_no(self):
+        ft, p = self._panel(self._states()["no_key"])
+        self.assertFalse(p.folds["keys"].initially_expanded)
+        j = self._texts(p.folds["keys"])
+        self.assertIn("LONG key: नहीं", j)
+        self.assertIn("SHORT key: नहीं", j)

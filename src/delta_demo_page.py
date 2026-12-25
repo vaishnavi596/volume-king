@@ -685,7 +685,6 @@ class DemoPanel:
         """B681: built once (fields, buttons, the fold); a repaint only changes the status lines, and not even those while a key field
         has focus or holds text - so pasting a key is never interrupted"""
         ft, c = self.ft, self.c
-        have = st.get("keys") or {}
         status = [self.t("Demo खाते की key (हर तरफ़ अलग सब-अकाउंट, या अलग Demo खाता)", 13, c["GOLD"], True),
                   *[self.t("%s key: %s" % ("LONG" if x == "L" else "SHORT", self.key_word(st, x)), 13,
                            c["GREEN"] if self.key_word(st, x).startswith("चल रही") else (c["RED"] if "नहीं मान" in self.key_word(st, x) else c["WHITE"]), True)
@@ -713,13 +712,15 @@ class DemoPanel:
             self._keys_box = self.box(rows)
         elif not self.keys_editing():
             self._keys_status.controls = status
-        return [self.fold("keys", "Demo key जोड़ें", [self._keys_box], default_open=not (have.get("L") and have.get("S")))]
+        return [self.fold("keys", "Demo key जोड़ें", [self._keys_box])]   # B692 (owner 25 Dec): always closed at start - the first paint has no state yet and read as "no key"
 
     def key_word(self, st, s):
         """B685: the real state of one side's key - from the Demo service when it reports it, else from the saved-key flag"""
         sd = (st.get("sides") or {}).get(s) or {}
         ks = sd.get("key_state")
         saved = bool((st.get("keys") or {}).get(s))
+        if ks is None and st.get("keys") is None:
+            return "देख रहा है…"   # B692: no server state yet - not "no key"
         if ks is None:
             ks = ("refused" if sd.get("key_err") else "wait") if saved else "none"
         if not saved and ks != "none" and st.get("keys") is not None:
