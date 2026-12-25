@@ -12,6 +12,7 @@ on:
       - ops/tp_study.py
       - ops/entry_study.py
       - ops/range_lev_study.py
+      - ops/wait_study.py
       - .github/workflows/sol-warning-backtest.yml
 permissions:
   contents: read
@@ -24,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python ops/range_lev_study.py
+      - run: python ops/wait_study.py
       - uses: actions/upload-artifact@v4
         with:
           name: sol-warning-backtest
