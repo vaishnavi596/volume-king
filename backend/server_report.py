@@ -168,7 +168,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             try:   # B572: drops, options connection, 09:10 check, live O
                 _fl = _dd.feed_line(base, now) if hasattr(_dd, "feed_line") else None
                 if _fl:
-                    lines.append(_fl)
+                    lines.append(_fl.replace("opt_conn: None", "opt_conn: 0"))
             except Exception:
                 pass
     except Exception:
