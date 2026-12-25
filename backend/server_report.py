@@ -1250,8 +1250,12 @@ def _nt_line(base, now):
     sim = _json(Path(base) / "sim-latest.json") or {}
     on = os.environ.get("BOTKING_SIM_ON") == "1"
     if sim.get("at"):
-        parts.append("sim %s%s|d%s n%s w%s l%s %+.0f" % ("" if on else "बंद • आख़िरी ", datetime.fromtimestamp(sim["at"], IST).strftime("%d%b %H:%M"),
-                                                    sim.get("days") if not isinstance(sim.get("days"), list) else len(sim["days"]), sim.get("trades"), sim.get("wins"), sim.get("losses"), float(sim.get("pnl") or 0)))
+        _d = sim.get("days")
+        _d = len(_d) if isinstance(_d, list) else (_d if _d is not None else "-")
+        _t = sim.get("trades"); _t = _t if _t is not None else "-"
+        _w = sim.get("wins"); _w = _w if _w is not None else "-"
+        _l = sim.get("losses"); _l = _l if _l is not None else "-"
+        parts.append("sim %s%s|d%s n%s w%s l%s %+.0f" % ("" if on else "बंद • आख़िरी ", datetime.fromtimestamp(sim["at"], IST).strftime("%d%b %H:%M"), _d, _t, _w, _l, float(sim.get("pnl") or 0)))
     else:
         parts.append("sim %s" % ("कभी नहीं चला" if on else "बंद"))
     rp = _json(Path(base) / "replay-latest.json") or {}
