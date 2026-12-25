@@ -46,6 +46,13 @@ def rows(p, rs, sol):
                                                                        (" • " + sd["stage_hold"]) if sd.get("stage_hold") else ""))
         else:
             lines.append("%s: खुला नहीं%s" % (name, (" • " + sd["block"]) if sd.get("block") else ""))
+        why = refusal_word(sd.get("order_err"))
+        if why:
+            lines.append("%s: Delta ने नहीं माना: %s" % (name, why))
+        if sd.get("lev_note"):
+            lines.append("%s: %s" % (name, sd["lev_note"]))
+        if sd.get("mode"):
+            lines.append("%s खाता: %s margin" % (name, MODE_WORD.get(sd["mode"], sd["mode"])))
     eday = e.get("day") or {}
     etot = sum(float(((e.get("sides") or {}).get(s) or {}).get("pnl") or 0) for s in ("L", "S"))
     ed = float(eday.get("L") or 0) + float(eday.get("S") or 0)
@@ -67,6 +74,11 @@ def rows(p, rs, sol):
     po = o.get("pos")
     lines = ["%s %s lot @ %s • अभी %s • स्टॉप %s • लक्ष्य %s" % ("LONG" if po["side"] > 0 else "SHORT", po.get("size"), po.get("entry"), _m(o.get("upnl")),
                                                              po.get("stop"), po.get("tgt")) if po else (o.get("note") or "इंतज़ार: 4 में से 3 वोट एक तरफ़")]
+    if rs.get("mode_c"):
+        lines.append("BTC + सोना खाता: %s margin" % MODE_WORD.get(rs["mode_c"], rs["mode_c"]))
+    for k in ("btc", "gold"):
+        if (rs.get("lev_note") or {}).get(k):
+            lines.append("%s: %s" % ("BTC" if k == "btc" else "सोना", rs["lev_note"][k]))
     lines.append("आज %s • पक्का कुल %s (%s सौदे) • सीमा $%s • margin $%s" % (_m((o.get("day") or {}).get("pnl")), _m(o.get("pnl")), o.get("trades", 0),
                                                                      o.get("day_limit", "—"), o.get("margin", "—")))
     out.append(card(p, "सोना • लक्ष्य 2 गुना (3/4 वोट)", bool(o.get("on")), "gold", lines, g((o.get("day") or {}).get("pnl")), close="gold" if po else None))
@@ -129,6 +141,24 @@ async def send(p, action, done):
     await p.refresh()
 
 
+MODE_WORD = {"isolated": "Isolated (हर सौदे का अपना)", "cross": "Cross (पूरा खाता साझा)", "portfolio": "Portfolio (पूरा खाता साझा)"}
+
+
+def refusal_word(err):
+    """B696: Delta's refusal of an ETH order in plain Hindi (the code stays at the end, so it can be looked up)"""
+    e = str(err or "").strip()
+    if not e:
+        return ""
+    m = e.lower()
+    if "insufficient_margin" in m:
+        return "खाते में margin कम (%s)" % e
+    if "portfolio" in m or "cross" in m or "margin_mode" in m:
+        return "खाते का margin तरीका इसे नहीं मानता (%s)" % e
+    if "leverage" in m:
+        return "leverage नहीं बदला (%s)" % e
+    return e
+
+
 def key_word(rs, s):
     saved = bool((rs.get("keys") or {}).get(s))
     if rs.get("keys") is None:
@@ -139,6 +169,8 @@ def key_word(rs, s):
         err = err or sd.get("key_err")
         if saved and sd.get("key_state") == "ok":
             return "चल रही ✓ (Delta जवाब दे रहा है)"
+    if s == "C" and saved and rs.get("key_c") == "ok":   # B696: a signed call with key C worked
+        return "चल रही ✓ (Delta जवाब दे रहा है)"
     if not saved:
         return "नहीं"
     return "सहेजी है, पर Delta नहीं मान रहा: %s" % err if err else "सहेजी है"

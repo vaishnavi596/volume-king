@@ -421,7 +421,7 @@ class Page(unittest.TestCase):
                 self.assertIn("हर कॉइन पर एक नियम", text)
             text = self._text(ft, dp, P, cols, sol, rs)
             for w in ("SOL • हेज (अभी वाला)", "ETH • हेज 3 + 2", "BTC • 4 घंटे की चाल", "सोना • लक्ष्य 2 गुना", "पहले से Delta पर लगे औसत भर सकते हैं",
-                      "ETH LONG (खाता A) key: सहेजी है", "BTC + सोना (खाता C) key: सहेजी है"):
+                      "ETH LONG (खाता A) key: सहेजी है", "BTC + सोना (खाता C) key: चल रही ✓"):   # B696: key C worked in this run
                 self.assertIn(w, text)
 
     def _text(self, ft, dp, P, cols, sol, rs):

@@ -113,6 +113,15 @@ def fills_fees(fills):
     return round(out, 4)
 
 
+MODE_WORDS = ("portfolio", "cross", "margin_mode", "isolated")
+
+
+def mode_refusal(msg):
+    """B696: a refusal whose own words are about the margin mode (only such a refusal of the leverage call may be passed over)"""
+    m = str(msg or "").lower()
+    return any(w in m for w in MODE_WORDS)
+
+
 def close_reason(prev_ords, ords, fills, px, guard=None):
     """B697: why a trade closed, from which order did it - never from the sign of the profit. A fill that names our stop or TP order
     decides; else the one of the two that is gone while the other still stands; else the one nearer to the last price."""
@@ -477,6 +486,16 @@ class Client:
         r = self.request("GET", "/v2/fills", {"product_ids": pid, "start_time": int(float(since) * 1e6), "page_size": 100})
         return [x for x in (r or []) if isinstance(x, dict)] if isinstance(r, list) else []
 
+    def margin_mode(self):
+        """B696: the account's margin mode (isolated / cross / portfolio) if Delta's trading preferences tell it; None when they don't"""
+        r = self.request("GET", "/v2/users/trading_preferences")
+        r = r if isinstance(r, dict) else {}
+        for k in ("margin_mode", "default_margin_mode"):
+            v = str(r.get(k) or "").strip().lower()
+            if v:
+                return "portfolio" if "portfolio" in v else "cross" if "cross" in v else "isolated" if "isolated" in v else v[:20]
+        return None
+
     # -- writes (testnet only)
     def set_leverage(self, pid, lev):
         return self.request("POST", "/v2/products/%s/orders/leverage" % pid, body={"leverage": int(lev)})
@@ -531,11 +550,15 @@ def new_side_state():
 
 # ---------------------------------------------------------------- the Demo engine
 class Demo:
-    def __init__(self, base_dir, clients=None, now=time.time, price_file=None, coin=COIN, staged=None, records=True):
+    def __init__(self, base_dir, clients=None, now=time.time, price_file=None, coin=COIN, staged=None, records=True, budget=None):
         """B693: coin / staged / records let the rules service run its own ETH hedge with this same, tested order code; the SOL service
         calls it with none of them, so SOL works exactly as before. staged = {"max": 9}: start with the settings' averages (3) and,
         each time the last one has filled, add 2 more one step further on and move the stop out by the same 2 steps."""
         self.coin, self.staged, self.records = coin, staged, records
+        self.budget = float(budget) if budget else None   # B696: most money this coin may use in its account (None = the whole account, as SOL)
+        self.mode = {"L": None, "S": None}   # B696: each account's margin mode, when Delta tells it
+        self.mode_at = {"L": 0, "S": 0}
+        self.lev_note = {"L": "", "S": ""}
         self.dir = base_dir
         os.makedirs(self.dir, exist_ok=True)
         self.now = now
@@ -836,7 +859,13 @@ class Demo:
                 return
             px = self.px
             n0 = contracts(cf["base"], cf["lev"], px, cv)
-            c.set_leverage(pid, cf["lev"])
+            self.lev_note[s] = ""
+            try:
+                c.set_leverage(pid, cf["lev"])
+            except DeltaError as exc:   # B696: only a refusal about the margin mode is passed over (cross / portfolio keep their own leverage)
+                if not (mode_refusal(str(exc)) or self.mode.get(s) in ("cross", "portfolio")):
+                    raise
+                self.lev_note[s] = "Delta ने leverage %dx नहीं बदला (%s): इस खाते में leverage Delta ख़ुद रखता है, आकार contract में वही" % (cf["lev"], str(exc)[:40])
             sd["bal_open"] = self.bal[s]["total"] if self.bal[s] else None
             sd["opened_at"] = self.now()   # B685: the trade's own mark is in every order id of this trade
             self.send(s, "open", pid, n0, buy, order_type="market_order", price_key="open")
@@ -950,6 +979,8 @@ class Demo:
         want = []
         avail = (self.bal[s] or {}).get("avail") or 0.0
         avail += sum(float(o.get("size") or 0) * float(o.get("limit_price") or 0) * cv / float(sd["lev"]) for o in avgs)
+        if self.budget:   # B696: in an account shared with another coin, this coin uses only its own share
+            avail = min(avail, self.budget - size * float(avg or 0) * cv / float(sd["lev"]))
         sd["unfunded"] = []
         for i in range(sd["n"] + 1, min(rcf["max_avg"], sd["n"] + self.settings["rest_avg"]) + 1):
             m = rcf["avg"] * rcf["mult"] ** (i - 1)
@@ -1028,6 +1059,10 @@ class Demo:
         nxt = self.stage_cf(dict(sd, stage=int(sd.get("stage") or 0) + 1), base_rcf)
         if ladder_loss(nxt)["loss"] > self.settings["trade_loss_cap"]:
             sd["stage_hold"] = "अगली 2 औसत पर स्टॉप घाटा $%.0f > सीमा $%.0f: नहीं जोड़ीं" % (ladder_loss(nxt)["loss"], self.settings["trade_loss_cap"])
+            return rcf
+        short = self.shared_short(s, nxt)
+        if short:
+            sd["stage_hold"] = "अगली 2 औसत नहीं: " + short
             return rcf
         sd["stage"] = int(sd.get("stage") or 0) + 1
         self.note("%s: %d औसत भरे, 2 और जोड़ीं (कुल %d), स्टॉप %.1f%%" % ("LONG" if s == "L" else "SHORT", sd["n"], nxt["max_avg"], nxt["range"]))
@@ -1113,6 +1148,31 @@ class Demo:
         except DeltaError:
             return   # fills not readable now: try again next loop
 
+    def shared_short(self, s, cf):
+        """B696: in a cross or portfolio account a loss is paid from the whole account (no liquidation price of its own), so the account
+        must hold the ladder's loss at the stop plus its margin; returns the reason when it does not, else ''"""
+        if self.mode.get(s) not in ("cross", "portfolio"):
+            return ""
+        ll = ladder_loss(cf)
+        money = float((self.bal.get(s) or {}).get("total") or 0)
+        if self.budget:
+            money = min(money, self.budget)
+        want = ll["loss"] + ll["need"]
+        if money < want:
+            return "%s खाता: स्टॉप तक घाटा $%.0f + margin $%.0f के लिए $%.0f चाहिए, है $%.0f" % (
+                "Portfolio" if self.mode[s] == "portfolio" else "Cross", ll["loss"], ll["need"], want, money)
+        return ""
+
+    def read_mode(self, s, c):
+        """B696: the account's margin mode, read at most every 10 minutes; a failed read leaves it as it was"""
+        if self.now() - self.mode_at.get(s, 0) < 600 or not callable(getattr(c, "margin_mode", None)):
+            return
+        self.mode_at[s] = self.now()
+        try:
+            self.mode[s] = c.margin_mode()
+        except Exception:
+            pass
+
     def may_open(self, s):
         sd, cf = self.sides[s], self.cf(s)
         sd["block"] = ""
@@ -1138,8 +1198,10 @@ class Demo:
             sd["block"] = "आपकी सीमा $%.0f से ज़्यादा चाहिए" % self.settings["ceiling"]
         elif self.day_hit():
             sd["block"] = "आज की घाटा सीमा पूरी"
-        elif (self.bal[s] or {}).get("avail", 0) < ladder_loss(cf)["need"]:
-            sd["block"] = "पैसा कम: $%.0f चाहिए (औसत + स्टॉप तक margin)" % ladder_loss(cf)["need"]
+        elif min((self.bal[s] or {}).get("avail", 0), self.budget or 1e12) < ladder_loss(cf)["need"]:
+            sd["block"] = "पैसा कम: $%.0f चाहिए (औसत + स्टॉप तक margin)%s" % (ladder_loss(cf)["need"], ", इस कॉइन का हिस्सा $%.0f" % self.budget if self.budget else "")
+        elif self.shared_short(s, cf):
+            sd["block"] = self.shared_short(s, cf)
         return not sd["block"]
 
     # -- the record-only paper line (same settings, real price, same start time)
@@ -1224,6 +1286,7 @@ class Demo:
                         try:
                             self.bal[s] = c.balance()
                             self.key_ok_at[s] = int(self.now())
+                            self.read_mode(s, c)
                         except DeltaError as exc:
                             self.key_err[s] = key_problem(str(exc))
                             if self.key_err[s]:   # B685: a key Delta refuses shows no old account id or money
@@ -1287,7 +1350,8 @@ class Demo:
                        "warn": sd.get("warn"), "warn_since": sd.get("warn_since") or 0, "block": sd.get("block", ""), "mismatch": sd.get("mismatch", ""),
                        "pnl": round(sd["pnl"], 2), "cycles": sd["cycles"], "tp_n": sd["tp"], "stops": sd["stops"], "manual": sd["manual"],
                        "key": bool(self.clients.get(s) and self.clients[s].ok()), "key_err": self.key_err.get(s), "uid": (bal or {}).get("uid"),
-                       "key_state": self.key_state(s),
+                       "key_state": self.key_state(s), "mode": self.mode.get(s), "lev_note": self.lev_note.get(s) or "",
+                       "order_err": sd.get("order_err") or "", "budget": self.budget,
                        "run_lev": sd.get("lev") if sd["open"] else None, "run_range": sd.get("range_now") if sd["open"] else None,
                        "widened": int(sd.get("widened") or 0), "margin_added": float(sd.get("margin_added") or 0), "short": float(sd.get("short") or 0),
                        "hold_why": sd.get("hold_why") or "", "loss_cap_line": ladder_loss(cf)["loss"],

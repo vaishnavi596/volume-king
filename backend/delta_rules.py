@@ -318,6 +318,7 @@ class Rules:
         self.events = list(st.get("events") or [])[-40:]
         self.products, self.px, self.err = {}, {}, {}
         self.key_err = {"A": None, "B": None, "C": None}
+        self.key_ok_c, self.mode_c, self.mode_c_at, self.lev_note = 0, None, 0, {"btc": "", "gold": ""}
         self.settings = clean_settings(dd._read(os.path.join(self.dir, "settings.json"), {}))
         self._h4mt = None
         self._h4 = {}
@@ -432,7 +433,13 @@ class Rules:
         """market in, then the stop at once (and the target for gold); a stop Delta refuses twice closes the position again"""
         c, p = self.c[k], self.products[k]
         pid, tick = p["id"], p.get("tick_size") or 0.01
-        c.set_leverage(pid, TREND["lev"] if k == "btc" else int(self.f3cfg()["lev"]))
+        try:
+            c.set_leverage(pid, TREND["lev"] if k == "btc" else int(self.f3cfg()["lev"]))
+            self.lev_note[k] = ""
+        except dd.DeltaError as exc:   # B696: account C may be cross: only a refusal about the margin mode is passed over
+            if not (dd.mode_refusal(str(exc)) or self.mode_c in ("cross", "portfolio")):
+                raise
+            self.lev_note[k] = "leverage Delta ख़ुद रखता है (%s): आकार contract में वही" % str(exc)[:40]
         t0 = int(self.now())
         c.place(pid, size, "buy" if side > 0 else "sell", order_type="market_order", tag=("bko%s%d" % (k[:2], t0))[:32])
         ps = c.position(pid)
@@ -598,6 +605,13 @@ class Rules:
                 self.err[k] = ""
                 if self.px[k]:
                     (self.demo_btc if k == "btc" else self.demo_gold)()
+                    self.key_ok_c = int(self.now())   # B696: a signed call (the position read) worked with key C
+                    if self.now() - self.mode_c_at >= 600:
+                        self.mode_c_at = self.now()
+                        try:
+                            self.mode_c = c.margin_mode()
+                        except Exception:
+                            pass
             except dd.DeltaError as exc:
                 self.key_err["C"] = dd.key_problem(str(exc))
                 self.err[k] = str(exc)[:80]
@@ -671,6 +685,11 @@ class Rules:
         self.take_cmd()
         for k in ("btc", "gold"):
             self.day(k)
+        try:   # B696: ETH may use only what its own ladder needs at 9 averages (+5 %): nothing changes in an account of its own,
+            # and in an account shared with SOL it stays off SOL's money
+            self.eth.budget = round(max(dd.ladder_loss(self.eth.stage_cf({"stage": 3}, self.eth.cf(x)))["need"] for x in ("L", "S")) * 1.05, 2)
+        except Exception:
+            self.eth.budget = None
         try:
             self.eth.tick()
         except Exception as exc:
@@ -698,14 +717,25 @@ class Rules:
         ms["gold"]["margin"] = self.settings["gold_margin"]
         eth = self.eth.state()
         eth_sides = {s: {x: eth["sides"][s].get(x) for x in ("open", "n", "max", "stage", "stage_hold", "stop", "avg", "size", "open_net", "pnl",
-                                                             "tp_n", "stops", "key_state", "key_err", "block", "run_range", "loss_now", "bal")}
+                                                             "tp_n", "stops", "key_state", "key_err", "block", "run_range", "loss_now", "bal",
+                                                             "order_err", "mode", "lev_note", "budget")}
                      for s in ("L", "S")}
         return {"ver": 1, "demo_only": True, "net": "testnet", "at": int(self.now()), "settings": self.settings,
                 "eth": {"on": eth["demo_on"], "px": eth["px"], "sides": eth_sides, "day": eth["day"], "day_hit": eth["day_hit"],
                         "day_limit": eth["settings"]["day_loss"], "cap": eth["settings"]["trade_loss_cap"], "err": eth["err"],
                         "trades": eth["trades"][-10:], "events": eth["events"][-6:]},
                 "btc": ms["btc"], "gold": ms["gold"], "table": self.table(st), "events": self.events[-12:],
-                "key_err": self.key_err, "err": {k: v for k, v in self.err.items() if v}}
+                "key_err": self.key_err, "err": {k: v for k, v in self.err.items() if v},
+                "key_c": self.key_state_c(), "mode_c": self.mode_c, "lev_note": {k: v for k, v in self.lev_note.items() if v}}
+
+    def key_state_c(self):
+        """B696: key C as the A/B keys show it: none, refused, ok (a signed call worked in the last 2 minutes) or wait"""
+        c = self.c.get("btc")
+        if not (c and c.ok()):
+            return "none"
+        if self.key_err.get("C"):
+            return "refused"
+        return "ok" if self.key_ok_c and self.now() - self.key_ok_c < 120 else "wait"
 
     def save(self):
         dd._write(os.path.join(self.dir, "rules.json"), {"m": self.m, "paper": self.paper, "since": self.since, "fslot": self.fslot,
