@@ -14,4 +14,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -q numpy
-      - run: python ops/gold_rsi_control.py
+      - run: python ops/gold_rule_replay.py
