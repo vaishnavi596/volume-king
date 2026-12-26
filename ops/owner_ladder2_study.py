@@ -13,7 +13,7 @@ from metal_hedge_backtest import candles  # noqa: E402
 
 FEE, MAKER, LEV, BASE, TP = 0.0005, 0.0002, 10.0, 4.0, 1.6
 OWNER = [1, 2, 3, 4] + [b + x for b in (5, 10, 15, 20, 25, 30) for x in (1.25, 2.5, 3.75)]
-STEPS = [5, 10, 15, 20, 25, 30, 35]
+STEPS = [5, 10, 15, 20, 25, 30, 35, 40]
 
 
 def sizes(n, mult):
@@ -73,7 +73,7 @@ class Side:
         self.booked += net
         self.trades.append({"y": yr(self.t0), "why": why, "net": round(net, 2), "days": round((t - self.t0) / 86400, 2),
                             "deep": round(self.deep, 2), "worst": round(self.worst, 2), "most": round(self.most, 2), "n": self.n,
-                            "side": self.s, "t0": self.t0, "t_end": t, "t35": self.hit_at.get(35)})
+                            "side": self.s, "t0": self.t0, "t_end": t, "t35": self.hit_at.get(35), "t40": self.hit_at.get(40)})
         self.wait_until = t + (0 if why == "tp" else 1800)
         self.q = self.cost = self.mg = 0.0
         self.first = None
@@ -141,7 +141,7 @@ def run(bars, fund, name):
         if s.q:
             tr.append({"y": yr(s.t0), "why": "open", "net": round(s.upnl(last_c), 2), "days": round((last_t - s.t0) / 86400, 2),
                        "deep": round(s.deep, 2), "worst": round(s.worst, 2), "most": round(s.most, 2), "n": s.n, "side": s.s,
-                       "t0": s.t0, "t_end": None, "t35": s.hit_at.get(35)})
+                       "t0": s.t0, "t_end": None, "t35": s.hit_at.get(35), "t40": s.hit_at.get(40)})
     out = {"name": name, "net": round(sum(s.booked + s.upnl(last_c) for s in sides.values()), 2), "most_both": round(most_both, 2),
            "fall": round(fall, 2), "years": {}}
     for y in sorted(years):
@@ -155,6 +155,7 @@ def run(bars, fund, name):
                           "tp": sum(1 for x in ty if x["side"] == sd and x["deep"] >= k and x["why"] == "tp")} for k in STEPS] for sd in ("L", "S")}
         hit35 = [{"side": x["side"], "open": time.strftime("%Y-%m-%d", time.gmtime(x["t0"])),
                   "days_to_35": round((x["t35"] - x["t0"]) / 86400, 1),
+                  "days_to_40": round((x["t40"] - x["t0"]) / 86400, 1) if x.get("t40") else None,
                   "back": time.strftime("%Y-%m-%d", time.gmtime(x["t_end"])) if x["t_end"] and x["why"] == "tp" else x["why"],
                   "deepest": x["deep"], "days": x["days"]} for x in ty if x.get("t35")]
         out["years"][y] = {"per_side": per_side, "hit35": hit35, "net": round(years[y]["end"] - years[y]["start"], 2), "trades": len(ty), "tp": sum(1 for x in ty if x["why"] == "tp"),
@@ -182,7 +183,7 @@ def main():
         for x in candles("FUNDING:" + sym, "1h", 3600, days):
             fund.setdefault((x[0] // 28800) * 28800, x[4])
         print("DATA %s %d %s -> %s" % (coin, len(bars), time.strftime("%Y-%m-%d", time.gmtime(bars[0][0])), time.strftime("%Y-%m-%d", time.gmtime(bars[-1][0]))), flush=True)
-        for th in (35.0, 25.0, 20.0):
+        for th in (40.0, 35.0, 25.0, 20.0):
             moves, ext, ext_t, dirn = [], bars[0][4], bars[0][0], 0
             hi, hi_t, lo, lo_t = bars[0][2], bars[0][0], bars[0][3], bars[0][0]
             for t, o, h, l, c in bars:
