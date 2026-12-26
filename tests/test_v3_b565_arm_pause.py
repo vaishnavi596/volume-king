@@ -10,8 +10,8 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 def load():
     tree = ast.parse(SRC)
-    keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "market_pause_left"]
-    ns = {"datetime": datetime, "timedelta": timedelta, "timezone": timezone, "IST": IST, "PAUSE_ON": True, "time": __import__("time")}
+    keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("market_pause_left", "day_off")]
+    ns = {"datetime": datetime, "timedelta": timedelta, "timezone": timezone, "IST": IST, "PAUSE_ON": True, "time": __import__("time"), "CALENDARS": ()}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "arm", "exec"), ns)
     return ns["market_pause_left"]
 

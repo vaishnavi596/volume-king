@@ -3048,7 +3048,7 @@ def momentum_loop(key):
             if type(exc).__name__ != said:
                 said = type(exc).__name__
                 print("MOMENTUM failed", said, str(getattr(exc, "code", ""))[:4], flush=True)
-            if isinstance(exc, urllib.error.URLError) and not isinstance(exc, urllib.error.HTTPError):
+            if isinstance(exc, OSError) and not isinstance(exc, urllib.error.HTTPError):   # B702: a cut or reset connection and a timeout too, not only "refused"
                 pause = 60   # the gateway is still starting (both services restart together after an update)
         time.sleep(pause)
 

@@ -31,6 +31,12 @@ def stock_ok(name):
 READ_WAIT_S = float(os.environ.get("BOTKING_BOT_READ_WAIT_S", "2.0"))   # B644: a phone read waits at most this long for the bot's lock
 from datetime import datetime, timedelta, timezone
 
+try:   # B702: the same holiday list as the gateway, the updater and the ARM ask
+    from v3_equity_session_calendar import nse_day_off
+except ImportError:
+    def nse_day_off(ist):
+        return ist.weekday() >= 5
+
 try:
     from .filter_lab import CATEGORY, category_agreement
 except ImportError:
@@ -3192,7 +3198,7 @@ class AutoBot:
         if not due:
             return 0
         ist = datetime.fromtimestamp(now, IST)
-        if ist.weekday() >= 5 or not self.cfg.get("enabled"):
+        if nse_day_off(ist) or not self.cfg.get("enabled"):
             return 0
         if not self.lock.acquire(timeout=1.0):
             return 0
@@ -3243,7 +3249,7 @@ class AutoBot:
         20 s full cycle. Called every ~3 s by the gateway: touches ONLY trades that are already open/waiting - never looks for a new entry."""
         now = self.clock()
         ist = datetime.fromtimestamp(now, IST)
-        if ist.weekday() >= 5 or not self.cfg.get("enabled"):
+        if nse_day_off(ist) or not self.cfg.get("enabled"):
             return False
         if not self.lock.acquire(timeout=1.0):
             return False
@@ -3433,7 +3439,7 @@ class AutoBot:
         now = self.clock()
         ist = datetime.fromtimestamp(now, IST)
         minute = ist.hour * 60 + ist.minute
-        if ist.weekday() >= 5 or not (9 * 60 + 15 <= minute <= 15 * 60 + 30):
+        if nse_day_off(ist) or not (9 * 60 + 15 <= minute <= 15 * 60 + 30):
             return
         if now - getattr(self, "_picks_last", 0.0) < PICK_EVERY_S:
             return
@@ -3578,15 +3584,16 @@ class AutoBot:
             except Exception:
                 pass
             try:
-                if ist.weekday() < 5:
+                day_off = nse_day_off(ist)   # B702: a listed NSE holiday is a day off like a Sunday (25 Dec: the bot scanned the old prices all day; it could not trade)
+                if not day_off:
                     self._scout_step(now, ist.hour * 60 + ist.minute)   # data collection runs even when the bot itself is switched off
                     self._odr_tick(now, ist.hour * 60 + ist.minute)   # B654: day range of each traded name's morning ATM CE / PE (records only)
                     self._pool_step(now, ist.hour * 60 + ist.minute, self._open_mine())
             except Exception:
                 pass
-            if not self.cfg["enabled"] and ist.weekday() < 5:
+            if not self.cfg["enabled"] and not nse_day_off(ist):
                 self._eod_when_off(ist.hour * 60 + ist.minute, now)
-            if not self.cfg["enabled"] or ist.weekday() >= 5:
+            if not self.cfg["enabled"] or nse_day_off(ist):
                 return
             minute = ist.hour * 60 + ist.minute
             try:
@@ -5250,7 +5257,7 @@ def pool_summary(cfg, state):
     if cy.get("at"):   # B442: the batch cycle (shortlist vs one batch of the other shares every ~90 s)
         now = time.time()
         ist = datetime.fromtimestamp(now, IST)
-        live = ist.weekday() < 5 and 9 * 60 + 22 <= ist.hour * 60 + ist.minute <= 15 * 60 + 29
+        live = not nse_day_off(ist) and 9 * 60 + 22 <= ist.hour * 60 + ist.minute <= 15 * 60 + 29
         age = int(now - cy["at"])
         nsw = sum(len(x[1]) for x in (pool.get("swaps") or []) if datetime.fromtimestamp(x[0], IST).date() == ist.date())
         out.append("  टोली-चक्र: टोली %s/%s • हर ~%d s • आख़िरी चक्र %s (%d s पहले, पिछले से %s s) • जाँचे %s, रैंक मिले %s • आज बदले %d नाम%s" % (

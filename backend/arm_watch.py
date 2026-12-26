@@ -12,6 +12,12 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+try:   # B702: the same day-off answer as the ask itself (ops/oci_arm_retry.py), so Home does not say "paused" while it asks on a holiday
+    from v3_equity_session_calendar import nse_day_off
+except ImportError:
+    def nse_day_off(d):
+        return d.weekday() >= 5
+
 IST = timezone(timedelta(hours=5, minutes=30))
 CACHE_S = 60
 JOURNAL_WINDOW = "-20min"
@@ -148,7 +154,7 @@ BAD_S = 2 * 3600          # 429 / network / other errors for this long without o
 def _active_from(now):
     """Start of the present stretch in which tries are expected: today 15:30 after a market day's pause, else long ago."""
     d = datetime.fromtimestamp(now, IST)
-    if d.weekday() < 5 and (d.hour, d.minute) >= (15, 30) and os.environ.get("BOTKING_ARM_MARKET_PAUSE", "1") != "0":
+    if not nse_day_off(d) and (d.hour, d.minute) >= (15, 30) and os.environ.get("BOTKING_ARM_MARKET_PAUSE", "1") != "0":
         return d.replace(hour=15, minute=30, second=0, microsecond=0).timestamp()
     return 0.0
 
@@ -198,7 +204,7 @@ def market_paused(now):
     if os.environ.get("BOTKING_ARM_MARKET_PAUSE", "1") == "0":
         return False
     d = datetime.fromtimestamp(now, IST)
-    return d.weekday() < 5 and (9, 10) <= (d.hour, d.minute) < (15, 30)
+    return not nse_day_off(d) and (9, 10) <= (d.hour, d.minute) < (15, 30)
 
 
 def cached(now=None):

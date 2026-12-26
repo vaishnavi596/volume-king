@@ -3920,3 +3920,12 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - B700 had all five test parts green and ci-green stood on it, but the publish step for the phone bundle got a 403 from GitHub, so the whole run counted as failed. The installer has a fallback for that (the ci-green feed), but "curl | grep -q" under pipefail turned every hit into a miss (12 of 12 tries). Now the feed is read whole first and searched after, still for the full commit id; an empty or failed download stays blocked.
 - The updater's other gate lines take the first id out of the feed inside $( ) without "&&", so they are not hit by this.
 - Test: test_b701_green_feed_gate (red on 38bb9e0, green here). No app, bot or trade code touched.
+
+## B702 (26 Dec 2026, owner 12:24 "ये सबको लागू करें") - seven notes of the list, no trade rule changed
+- One NSE holiday answer: v3_equity_session_calendar.nse_day_off(). The bot's step rests on a listed holiday as on a Sunday (it could not trade there before either: the paper engine refuses outside the session), the free-ARM ask is not paused on a holiday, and Home's ARM line agrees with it.
+- Dhan's own code: every failed Dhan call keeps kind (down / refused / auth), HTTP status and DH code per lane in dhan-state.json, one log line "dhan_lane ..." when it starts, changes (once a minute at most), every 30 minutes and when it is well again. No symbol, body, message or key. Report: "Dhan का जवाब", DH| line, and the words beside quotes_fresh.
+- 08:30 warning: from 08:30 to 15:45 of a trading day Home's connection line says in red when the server's share prices are old, and why. Only while the app is open: the app has no push.
+- Share card: a cut connection or a timeout is tried again after 60 s, like "refused" (Dhan's own refusal keeps the 10-minute pace).
+- Phone Doctor: with Dhan down it names Dhan, says wait and offers (and runs) no restart; a refusal says that waiting does not help. Background / return lines, "new code" and "settings restored" are no errors any more.
+- Words: 15:30-15:45 "शेयर बंद • F&O 15:45 तक". The waiting paper order still lapses at 15:30, so that text stays.
+- Tests: test_b702_dhan_state, test_b702_day_off.

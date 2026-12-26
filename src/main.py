@@ -9028,7 +9028,7 @@ def app_main(page:ft.Page):
                              "next_action":"CHECK_GATEWAY_HTTP_STATUS_AND_SOURCE_CANDLE_TIMESTAMP"}
                             for key,value in list(scan_fetch_failure.items())[:10]
                             if isinstance(key,tuple) and len(key)==3 and isinstance(value,dict)],
-                        "recent_error_count":len(diagnostics[-30:]),
+                        "recent_error_count":len(doctor_sum.real_errors(diagnostics[-30:])),   # B702: background/return lines are no errors
                         "data_path":"Dhan → Oracle Clone Gateway → phone cache → analysis → UI",
                         "failure_inference":"Do not confuse local cache readiness with exchange-verified live data"}
                 }
@@ -9334,7 +9334,7 @@ def app_main(page:ft.Page):
                               if gen==generation},
                     now_monotonic=mono,market_open=bool(refresh_hours()),
                     outcomes={sym:row for (gen,sym),row in watch_refresh_outcomes.items() if gen==generation},
-                    recent_errors=diagnostics[-5:],
+                    recent_errors=doctor_sum.real_errors(diagnostics)[-5:],
                     skip_events=[row for row in watch_skip_events if row["generation"]==generation],
                     errors=[str(key)[:100] for key,value in display_failures.items() if value],
                     progress={"history_scan_busy":bool(dhan_history_scan_active[0]),
@@ -12965,12 +12965,13 @@ console.log('BOT KING Lightweight Charts ready');
         more=("RAM खाली %s/%s MB"%(av,rm.get("total") or "—")+(" • gw %s"%rm.get("gw") if rm.get("gw") else "")+(" • swap %s"%rm.get("swap") if rm.get("swap") else "")) if isinstance(av,int) and srv_ok else ""
         short_s="सर्वर %ss"%age if srv_ok else stxt   # B663: one short line while all is well; a problem is always written out; a tap shows everything
         short_d="Dhan" if dok else dtxt
+        warn_=str(cn.get("warn") or "")[:160] if srv_ok else ""   # B702: from 08:30 of a trading day the server says when its share prices are old, and why
         opened=bool(desk_cache.get("conn_more"))
         def flip(e):
             desk_cache["conn_more"]=not desk_cache.get("conn_more");desk_hosts_refresh("conn")
         top=ft.Row([dot(srv_ok),txt(short_s,11,GREEN if srv_ok else RED,True),dot(dok if srv_ok else None),txt(short_d,11,GREEN if (dok and srv_ok) else RED if dok is False else GOLD,True),
-                    txt("बाज़ार "+("खुला" if mk else "बंद") if mk is not None else "",11,MUTED,True),txt(rtxt,11,rcol,True)],spacing=5,wrap=True,run_spacing=0)
-        return ft.Container(content=ft.Column([top]+([txt(stxt+" • "+dtxt+(" • "+more if more else ""),11,MUTED)] if opened else []),spacing=0),
+                    txt("बाज़ार "+("खुला" if mk else "बंद") if mk is not None and not cn.get("fno") else "शेयर बंद • F&O 15:45 तक" if cn.get("fno") else "",11,MUTED,True),txt(rtxt,11,rcol,True)],spacing=5,wrap=True,run_spacing=0)
+        return ft.Container(content=ft.Column([top]+([txt(warn_,12,RED,True)] if warn_ else [])+([txt(stxt+" • "+dtxt+(" • "+more if more else ""),11,MUTED)] if opened else []),spacing=0),
                             on_click=flip,padding=ft.padding.symmetric(horizontal=6,vertical=2),bgcolor=PANEL2,border_radius=8)
     def doctor_home_strip():
         def build():
@@ -13602,7 +13603,7 @@ console.log('BOT KING Lightweight Charts ready');
                         await desk_fetch("app_heartbeat",{"id":desk_cache.setdefault("beat_id",uuid.uuid4().hex[:8]),"role":BUILD_ROLE,"ver":str(APP_VERSION),
                             "server":bool(clone_v2_gateway.connected),"phone_dhan":bool(dhan_feed.connected),"table_ok":bool(desk_cache.get("scanner")),
                             "market":bool(doctor_market_open()),"watch":str(desk_cache.get("watch_src",""))[:20],
-                            "errors":[str(x)[:90] for x in list(diagnostics[-5:])]})
+                            "errors":[str(x)[:90] for x in doctor_sum.real_errors(diagnostics)[-5:]]})
                     except Exception as exc:log_error("app_heartbeat",exc)
                 rep=await desk_fetch("paper_report",desk_cache["period"],6 if desk_cache["period"]=="day" else 4,desk_cache["mode"])
                 if rep and rep.get("ok"):desk_cache["report"]=rep

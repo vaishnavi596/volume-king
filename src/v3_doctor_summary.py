@@ -137,7 +137,7 @@ def phone_findings(master, active, ctx):
         if (er.get("scanner_fetch_failure_count") or 0) > 0 and not (ctx or {}).get("scanner_hidden") and not (ctx or {}).get("phone_scan_off"):
             out.append(_f("warn", "Scanner", "%s बार डेटा-फ़ेच फेल" % er["scanner_fetch_failure_count"], "स्कैन के दौरान डेटा नहीं मिला", "सुधारें दबाएँ", "safe_repair", "scan_fetch"))
         if (er.get("recent_error_count") or 0) > 3:
-            names = [str(x)[:70] for x in (ctx.get("recent_errors") or [])][-3:]
+            names = [str(x)[:70] for x in real_errors(ctx.get("recent_errors"))][-3:]
             out.append(_f("warn", "ऐप", "हाल की त्रुटियाँ %s" % er["recent_error_count"], "; ".join(names) or "ऐप ने कई छोटी त्रुटियाँ दर्ज कीं", "पूरी रिपोर्ट कॉपी करके भेजें (सब त्रुटियाँ उसमें हैं)", None, "recent_err"))
     w = (master or {}).get("local_analysis_workers") or {}
     if (w.get("failed") or 0) > 0 or (w.get("submission_failed") or 0) > 0:
@@ -200,6 +200,35 @@ def phone_findings(master, active, ctx):
     return out, ok
 
 
+DHAN_FAULTS = ("srv_quotes_fresh", "srv_boxes_fresh", "srv_candles", "srv_daily", "srv_chain_calls", "wl_prices", "sf_boxes", "dash_idx", "srv_tbl_old")
+DHAN_TODO = {"down": "इंतज़ार करें, Dhan के लौटते ही भाव ख़ुद चालू होंगे; कुछ दोबारा चालू न करें",
+             "refused": "दोबारा चालू करने से ठीक नहीं होगा; यह कोड रिपोर्ट में भेजें",
+             "auth": "टोकन की जाँच हर 10 मिनट में ख़ुद होती है; आधे घंटे में ठीक न हो तो Dhan ऐप में Data API प्लान देखें"}
+
+
+def dhan_state(checks):
+    """B702: the server's own word on Dhan ({"kind","code","since","text"}), None while Dhan answers."""
+    for c in checks or []:
+        if isinstance(c, dict) and isinstance(c.get("dhan"), dict) and c["dhan"].get("kind") in DHAN_TODO and c["dhan"].get("text"):
+            return c["dhan"]
+    return None
+
+
+def dhan_advice(f, dhan):
+    """A fault that only follows from Dhan's outage: name Dhan, say wait, and offer (and later run) no restart - that cannot cure it."""
+    if not dhan or f.get("key") not in DHAN_FAULTS:
+        return f
+    return dict(f, why=str(dhan["text"])[:120], todo=DHAN_TODO[dhan["kind"]], fix=None)
+
+
+# B702: lines the phone writes for its own diary, not faults: going to the background and back, a new code package waiting, settings restored
+NOT_ERRORS = (" जीवनचक्र: ", " नया कोड ", " सेटिंग्स सर्वर से वापस आईं")
+
+
+def real_errors(rows):
+    return [x for x in (rows or []) if not any(m in str(x) for m in NOT_ERRORS)]
+
+
 def server_findings(checks, market_open=False):
     """Findings from the server-report checks ([{name, ok, detail}])."""
     out, ok = [], []
@@ -222,12 +251,13 @@ def build(master=None, active=None, server_checks=None, ctx=None, now_text=""):
     ctx.setdefault("server_checks", list(server_checks or []))
     pf, pok = phone_findings(master or {}, active or {}, ctx)
     sf, sok = server_findings(server_checks, ctx.get("market_open"))
+    dhan = dhan_state(server_checks)
     seen, items = set(), []
     for f in pf + sf:
         if f["key"] in seen:
             continue
         seen.add(f["key"])
-        items.append(f)
+        items.append(dhan_advice(f, dhan))
     order = {"error": 0, "warn": 1}
     items.sort(key=lambda f: order.get(f["level"], 2))
     errors = [f for f in items if f["level"] == "error"]

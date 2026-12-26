@@ -61,6 +61,17 @@ def known_trading_holiday(now=None):
     clock=ist_clock(now)
     return clock.date().isoformat() in EQUITY_HOLIDAYS.get(clock.year,())
 
+def nse_day_off(now=None):
+    """B702: ONE answer for the server's updater, the free-ARM ask and the paper bot: True on Saturday, Sunday and a listed NSE holiday.
+    An unlisted year counts weekends only, so a missing list never makes a trading day look like a day off."""
+    clock=ist_clock(now)
+    return clock.weekday()>=5 or known_trading_holiday(clock)
+
+def fno_tail(now=None):
+    """B702: 15:30-15:45 IST of a trading day: shares are closed, F&O still trades (since 7 Dec 2026; an index option on its expiry day ends 15:30). For words only."""
+    clock=ist_clock(now)
+    return not nse_day_off(clock) and (15,30)<=(clock.hour,clock.minute)<(15,45)
+
 def equity_session_closed_detail(now=None):
     """User-facing OFF reason, never a claim that live quotes are verified.
 
@@ -76,6 +87,8 @@ def equity_session_closed_detail(now=None):
         return " • NSE/BSE trading holiday"
     if clock.weekday()>=5:
         return " • weekend"
+    if fno_tail(clock):
+        return " • शेयर बंद, F&O 15:45 तक"
     return " • outside regular market hours"
 
 def regular_equity_hours(now=None):

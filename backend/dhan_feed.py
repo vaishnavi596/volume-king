@@ -7,6 +7,7 @@ fabricated quotes. A provider token's expiry cannot be extended by this client.
 """
 import contextvars
 import json
+import logging
 import re
 from contextlib import nullcontext
 import threading
@@ -147,6 +148,121 @@ def count(lane, is429=False, now=None, why=None):
                 os.replace(path + ".tmp", path)
     except Exception:
         pass
+
+
+# B702 (26 Dec): Dhan's OWN answer per lane (q prices, c candles, ch chain). On 25 Dec every call failed for days and the log only said "502".
+# Kept beside the day's count (dhan-state.json: times, HTTP status, Dhan error code; never a symbol, body, message or key) and one log line
+# when a lane starts failing, when the code changes (once a minute at most), every 30 minutes while it lasts and when it is well again.
+_LANE_LOCK = threading.Lock()
+_LANE = {}
+_LANE_META = {"seeded": False, "saved": 0.0}
+STATE_LOG = logging.getLogger("botking.dhan.state")
+DOWN_AFTER_S, DOWN_AFTER_N, DOWN_FORGET_S = 120, 3, 3600
+
+
+def lane_of(endpoint):
+    return "q" if endpoint.startswith("/marketfeed/") else "ch" if endpoint.startswith("/optionchain") else "c"
+
+
+def error_code(http=None, body=None):
+    """'HTTP 502 DH-905': the status and Dhan's own code only; a body may hold anything, so just the known code shapes are taken."""
+    code = ""
+    try:
+        d = json.loads(body.decode("utf-8", "replace")) if isinstance(body, (bytes, bytearray)) else body
+        if isinstance(d, dict):
+            for v in [d.get("errorCode"), d.get("error_code")] + (list(d["data"]) if isinstance(d.get("data"), dict) else []):
+                if isinstance(v, (str, int)) and re.fullmatch(r"DH-\d{3}|\d{3}", str(v)):
+                    code = str(v)
+                    break
+    except Exception:
+        code = ""
+    return " ".join(x for x in ("HTTP %d" % http if isinstance(http, int) else "", code) if x)
+
+
+def _state_path():
+    p = _count_path()
+    return os.path.join(os.path.dirname(p) or ".", "dhan-state.json") if p else None
+
+
+def note_answer(lane, kind="", code="", now=None):
+    """One finished Dhan call: kind '' = a good answer, down = Dhan's side (5xx, no connection, broken answer), refused = Dhan says no (4xx),
+    auth = token / plan. A 429 is not noted here (it has its own count). Never raises."""
+    try:
+        now = now or time.time()
+        path = _state_path()
+        said = None
+        with _LANE_LOCK:
+            if not _LANE_META["seeded"]:   # a restart must not forget since when it fails
+                _LANE_META["seeded"] = True
+                if path and os.path.exists(path):
+                    with open(path, encoding="utf-8") as fh:
+                        for k, v in (json.load(fh).get("lanes") or {}).items():
+                            if k in ("q", "c", "ch") and isinstance(v, dict):
+                                _LANE[k] = {x: v[x] for x in ("ok", "at", "since", "n", "kind", "code", "said") if x in v}
+            r = _LANE.setdefault(lane, {})
+            change = False
+            if not kind:
+                if r.get("n"):
+                    change = True
+                    if r["n"] >= DOWN_AFTER_N:
+                        said = "dhan_lane %s well again after %d s (%d failed calls, last %s)" % (lane, now - r.get("since", now), r["n"], r.get("code") or r.get("kind"))
+                    for x in ("at", "since", "n", "kind", "code"):
+                        r.pop(x, None)
+                r["ok"] = int(now)
+            else:
+                change = r.get("code") != code or r.get("kind") != kind
+                r.update(at=int(now), since=r.get("since") or int(now), n=int(r.get("n") or 0) + 1, kind=kind, code=code)
+                if now - (r.get("said") or 0) >= (60 if change else 1800):
+                    r["said"] = int(now)
+                    said = "dhan_lane %s failing kind=%s code=%s failed=%d since=%s" % (
+                        lane, kind, code or "-", r["n"], time.strftime("%d %b %H:%M", time.gmtime(r["since"] + 19800)))
+            due = path and now - _LANE_META["saved"] >= (5 if change else 60)
+            if due:
+                _LANE_META["saved"] = now
+                snap = json.dumps({"at": int(now), "lanes": _LANE}, separators=(",", ":"))
+        if said:
+            STATE_LOG.warning(said)
+        if due:
+            tmp = "%s.%d.tmp" % (path, threading.get_ident())
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(snap + "\n")
+            os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def state_verdict(state, now):
+    """None = Dhan answers (or nothing was asked lately), else {"kind","code","since","ok"}: the price lane fails, or both candles and chains do."""
+    try:
+        lanes = (state or {}).get("lanes") or {}
+        bad = {}
+        for k, r in lanes.items():
+            if (isinstance(r, dict) and int(r.get("n") or 0) >= DOWN_AFTER_N and now - r["since"] >= DOWN_AFTER_S and 0 <= now - r["at"] <= DOWN_FORGET_S):
+                bad[k] = r
+        r = bad.get("q") or (bad.get("ch") if "ch" in bad and "c" in bad else None)
+        return {"kind": str(r.get("kind")), "code": str(r.get("code") or ""), "since": int(r["since"]), "ok": lanes[("q" if "q" in bad else "ch")].get("ok")} if r else None
+    except Exception:
+        return None
+
+
+def state_read(base):
+    try:
+        with open(os.path.join(str(base), "dhan-state.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def verdict_words(v, now):
+    """Hindi, one short sentence for Home, the report and the Doctor."""
+    if not v:
+        return ""
+    h = max(0, int(now - v["since"])) / 3600.0
+    age = "%d घंटे से" % h if h >= 1 else "%d मिनट से" % (h * 60)
+    code = " (%s)" % v["code"] if v.get("code") else ""
+    return {"down": "Dhan ख़ुद जवाब नहीं दे रहा%s, %s" % (code, age), "refused": "Dhan मना कर रहा है%s, %s" % (code, age),
+            "auth": "Dhan टोकन या डेटा प्लान नहीं मान रहा%s, %s" % (code, age)}.get(v.get("kind"), "")
 
 
 class RejectDhanRedirect(urllib.request.HTTPRedirectHandler):
@@ -342,6 +458,11 @@ class DhanFeed:
             result = json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
+                try:
+                    _raw = exc.read(2000)
+                except Exception:
+                    _raw = b""
+                note_answer(lane_of(endpoint), "auth", error_code(exc.code, _raw))
                 raise DhanFeedError("Dhan token expired or data access not entitled") from None
             if exc.code == 429:
                 _why = None
@@ -379,21 +500,29 @@ class DhanFeed:
                 raise _rl from None
             category = ("upstream_http_5xx" if 500 <= exc.code < 600
                         else "upstream_http_4xx")
+            _raw = b""
             try:
-                body_detail = _error_fields(exc.read(2000))
+                _raw = exc.read(2000)
+                body_detail = _error_fields(_raw)
             except Exception:
                 body_detail = ""
+            note_answer(lane_of(endpoint), "down" if exc.code >= 500 else "refused", error_code(exc.code, _raw))   # B702
             raise DhanUpstreamError(category, detail="HTTP %s %s" % (exc.code, body_detail)) from None
         except (urllib.error.URLError, TimeoutError):
+            note_answer(lane_of(endpoint), "down", "कनेक्शन नहीं")   # B702
             raise DhanUpstreamError("upstream_transport", "Dhan market data request failed") from None
         except (ValueError, UnicodeError):
+            note_answer(lane_of(endpoint), "down", "अधूरा जवाब")   # B702
             raise DhanUpstreamError("upstream_payload", "Dhan market data request failed") from None
         if not isinstance(result, dict):
+            note_answer(lane_of(endpoint), "down", "अधूरा जवाब")
             raise DhanUpstreamError("upstream_payload", "Invalid Dhan response")
         if result.get("errorCode") or result.get("errorType"):
+            note_answer(lane_of(endpoint), "refused", error_code(None, result))   # B702
             raise DhanUpstreamError("upstream_rejection",
                                     "Dhan rejected market data request; check entitlement and instrument",
                                     detail=_error_fields(result))
+        note_answer(lane_of(endpoint))   # B702
         return result
 
     def batch_ltp(self, instruments):

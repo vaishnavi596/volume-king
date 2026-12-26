@@ -134,6 +134,37 @@ except ImportError:
     known_trading_holiday = None
 
 
+def morning_price_warning(now, at, verdict_text="", holiday=None):
+    """B702 (26 Dec): one line for Home from 08:30 to 15:45 of a trading day when the server's share prices are old (closed cadence is 5 minutes,
+    so more than 15 minutes = they do not come; after 09:20 more than 3 minutes), else "". Shown only: nothing restarts, no order rule changes."""
+    ist = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
+    m = ist.hour * 60 + ist.minute
+    holiday = known_trading_holiday if holiday is None else holiday
+    if ist.weekday() >= 5 or not 8 * 60 + 30 <= m < 15 * 60 + 45 or (holiday is not None and holiday(ist)):
+        return ""
+    age = now - at if isinstance(at, (int, float)) and at > 0 else None
+    if age is not None and age <= (180 if 9 * 60 + 20 <= m < 15 * 60 + 30 else 900):
+        return ""
+    old = ("%d घंटे" % (age / 3600) if age >= 3600 else "%d मिनट" % (age / 60)) if age is not None else ""
+    return "⚠ शेयर भाव " + (old + " पुराने" if old else "नहीं आए") + (" • " + verdict_text if verdict_text else "")
+
+
+_QUOTES_AT = {"m": None, "at": None}
+
+
+def quotes_at(base):
+    """The time written in quotes-latest.json; the file is read again only when it changed."""
+    p = os.path.join(base, "quotes-latest.json")
+    try:
+        m = os.stat(p).st_mtime
+        if _QUOTES_AT["m"] != (p, m):
+            with open(p, encoding="utf-8") as fh:
+                _QUOTES_AT.update(at=json.load(fh).get("at"), m=(p, m))
+        return _QUOTES_AT["at"]
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def regular_session_now():
     """True during NSE regular hours (IST weekdays 09:15-15:35, never on a listed NSE holiday)."""
     ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
@@ -1758,6 +1789,25 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 _ds = (getattr(_f, "st", None) or {}).get("down_since")
                 out["feed"] = _ds is None
                 out["feed_down"] = int(now - _ds) if _ds is not None else None
+        except Exception:
+            pass
+        try:   # B702: 15:30-15:45 the strip says that F&O still trades
+            from v3_equity_session_calendar import fno_tail
+            out["fno"] = bool(fno_tail(datetime.fromtimestamp(now, timezone.utc)))
+        except Exception:
+            pass
+        try:   # B702: Dhan's own state and the 08:30 warning for old share prices (words are made here, the phone only shows them)
+            try:
+                from . import dhan_feed as _dfs
+            except ImportError:
+                import dhan_feed as _dfs
+            _bs = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+            _vd = _dfs.state_verdict(_dfs.state_read(_bs), now)
+            if _vd:
+                out["dhan"] = dict(_vd, text=_dfs.verdict_words(_vd, now))
+            _wn = morning_price_warning(now, quotes_at(_bs), _dfs.verdict_words(_vd, now))
+            if _wn:
+                out["warn"] = _wn
         except Exception:
             pass
         try:   # B640 (owner 21 Dec): the Home connection strip also shows the server's free RAM (like the crypto page line)

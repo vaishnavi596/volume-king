@@ -17,13 +17,33 @@ IST = timezone(timedelta(hours=5, minutes=30))
 PAUSE_ON = os.environ.get("BOTKING_ARM_MARKET_PAUSE", "1") != "0"
 
 
+CALENDARS = ("/home/opc/botking-clone-v2-runtime", os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__") or ".")), "..", "src"))
+
+
+def day_off(d):
+    """B702: weekend or a listed NSE holiday, from the server's one list (v3_equity_session_calendar); without the list only weekends."""
+    if d.weekday() >= 5:
+        return True
+    for path in CALENDARS:
+        if os.path.isfile(os.path.join(path, "v3_equity_session_calendar.py")):
+            sys.path.insert(0, path)
+            try:
+                from v3_equity_session_calendar import nse_day_off
+                return bool(nse_day_off(d))
+            except Exception:
+                return False
+            finally:
+                sys.path.remove(path)
+    return False
+
+
 def market_pause_left(now=None):
     """B565 (owner 14 Dec): seconds left in the market-hours pause (Mon-Fri 09:10-15:30 IST), else 0.
     The retry does not run then, so its ~60 MB (the oci library) never sits in RAM next to the trading services."""
     if not PAUSE_ON:
         return 0
     d = datetime.fromtimestamp(now if now is not None else time.time(), IST)
-    if d.weekday() >= 5:
+    if day_off(d):
         return 0
     start = d.replace(hour=9, minute=10, second=0, microsecond=0)
     end = d.replace(hour=15, minute=30, second=0, microsecond=0)

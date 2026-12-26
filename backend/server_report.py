@@ -284,7 +284,12 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     q = _json(base / "quotes-latest.json") or {}
     qa = int(now - q["at"]) if isinstance(q.get("at"), (int, float)) else None
     lines.append("भाव: %s नाम • %s सेकंड पुराना" % (q.get("count", "?"), qa if qa is not None else "?"))
-    check("quotes_fresh", qa is not None and (qa <= 20 if market_open else qa <= 900), "age=%s" % qa)
+    _dv = _dhan_verdict(base, now)   # B702: Dhan's own answer (its code), so an outage there is not read as a fault here
+    if _dv:
+        lines.append("Dhan का जवाब: %s • पिछला सही जवाब %s" % (_dv["text"], time.strftime("%d %b %H:%M", time.gmtime(_dv["ok"] + 19800)) if _dv.get("ok") else "पता नहीं"))
+    check("quotes_fresh", qa is not None and (qa <= 20 if market_open else qa <= 900), "age=%s" % qa + (" • " + _dv["text"] if _dv else ""))
+    if _dv:
+        checks[-1]["dhan"] = _dv
     # B700: the crypto engine and the two Delta Demo services write their state every 5-30 s; older than 5 minutes = that service stands still.
     # Only told (page, report, Doctor): nothing restarts by itself for these
     for _nm, _dir, _hi in SERVICE_STATES:
@@ -1022,6 +1027,18 @@ def _m9_lines(base, now):
         return ["M9|पढ़ नहीं सके (%s)" % type(exc).__name__]
 
 
+def _dhan_verdict(base, now):
+    try:
+        try:
+            from . import dhan_feed as df
+        except ImportError:
+            import dhan_feed as df
+        v = df.state_verdict(df.state_read(base), now)
+        return dict(v, text=df.verdict_words(v, now)) if v else None
+    except Exception:
+        return None
+
+
 def _dh_line(base, now):
     """B586 S5: today's real Dhan REST calls per lane (q quote, c candles, ch chain) /their 429s, requests answered from live ticks (ws),
     the busiest minute and the first/last 429 - from the gateway's dhan-count.json."""
@@ -1045,7 +1062,8 @@ def _dh_line(base, now):
     return "DH|q %s/%s|c %s/%s|ch %s/%s|ws %s|पीक %s@%s|429 %s-%s%s|@%s" % (
         n.get("q", 0), e.get("q", 0), n.get("c", 0), e.get("c", 0), n.get("ch", 0), e.get("ch", 0), n.get("wq", 0),
         pm[1], pm[0], d.get("first429") or "-", d.get("last429") or "-", _by, _hm(d.get("at", now))) + (
-        ("|429क्यों " + " ".join("%s:%s" % (k, v) for k, v in sorted((d.get("ec") or {}).items(), key=lambda kv: -kv[1])[:8])) if d.get("ec") else "")   # B648
+        ("|429क्यों " + " ".join("%s:%s" % (k, v) for k, v in sorted((d.get("ec") or {}).items(), key=lambda kv: -kv[1])[:8])) if d.get("ec") else "") + (   # B648
+        (lambda v: "|जवाब %s %s %s से" % (v["kind"], v["code"] or "-", time.strftime("%d%b %H:%M", time.gmtime(v["since"] + 19800))) if v else "")(_dhan_verdict(base, now)))   # B702
 
 
 def _up_rows(base, day0):
