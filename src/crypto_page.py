@@ -1171,21 +1171,33 @@ class CryptoPanel:
                         self.t("%s (%s%%)" % (_m(pn), _f(po.get("net"))), 16, c["MUTED"] if pn is None else c["GREEN"] if pn >= 0 else c["RED"], True)],
                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 two("घुसा", _px(po.get("px")), "कब", _when(po.get("t"))), two("स्टॉप", _px(po.get("stop")), "टारगेट", _px(po.get("tgt"))),
-                two("सबसे अच्छा", _f(po.get("best")) + "%", "समय बचा", "%d दिन %d घंटे" % (left // 86400, left % 86400 // 3600))], spacing=2),
+                two("अभी", _px(r.get("px")), "समय बचा", "%d दिन %d घंटे" % (left // 86400, left % 86400 // 3600)),
+                ft.Row([self.t("स्टॉप", 11, c["MUTED"]), ft.Container(content=ft.ProgressBar(value=self.gold_way(po, r.get("px")), color=c["GOLD"], bgcolor=c["BORDER"], height=6), expand=1),
+                        self.t("टारगेट", 11, c["MUTED"])], spacing=6)], spacing=2),
                 padding=6, border_radius=6, bgcolor=c["PANEL2"]))
         elif ready:
             rows.append(self.t(("इंतज़ार: " + str(g.get("wait_text") or "—")) if cfg.get("on") else "नियम बंद है, नया सौदा नहीं लिखा जाएगा", 13, c["WHITE"] if cfg.get("on") else c["RED"], True))
         if ready and g.get("err"):
             rows.append(self.t("आख़िरी जाँच में गड़बड़: %s • अपने-आप फिर कोशिश" % g["err"], 11, c["GOLD"]))
         n, net = int(tot.get("n") or 0), float(tot.get("net") or 0)
-        rows.append(self.t("%s से • सौदे %d • जीते %s • नेट %s • सबसे बुरा %s • $%s का सौदा, ख़र्च काटकर" % (
-            _when(g.get("since")), n, "%d (%d%%)" % (tot.get("win") or 0, round(100.0 * (tot.get("win") or 0) / n)) if n else "0", _m(net), _m(tot.get("worst")), num(cfg.get("size"))),
-            12, c["GREEN"] if net > 0 else c["RED"] if net < 0 else c["MUTED"], True))
+        rows.append(ft.Row([tile("सौदे", str(n), "TP %s • स्टॉप %s" % (tot.get("tp", 0), tot.get("stops", 0)), c["WHITE"]),
+                            tile("जीते", "%d%%" % round(100.0 * (tot.get("win") or 0) / n) if n else "—", "%s सौदे" % (tot.get("win") or 0), c["WHITE"]),
+                            tile("नेट", _m(net), "$%s के सौदे" % num(cfg.get("size")), c["GREEN"] if net > 0 else c["RED"] if net < 0 else c["WHITE"]),
+                            tile("सबसे बुरा", _m(tot.get("worst")), "एक सौदा", c["WHITE"])], spacing=4))
+        rows.append(self.t("रिकॉर्ड %s से • ख़र्च 0.14%% हर सौदे में कटा हुआ" % _when(g.get("since")), 11, c["MUTED"]))
         old = [self.t("%s %s %s → %s %s • %s %s" % (_when(x.get("t0")), "LONG" if x.get("side") == "L" else "SHORT", _px(x.get("px")), _when(x.get("t")), _px(x.get("exit")),
                                                    GR_WHY.get(x.get("why"), x.get("why")), _m(x.get("pnl"))), 12, c["GREEN"] if (x.get("pnl") or 0) > 0 else c["RED"]) for x in reversed(g.get("recent") or [])]
         rows.append(self.fold("gr_closed", self.t("बंद सौदे (%d)" % n, 13, c["GOLD"], True), old or [self.t("अभी कोई बंद सौदा नहीं", 12, c["MUTED"])]))
         rows.append(self.fold("gr_set", self.t("गोल्ड नियम की सेटिंग", 13, c["GOLD"], True), [self.gold_form(cfg)]))
         return ft.Container(content=ft.Column(rows, spacing=4), padding=8, border_radius=8, bgcolor=c["PANEL"], border=ft.border.all(1, c["GOLD"]))
+
+    @staticmethod
+    def gold_way(po, px):
+        """0 = at the stop, 1 = at the target"""
+        try:
+            return max(0.0, min(1.0, (float(px) - po["stop"]) / (po["tgt"] - po["stop"])))
+        except (TypeError, ValueError, KeyError, ZeroDivisionError):
+            return 0.0
 
     def gold_form(self, cfg):
         ft, c = self.ft, self.c
