@@ -13,7 +13,7 @@ from metal_hedge_backtest import candles  # noqa: E402
 
 FEE, MAKER, LEV, BASE, TP = 0.0005, 0.0002, 10.0, 4.0, 1.6
 OWNER = [1, 2, 3, 4] + [b + x for b in (5, 10, 15, 20, 25, 30) for x in (1.25, 2.5, 3.75)]
-STEPS = [5, 10, 15, 20, 25, 30, 35, 40]
+STEPS = [5, 10, 15, 20, 25, 30, 35, 40, 50, 60]
 
 
 def sizes(n, mult):
@@ -183,7 +183,7 @@ def main():
         for x in candles("FUNDING:" + sym, "1h", 3600, days):
             fund.setdefault((x[0] // 28800) * 28800, x[4])
         print("DATA %s %d %s -> %s" % (coin, len(bars), time.strftime("%Y-%m-%d", time.gmtime(bars[0][0])), time.strftime("%Y-%m-%d", time.gmtime(bars[-1][0]))), flush=True)
-        for th in (40.0, 35.0, 25.0, 20.0):
+        for th in (5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 50.0, 60.0):
             moves, ext, ext_t, dirn = [], bars[0][4], bars[0][0], 0
             hi, hi_t, lo, lo_t = bars[0][2], bars[0][0], bars[0][3], bars[0][0]
             for t, o, h, l, c in bars:
@@ -195,7 +195,11 @@ def main():
                 elif dirn <= 0 and h >= lo * (1 + th / 100):
                     moves.append(("rise", time.strftime("%Y-%m-%d", time.gmtime(lo_t)), time.strftime("%Y-%m-%d", time.gmtime(t)), round((t - lo_t) / 86400, 1), round(lo, 4)))
                     dirn, hi, hi_t = 1, h, t
-            print("MARKET %s %.0f%%: %d moves %s" % (coin, th, len(moves), moves), flush=True)
+            fl = [m for m in moves if m[0] == "fall"]
+            rs = [m for m in moves if m[0] == "rise"]
+            byy = lambda ms, y: sum(1 for m in ms if m[2][:4] == y)
+            print("MARKET %s %.0f%%: falls %d (2025 %d, 2026 %d) rises %d (2025 %d, 2026 %d)%s" % (coin, th, len(fl), byy(fl, "2025"), byy(fl, "2026"),
+                  len(rs), byy(rs, "2025"), byy(rs, "2026"), (" | " + str(moves)) if th >= 35 else ""), flush=True)
         for name in VARIANTS:
             r = run(bars, fund, name)
             print("ROW %s %s: net %.0f | both sides money %.0f | fall %.0f" % (coin, name, r["net"], r["most_both"], r["fall"]), flush=True)
