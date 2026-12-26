@@ -3920,3 +3920,9 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - B700 had all five test parts green and ci-green stood on it, but the publish step for the phone bundle got a 403 from GitHub, so the whole run counted as failed. The installer has a fallback for that (the ci-green feed), but "curl | grep -q" under pipefail turned every hit into a miss (12 of 12 tries). Now the feed is read whole first and searched after, still for the full commit id; an empty or failed download stays blocked.
 - The updater's other gate lines take the first id out of the feed inside $( ) without "&&", so they are not hit by this.
 - Test: test_b701_green_feed_gate (red on 38bb9e0, green here). No app, bot or trade code touched.
+
+## B702 (26 Dec 2026, owner 12:13 idea, 12:24 "अभी जो आपको जोड़ना है सुधार के लिए, या अभी जो जोड़ना है रिपोर्ट के लिए, वो सब करें, आप रुके नहीं") - record line "3% पर चालू, 0.5% लौटे" (record only)
+- New followed record L3 for each trade of the old bot from Mon 28 Dec: same entry, stop 7%, target 5%, 15:15; once the option is 3% up, out as soon as it is 0.5 points (of the entry) below its best, booked at the price seen. Duel key "lk", in duel-days.jsonl, on the journal row (l3).
+- Home: its row under "स्टॉप 10 / टारगेट 7" ("28 दिसं से" until its first trade) with a one-line note; the past table has its 11-24 Dec estimate (246 trades, -12,371, worst day -6,554; profit-lock-study-2026-12-26.md).
+- Full report: M9D gets "ताला3/0.5" (today and total); new M9L line, day by day from duel-days.jsonl (trades, wins, net after Rs 50, how many ended by the lock).
+- The real bot's trades and rules are not changed; no old record touched.

@@ -1013,13 +1013,45 @@ def _m9_lines(base, now):
         du = (_json(rt / "paper_state.json.auto.json") or {}).get("duel")
         if isinstance(du, dict):
             cell = []
-            for name, k in (("सीधा", "o"), ("उल्टा5/5", "r"), ("नियम-रोका", "b"), ("स्टॉप15/5", "w"), ("5मिनट", "x"), ("स्टॉप10/5", "p"), ("स्टॉप10/7", "q")):
+            for name, k in (("सीधा", "o"), ("उल्टा5/5", "r"), ("नियम-रोका", "b"), ("स्टॉप15/5", "w"), ("5मिनट", "x"), ("स्टॉप10/5", "p"), ("स्टॉप10/7", "q"), ("ताला3/0.5", "lk")):
                 v, t = [x for x in (du.get(k) or {}).values() if mp.num(x)], (du.get("tot") or {}).get(k) or [0, 0, 0]
                 cell.append("%s n%d w%d %+d कुल n%d w%d %+d" % (name, len(v), sum(1 for x in v if x > 0), round(sum(v)), t[0] + len(v), t[1] + sum(1 for x in v if x > 0), round(t[2] + sum(v))))
             out.append("M9D|%s|%s|%s से" % (str(du.get("d") or "-")[5:], "|".join(cell), str(du.get("since") or "-")[5:]))
+            out.append(_lock_days(rt))   # B702
         return out
     except Exception as exc:
         return ["M9|पढ़ नहीं सके (%s)" % type(exc).__name__]
+
+
+def _lock_days(rt, keep=10):
+    """B702: the lock record line (3% up, out 0.5 points back from the best) day by day, from duel-days.jsonl (one line per finished record, append-only).
+    M9L|DD-MM nN wW नेट ±X|... (last days first). Only the file's last 4 MB are read."""
+    try:
+        p = Path(rt) / "duel-days.jsonl"
+        with open(p, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 4 * 1024 * 1024))
+            raw = fh.read().decode("utf-8", "replace").splitlines()
+        days = {}
+        for ln in raw:
+            if '"L3"' not in ln:
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            pnl = (r.get("x") or [None] * 4)[3]
+            if r.get("kind") != "L3" or not isinstance(pnl, (int, float)):
+                continue
+            d = days.setdefault(r.get("d") or "-", [0, 0, 0.0, 0])
+            d[0] += 1; d[1] += pnl > 0; d[2] += pnl; d[3] += (r.get("x") or [None] * 3)[2] == "LOCK"
+        if not days:
+            return "M9L|ताला3/0.5|अभी कोई दिन नहीं (28 दिसं से)"
+        return "M9L|ताला3/0.5|" + "|".join("%s n%d w%d नेट %+d ताले%d" % (d[8:10] + "-" + d[5:7], v[0], v[1], round(v[2]), v[3]) for d, v in sorted(days.items(), reverse=True)[:keep])
+    except FileNotFoundError:
+        return "M9L|ताला3/0.5|अभी कोई दिन नहीं (28 दिसं से)"
+    except Exception as exc:
+        return "M9L|पढ़ नहीं सके (%s)" % type(exc).__name__
 
 
 def _dh_line(base, now):
