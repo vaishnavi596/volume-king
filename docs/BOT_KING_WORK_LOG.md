@@ -3943,3 +3943,6 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 4. ops/ota_publish.sh (used by the B3 gate): the phone package is uploaded beside the old one, read back, then swapped by name; the old files go last. The release is never deleted (26 Dec 00:34: old one deleted, new one refused with 403, none left).
 Bench: tests/test_b703_half_done_update.py runs the REAL updater and installer in a box (cut download, failed copy, kill -9, refused restart, sick service, holiday, daytime); tests/test_b703_ota_publish.py refuses every single GitHub call in turn.
 Left as decided earlier: a failed download of crypto_engine / delta_demo / delta_rules / momentum_paper skips only that part, and it stays old until the next update.
+
+## B705 (26 Dec 2026) - Demo account C on isolated margin by itself (Delta testnet only)
+Report: "gold HTTP_400 trading_not_allowed_on_current_margin_mode". When Delta refuses the BTC / gold opening order with a margin mode reason, delta_rules changes account C to isolated (PUT /v2/users/margin_mode), at most once an hour, and writes the result in the Demo events; if Delta refuses the change too, the event says to do it by hand. Not yet seen against the real testnet. Test: tests/test_b705_margin_mode.py.

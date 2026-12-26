@@ -508,6 +508,10 @@ class Client:
         return None
 
     # -- writes (testnet only)
+    def set_margin_mode(self, uid, mode="isolated"):
+        """B705: change this Demo account's margin mode (Delta: PUT /v2/users/margin_mode)"""
+        return self.request("PUT", "/v2/users/margin_mode", body={"margin_mode": mode, "subaccount_user_id": str(uid)})
+
     def set_leverage(self, pid, lev):
         return self.request("POST", "/v2/products/%s/orders/leverage" % pid, body={"leverage": int(lev)})
 

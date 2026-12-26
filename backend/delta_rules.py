@@ -327,6 +327,7 @@ class Rules:
         self.products, self.px, self.err = {}, {}, {}
         self.key_err = {"A": None, "B": None, "C": None}
         self.key_ok_c, self.mode_c, self.mode_c_at, self.lev_note = 0, None, 0, {"btc": "", "gold": ""}
+        self.mode_fix_at = 0
         self.settings = clean_settings(dd._read(os.path.join(self.dir, "settings.json"), {}))
         self._h4mt = None
         self._h4 = {}
@@ -531,6 +532,21 @@ class Rules:
                 return not m["pos"]
         return True
 
+    def fix_mode(self, c):
+        """B705 (owner 26 Dec "Auto karo"): Demo account C to isolated margin, at most once an hour; both results are written down"""
+        if self.now() - self.mode_fix_at < 3600:
+            return
+        self.mode_fix_at = self.now()
+        try:
+            uid = (c.balance() or {}).get("uid")
+            if not uid:
+                raise dd.DeltaError("खाता id नहीं मिला")
+            c.set_margin_mode(uid)
+            self.mode_c, self.mode_c_at = "isolated", self.now()
+            self.note("खाता C: margin mode Isolated किया (अपने-आप)")
+        except Exception as exc:
+            self.note("⚠ खाता C margin mode नहीं बदला (%s): Demo साइट पर हाथ से बदलें" % str(exc)[:40])
+
     def open(self, k, side, size, stop_px):
         """market in, then the stop at once (and the target for gold); a stop Delta refuses twice closes the position again"""
         c, p = self.c[k], self.products[k]
@@ -556,7 +572,12 @@ class Rules:
         t0 = int(self.now())
         op = self.m[k]["opening"] = {"side": side, "size": size, "stop": stop_px, "t0": t0}
         self.save()   # B700: noted on disk before the order, so a lost answer or a restart never leaves a trade without its stop
-        c.place(pid, size, "buy" if side > 0 else "sell", order_type="market_order", tag=("bko%s%d" % (k[:2], t0))[:32])
+        try:
+            c.place(pid, size, "buy" if side > 0 else "sell", order_type="market_order", tag=("bko%s%d" % (k[:2], t0))[:32])
+        except dd.DeltaError as exc:   # B705: a portfolio account does not trade gold: put account C on isolated, the next loop tries again
+            if "margin_mode" in str(exc):
+                self.fix_mode(c)
+            raise
         ps = c.position(pid)
         if not ps["size"]:   # maybe Delta shows it a moment late: "opening" stays, the next loop takes it over with its stop or drops it (settle)
             self.m[k]["note"] = "ऑर्डर गया, Delta की पुष्टि का इंतज़ार"
