@@ -16,6 +16,7 @@ on:
       - ops/ideas_study.py
       - ops/owner_ladder_study.py
       - ops/owner_ladder2_study.py
+      - ops/sol_grid_study.py
       - .github/workflows/sol-warning-backtest.yml
 permissions:
   contents: read
@@ -28,7 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python ops/owner_ladder2_study.py
+      - run: python ops/sol_grid_study.py
       - uses: actions/upload-artifact@v4
         with:
           name: sol-warning-backtest
