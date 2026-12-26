@@ -1,6 +1,6 @@
 """26 Dec study 3: the owner's 4+3 rule (averages at 1, 2, 3, 4 %, then +1.25, +2.5, +3.75 % in every further 5 % band) with equal
 whole-contract averages: first 1 (or 2) contracts, 1 contract each average, up to the band of the last stop. Targets 1.0/1.3/1.6/2.0 %
-from the average, last stop 15/20/25/30/35 % from the first entry. SOL 1 contract = 1 SOL, BTC = 0.001 BTC, ETH = 0.01 ETH (ETH run with
+from the average, last stop 10/15/20/25/30/35 % from the first entry. SOL 1 contract = 1 SOL, BTC = 0.001 BTC, ETH = 0.01 ETH (ETH run with
 4 contracts per order so its size is near SOL's). 10x. Delta India 5-minute prices, 2 years, both sides at once, fees 0.05 % taker
 (open, TP close, stop) and 0.02 % maker (averages), 8-hourly funding, 30 min pause after a stop. Money: "need" = margin + open loss
 (what a Cross account, or resting average orders, take); "alive" = open loss + 0.5 % maintenance (what keeps an isolated position with
@@ -136,7 +136,7 @@ def main():
         print("DATA %s %d last %.4f" % (coin, len(bars), bars[-1][4]), flush=True)
         for first in (1, 2):
             for tp in (1.0, 1.3, 1.6, 2.0):
-                for stop in (15, 20, 25, 30, 35):
+                for stop in (10, 15, 20, 25, 30, 35):
                     r = run(bars, fund, cv * mult, first, 1, tp, stop)
                     a, b = r["y"]["2025"], r["y"]["2026"]
                     print("ROW %s f%d tp%.1f st%d: 2025 %.0f (tp %d st %d fee %.0f fund %.0f worst %.0f) | 2026 %.0f (tp %d st %d fee %.0f fund %.0f worst %.0f) | open now %.0f | side need %.0f alive %.0f both %.0f | early %d/%d" % (
