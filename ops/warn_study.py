@@ -89,8 +89,9 @@ def signals(bars):
 
 
 class Side:
-    def __init__(self, s, cv, warn, act, p, rng):
+    def __init__(self, s, cv, warn, act, p, rng, hold_side="both", usd=None):
         self.s, self.cv, self.warn, self.act, self.p, self.rng = s, cv, warn, act, p, rng
+        self.hold_side, self.usd = hold_side, usd
         self.sgn = 1 if s == "L" else -1
         self.q = self.cost = 0.0
         self.p0 = None
@@ -112,9 +113,10 @@ class Side:
         return (1 - px / self.p0) * 100 if self.s == "L" else (px / self.p0 - 1) * 100
 
     def fill(self, t, px, rate):
-        self.q += self.cv
-        self.cost += self.cv * px
-        f = self.cv * px * rate
+        qty = self.usd / px if self.usd else self.cv
+        self.q += qty
+        self.cost += qty * px
+        f = qty * px * rate
         self.add(self.fees, yr(t), f)
         self.add(self.booked, yr(t), -f)
 
@@ -136,7 +138,7 @@ class Side:
         self.add(self.fees, yr(t), f)
         self.add(self.booked, yr(t), g - f)
         self.out.append({"y": y, "why": why, "net": g - f, "warned": self.warned, "ten": self.seen10, "deep": self.deep,
-                         "days_w": (t - self.t_w) / 86400 if self.t_w else 0.0, "wworst": self.wworst})
+                         "days_w": (t - self.t_w) / 86400 if self.t_w else 0.0, "wworst": self.wworst, "side": self.s})
         self.wait = t + (0 if why == "tp" else 1800)
         self.q = self.cost = 0.0
         self.p0 = None
@@ -145,8 +147,10 @@ class Side:
         w1L, w1S, lo7, hi7 = sig
         if self.warn == "W1":
             return w1L[i] if self.s == "L" else w1S[i]
-        if self.warn in ("T10", "T15"):
-            return self.used(bars_c(self, h, l)) >= (10 if self.warn == "T10" else 15)
+        if self.hold_side == "L" and self.s == "S":
+            return False
+        if self.warn in ("T10", "T15", "T20"):
+            return self.used(bars_c(self, h, l)) >= int(self.warn[1:])
         if self.warn == "W2":
             if self.s == "L":
                 return lo7[i] is not None and l < lo7[i]
@@ -161,7 +165,7 @@ class Side:
         worst = l if self.s == "L" else h
         best = h if self.s == "L" else l
         hit = (lambda p: worst <= p) if self.s == "L" else (lambda p: worst >= p)
-        stop_avg = self.warned and self.act in ("a", "b15", "b20", "w", "w20")
+        stop_avg = self.warned and self.act in ("a", "b15", "b20", "w", "w20", "h65")
         while not stop_avg and self.n < len(LV) and hit(self.at(LV[self.n])):
             self.fill(t, self.at(LV[self.n]), MAKER)
             self.n += 1
@@ -169,7 +173,7 @@ class Side:
         sp = self.at(self.stop)
         self.need = max(self.need, self.cost / LEV + max(0.0, -self.upnl(sp if hit(sp) else worst)))
         if hit(sp):
-            self.close(t, sp, "stop" if self.stop == STOP else "cut")
+            self.close(t, sp, "stop" if self.stop == STOP else ("hold65" if self.stop == 65.0 else "cut"))
             return
         if self.warned:
             self.wworst = min(self.wworst, self.upnl(worst))
@@ -183,13 +187,15 @@ class Side:
         if self.used(c) >= 10 and not self.warned:
             first10 = not self.seen10
             self.seen10 = True
-            w = self.warn_now(i, h, l, sig) if self.warn in ("W1", "W2", "T10", "T15") else (first10 and self.warn in ("R1", "R2") and self.rng.random() < self.p)
+            w = self.warn_now(i, h, l, sig) if self.warn in ("W1", "W2", "T10", "T15", "T20") else (first10 and self.warn in ("R1", "R2") and self.rng.random() < self.p)
             if w:
                 self.warned = True
                 self.t_w = t
                 self.wworst = self.upnl(c)
                 if self.act in ("w", "w20"):
                     self.stop = 1e9
+                elif self.act == "h65":
+                    self.stop = 65.0
                 if self.act == "b15":
                     self.stop = 15.0
                 elif self.act == "b20":
@@ -203,9 +209,9 @@ class Side:
             self.seen10 = True
 
 
-def run(bars, fund, sig, cv, warn, act, p=0.0, seed=1):
+def run(bars, fund, sig, cv, warn, act, p=0.0, seed=1, hold_side="both", usd=None):
     rng = random.Random(seed)
-    sides = [Side(s, cv, warn, act, p, rng) for s in ("L", "S")]
+    sides = [Side(s, cv, warn, act, p, rng, hold_side, usd) for s in ("L", "S")]
     last = None
     for i, (t, o, h, l, c) in enumerate(bars):
         for s in sides:
@@ -237,7 +243,11 @@ def run(bars, fund, sig, cv, warn, act, p=0.0, seed=1):
                        "rec": sum(1 for x in ty if x["why"] == "rec"),
                        "w_days_max": round(max([x["days_w"] for x in wv] or [0]), 1),
                        "w_days_avg": round(sum(x["days_w"] for x in wv) / len(wv), 1) if wv else 0.0,
-                       "w_worst_open": round(min([x["wworst"] for x in wv] or [0]), 2)}
+                       "w_worst_open": round(min([x["wworst"] for x in wv] or [0]), 2),
+                       "trades": len(ty), "hold65": sum(1 for x in ty if x["why"] == "hold65"),
+                       "w_days_med": round(sorted(x["days_w"] for x in wv)[len(wv) // 2], 1) if wv else 0.0,
+                       "w_by_side": {sd: {"n": sum(1 for x in wv if x.get("side") == sd), "tp": sum(1 for x in wv if x.get("side") == sd and x["why"] == "tp"),
+                                          "h65": sum(1 for x in wv if x.get("side") == sd and x["why"] == "hold65")} for sd in ("L", "S")}}
     return res
 
 
@@ -250,6 +260,33 @@ def line(coin, tag, r):
             v["nowarn10"], v["nowarn10_tp"], v["nowarn10_25"]))
     hold = " ".join("%s: rec %d, held after warning avg %.1f max %.1f days, worst open %.0f" % (y, r["y"][y]["rec"], r["y"][y]["w_days_avg"], r["y"][y]["w_days_max"], r["y"][y]["w_worst_open"]) for y in ("2025", "2026"))
     print("ROW %s %s: %s | need %.0f | %s | still open %s" % (coin, tag, " || ".join(s), r["need"], hold, r["still"]), flush=True)
+
+
+def hold_line(coin, tag, r):
+    s = []
+    for y in ("2025", "2026"):
+        v = r["y"][y]
+        s.append("%s net %.0f trades %d tp %d stop25 %d hold65 %d worst %.0f | held %d (L %d tp %d 65%% %d, S %d tp %d 65%% %d) wait med %.1f max %.1f d, worst open %.0f" % (
+            y, v["net"], v["trades"], v["tp"], v["stops"], v["hold65"], v["worst"], v["warned"], v["w_by_side"]["L"]["n"], v["w_by_side"]["L"]["tp"], v["w_by_side"]["L"]["h65"],
+            v["w_by_side"]["S"]["n"], v["w_by_side"]["S"]["tp"], v["w_by_side"]["S"]["h65"], v["w_days_med"], v["w_days_max"], v["w_worst_open"]))
+    print("HOLD %s %s: %s || need %.0f | open now %s" % (coin, tag, " || ".join(s), r["need"], r["still"]), flush=True)
+
+
+def main_hold():
+    days = 730
+    for coin, sym, cv in (("SOL", "SOLUSD", 1.0), ("BTC", "BTCUSD", 0.001), ("ETH", "ETHUSD", 0.04)):
+        bars = [b[:5] for b in candles(sym, "5m", 300, days)]
+        fund = {}
+        for x in candles("FUNDING:" + sym, "1h", 3600, days):
+            fund.setdefault((x[0] // 28800) * 28800, x[4])
+        sig = signals(bars)
+        print("DATA %s %d" % (coin, len(bars)), flush=True)
+        for size, usd in (("1 contract", None), ("$60 each", 60.0)):
+            hold_line(coin, size + " base 25%", run(bars, fund, sig, cv, "none", "flag", usd=usd))
+            for w in ("T10", "T20", "W2"):
+                for hs in ("both", "L"):
+                    hold_line(coin, "%s hold at %s, %s" % (size, w, "LONG+SHORT" if hs == "both" else "LONG only"),
+                              run(bars, fund, sig, cv, w, "h65", hold_side=hs, usd=usd))
 
 
 def main():
@@ -287,4 +324,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main_hold() if "hold" in sys.argv else main()
