@@ -31,6 +31,22 @@ def _m(x, nd=2, dash="—"):
     return ("+" if x > 0 else "-" if x < 0 else "") + "$" + ("%." + str(nd) + "f") % abs(x)
 
 
+def _p(x):
+    """B704 (Doc list): a price rounded for the eye (the SOL LONG average showed every digit)"""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return "—"
+    return "{:,.0f}".format(v) if v >= 10000 else "%.2f" % v if v >= 100 else "%.3f" % v
+
+
+def _n0(x):
+    try:
+        return "%.0f" % float(x)
+    except (TypeError, ValueError):
+        return "—"
+
+
 def _r(x):
     try:
         return "₹{:,.0f}".format(abs(float(x)) * INR)
@@ -92,6 +108,7 @@ class DemoPanel:
         self.state = self.cache.get("demo_state") or {}
         self.rules = self.cache.get("rules_state") or {}   # B693: the one-rule-per-coin part (its own server service)
         self.rules_n = 0
+        self.last_sig, self.fresh_ref = None, None   # B704: repaint only when the server's numbers changed (the 0.6-1.9 s stalls)
         self.live = ft.Column(spacing=5, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.frame = ft.Container(content=self.live, border=ft.border.all(3, colors["WHITE"]), border_radius=10, padding=6)
         self.control = ft.Column([self.frame], spacing=6)
@@ -135,6 +152,14 @@ class DemoPanel:
         else:
             tile.controls = controls
         return tile
+
+    def sig(self):
+        """B704: what the screen shows from the server - the same signature means a repaint would draw the same page (a full repaint
+        of this long page every 5 s was the 0.6-1.9 s stall). A stopped service still shows up: its age in minutes is part of it."""
+        st, rs = self.state or {}, self.rules or {}
+        old = lambda x: int(float(x.get("age") or 0) // 60) if float(x.get("age") or 0) > 60 else 0
+        return (st.get("at"), st.get("stale_reason"), st.get("reason"), old(st), len(st.get("pressed") or []), repr((st.get("pressed") or [])[-1:]),
+                rs.get("at"), rs.get("stale_reason"), rs.get("reason"), old(rs), repr((rs.get("pressed") or [])[-1:]), bool(getattr(self.gw, "connected", False)))
 
     def page_text(self):
         """B685: every text line on the page, top to bottom - never what is typed in the key or secret boxes (those are TextFields)"""
@@ -284,6 +309,17 @@ class DemoPanel:
             self.state = new
         if self.hold():   # B685: text selected / scrolling - keep the screen as it is (the data is kept for the next paint)
             return
+        sig = self.sig()
+        if sig == self.last_sig and self.fresh_ref is not None:   # B704: nothing new from the server - only the small age line changes
+            age = int(time.monotonic() - self.last_ok) if self.last_ok else None
+            self.fresh_ref.value = "फ़ोन पर अंक %s" % ("%d सेकंड पुराने" % age if age is not None else "अभी नहीं आए")
+            self.fresh_ref.color = self.c["MUTED"] if age is not None and age <= 20 else self.c["GOLD"]
+            try:
+                self.fresh_ref.update()
+            except Exception:
+                pass
+            return
+        self.last_sig = sig
         try:
             self.paint()
         except Exception as exc:
@@ -307,6 +343,7 @@ class DemoPanel:
         age = int(time.monotonic() - self.last_ok) if self.last_ok else None
         fresh = self.t("फ़ोन पर अंक %s" % ("%d सेकंड पुराने" % age if age is not None else "अभी नहीं आए"), 11,
                        c["MUTED"] if age is not None and age <= 20 else c["GOLD"])
+        self.fresh_ref = fresh
         rows = [head, mode, ft.Row([self.btn("पेज कॉपी करें", self.copy_page, expand=False), fresh], spacing=8, wrap=True)]
         if st.get("sides") is not None and safety is not None:   # B681: one line - safe, or what is wrong
             rows.append(self.t("सुरक्षित ✓" if not safety else "⚠ " + " • ".join(safety), 13, c["GREEN"] if not safety else c["RED"], True))
@@ -437,8 +474,12 @@ class DemoPanel:
                        c["MUTED"] if (d.get("spare") or 0) >= 0 else c["RED"])]
         if d.get("open"):
             lp = d.get("liq_pct")
-            rows.append(self.t("औसत %s/%s • भाव %s • TP %s • स्टॉप %s • liq %s" % (d.get("n", 0), d.get("max", 0), d.get("avg") or "—", d.get("tp") or "—", d.get("stop") or "—",
-                                                                                ("%s%% दूर" % lp) if lp is not None else "—"), 12, c["GOLD"] if (lp or 99) < 5 else c["WHITE"]))
+            rows.append(self.t("औसत %s/%s • भाव %s • TP %s • स्टॉप %s" % (d.get("n", 0), d.get("max", 0), _p(d.get("avg")), _p(d.get("tp")), _p(d.get("stop"))),
+                               12, c["WHITE"]))
+            rows.append(self.t("liq %s (%s) • स्टॉप पर घाटा %s (%s)" % (_p(d.get("liq")), ("%s%% दूर" % lp) if lp is not None else "Delta ने नहीं बताया",
+                                                                     _m(d.get("at_stop")), _r(d.get("at_stop"))), 12, c["GOLD"] if (lp or 99) < 5 else c["MUTED"]))   # B704 (Doc list)
+            if d.get("avg_why"):
+                rows.append(self.t("अगला औसत क्यों नहीं: " + str(d["avg_why"]), 12, c["GOLD"]))
             rows.append(self.t("Delta पर लगे ऑर्डर: %s • स्टॉप और TP हमेशा" % d.get("orders", 0), 12, c["MUTED"]))
         else:
             rows.append(self.t("अभी कोई सौदा खुला नहीं", 12, c["MUTED"]))
@@ -448,7 +489,7 @@ class DemoPanel:
             rows.append(self.t("पैसा कम: $%.0f • स्टॉप से पहले liq आ सकता है • पैसा डालें या रेंज घटाएँ" % d["short"], 13, c["RED"], True))
         if d.get("hold_why"):
             rows.append(self.t(d["hold_why"], 12, c["GOLD"]))
-        if d.get("unfunded"):
+        if d.get("unfunded") and not d.get("avg_why"):
             rows.append(self.t("पैसा कम: औसत %s Delta पर नहीं लगे • स्टॉप और TP लगे हैं • पैसा डालें या औसत घटाएँ" % ", ".join(str(x) for x in d["unfunded"]), 12, c["RED"]))
         for k in ("mismatch", "block"):
             if d.get(k) and (k == "mismatch" or st.get("demo_on")):
@@ -463,7 +504,64 @@ class DemoPanel:
                 self.t("चलाते रहने में और बँधेगा: $%.0f (%s)" % (extra, _r(extra)), 12, c["MUTED"]),
                 self.btn("यह तरफ़ अभी काटो", lambda s=s: self.ask_close(s), color=c["RED"], expand=False)], spacing=3),
                 border=ft.border.all(2, c["RED"]), border_radius=8, padding=6))
+        rows += self.pol_rows(d, s, "")
         return self.box(rows, border=(2, col))
+
+    def pol_rows(self, d, s, pre):
+        """B704: the one hedge policy on this side - its own switch (OFF at start, only your press), 3 main numbers, and Hold / end /
+        averages again / cut with the money check. pre = "" for SOL, "eth_" for the ETH hedge."""
+        ft, c = self.ft, self.c
+        p = d.get("pol")
+        if not isinstance(p, dict):
+            return []
+        name = ("ETH " if pre else "") + ("LONG" if s == "L" else "SHORT")
+        on = bool(p.get("on"))
+        rows = [ft.Row([self.t("नया नियम (एक नीति) • %s: %s" % (name, "चालू" if on else "बंद"), 13, c["GOLD"], True),
+                        self.btn("बंद करो" if on else "चालू करो", lambda: self.ask_pol(pre, s, "off" if on else "on", d), expand=False)],
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True),
+                self.t("%s औसत • हर ऑर्डर $%s • %sx • स्टॉप %s%% • सब भरें तो चाहिए $%s, स्टॉप पर घाटा $%s" % (
+                    p.get("max", "—"), _n0(p.get("size")), p.get("lev", "—"), _n0(p.get("stop_pct")), _n0(p.get("need")), _n0(p.get("loss"))), 11, c["MUTED"])]
+        if p.get("rule") == "new":
+            rows.append(self.t("औसत %s/%s • लक्ष्य %s%% • स्टॉप %s%%%s" % (d.get("n", 0), p.get("max", "—"), p.get("tgt_pct", "—"), _n0(p.get("stop_pct")),
+                                                                       " • होल्ड पर" if p.get("hold") else " • चेतावनी: औसत रुके" if p.get("frozen") else ""), 13, c["WHITE"], True))
+            acts = [self.btn("होल्ड हटाओ" if p.get("hold") else "होल्ड (65%)", lambda: self.ask_pol(pre, s, "end" if p.get("hold") else "hold", d), color=c["GOLD"])]
+            if p.get("frozen") and not p.get("hold"):
+                acts.append(self.btn("औसत फिर चालू", lambda: self.ask_pol(pre, s, "resume", d)))
+            acts.append(self.btn("अभी काटो", lambda: self.ask_pol(pre, s, "cut", d), color=c["RED"]))
+            rows.append(ft.Row(acts, spacing=6))
+        elif d.get("open") and on:
+            rows.append(self.t("चलता सौदा पुराने नियम पर पूरा होगा, नया नियम अगले सौदे से", 12, c["MUTED"]))
+        if p.get("cycles"):
+            rows.append(self.t("नए नियम का पक्का %s (%s सौदे, अलग गिना)" % (_m(p.get("pnl")), p.get("cycles")), 12, c["GREEN"] if (p.get("pnl") or 0) >= 0 else c["RED"]))
+        return [self.box(rows, border=(1, c["GOLD"]))]
+
+    def ask_pol(self, pre, s, what, d):
+        name = ("ETH " if pre else "SOL ") + ("LONG" if s == "L" else "SHORT")
+        p = d.get("pol") or {}
+        if what == "cut":
+            act = (pre + "close_" + s) if pre else ("close_" + s)
+            title, text = "%s अभी काटें?" % name, "सौदा अभी बाज़ार भाव पर बंद होगा, बचे ऑर्डर हटेंगे, फिर यह तरफ़ 30 मिनट रुकेगी।"
+        elif what == "hold":
+            have = float((d.get("bal") or {}).get("total") or 0) if d.get("bal") else None
+            need = p.get("hold_need")
+            title = "%s होल्ड करें?" % name
+            text = "औसत रुकेंगे, स्टॉप पहली एंट्री से 65%% पर जाएगा और liq उससे आगे रखने को खाते का पैसा position में जाएगा.\nचाहिए $%s • है $%s" % (_n0(need), _n0(have))
+            if need is not None and have is not None and have < float(need):
+                text += "\n\n⚠ कमी $%s: सर्वर होल्ड नहीं करेगा" % _n0(float(need) - have)
+            act = pre + "pol_hold_" + s
+        elif what == "end":
+            title, text, act = "%s होल्ड हटाएँ?" % name, "स्टॉप वापस नियम के % पर। भाव उससे आगे है तो सौदा अभी कट जाएगा।", pre + "pol_end_" + s
+        elif what == "resume":
+            title, text, act = "%s के औसत फिर चालू करें?" % name, "चेतावनी इस सौदे में फिर औसत नहीं रोकेगी।", pre + "pol_resume_" + s
+        elif what == "on":
+            title, text, act = "%s पर नया नियम चालू करें?" % name, "Demo (नक़ली पैसा) में इस तरफ़ का अगला सौदा नए नियम से खुलेगा; चलता सौदा पुराने नियम पर पूरा होगा।", pre + "pol_on_" + s
+        else:
+            title, text, act = "%s पर नया नियम बंद करें?" % name, "अगला सौदा पुराने नियम से। नए नियम का खुला सौदा अपने नियम पर पूरा होगा।", pre + "pol_off_" + s
+        if pre:
+            import delta_rules_page as rp
+            self.confirm(title, text, lambda: self.page.run_task(rp.send, self, act, title.rstrip("?")))
+        else:
+            self.confirm(title, text, lambda: self.page.run_task(self.send, act, title.rstrip("?")))
 
     def compare_line(self, st):
         c = self.c

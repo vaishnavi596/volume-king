@@ -46,6 +46,9 @@ DEFAULTS = {"demo_on": False, "rest_avg": 2, "day_loss": 40.0, "ceiling": 600.0,
             "trade_loss_cap": 150.0, "total_loss": 200.0, "cap_ok": False,   # B681 safety limits (owner can change on the page)
             "sides": {"L": dict(SIDE_DEFAULT), "S": dict(SIDE_DEFAULT)}}
 CMDS = ("demo_on", "demo_off", "close_L", "close_S", "close_all", "mode_manual", "mode_auto", "warn_ok_L", "warn_ok_S")
+# B704: the one hedge policy on the Demo - each side's own switch (OFF until the owner presses it), Hold / end Hold / averages again
+POL_CMDS = tuple("pol_%s_%s" % (w, x) for w in ("on", "off", "hold", "end", "resume") for x in ("L", "S"))
+CMDS = CMDS + POL_CMDS
 WARN_USED = 60.0   # % of the range used
 STOP_PAUSE = 1800  # B660-like: 30 min pause on a side after a stop or a cut
 WARN_HOLD = 60     # seconds a warning must hold before auto mode closes the side
@@ -592,6 +595,7 @@ class Demo:
         self.synced = {"L": False, "S": False}   # B681: after a (re)start no new entry until that side was read and matched once
         self.px_age, self.spread = None, None
         self.demo_on = bool(st.get("demo_on", False))
+        self.pol_on = {k: bool((st.get("pol_on") or {}).get(k, False)) for k in ("L", "S")}   # B704: only the owner's press changes it
         self.close_mode = st.get("close_mode") or "manual"
         self.settings = clean_settings(_read(os.path.join(self.dir, "settings.json"), {}))
         self.product = None
@@ -611,6 +615,48 @@ class Demo:
     def cf(self, s):
         return self.settings["sides"][s]
 
+    def pol(self, s):
+        """B704: the one hedge policy's numbers for this coin and side - the same ones the paper hedge page edits (one place to change
+        them); the Demo's own switch is separate and only the owner's press turns it on"""
+        self.real_row()
+        p = ce.pol_clean_side((getattr(self, "_pol", None) or {}).get(s), self.coin)
+        p["on"] = bool(self.pol_on.get(s))
+        return p
+
+    def pol_plan(self, pol, s, first=None):
+        """money for the whole band and the loss at the stop, from a first entry, in Delta's whole contracts (B704: SOL's contract is one
+        coin, so a $59 or $60 order is the same one contract; the loss follows the price): every average filled, fees in. need = the
+        larger of the orders' margin and (loss at the stop + maintenance), as the old ladder's money check (B699)."""
+        first = first or self.px
+        if not first:
+            return 0.0, 0.0
+        cv = float((self.product or {}).get("contract_value") or 0)
+        lev = float(pol["lev"])
+        sp = ce.pol_at(first, s, pol["stop"])
+        qty = cost = fee = 0.0
+        for i, x in enumerate([0.0] + ce.pol_levels(pol)):
+            lp = ce.pol_at(first, s, x)
+            q = contracts(pol["size"] / lev, lev, lp, cv) * cv if cv else pol["size"] / lp   # no product read yet: the exact size
+            qty, cost, fee = qty + q, cost + q * lp, fee + q * lp * (FEE_TAKER if i == 0 else FEE_MAKER)
+        loss = (cost - qty * sp if s == "L" else qty * sp - cost) + qty * sp * FEE_TAKER + fee
+        need = max(cost / lev, loss + MAINT * qty * sp)
+        return need, max(0.0, loss)
+
+    def pol_count(self, size, sd, pol, s, cv):
+        """how many averages the position holds under the new rule (first order + each level's placed contracts, in order)"""
+        tot, n = int(sd.get("n0") or size), 0
+        placed = sd.get("placed") or {}
+        lv = ce.pol_levels(pol)
+        for i in range(1, len(lv) + 1):
+            if str(i) in placed:
+                tot += int(placed[str(i)])
+            else:
+                tot += contracts(pol["size"] / pol["lev"], sd.get("lev") or pol["lev"], ce.pol_at(sd["first"], s, lv[i - 1]), cv)
+            if tot > size:
+                break
+            n = i
+        return n
+
     def day_reset(self):
         d = datetime.fromtimestamp(self.now(), IST).strftime("%Y-%m-%d")
         if self.day.get("d") != d:
@@ -623,7 +669,7 @@ class Demo:
         return sum(self.sides[k]["pnl"] for k in ("L", "S")) <= -abs(self.settings["total_loss"])
 
     def need_total(self):
-        return sum(ladder_loss(self.cf(s))["need"] for s in ("L", "S") if self.cf(s)["on"])
+        return sum((self.pol_plan(self.pol(s), s)[0] if self.pol_on.get(s) else ladder_loss(self.cf(s))["need"]) for s in ("L", "S") if self.cf(s)["on"])
 
     def real_row(self):
         """the real SOL row (price, funding, spread) from the paper engine's state file (shared feed) - for the record-only lines"""
@@ -638,6 +684,7 @@ class Demo:
             return self._row
         st = _read(self.price_file, {})
         row = next((r for r in (st or {}).get("coins") or [] if isinstance(r, dict) and r.get("coin") == self.coin and r.get("px")), None)
+        self._pol = (((st or {}).get("settings") or {}).get("policy") or {}).get(self.coin)   # B704: the one policy's numbers for this coin
         del st
         self._row_mt, self._row = mt, row
         return row
@@ -680,8 +727,48 @@ class Demo:
             self.note("काटने का तरीका: " + ("अपने-आप" if self.close_mode == "auto" else "हाथ से"))
         elif act in ("warn_ok_L", "warn_ok_S"):
             self.sides[act[-1]]["warn_ok"] = True
+        elif act in POL_CMDS:
+            return self.pol_cmd(act)
         elif PLAN_RE.match(act):
             self.take_plan(PLAN_RE.match(act))
+
+    def pol_cmd(self, act):
+        """B704: the owner's press on the new rule. "" = done, else why not (the page shows it)."""
+        _p, w, s = act.split("_")
+        sd, name = self.sides[s], "LONG" if s == "L" else "SHORT"
+        if w in ("on", "off"):
+            self.pol_on[s] = w == "on"
+            self.note("%s %s: नया नियम %s (आपने) • चलता सौदा अपने नियम पर पूरा होगा" % (self.coin, name, "चालू" if w == "on" else "बंद"))
+            return ""
+        if not sd.get("open") or sd.get("rule") != "new":
+            return "नए नियम का खुला सौदा नहीं"
+        if w == "hold":
+            if sd.get("hold"):
+                return "पहले से होल्ड में"
+            pos, cv = self.pos.get(s) or {}, float((self.product or {}).get("contract_value") or 0)
+            size, ent = abs(float(pos.get("size") or 0)), float(pos.get("entry") or 0)
+            if not size or not ent or not cv:
+                return "Delta से position नहीं पढ़ी, थोड़ी देर बाद"
+            need = ce.pol_hold_need(size * cv, ent * size * cv, sd["first"], s)
+            have = float((self.bal.get(s) or {}).get("total") or 0)
+            if self.budget:
+                have = min(have, self.budget)
+            if have + 1e-9 < need:
+                return "पैसा कम: चाहिए $%.0f, है $%.0f, कमी $%.0f" % (need, have, need - have)
+            sd.update(hold=True, hold_at=int(self.now()), frozen=True)
+            self.note("%s %s होल्ड (आपने): औसत रुके, स्टॉप 65%% पर जाएगा (चाहिए $%.0f, है $%.0f)" % (self.coin, name, need, have))
+            return ""
+        if w == "end":
+            if not sd.get("hold"):
+                return "होल्ड में नहीं"
+            sd.update(hold=False, hold_at=0)
+            self.note("%s %s होल्ड हटा (आपने): स्टॉप वापस नियम पर" % (self.coin, name))
+            return ""
+        if sd.get("hold"):
+            return "पहले होल्ड हटाएँ"
+        sd.update(frozen=False, warn_at=0, warn_off=True)
+        self.note("%s %s: औसत फिर चालू (आपने), इस सौदे में चेतावनी फिर नहीं रोकेगी" % (self.coin, name))
+        return ""
 
     def take_plan(self, m):
         """B682: the owner picked one way to widen a running side. D reduces FIRST (if that fails nothing else changes, the old stop
@@ -761,7 +848,8 @@ class Demo:
             if pos["size"]:
                 self.send(s, "close", pid, abs(pos["size"]), "sell" if pos["size"] > 0 else "buy", order_type="market_order", reduce_only=True, price_key=int(self.now()))
             self.sides[s]["close_why"] = why
-            self.note("%s बंद (%s)" % ("LONG" if s == "L" else "SHORT", "आपने" if why == "manual" else "चेतावनी पर अपने-आप"))
+            self.note("%s बंद (%s)" % ("LONG" if s == "L" else "SHORT", {"manual": "आपने", "near": "लक्ष्य के पास लौटा, अपने-आप", "stop": "स्टॉप पार",
+                                                                         "no_stop": "स्टॉप नहीं लग सका"}.get(why, "चेतावनी पर अपने-आप")))
             return ""
         except DeltaError as exc:
             self.err = "close %s: %s" % (s, exc)
@@ -854,18 +942,23 @@ class Demo:
                 est = pnl is None
                 if est:   # B697: no fills read: an estimate from the last position and the order that closed it - never the wallet
                     pnl = est_net(prev_pos, prev_ords, why, self.px, cv, s, sd.get("guard"))
-                sd.update(open=False, first=None, n=0, closed_at=self.now(), last_size=0, warn_since=0, warn_ok=False, mismatch="")
+                rule = sd.get("rule") or "old"
+                sd.update(open=False, first=None, n=0, closed_at=self.now(), last_size=0, warn_since=0, warn_ok=False, mismatch="",
+                          rule=None, hold=False, frozen=False, hold_at=0, warn_at=0, warn_off=False, avg_why="")
+                if rule == "new":   # B704: the new rule's results are also counted on their own
+                    sd["pnl_new"] = round(float(sd.get("pnl_new") or 0) + pnl, 4)
+                    sd["cycles_new"] = int(sd.get("cycles_new") or 0) + 1
                 sd["pnl"] += pnl
                 sd["cycles"] += 1
                 sd["pause_until"] = self.now() + (STOP_PAUSE if why != "tp" else 0)   # after a stop or a cut, wait before opening that side again
-                sd["tp" if why == "tp" else "stops" if why == "stop" else "manual"] += 1
+                sd["tp" if why in ("tp", "near") else "stops" if why == "stop" else "manual"] += 1
                 self.day_reset()
                 self.day[s] = round(self.day.get(s, 0.0) + pnl, 4)
                 self.trades.append({"t": int(self.now()), "side": s, "why": why, "pnl": pnl, "src": "estimate" if est else "fills",
-                                    "opened_at": int(sd.get("opened_at") or 0), "funding": "not counted"})
+                                    "opened_at": int(sd.get("opened_at") or 0), "funding": "not counted", "rule": rule})
                 _append(os.path.join(self.dir, "trades.jsonl"), dict(self.trades[-1], line="demo"))
                 self.trades = self.trades[-200:]
-                self.note("%s बंद: %s %+.2f$%s" % ("LONG" if s == "L" else "SHORT", {"tp": "TP", "stop": "स्टॉप", "manual": "हाथ से", "auto": "अपने-आप"}.get(why, why), pnl,
+                self.note("%s बंद: %s %+.2f$%s" % ("LONG" if s == "L" else "SHORT", {"tp": "TP", "stop": "स्टॉप", "manual": "हाथ से", "auto": "अपने-आप", "near": "लक्ष्य के पास"}.get(why, why), pnl,
                                                  " (अनुमान: Delta के fills नहीं मिले)" if est else ""))
                 self.fees_now[s] = None
                 return
@@ -877,19 +970,21 @@ class Demo:
             if self.now() - sd["closed_at"] < self.settings["cooldown"]:
                 return
             px = self.px
-            n0 = contracts(cf["base"], cf["lev"], px, cv)
+            pol = self.pol(s) if self.pol_on.get(s) else None   # B704: the side's NEXT trade takes the new rule once its switch is on
+            lev = int(pol["lev"]) if pol else cf["lev"]
+            n0 = contracts(pol["size"] / pol["lev"], lev, px, cv) if pol else contracts(cf["base"], cf["lev"], px, cv)
             self.lev_note[s] = ""
             self.step = "leverage"
             shared = False
             try:
-                c.set_leverage(pid, cf["lev"])
+                c.set_leverage(pid, lev)
             except DeltaError as exc:   # B696: only a refusal about the margin mode is passed over (cross / portfolio keep their own leverage)
                 if not (mode_refusal(str(exc)) or lev_unsupported(str(exc)) or self.mode.get(s) in ("cross", "portfolio")):
                     raise
                 shared = True   # B698: such an account pays a loss from the whole account - the money check holds before the order goes out
-                self.lev_note[s] = "Delta ने leverage %dx नहीं बदला (%s): इस खाते में leverage Delta ख़ुद रखता है, आकार contract में वही" % (cf["lev"], str(exc)[:40])
+                self.lev_note[s] = "Delta ने leverage %dx नहीं बदला (%s): इस खाते में leverage Delta ख़ुद रखता है, आकार contract में वही" % (lev, str(exc)[:40])
             sd["shared"] = shared
-            why = self.shared_short(s, cf)
+            why = self.shared_short(s, cf, pol)
             if why:
                 sd["block"] = why
                 return
@@ -897,9 +992,13 @@ class Demo:
             sd["bal_open"] = self.bal[s]["total"] if self.bal[s] else None
             sd["opened_at"] = self.now()   # B685: the trade's own mark is in every order id of this trade
             self.send(s, "open", pid, n0, buy, order_type="market_order", price_key="open")
-            sd.update(open=True, first=None, n=0, n0=n0, opened_at=sd["opened_at"], last_size=0, mismatch="", lev=cf["lev"], range_now=cf["range"],
-                      placed={}, widened=0, margin_added=0.0, short=0.0, no_stop=0, plan_max=None, plan_scale=1.0, n_lock=None, stage=0, stage_hold="")
-            self.note("%s खुला: %d contract, %dx, रेंज %d%%" % ("LONG" if s == "L" else "SHORT", n0, cf["lev"], cf["range"]))
+            sd.update(open=True, first=None, n=0, n0=n0, opened_at=sd["opened_at"], last_size=0, mismatch="", lev=lev, range_now=cf["range"],
+                      placed={}, widened=0, margin_added=0.0, short=0.0, no_stop=0, plan_max=None, plan_scale=1.0, n_lock=None, stage=0, stage_hold="",
+                      rule="new" if pol else "old", hold=False, frozen=False, hold_at=0, warn_at=0, warn_off=False, avg_why="")
+            if pol:
+                self.note("%s खुला (नया नियम): %d contract, %dx, स्टॉप %g%%, %d औसत" % ("LONG" if s == "L" else "SHORT", n0, lev, pol["stop"], len(ce.pol_levels(pol))))
+            else:
+                self.note("%s खुला: %d contract, %dx, रेंज %d%%" % ("LONG" if s == "L" else "SHORT", n0, cf["lev"], cf["range"]))
             pos, ords = c.position(pid), c.orders(pid)   # put the stop on at once, in the same loop
             self.pos[s], self.ords[s] = pos, ords
             size = abs(pos["size"])
@@ -916,6 +1015,8 @@ class Demo:
         sd.setdefault("lev", cf["lev"])
         sd.setdefault("range_now", cf["range"])
         sd.setdefault("placed", {})
+        if sd.get("rule") == "new":   # B704: a trade opened under the new rule keeps it to its end
+            return self.manage_pol(s, c, pid, cv, tick, pos, ords, size, buy, sell)
         want_rng = cf["range"]
         if want_rng != sd["range_now"]:
             trial = dict(cf, lev=sd["lev"], range=want_rng)
@@ -941,69 +1042,8 @@ class Demo:
         avgs = [o for o in ords if not o.get("reduce_only") and not o.get("stop_order_type")]
         # 0. price already past the (new) stop: the owner confirmed the change on the page, so close now at market
         sp = _round_tick(stop_price(sd["first"], rcf, s), tick)
-        if self.px and ((s == "L" and self.px <= sp) or (s == "S" and self.px >= sp)):
-            self.close_side(s, "stop")
+        if not self.guard_orders(s, c, pid, cv, tick, pos, size, sell, stops, tps, sp, cf["tp"], avg):
             return
-        # 1. the stop: always there, sized to the whole position, price fixed from the first entry; exactly one
-        good = [o for o in stops if int(float(o.get("size") or 0)) == size and abs(float(o.get("stop_price") or 0) - sp) <= float(tick)]
-        sd["stop_part"] = ""
-        if not good:
-            self.step = "stop"
-            try:   # the new stop for the WHOLE position goes on first; only then the old (smaller) one comes off
-                self.send(s, "stop", pid, size, sell, order_type="market_order", stop_price=sp, stop_type="stop_loss_order", reduce_only=True)
-                sd["no_stop"] = 0
-            except DeltaError as exc:   # B681: a position must never stand without a stop - two failed tries with no stop at all close it
-                sd["no_stop"] = int(sd.get("no_stop") or 0) + 1
-                self.note("⚠ %s स्टॉप नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
-                if stops:   # B685: the old stop stays; no new averages until the stop covers the whole position
-                    sd["stop_part"] = "स्टॉप अभी पुराने आकार (%s contract) पर, पूरे %d पर लगाने की कोशिश जारी • नया औसत नहीं" % (
-                        int(float(stops[0].get("size") or 0)), size)
-                elif sd["no_stop"] >= 2:
-                    self.close_side(s, "no_stop")
-                return
-            for o in stops:
-                self.drop(s, pid, o["id"])
-        else:
-            for o in [o for o in stops if o is not good[0]]:   # a doubled stop is removed
-                self.drop(s, pid, o["id"])   # B689: an order Delta already removed no longer stops the TP and the averages
-        # 1b. margin: the position must hold enough so the stop comes before liquidation (spare money is added, isolated)
-        notional_stop = size * cv * sp
-        loss_stop = abs(avg - sp) * size * cv + notional_stop * FEE_TAKER
-        hold = loss_stop + MAINT * notional_stop + 0.01 * notional_stop
-        mg_now = float(pos.get("margin") or 0)
-        sd["short"] = 0.0
-        if mg_now and hold - mg_now > 0.5:
-            add = hold - mg_now
-            free = (self.bal[s] or {}).get("avail") or 0.0
-            if free >= add:
-                try:
-                    c.change_margin(pid, add)
-                    sd["margin_added"] = round(float(sd.get("margin_added") or 0) + add, 2)
-                    self.note("%s margin +$%.2f (स्टॉप से पहले liq न आए)" % ("LONG" if s == "L" else "SHORT", add))
-                except DeltaError as exc:
-                    sd["short"] = round(add, 2)
-                    self.note("⚠ %s margin नहीं जुड़ा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
-            else:
-                sd["short"] = round(add - free, 2)
-        # 2. the take-profit: limit at tp % from the average, whole position
-        tpp = _round_tick(avg * (1 + cf["tp"] / 100.0) if s == "L" else avg * (1 - cf["tp"] / 100.0), tick)
-        sd["guard"] = {"sp": float(sp), "tpp": float(tpp)}   # B697: where the stop and the TP stand now (why a trade closed, if Delta's orders do not say)
-        good = [o for o in tps if int(float(o.get("size") or 0)) == size and abs(float(o.get("limit_price") or 0) - tpp) <= float(tick)]
-        if not good:
-            placed = False
-            self.step = "tp"
-            try:
-                self.send(s, "tp", pid, size, sell, limit_price=tpp, reduce_only=True)
-                placed = True
-            except DeltaError as exc:   # B685: a refused TP never stops the stop, the averages or the other side; the old TP stays
-                self.note("⚠ %s TP नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
-            if placed:
-                for o in tps:   # B689: each old TP on its own; one Delta already removed is fine (it was the "TP नहीं लगा" of 24 Dec 23:23)
-                    self.drop(s, pid, o["id"])
-                self.tp_check(s, pid, size, sell, tpp, tick)
-        else:
-            for o in [o for o in tps if o is not good[0]]:
-                self.drop(s, pid, o["id"])
         # 3. the next averages: only the next `rest_avg` levels rest on Delta, and only those the money in the account covers;
         # Delta's available balance already has the margin of the averages resting now taken out - add it back; real contract sizes
         want = []
@@ -1047,6 +1087,154 @@ class Demo:
                 self.close_side(s, "auto")
         else:
             sd["warn_since"] = 0
+
+    def manage_pol(self, s, c, pid, cv, tick, pos, ords, size, buy, sell):
+        """B704: a side whose trade opened under the one hedge policy. Averages rest at fixed % from the first entry (equal size), the
+        target steps down as averages fill, the stop sits at the policy's % (65 % while on the owner's Hold) and always before
+        liquidation; a 10 % move that breaks the 7-day low (LONG) / high (SHORT) stops the averages (the owner can start them again)."""
+        sd, name = self.sides[s], "LONG" if s == "L" else "SHORT"
+        pol = self.pol(s)
+        lv = ce.pol_levels(pol)
+        sd["n"] = self.pol_count(size, sd, pol, s, cv)
+        sd["last_size"] = size
+        avg = pos["entry"] or sd["first"]
+        hold = bool(sd.get("hold"))
+        stops = [o for o in ords if o.get("stop_order_type") == "stop_loss_order"]
+        tps = [o for o in ords if o.get("reduce_only") and o.get("order_type") == "limit_order" and not o.get("stop_order_type")]
+        avgs = [o for o in ords if not o.get("reduce_only") and not o.get("stop_order_type")]
+        sp = _round_tick(ce.pol_at(sd["first"], s, ce.POL_HOLD_STOP if hold else pol["stop"]), tick)
+        tp_pct = ce.pol_target_pct(pol, sd["n"])
+        if not self.guard_orders(s, c, pid, cv, tick, pos, size, sell, stops, tps, sp, tp_pct, avg):
+            return
+        # the warning: 10 % against and the 7-day low / high broken (real prices, from the paper engine's file)
+        row = self.real_row() or {}
+        wk = row.get("wk") or [None, None]
+        rp = float(row.get("px") or 0) or None
+        if pol["warn"] and not hold and not sd.get("frozen") and not sd.get("warn_off") and self.px and rp \
+                and ce.pol_against(sd["first"], s, self.px) >= ce.POL_WARN_AT \
+                and ((s == "L" and wk[0] is not None and rp < float(wk[0])) or (s == "S" and wk[1] is not None and rp > float(wk[1]))):
+            sd.update(frozen=True, warn_at=int(self.now()))
+            self.note("⚠ %s %s चेतावनी: %.1f%% उल्टा और 7 दिन का %s टूटा • औसत रुके (होल्ड, काटें या फिर चालू: आपका फ़ैसला)" % (
+                self.coin, name, ce.pol_against(sd["first"], s, self.px), "low" if s == "L" else "high"))
+        # the averages: the next `rest_avg` levels rest on Delta, only those the money covers; none on Hold or after the warning
+        want = []
+        self.step = "avg"
+        sd["unfunded"], sd["avg_why"] = [], ""
+        if hold:
+            sd["avg_why"] = "होल्ड: औसत रुके, स्टॉप 65%"
+        elif sd.get("frozen"):
+            sd["avg_why"] = "चेतावनी: औसत रुके"
+        elif sd.get("stop_part"):
+            sd["avg_why"] = "स्टॉप पूरे आकार पर नहीं: नया औसत नहीं"
+        else:
+            avail = (self.bal[s] or {}).get("avail") or 0.0
+            avail += sum(float(o.get("size") or 0) * float(o.get("limit_price") or 0) * cv / float(sd["lev"]) for o in avgs)
+            if self.budget:
+                avail = min(avail, self.budget - size * float(avg or 0) * cv / float(sd["lev"]))
+            for i in range(sd["n"] + 1, min(len(lv), sd["n"] + self.settings["rest_avg"]) + 1):
+                lp = _round_tick(ce.pol_at(sd["first"], s, lv[i - 1]), tick)
+                if (s == "L" and lp <= sp) or (s == "S" and lp >= sp):
+                    break
+                q = contracts(pol["size"] / pol["lev"], sd["lev"], lp, cv)
+                need = q * lp * cv / float(sd["lev"]) * (1 + FEE_TAKER)
+                if need > avail:
+                    sd["unfunded"].append(i)
+                    continue
+                avail -= need
+                want.append((lp, q))
+                sd["placed"][str(i)] = q
+            if sd["unfunded"]:
+                sd["avg_why"] = "पैसा कम: औसत %s नहीं लगे" % ", ".join(str(x) for x in sd["unfunded"])
+            elif sd["n"] >= len(lv):
+                sd["avg_why"] = "सारे %d औसत भरे" % len(lv)
+        have = {round(float(o.get("limit_price") or 0), 6): o for o in avgs}
+        for lp, q in want:
+            if round(lp, 6) not in have:
+                try:
+                    self.send(s, "avg", pid, q, buy, limit_price=lp)
+                except DeltaError as exc:
+                    self.note("⚠ %s औसत %s नहीं लगा (%s)" % (name, lp, str(exc)[:40]))
+        keep = {round(lp, 6) for lp, q in want}
+        for k, o in have.items():
+            if k not in keep:
+                self.drop(s, pid, o["id"])
+        sd["warn"], sd["warn_since"] = None, 0
+        # optional, OFF by default: book when the gain came most of the way to the target and turned back (our server watches it)
+        if pol["near_on"] and self.px and avg:
+            gain = (self.px / avg - 1) * 100 * (1 if s == "L" else -1)
+            if gain >= pol["near_frac"] * tp_pct:
+                sd["peak"] = max(float(sd.get("peak") or 0), gain)
+            elif sd.get("peak") and sd["peak"] - gain >= pol["near_back"] and gain > 0.15:
+                sd["peak"] = 0.0
+                self.close_side(s, "near")
+
+    def guard_orders(self, s, c, pid, cv, tick, pos, size, sell, stops, tps, sp, tp_pct, avg):
+        """the stop (whole position, before liquidation), the margin behind it and the take-profit - for both rules. False = stop here."""
+        sd = self.sides[s]
+        if self.px and ((s == "L" and self.px <= sp) or (s == "S" and self.px >= sp)):
+            self.close_side(s, "stop")
+            return False
+        # 1. the stop: always there, sized to the whole position, price fixed from the first entry; exactly one
+        good = [o for o in stops if int(float(o.get("size") or 0)) == size and abs(float(o.get("stop_price") or 0) - sp) <= float(tick)]
+        sd["stop_part"] = ""
+        if not good:
+            self.step = "stop"
+            try:   # the new stop for the WHOLE position goes on first; only then the old (smaller) one comes off
+                self.send(s, "stop", pid, size, sell, order_type="market_order", stop_price=sp, stop_type="stop_loss_order", reduce_only=True)
+                sd["no_stop"] = 0
+            except DeltaError as exc:   # B681: a position must never stand without a stop - two failed tries with no stop at all close it
+                sd["no_stop"] = int(sd.get("no_stop") or 0) + 1
+                self.note("⚠ %s स्टॉप नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
+                if stops:   # B685: the old stop stays; no new averages until the stop covers the whole position
+                    sd["stop_part"] = "स्टॉप अभी पुराने आकार (%s contract) पर, पूरे %d पर लगाने की कोशिश जारी • नया औसत नहीं" % (
+                        int(float(stops[0].get("size") or 0)), size)
+                elif sd["no_stop"] >= 2:
+                    self.close_side(s, "no_stop")
+                return False
+            for o in stops:
+                self.drop(s, pid, o["id"])
+        else:
+            for o in [o for o in stops if o is not good[0]]:   # a doubled stop is removed
+                self.drop(s, pid, o["id"])   # B689: an order Delta already removed no longer stops the TP and the averages
+        # 1b. margin: the position must hold enough so the stop comes before liquidation (spare money is added, isolated)
+        notional_stop = size * cv * sp
+        loss_stop = abs(avg - sp) * size * cv + notional_stop * FEE_TAKER
+        hold = loss_stop + MAINT * notional_stop + 0.01 * notional_stop
+        mg_now = float(pos.get("margin") or 0)
+        sd["short"] = 0.0
+        if mg_now and hold - mg_now > 0.5:
+            add = hold - mg_now
+            free = (self.bal[s] or {}).get("avail") or 0.0
+            if free >= add:
+                try:
+                    c.change_margin(pid, add)
+                    sd["margin_added"] = round(float(sd.get("margin_added") or 0) + add, 2)
+                    self.note("%s margin +$%.2f (स्टॉप से पहले liq न आए)" % ("LONG" if s == "L" else "SHORT", add))
+                except DeltaError as exc:
+                    sd["short"] = round(add, 2)
+                    self.note("⚠ %s margin नहीं जुड़ा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
+            else:
+                sd["short"] = round(add - free, 2)
+        # 2. the take-profit: limit at tp % from the average, whole position
+        tpp = _round_tick(avg * (1 + tp_pct / 100.0) if s == "L" else avg * (1 - tp_pct / 100.0), tick)
+        sd["guard"] = {"sp": float(sp), "tpp": float(tpp)}   # B697: where the stop and the TP stand now (why a trade closed, if Delta's orders do not say)
+        good = [o for o in tps if int(float(o.get("size") or 0)) == size and abs(float(o.get("limit_price") or 0) - tpp) <= float(tick)]
+        if not good:
+            placed = False
+            self.step = "tp"
+            try:
+                self.send(s, "tp", pid, size, sell, limit_price=tpp, reduce_only=True)
+                placed = True
+            except DeltaError as exc:   # B685: a refused TP never stops the stop, the averages or the other side; the old TP stays
+                self.note("⚠ %s TP नहीं लगा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
+            if placed:
+                for o in tps:   # B689: each old TP on its own; one Delta already removed is fine (it was the "TP नहीं लगा" of 24 Dec 23:23)
+                    self.drop(s, pid, o["id"])
+                self.tp_check(s, pid, size, sell, tpp, tick)
+        else:
+            for o in [o for o in tps if o is not good[0]]:
+                self.drop(s, pid, o["id"])
+        return True
 
     def tp_check(self, s, pid, size, sell, tpp, tick):
         """B689: after a TP change read Delta's orders again: exactly one TP for the whole position - none left: place it once more
@@ -1179,13 +1367,16 @@ class Demo:
         except DeltaError:
             return   # fills not readable now: try again next loop
 
-    def shared_short(self, s, cf):
+    def shared_short(self, s, cf, pol=None):
         """B696: in a cross or portfolio account a loss is paid from the whole account (no liquidation price of its own), so the account
         must hold the ladder's loss at the stop plus its margin; returns the reason when it does not, else ''. B698: an account whose
         leverage call Delta refused for its mode counts as such an account too, though Delta does not tell its mode."""
         if self.mode.get(s) not in ("cross", "portfolio") and not self.sides[s].get("shared"):
             return ""
         ll = ladder_loss(cf)
+        if pol:   # B704: a side on the new rule needs the new rule's band, not the old ladder's
+            need, loss = self.pol_plan(pol, s)
+            ll = {"need": round(need, 2), "loss": round(loss, 2)}
         money = float((self.bal.get(s) or {}).get("total") or 0)
         if self.budget:
             money = min(money, self.budget)
@@ -1208,6 +1399,12 @@ class Demo:
     def may_open(self, s):
         sd, cf = self.sides[s], self.cf(s)
         sd["block"] = ""
+        pol = self.pol(s) if self.pol_on.get(s) else None   # B704: the new rule's own money and loss
+        if pol:
+            need, loss = self.pol_plan(pol, s)
+        else:
+            lc = ladder_loss(cf)
+            need, loss = lc["need"], lc["loss"]
         if not self.demo_on:
             sd["block"] = "Demo बंद"
         elif not cf["on"]:
@@ -1222,18 +1419,20 @@ class Demo:
             sd["block"] = "भाव पुराना (%d सेकंड): नया सौदा नहीं" % self.px_age
         elif self.spread is not None and self.spread > 0.3:
             sd["block"] = "bid-ask फ़ासला %.2f%%: नया सौदा नहीं" % self.spread
-        elif ladder_loss(cf)["loss"] > self.settings["trade_loss_cap"]:
-            sd["block"] = "स्टॉप पर घाटा $%.0f, आपकी सीमा $%.0f से ज़्यादा" % (ladder_loss(cf)["loss"], self.settings["trade_loss_cap"])
+        elif pol and not self.px:
+            sd["block"] = "भाव नहीं"
+        elif loss > self.settings["trade_loss_cap"]:
+            sd["block"] = "स्टॉप पर घाटा $%.0f, आपकी सीमा $%.0f से ज़्यादा" % (loss, self.settings["trade_loss_cap"])
         elif self.total_hit():
             sd["block"] = "कुल घाटा सीमा $%.0f पूरी" % self.settings["total_loss"]
         elif self.need_total() > self.settings["ceiling"]:
             sd["block"] = "आपकी सीमा $%.0f से ज़्यादा चाहिए" % self.settings["ceiling"]
         elif self.day_hit():
             sd["block"] = "आज की घाटा सीमा पूरी"
-        elif min((self.bal[s] or {}).get("avail", 0), self.budget or 1e12) < ladder_loss(cf)["need"]:
-            sd["block"] = "पैसा कम: $%.0f चाहिए (औसत + स्टॉप तक margin)%s" % (ladder_loss(cf)["need"], ", इस कॉइन का हिस्सा $%.0f" % self.budget if self.budget else "")
-        elif self.shared_short(s, cf):
-            sd["block"] = self.shared_short(s, cf)
+        elif min((self.bal[s] or {}).get("avail", 0), self.budget or 1e12) < need:
+            sd["block"] = "पैसा कम: $%.0f चाहिए (औसत + स्टॉप तक margin)%s" % (need, ", इस कॉइन का हिस्सा $%.0f" % self.budget if self.budget else "")
+        elif self.shared_short(s, cf, pol):
+            sd["block"] = self.shared_short(s, cf, pol)
         return not sd["block"]
 
     # -- the record-only paper line (same settings, real price, same start time)
@@ -1389,7 +1588,29 @@ class Demo:
                        "hold_why": sd.get("hold_why") or "", "loss_cap_line": ladder_loss(cf)["loss"],
                        "choices": {str(k): v for k, v in self.choices_for(s).items()} if sd["open"] else {},
                        "plan_max": sd.get("plan_max"), "plan_scale": sd.get("plan_scale") or 1.0}
-            if self.staged:   # B693: the ladder as it runs now (pairs added), for the rules page
+            pol = self.pol(s)   # B704: the new rule on this side
+            lv = ce.pol_levels(pol)
+            newr = bool(sd["open"] and sd.get("rule") == "new" and sd["first"])
+            pneed, ploss = self.pol_plan(pol, s, sd["first"] if newr else None)
+            pv = {"on": bool(self.pol_on.get(s)), "rule": (sd.get("rule") or "old") if sd["open"] else None, "hold": bool(sd.get("hold")) if newr else False,
+                  "frozen": bool(sd.get("frozen")) if newr else False, "hold_at": sd.get("hold_at") or 0, "warn_at": sd.get("warn_at") or 0,
+                  "max": len(lv), "size": pol["size"], "lev": pol["lev"], "stop_pct": pol["stop"], "need": round(pneed, 2), "loss": round(ploss, 2),
+                  "pnl": round(float(sd.get("pnl_new") or 0), 2), "cycles": int(sd.get("cycles_new") or 0)}
+            if newr:
+                spct = ce.POL_HOLD_STOP if sd.get("hold") else pol["stop"]
+                stp = ce.pol_at(sd["first"], s, spct)
+                tgt = ce.pol_target_pct(pol, sd["n"])
+                pv.update(stop_pct=spct, tgt_pct=tgt)
+                if sz and ent and cv:
+                    pv["hold_need"] = round(ce.pol_hold_need(sz * cv, ent * sz * cv, sd["first"], s), 2)
+                rows[s].update(max=len(lv), stop=round(stp, 4), run_range=spct, run_lev=sd.get("lev"),
+                               tp=round(ent * (1 + tgt / 100.0 if s == "L" else 1 - tgt / 100.0), 4) if ent else None,
+                               at_stop=round(-((ent - stp) * sz * cv * (1 if s == "L" else -1)) - stp * sz * cv * FEE_TAKER, 2) if sz and ent and cv else None)
+            rows[s]["pol"] = pv
+            # B704 (Doc list): why the next average does not rest on Delta, in one line (the page shows it)
+            rows[s]["avg_why"] = (sd.get("avg_why") or sd.get("stop_part") or sd.get("stage_hold") or sd.get("hold_why")
+                                  or ("पैसा कम: औसत %s नहीं लगे" % ", ".join(str(x) for x in sd.get("unfunded") or []) if sd.get("unfunded") else "")) if sd["open"] else ""
+            if self.staged and not newr:   # B693: the ladder as it runs now (pairs added), for the rules page (B704: not on a new-rule trade)
                 run = self.stage_cf(sd, dict(cf, range=sd.get("range_now") or cf["range"])) if sd["open"] else cf
                 rows[s].update(stage=int(sd.get("stage") or 0) if sd["open"] else 0, stage_hold=sd.get("stage_hold") or "", max=run["max_avg"],
                                run_range=run["range"] if sd["open"] else None,
@@ -1452,7 +1673,8 @@ class Demo:
         _write(os.path.join(self.dir, "demo.json"), {"sides": self.sides, "trades": self.trades, "day": self.day, "events": self.events,
                                                     "started_at": self.started_at, "cmp": self.cmp, "demo_on": self.demo_on,
                                                     "p5": self.p5, "p5_since": self.p5_since, "p5_worst": self.p5_worst, "fslot": self.fslot,
-                                                    "close_mode": self.close_mode, "hist": self.hist[-1500:], "fixed_b697": self.fixed})
+                                                    "close_mode": self.close_mode, "hist": self.hist[-1500:], "fixed_b697": self.fixed,
+                                                    "pol_on": self.pol_on})
         _write(os.path.join(self.dir, "state.json"), self.state())
 
 

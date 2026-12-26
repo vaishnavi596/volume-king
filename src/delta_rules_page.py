@@ -62,6 +62,9 @@ def rows(p, rs, sol):
     lines.append("आज %s • पक्का कुल %s • दिन की सीमा $%s%s" % (_m(ed), _m(etot), e.get("day_limit", "—"), " • सीमा पूरी: अगली 2 औसत और नया सौदा नहीं" if e.get("day_hit") else ""))
     lines.append("3 औसत से शुरू, आख़िरी भरे तो 2 और (9 तक), स्टॉप साथ में 2 कदम आगे • 9 पर एक स्टॉप करीब $171 (सीमा $%s)" % e.get("cap", "—"))
     out.append(card(p, "ETH • हेज 3 + 2", bool(e.get("on")), "eth", lines, g(ed)))
+    if callable(getattr(p, "pol_rows", None)):   # B704: the one hedge policy on the ETH hedge, each side's own switch and presses
+        for s in ("L", "S"):
+            out += p.pol_rows((e.get("sides") or {}).get(s) or {}, s, "eth_")
     # 3. BTC 4-hour trend
     b = rs.get("btc") or {}
     po, ru = b.get("pos"), b.get("rule") or {}
@@ -123,7 +126,7 @@ def table(p, tb):
         vals = [(r.get(x) or {}).get(k) for x in coins]
         out.append(ft.Row([cell(name, 0)] + [cell("—" if v is None else "%+.1f" % float(v), i + 1,
                                                     c["GREEN"] if (v or 0) > 0 else c["RED"] if (v or 0) < 0 else c["WHITE"]) for i, v in enumerate(vals)], spacing=2))
-    out.append(p.t("$ में, फ़ीस और funding कटकर • पेपर, असली भाव • एक ही दिन से (लक्ष्य 2 गुना अपनी शुरुआत 25 दिसंबर से)", 10, c["MUTED"]))
+    out.append(p.t("$ में, फ़ीस और funding कटकर • पेपर, असली भाव • एक ही दिन से (लक्ष्य 2 गुना अपनी शुरुआत 25 दिसंबर से) • — = डेटा नहीं", 10, c["MUTED"]))
     return p.box(out)
 
 
@@ -151,6 +154,12 @@ PRESS = {"eth_on": "ETH चालू", "eth_off": "ETH बंद", "btc_on": "BT
          "close_eth": "ETH सौदे काटो", "close_btc": "BTC सौदा काटो", "close_gold": "सोने का सौदा काटो", "demo_on": "Demo चालू", "demo_off": "Demo बंद",
          "close_L": "LONG काटो", "close_S": "SHORT काटो", "close_all": "सब बंद", "mode_manual": "हाथ से काटना", "mode_auto": "अपने-आप काटना",
          "warn_ok_L": "LONG चेतावनी देखी", "warn_ok_S": "SHORT चेतावनी देखी"}
+for _pre, _coin in (("", ""), ("eth_", "ETH ")):   # B704: the new rule's presses
+    for _s, _n in (("L", "LONG"), ("S", "SHORT")):
+        PRESS.update({_pre + "pol_on_" + _s: _coin + _n + " नया नियम चालू", _pre + "pol_off_" + _s: _coin + _n + " नया नियम बंद",
+                      _pre + "pol_hold_" + _s: _coin + _n + " होल्ड", _pre + "pol_end_" + _s: _coin + _n + " होल्ड हटाओ",
+                      _pre + "pol_resume_" + _s: _coin + _n + " औसत फिर चालू"})
+    PRESS.update({"eth_close_L": "ETH LONG काटो", "eth_close_S": "ETH SHORT काटो"})
 
 
 def pressed(p, st, out):

@@ -21,6 +21,24 @@ COIN_FIELDS = [("lev", "लीवरेज"), ("base", "शुरू $"), ("avg"
 FB_FIELDS = [("base", "शुरू $"), ("lev", "लीवरेज"), ("atr_mult", "स्टॉप x ATR"), ("rr", "लक्ष्य x स्टॉप"), ("day_loss", "रोज़ घाटा-सीमा $")]
 RANGES = (5, 10, 15, 20, 25, 30, 35)   # B660 (owner 22 Dec): one tap sets the stop at -X % and spreads the averages inside it
 INR = 88.0   # rough rupees per dollar, only for the capital line
+POL_BANDS = [b + x for b in range(5, 65, 5) for x in (1.25, 2.5, 3.75)]   # B704: +1.25 / +2.5 / +3.75 inside each 5 % band (same as the server)
+POL_TP_STEPS = (4, 7, 10, 13)
+POL_FIELDS = [("size", "हर ऑर्डर $"), ("lev", "लीवरेज"), ("stop", "स्टॉप %"), ("first4", "पहले 4 औसत % (कॉमा)"), ("tp", "लक्ष्य % 4/7/10/13/16 पर (कॉमा)")]
+
+
+def pol_levels(p):
+    """B704: % against the first entry where each average sits (the server's rule)"""
+    try:
+        st = float(p.get("stop") or 0)
+        return [x for x in [float(y) for y in p.get("first4") or []] + POL_BANDS if x < st]
+    except (TypeError, ValueError):
+        return []
+
+
+def pol_tgt(p, n):
+    tp = p.get("tp") or []
+    i = next((k for k, lim in enumerate(POL_TP_STEPS) if n <= lim), len(POL_TP_STEPS))
+    return tp[i] if i < len(tp) else None
 
 
 def ladder_cap(cf):
@@ -66,6 +84,13 @@ def _m(x, nd=2, dash="—"):
     except (TypeError, ValueError):
         return dash
     return ("+" if x > 0 else "-" if x < 0 else "") + "$" + ("%." + str(nd) + "f") % abs(x)
+
+
+def _num_s(x):
+    try:
+        return round(float(x), 6)
+    except (TypeError, ValueError):
+        return str(x)
 
 
 def _px(x):
@@ -532,7 +557,7 @@ class CryptoPanel:
             both = all(len(v) == 2 for v in who.values())
             names = ("सभी %d कॉइन" % len(who)) if (both and len(who) == len(rows) and len(who) > 1) else ", ".join(k + ("" if len(v) == 2 else " " + v[0]) for k, v in who.items())
             if kind == "liq":
-                out.append(self.t("⚠ %s: %sx पर liq, %g%% स्टॉप से पहले आएगा" % (names, lev, x), 13, c["GOLD"], True))
+                out.append(self.t("⚠ %s: %sx पर liq %g%% स्टॉप से पहले आएगा, यानी सौदा स्टॉप पर नहीं, liq पर कटेगा" % (names, lev, x), 13, c["GOLD"], True))
                 out.append(self.t("लीवरेज कम करें" + (" या स्टॉप %d%% रखें" % safe if safe else "") + " • कॉइन टैप करके बदलें", 12, c["MUTED"]))
             else:
                 out.append(self.t("⚠ %s: बड़ी चाल, रेंज %g%% छोटी है" % (names, x), 13, c["GOLD"], True))
@@ -554,7 +579,7 @@ class CryptoPanel:
         pa = r.get("px_age")
         if pa is not None:
             pa = int(pa) + max(0, int(st.get("age") or 0))
-        out = ([self.coin_bot_box(r, view, st)] if view in ("mine", "filter_bot") else []) + [ft.Row([self.t("%s  %s" % (r["coin"], _px(r.get("px"))), 16, c["WHITE"], True),
+        out = ([self.coin_bot_box(r, view, st)] if view in ("mine", "filter_bot") else []) + ([self.policy_box(r, st)] if view == "mine" else []) + [ft.Row([self.t("%s  %s" % (r["coin"], _px(r.get("px"))), 16, c["WHITE"], True),
                        self.t("भाव %s पुराना" % ("%ss" % pa if pa is not None else "—"), 13, c["GREEN"] if pa is not None and pa <= 20 else c["RED"], True)],
                       wrap=True, spacing=10),
                *self.coin_facts(r, view, st),
@@ -1100,6 +1125,165 @@ class CryptoPanel:
         return self.box([ft.Row([self.t(what, 14, c["GOLD"], True), self.t(state, 13, scol, True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True),
                          run, form["ctl"], self.t("बदलाव अगले ऑर्डर से लागू। लीवरेज सिर्फ़ नई पोज़िशन पर, खुली पोज़िशन अपना रखेगी।", 11, c["MUTED"])], pad=6)
 
+    def policy_box(self, r, st):
+        """B704 (owner 26 Dec "पूरे क्रिप्टो का एक ही पॉलिसी"): the new hedge rule for this coin - each side's switch (starts OFF), the
+        3 main numbers, one line on what happens next, Hold / end Hold / cut / averages again, and its own settings folded away."""
+        ft, c = self.ft, self.c
+        coin = r["coin"]
+        pol = ((st.get("settings") or {}).get("policy") or {}).get(coin)
+        if not isinstance(pol, dict):
+            return self.t("नया नियम सर्वर अपडेट के बाद दिखेगा", 12, c["MUTED"])
+        view = r.get("policy") or {}
+        body = [self.t("नया नियम (सभी कॉइन की एक नीति) • %s" % coin, 14, c["GOLD"], True),
+                self.t("चलते सौदे पुराने नियम पर पूरे होंगे; नया नियम हर तरफ़ के अगले सौदे से • काग़ज़ी", 11, c["MUTED"])]
+        for sd, name, col in (("L", "LONG", c["CALL"]), ("S", "SHORT", c["PUT"])):
+            p = pol.get(sd) or {}
+            v = view.get(sd) or {}
+            on = bool(p.get("on"))
+            sw = ft.ElevatedButton("■ बंद करें" if on else "▶ चालू करें", bgcolor=c["RED"] if on else c["GREEN"], color=c["BG"], height=32,
+                                   on_click=lambda e, sd=sd, v2=not on: self.ask_pol_switch(coin, sd, v2))
+            rows = [ft.Row([self.t("%s • %s" % (name, "चालू" if on else "बंद"), 13, col, True), sw], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)]
+            if v.get("open"):
+                up = v.get("upnl") or 0
+                rows.append(self.t("औसत %s/%s • लक्ष्य %s%% (%s) • स्टॉप %s%% (%s)" % (v.get("n", 0), v.get("max", 0), _f(v.get("tgt_pct"), 1), _px(v.get("tp")),
+                                                                             _f(v.get("stop_pct"), 0), _m(v.get("stop_loss"))), 13, c["WHITE"], True))
+                rows.append(self.t("औसत भाव %s • P&L %s • liq %s" % (_px(v.get("avg")), _m(up), _px(v.get("liq"))), 12, c["GREEN"] if up >= 0 else c["RED"]))
+                if v.get("hold"):
+                    rows.append(self.t("होल्ड पर %s दिन • औसत रुके • स्टॉप 65%%" % _f(v.get("days_hold"), 1), 12, c["GOLD"], True))
+                elif v.get("frozen"):
+                    rows.append(self.t("⚠ चेतावनी: 10%% उल्टा और 7 दिन का दायरा टूटा, औसत रुके", 12, c["GOLD"], True))
+                btn = lambda txt, what, colr: ft.Container(content=ft.ElevatedButton(txt, bgcolor=colr, color=c["BG"], height=32,
+                                                                                     on_click=lambda e, sd=sd, w=what: self.ask_pol(coin, sd, w)), expand=1)
+                acts = [btn("होल्ड हटाएँ", "end_hold", c["GREEN"])] if v.get("hold") else [btn("होल्ड (65%)", "hold", c["GOLD"])]
+                if v.get("frozen") and not v.get("hold"):
+                    acts.append(btn("औसत फिर चालू", "resume", c["GREEN"]))
+                acts.append(btn("हाथ से काटें", "cut", c["RED"]))
+                rows.append(ft.Row(acts, spacing=4))
+            else:
+                rows.append(self.t("खाली • कुल %s • TP %s • स्टॉप %s" % (_m(v.get("pnl")), v.get("tp_n", 0), v.get("stops", 0)), 12, c["MUTED"]))
+            if v.get("line"):
+                rows.append(self.t(v["line"], 12, c["MUTED"]))
+            lv = pol_levels(p)
+            rows.append(self.t("%d औसत • हर ऑर्डर $%s • %sx • स्टॉप %s%% • चेतावनी %s • सारे भरने पर करीब $%s" % (
+                len(lv), _f(p.get("size"), 0), p.get("lev", "—"), _f(p.get("stop"), 0), "चालू" if p.get("warn") else "बंद", _f(v.get("full_need"), 0)), 11, c["MUTED"]))
+            body.append(ft.Container(content=ft.Column(rows, spacing=2), padding=6, border_radius=6, bgcolor=c["PANEL2"]))
+        body.append(self.fold("pol_" + coin, self.t("नए नियम की सेटिंग और हर औसत की तालिका", 13, c["GOLD"], True), [self.pol_form(coin, pol)]))
+        return ft.Container(content=ft.Column(body, spacing=4), padding=6, border_radius=8, border=ft.border.all(1, c["GOLD"]))
+
+    def pol_form(self, coin, pol):
+        ft, c = self.ft, self.c
+        key = ("pol", coin)
+        sig = repr(pol)
+        form = self.forms.get(key)
+        if form is not None and form["sig"] == sig:
+            return form["ctl"]
+        fld = lambda lbl, val, w=4: ft.TextField(label=lbl, value=",".join(str(x) for x in val) if isinstance(val, list) else str(val), dense=True, text_size=13,
+                                                 content_padding=ft.padding.only(left=6, right=6, top=10, bottom=6), border_color=c["BORDER"], color=c["WHITE"],
+                                                 bgcolor=c["PANEL2"], col={"xs": w})
+        fields, parts = {}, []
+        for sd, name, col in (("L", "LONG", c["CALL"]), ("S", "SHORT", c["PUT"])):
+            p = pol.get(sd) or {}
+            fs = {k: fld(lbl, p.get(k, ""), 12 if k in ("first4", "tp") else 4) for k, lbl in POL_FIELDS}
+            fs["warn"] = ft.Checkbox(label="चेतावनी पर औसत रोकें", value=bool(p.get("warn")), scale=0.9, col={"xs": 6})
+            fs["near_on"] = ft.Checkbox(label="लक्ष्य के पास लौटे तो बुक", value=bool(p.get("near_on")), scale=0.9, col={"xs": 6})
+            fields[sd] = fs
+            lv = pol_levels(p)
+            table = [self.t("औसत  |  उल्टा %  |  लक्ष्य %", 12, c["GOLD"], True)]
+            table += [self.t("%2d  |  %s%%  |  %s%%" % (i + 1, _f(x, 2), _f(pol_tgt(p, i + 1), 1)), 12, c["MUTED"]) for i, x in enumerate(lv)]
+            parts.append(ft.Container(content=ft.Column([self.t("%s की सेटिंग" % name, 13, col, True), ft.ResponsiveRow(list(fs.values()), spacing=4, run_spacing=16),
+                                                         self.t("लक्ष्य के पास बुक: 2 साल की जाँच में फ़ायदा नहीं दिखा, इसलिए बंद रखें", 11, c["MUTED"]),
+                                                         ft.Column(table, spacing=0)], spacing=6), padding=ft.padding.only(top=6)))
+        save = ft.ElevatedButton("%s के नए नियम की सेटिंग सहेजें" % coin, icon=ft.Icons.SAVE, bgcolor=c["GREEN"], color=c["BG"], height=36,
+                                 on_click=lambda e: self.ask_pol_save(coin))
+        form = {"sig": sig, "fields": fields, "ctl": ft.Column(parts + [save], spacing=6)}
+        self.forms[key] = form
+        return form["ctl"]
+
+    def ask_pol_switch(self, coin, sd, value):
+        name = "LONG" if sd == "L" else "SHORT"
+        text = ("%s %s पर नया नियम चालू करें? चलता सौदा पुराने नियम पर पूरा होगा, उसके बाद का सौदा नए नियम से। काग़ज़ी, असली पैसा नहीं।" % (coin, name)) if value \
+            else ("%s %s पर नया नियम बंद करें? खुला सौदा अपने नियम पर चलता रहेगा, नया नहीं खुलेगा।" % (coin, name))
+        self.confirm(text, lambda: self.page.run_task(self.patch_many, [("policy.%s.%s.on" % (coin, sd), bool(value))], "%s %s" % (coin, name)))
+
+    def ask_pol(self, coin, sd, what):
+        name = "LONG" if sd == "L" else "SHORT"
+        v = ((next((r for r in (self.state or {}).get("coins") or [] if r.get("coin") == coin), {}).get("policy") or {}).get(sd)) or {}
+        if what == "hold":
+            need, have = v.get("hold_need"), v.get("wallet")
+            text = "%s %s होल्ड करें? औसत रुकेंगे और स्टॉप 65%% पर जाएगा।\nचाहिए $%s • है $%s" % (coin, name, _f(need, 0), _f(have, 0))
+            try:
+                short = float(need) - float(have)
+            except (TypeError, ValueError):
+                short = 0
+            if short > 0:
+                text += "\n\n⚠ कमी $%s: सर्वर होल्ड नहीं करेगा। पहले पैसा जोड़ें।" % _f(short, 0)
+        elif what == "end_hold":
+            text = "%s %s का होल्ड हटाएँ? स्टॉप वापस %s%% पर, और अगर भाव उससे आगे है तो सौदा अभी कट जाएगा।" % (coin, name, _f(((((self.state or {}).get("settings") or {}).get("policy") or {}).get(coin) or {}).get(sd, {}).get("stop"), 0))
+        elif what == "resume":
+            text = "%s %s के औसत फिर चालू करें? चेतावनी हटेगी।" % (coin, name)
+        else:
+            text = "%s %s का सौदा अभी हाथ से काटें? P&L %s पक्का होगा।" % (coin, name, _m(v.get("upnl")))
+        self.confirm(text, lambda: self.page.run_task(self.send_pol, coin, sd, what))
+
+    async def send_pol(self, coin, sd, what):
+        try:
+            out = await asyncio.to_thread(self.gw.crypto_pol_cmd, coin, sd, what)
+            self.snack("भेजा • 10 सेकंड में दिखेगा" if out.get("ok") else "नहीं हुआ: %s" % (out.get("detail") or out.get("reason") or "—"))
+        except Exception as exc:
+            self.log_error("crypto_pol_cmd", exc)
+            self.snack("नहीं हुआ: " + type(exc).__name__)
+
+    def ask_pol_save(self, coin):
+        form = self.forms.get(("pol", coin))
+        pol = ((((self.state or {}).get("settings") or {}).get("policy") or {}).get(coin)) or {}
+        if not form or not pol:
+            return
+        pairs = []
+        for sd, fs in form["fields"].items():
+            old = pol.get(sd) or {}
+            for k, w in fs.items():
+                v = w.value
+                if k in ("first4", "tp"):
+                    v = [x.strip() for x in str(v).split(",") if x.strip()]
+                    same = [str(x) for x in v] == [str(x) for x in old.get(k) or []] or [_num_s(x) for x in v] == [_num_s(x) for x in old.get(k) or []]
+                elif k in ("warn", "near_on"):
+                    v = bool(v)
+                    same = v == bool(old.get(k))
+                else:
+                    same = _num_s(v) == _num_s(old.get(k))
+                if not same:
+                    pairs.append(("policy.%s.%s.%s" % (coin, sd, k), v))
+        if not pairs:
+            self.snack("कुछ नहीं बदला")
+            return
+        self.confirm("%s के नए नियम में %d बदलाव सहेजें? चलते नए-नियम सौदे पर भी लागू (स्टॉप, लक्ष्य, औसत), और Demo भी यही अंक लेता है।" % (coin, len(pairs)), lambda: self.page.run_task(self.patch_many, pairs, coin))
+
+    async def patch_many(self, pairs, what):
+        """B704: send only what changed, one setting at a time; the server merges it into its own copy (no more lost saves)."""
+        out = {}
+        try:
+            for path, value in pairs:
+                out = await asyncio.to_thread(self.gw.crypto_settings_patch, path, value)
+                if not out.get("ok"):
+                    break
+            if out.get("ok"):
+                if isinstance(out.get("settings"), dict):
+                    self.state = dict(self.state or {}, settings=out["settings"])
+                    self.cache["state"] = self.state
+                self.snack("%s सहेजा" % what)
+                self.paint()
+                try:
+                    self.control.update()
+                except Exception:
+                    pass
+            else:
+                self.snack("सहेज नहीं सके: %s" % (out.get("detail") or out.get("reason") or "—"))
+            return out
+        except Exception as exc:
+            self.log_error("crypto_settings_patch", exc)
+            self.snack("सहेज नहीं सके: " + type(exc).__name__)
+            return {"ok": False}
+
     def confirm(self, text, fn):
         ft = self.ft
         dlg = ft.AlertDialog(modal=True, title=ft.Text("पुष्टि करें"), content=ft.Text(text))
@@ -1182,7 +1366,23 @@ class CryptoPanel:
         part = "coin_cfg" if view == "mine" else "coin_fb"
         s.setdefault(part, {})
         cur = dict(s[part].get(coin) or {})
-        cur.update(upd)
+        pairs = []   # B704: only what changed goes to the server, which merges it (two quick saves used to wipe each other)
+        for k, v in upd.items():
+            if isinstance(v, dict) and isinstance(cur.get(k), dict):
+                pairs += [("%s.%s.%s.%s" % (part, coin, k, k2), v2) for k2, v2 in v.items() if _num_s(v2) != _num_s(cur[k].get(k2)) and repr(v2) != repr(cur[k].get(k2))]
+            elif _num_s(v) != _num_s(cur.get(k)) and repr(v) != repr(cur.get(k)):
+                pairs.append(("%s.%s.%s" % (part, coin, k), v))
+        if not pairs:
+            self.snack("कुछ नहीं बदला")
+            return
+        if hasattr(self.gw, "crypto_settings_patch"):
+            out = await self.patch_many(pairs, coin)
+            if out.get("ok"):
+                self.forms.pop(key, None)
+                return
+            if "404" not in str(out.get("reason") or ""):
+                return
+        cur.update(upd)   # an older server without the one-setting route: the old whole save
         s[part][coin] = cur
         try:
             out = await asyncio.to_thread(self.gw.crypto_settings_save, s)

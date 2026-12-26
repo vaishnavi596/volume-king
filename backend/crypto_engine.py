@@ -42,6 +42,7 @@ NEW_LINES = {"f3_rr2": {"rr": 2.0, "trail_at": 99.0}, "f3_rr3": {"rr": 3.0, "tra
 F3_TRACK = "filter3_rec"   # B681 (coordinator, 24 Dec: the auto bot took no trade 22 Dec 19:58 - 24 Dec 11:45): record-only twin of the auto bot
                            # that opens when 3 of 4 groups agree - own book, same size / stop / costs; never counted in the totals or limits
 GOLD_OWN = {"lev": 5, "stop_pct": 30.0, "range": 30, "steps": [round(30 / 10.5, 3)], "tp_floor": 1.0, "tp_target": 1.0}   # B681 (owner 24 Dec "हाँ, दोनों कर दो")
+POLICY_TRACK = "policy"   # B704 (owner 26 Dec): the one hedge policy's own paper book per coin and side - counted apart from the old rule
 STOP_PAUSE = 1800   # B660: after a stop the auto bot waits 30 min on that coin (900 s after a TP)
 RANGES = (5, 10, 15, 20, 25, 30, 35)   # B660: hedge range switch - stop at -X % from the first entry, the averages spread inside it
 DAY_LOSS = {"mine": 40.0, "auto": 8.0}   # B660: default daily loss limit per coin ($) - hedge bot / auto bot
@@ -132,7 +133,26 @@ def clean_settings(s):
     cf = s.get("coin_fb") if isinstance(s.get("coin_fb"), dict) else {}
     out["coin_cfg"] = {c: clean_coin_cfg(cc.get(c), out, c) for c in COINS}
     out["coin_fb"] = {c: clean_coin_fb(cf.get(c), out["coins"].get(c, True)) for c in COINS}
+    out["policy"] = clean_policy(s.get("policy"), COINS)   # B704: every switch starts OFF
     return out
+
+
+def patch_settings(saved, path, value):
+    """B704: change ONE setting and keep every other one as saved on the server (two quick saves from the phone can no longer wipe each
+    other). path = "policy.SOL.L.stop" or a list; only known roots may be changed. Returns the cleaned settings."""
+    parts = path.split(".") if isinstance(path, str) else list(path or [])
+    if not parts or parts[0] not in ("policy", "coin_cfg", "coin_fb", "coins", "mode", "running", "main_track", "wallet_side", "fee_pct", "stop_pct"):
+        raise ValueError("bad path")
+    if len(parts) > 6 or any(not isinstance(p, str) or not p or len(p) > 20 for p in parts):
+        raise ValueError("bad path")
+    s = clean_settings(saved)
+    node = s
+    for k in parts[:-1]:
+        if not isinstance(node.get(k), dict):
+            raise ValueError("bad path")
+        node = node[k]
+    node[parts[-1]] = value
+    return clean_settings(s)
 
 
 HEDGE_TRACKS = [t for t in TRACKS if t != FILTER_TRACK]
@@ -177,6 +197,10 @@ def clean_coin_fb(p, on=True):
 def clean_cmd(body):
     body = body if isinstance(body, dict) else {}
     act = body.get("action")
+    if act == "pol":   # B704: the owner's press on one side of the new rule
+        if body.get("coin") not in COINS or body.get("side") not in ("L", "S") or body.get("what") not in ("hold", "end_hold", "cut", "resume"):
+            raise ValueError("bad press")
+        return {"action": "pol", "coin": body["coin"], "side": body["side"], "what": body["what"], "id": "%d" % int(time.time() * 1000), "at": int(time.time())}
     if act not in ("start", "stop", "close_all", "reset"):
         raise ValueError("unknown action")
     return {"action": act, "id": "%d" % int(time.time() * 1000), "at": int(time.time())}
@@ -550,6 +574,127 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
                 sd["n"] += 1
 
 
+def step_policy(sd, px, t, pol, ctx, out, coin, lohi=(None, None), fee=0.059, gap=False):
+    """B704: advance one side under the one hedge policy (paper). Averages sit at fixed % from the first entry; the target is a step
+    target from the average price; the stop sits at pol stop % (65 % on hold); spare money of the side is moved into the position so the
+    stop always comes before liquidation (like the Demo). Never opens while ctx["may_open"] is False."""
+    side = sd["side"]
+    sl = ctx.get("slip", 0.0)
+    if not sd["qty"]:
+        if ctx.get("may_open") and pol.get("on") and t >= sd.get("wait_until", 0):
+            if sd["wallet"] < pol["size"] / pol["lev"]:
+                return
+            _fill(sd, px, pol["size"] / pol["lev"], pol["lev"], fee, sl)
+            sd.update(first=px, opened_at=t, n=0, frozen=False, hold=False, warn_at=0, hold_at=0, peak=0.0, rule="new", warn_off=False)
+        return
+    first = sd["first"] or px
+    hold = bool(sd.get("hold"))
+    stop = POL_HOLD_STOP if hold else pol["stop"]
+    lv = pol_levels(pol)
+    # spare money into the position so the stop comes first (the Demo does the same on Delta)
+    sp = pol_at(first, side, stop)
+    need = max(0.0, pol_loss_at(sd["qty"], sd["cost"], side, sp)) + (MAINT + 0.002) * sd["qty"] * sp
+    if need > side_margin(sd, pol["lev"]):
+        sd["margin"] = min(max(side_margin(sd, pol["lev"]), need), max(side_margin(sd, pol["lev"]), sd["wallet"]))
+    if pol_against(first, side, px) >= stop:   # the stop sits nearer than liquidation, so a price walking there meets the stop first
+        _close(sd, px, 1.0, fee, "hold_stop" if hold else "stop", t, out, coin, POLICY_TRACK, gap, sl)
+        sd["stops"] += 1
+        sd["wait_until"] = t + STOP_PAUSE
+        return
+    if side_margin(sd, pol["lev"]) + side_upnl(sd, px) <= MAINT * sd["qty"] * px:
+        _close(sd, px, 1.0, fee, "liq", t, out, coin, POLICY_TRACK, gap, sl)
+        sd["liq"] += 1
+        sd["wait_until"] = t + STOP_PAUSE
+        return
+    # averages: every level the price has passed (a jump fills several at once, each at this price)
+    while not hold and not sd.get("frozen") and sd["n"] < len(lv) and pol_against(first, side, px) >= lv[sd["n"]]:
+        _fill(sd, px, pol["size"] / pol["lev"], pol["lev"], fee * 0.34, sl)   # resting limit orders pay the maker fee
+        sd["n"] += 1
+        sd["peak"] = 0.0
+    avgp = side_avg(sd)
+    tgt = pol_target_pct(pol, sd["n"])
+    gain = (px / avgp - 1) * 100 * (1 if side == "L" else -1)
+    if gain >= tgt:
+        _close(sd, px, 1.0, fee, "tp", t, out, coin, POLICY_TRACK, gap, sl)
+        sd["tp"] += 1
+        sd["wait_until"] = t
+        return
+    if pol.get("near_on"):   # optional, OFF by default: book when it came most of the way and turned back
+        if gain >= pol["near_frac"] * tgt:
+            sd["peak"] = max(sd.get("peak") or 0.0, gain)
+        elif sd.get("peak") and sd["peak"] - gain >= pol["near_back"] and gain > 2 * fee:
+            _close(sd, px, 1.0, fee, "near", t, out, coin, POLICY_TRACK, gap, sl)
+            sd["tp"] += 1
+            sd["wait_until"] = t
+            return
+    if pol.get("warn") and not hold and not sd.get("frozen") and not sd.get("warn_off") and pol_warn_now(side, px, first, lohi[0], lohi[1]):
+        sd["frozen"] = True
+        sd["warn_at"] = int(t)
+        ctx.setdefault("events", []).append("%s %s चेतावनी: %.1f%% उल्टा, 7 दिन का %s टूटा, औसत रुके" % (
+            coin, "LONG" if side == "L" else "SHORT", pol_against(first, side, px), "low" if side == "L" else "high"))
+
+
+def pol_press(sd, what, pol, px, t, fee, out, coin):
+    """B704: the owner's press on one side: hold / end_hold / cut / resume. Returns "" or why it was refused."""
+    side = sd["side"]
+    if not sd["qty"]:
+        return "सौदा खुला नहीं"
+    if what == "hold":
+        if sd.get("hold"):
+            return "पहले से होल्ड में"
+        need = pol_hold_need(sd["qty"], sd["cost"], sd["first"], side)
+        have = sd["wallet"]
+        if have + 1e-9 < need:
+            return "पैसा कम: चाहिए $%.0f, है $%.0f, कमी $%.0f" % (need, have, need - have)
+        sd.update(hold=True, hold_at=int(t), frozen=True)
+        return ""
+    if what == "end_hold":
+        if not sd.get("hold"):
+            return "होल्ड में नहीं"
+        sd.update(hold=False, hold_at=0)
+        return ""
+    if what == "resume":
+        if sd.get("hold"):
+            return "पहले होल्ड ख़त्म करें"
+        sd.update(frozen=False, warn_at=0, warn_off=True)   # the owner chose to average again: the warning does not stop this trade again
+        return ""
+    if what == "cut":
+        _close(sd, px, 1.0, fee, "manual", t, out, coin, POLICY_TRACK, False)
+        sd["wait_until"] = t + STOP_PAUSE
+        return ""
+    return "unknown"
+
+
+def pol_view(sd, pol, px, t):
+    """B704: what the phone shows for one side of the new rule"""
+    side = sd["side"]
+    q = sd["qty"]
+    first = sd.get("first") or 0.0
+    lv = pol_levels(pol)
+    v = {"on": bool(pol.get("on")), "open": bool(q), "n": sd.get("n", 0) if q else 0, "max": len(lv), "hold": bool(sd.get("hold")) if q else False,
+         "frozen": bool(sd.get("frozen")) if q else False, "warn_at": sd.get("warn_at") or 0, "hold_at": sd.get("hold_at") or 0,
+         "net": round(side_net(sd, px or 0), 2), "pnl": round(sd["pnl"], 2), "tp_n": sd["tp"], "stops": sd["stops"], "cycles": sd["cycles"],
+         "wallet": round(sd["wallet"], 2), "stop_pct": POL_HOLD_STOP if (q and sd.get("hold")) else pol["stop"]}
+    if q and first:
+        avgp = side_avg(sd)
+        tgt = pol_target_pct(pol, sd["n"])
+        stop = v["stop_pct"]
+        v.update(avg=round(avgp, 6), first=first, qty=round(q, 8), upnl=round(side_upnl(sd, px or 0), 2), tgt_pct=tgt,
+                 tp=round(pol_target_price(avgp, side, tgt), 6), stop=round(pol_at(first, side, stop), 6),
+                 against=round(pol_against(first, side, px), 2) if px else None,
+                 stop_loss=round(pol_loss_at(q, sd["cost"], side, pol_at(first, side, stop)), 2),
+                 next=round(pol_at(first, side, lv[sd["n"]]), 6) if (sd["n"] < len(lv) and not v["frozen"]) else None,
+                 hold_need=round(pol_hold_need(q, sd["cost"], first, side), 2),
+                 days_hold=round((t - sd["hold_at"]) / 86400, 1) if sd.get("hold_at") else None)
+        lq = liq_price(sd, lev=pol["lev"])
+        v["liq"] = round(lq, 6) if lq else None
+    if px:
+        v["full_need"], _n = pol_full_need(pol, first or px, side)
+        v["full_need"] = round(v["full_need"], 2)
+    v["line"] = pol_next_line(side, v, pol, px)
+    return v
+
+
 def track_cfg(settings, track, coin=None, side="L"):
     if track == FILTER_TRACK:   # B630: one entry, no averages; stop / target come from ATR (step_filter)
         fb = (settings.get("coin_fb") or {}).get(coin) or FB
@@ -683,6 +828,156 @@ def ctx_for(settings, cfg, side, ln, t_ist, coin):
     return ctx
 
 
+
+
+# ---------------------------------------------------------------- B704: one hedge policy for every coin (owner 26 Dec), pure maths
+# B704 (owner 26 Dec "हाँ, ये पूरे क्रिप्टो के लिए बनेगा ... एडिटिंग तो हर कॉइन के लिए अलग अलग"): ONE hedge policy for every coin.
+# 
+# The rule (owner's 4 + 3, numbers from bot-king/crypto-policy-study-2026-12-26.md):
+#   * LONG and SHORT together, equal orders (same dollar size), 10x.
+#   * averages: 4 by 5 % against (default 1.5 / 3 / 4 / 5 %), then 3 more in every further 5 % (+1.25 / +2.5 / +3.75), up to the stop band.
+#   * target per step, from the average price: 1.6 % up to 4 averages, 1.3 to 7, 1.0 to 10, 0.8 to 13, 0.6 after.
+#   * warning: 10 % or more against and the 7-day low (LONG) / high (SHORT) broken -> no more averages (the owner is told).
+#   * stop at X % from the first entry (SOL 25, others 30).
+#   * Hold (only on the owner's press): no more averages, stop 65 %, then wait. Only when the money for a 65 % move is there.
+#   * near-target exit (owner 26 Dec 12:13): optional, OFF by default (the study found it costs more than it saves).
+# Pure maths, no I/O; used by the paper engine (crypto_engine) and the Demo (delta_demo). Every switch starts OFF.
+POL_BANDS = [b + x for b in (5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60) for x in (1.25, 2.5, 3.75)]
+POL_TP_STEPS = (4, 7, 10, 13)          # a target step ends at this many averages
+POL_HOLD_STOP = 65.0
+POL_WARN_AT = 10.0                     # % against before the 7-day warning is looked at
+POL_SIZE = {"SOL": 59.0, "BTC": 50.0, "ETH": 32.0, "GOLD": 50.0, "SILVER": 50.0}   # dollar size of one order (Delta's smallest: 1 SOL, 0.001 BTC, 0.01 ETH)
+POL_STOP = {"SOL": 25.0}               # others 30
+POL_BASE = {"on": False, "lev": 10, "tp": [1.6, 1.3, 1.0, 0.8, 0.6], "first4": [1.5, 3.0, 4.0, 5.0], "stop": 30.0, "warn": True,
+        "near_on": False, "near_frac": 0.9, "near_back": 0.3}
+
+
+def pol_defaults(coin):
+    d = dict(POL_BASE, tp=list(POL_BASE["tp"]), first4=list(POL_BASE["first4"]))
+    d["size"] = POL_SIZE.get(coin, 50.0)
+    d["stop"] = POL_STOP.get(coin, POL_BASE["stop"])
+    return d
+
+
+def pol_clean_side(p, coin):
+    """one side's numbers; anything odd falls back to the default (never raises). The switch starts OFF."""
+    p = p if isinstance(p, dict) else {}
+    d = pol_defaults(coin)
+    out = {"on": bool(p.get("on", False))}
+    out["lev"] = int(_num(p.get("lev"), 1, 25, d["lev"]))
+    out["size"] = _num(p.get("size"), 1, 100000, d["size"])
+    out["stop"] = _num(p.get("stop"), 5, 60, d["stop"])
+    tp = p.get("tp") if isinstance(p.get("tp"), list) else d["tp"]
+    tp = [_num(x, 0.2, 10, None) for x in tp][:5]
+    out["tp"] = tp if len(tp) == 5 and None not in tp else list(d["tp"])
+    f4 = p.get("first4") if isinstance(p.get("first4"), list) else d["first4"]
+    f4 = [_num(x, 0.2, 5, None) for x in f4][:4]
+    ok = len(f4) == 4 and None not in f4 and all(a < b for a, b in zip(f4, f4[1:]))
+    out["first4"] = f4 if ok else list(d["first4"])
+    out["warn"] = bool(p.get("warn", d["warn"]))
+    out["near_on"] = bool(p.get("near_on", False))
+    out["near_frac"] = _num(p.get("near_frac"), 0.5, 0.99, d["near_frac"])
+    out["near_back"] = _num(p.get("near_back"), 0.05, 2, d["near_back"])
+    return out
+
+
+def clean_policy(p, coins):
+    p = p if isinstance(p, dict) else {}
+    return {c: {s: pol_clean_side((p.get(c) or {}).get(s) if isinstance(p.get(c), dict) else None, c) for s in ("L", "S")} for c in coins}
+
+
+def pol_levels(pol, stop=None):
+    """% against (from the first entry) where each average sits, inside the stop band"""
+    st = pol["stop"] if stop is None else stop
+    return [x for x in list(pol["first4"]) + POL_BANDS if x < st]
+
+
+def pol_tstep(n):
+    for i, k in enumerate(POL_TP_STEPS):
+        if n <= k:
+            return i
+    return len(POL_TP_STEPS)
+
+
+def pol_target_pct(pol, n):
+    return pol["tp"][pol_tstep(n)]
+
+
+def pol_at(first, side, pct):
+    return first * (1 - pct / 100.0) if side == "L" else first * (1 + pct / 100.0)
+
+
+def pol_against(first, side, px):
+    return (1 - px / first) * 100.0 if side == "L" else (px / first - 1) * 100.0
+
+
+def pol_target_price(avg, side, pct):
+    return avg * (1 + pct / 100.0) if side == "L" else avg * (1 - pct / 100.0)
+
+
+def pol_loss_at(qty, cost, side, px):
+    """money lost if the whole position closes at px (positive = loss)"""
+    return (cost - qty * px) if side == "L" else (qty * px - cost)
+
+
+def pol_hold_need(qty, cost, first, side):
+    """money one side needs so a 65 % move from the first entry, with no more averages, does not liquidate (loss + maintenance)"""
+    p = pol_at(first, side, POL_HOLD_STOP)
+    return max(0.0, pol_loss_at(qty, cost, side, p)) + MAINT * qty * p
+
+
+def pol_full_need(pol, first, side):
+    """money one side needs with every average of the band filled and the stop hit: margin + loss (what resting orders and a Cross account take)"""
+    lv = pol_levels(pol)
+    qty, cost = pol["size"] / first, pol["size"]
+    for x in lv:
+        p = pol_at(first, side, x)
+        qty += pol["size"] / p
+        cost += pol["size"]
+    sp = pol_at(first, side, pol["stop"])
+    return cost / pol["lev"] + max(0.0, pol_loss_at(qty, cost, side, sp)), len(lv)
+
+
+def pol_week_lohi(h1, now):
+    """7-day low and high from finished hourly bars before the running hour (None while fewer than 7 days are known)"""
+    cur = int(now) - int(now) % 3600
+    bars = [b for b in (h1 or []) if int(b[0]) < cur][-168:]
+    if len(bars) < 168:
+        return None, None
+    return min(float(b[3]) for b in bars), max(float(b[2]) for b in bars)
+
+
+def pol_warn_now(side, px, first, lo7, hi7):
+    if not first or pol_against(first, side, px) < POL_WARN_AT:
+        return False
+    if side == "L":
+        return lo7 is not None and px < lo7
+    return hi7 is not None and px > hi7
+
+
+def pol_next_line(side, pos, pol, px):
+    """one plain line: what happens next on this side"""
+    if not pos.get("qty"):
+        return "नया सौदा अगली चाल पर खुलेगा" if pol.get("on") else "नया नियम बंद है"
+    if pos.get("hold"):
+        return "होल्ड: TP %s पर बंद, या स्टॉप 65%% पर" % _pol_p(pos.get("tp"))
+    if pos.get("frozen"):
+        return "औसत रुके: TP %s पर बंद, या स्टॉप %s%% पर" % (_pol_p(pos.get("tp")), _pol_f(pol["stop"]))
+    if pos.get("next"):
+        return "अगला औसत %s पर, TP %s" % (_pol_p(pos.get("next")), _pol_p(pos.get("tp")))
+    return "सारे औसत भरे: TP %s, या स्टॉप %s%%" % (_pol_p(pos.get("tp")), _pol_f(pol["stop"]))
+
+
+def _pol_p(v):
+    if not v:
+        return "—"
+    return ("$%.2f" % v) if v >= 1 else ("$%.4f" % v)
+
+
+def _pol_f(v):
+    return ("%g" % v)
+
+
 # ---------------------------------------------------------------- the service
 def walk(seq, step_pct=0.05):
     out = [seq[0]]
@@ -789,7 +1084,7 @@ class Engine:
                     sd["wallet"] = sd.get("wallet", 600.0) + 50.0
                     sd["dep"] = sd.get("dep", 600.0) + 50.0
                 self.note("wallet 600 -> 650 per side")
-        for tr in TRACKS + [F3_TRACK] + list(NEW_LINES):
+        for tr in TRACKS + [F3_TRACK, POLICY_TRACK] + list(NEW_LINES):
             for c in COINS:
                 for s in ("L", "S"):
                     self.sides.setdefault("%s|%s|%s" % (tr, c, s), new_side(s, self.settings["wallet_side"]))
@@ -803,7 +1098,7 @@ class Engine:
             sd.setdefault("dep", self.settings["wallet_side"] if st.get("ver", 1) >= 3 else (650.0 if st.get("ver", 1) >= 2 or sd.get("wallet", 0) > 550 else self.settings["wallet_side"]))
             sd.setdefault("slip", 0.0)
         for k, sd in self.sides.items():   # B638: open positions from before B638 - margin = notional / their leverage
-            if sd.get("qty") and not sd.get("margin") and not k.startswith(F3_TRACK + "|") and k.split("|")[0] not in NEW_LINES:
+            if sd.get("qty") and not sd.get("margin") and not k.startswith(F3_TRACK + "|") and k.split("|")[0] not in NEW_LINES and not k.startswith(POLICY_TRACK + "|"):
                 tr, c = k.split("|")[0], k.split("|")[1]
                 sd["margin"] = side_avg(sd) * sd["qty"] / max(1.0, float(track_cfg(self.settings, tr, c, sd["side"])["lev"]))
 
@@ -981,12 +1276,41 @@ class Engine:
                 sd = self.sides["%s|%s|%s" % (tr, coin, s)]
                 ctx = ctx_for(self.settings, cfg, s, ln, t_ist, coin)
                 ctx["slip"] = slip
+                if cfg.get("mine") and self.pol_on(coin, s):
+                    ctx["may_open"] = False   # B704: the new rule took this side over - the running old trade finishes, no new one
                 step_side(sd, px, t, cfg, ctx, out, coin, tr, gap)
+        self.work_policy(coin, px, t, gap, only, out, t_ist, slip)
         if out:
             self.log_closed(out)
             if gap:
                 self.gap_trades += len(out)
         return out
+
+    def pol_on(self, coin, s):
+        return bool((((self.settings.get("policy") or {}).get(coin) or {}).get(s) or {}).get("on"))
+
+    def work_policy(self, coin, px, t, gap, only, out, t_ist, slip):
+        """B704: the one hedge policy, per side. Opens only when the switch is ON, the coin's old-rule trade on that side is closed,
+        the bot runs, the trade mode allows the side and today's loss limit of the coin's hedge bot is not reached."""
+        lohi = pol_week_lohi(self.h1.get(coin), t)
+        cc = (self.settings.get("coin_cfg") or {}).get(coin) or {}
+        mt = cc.get("track", self.settings["main_track"])
+        mode = self.settings["mode"]
+        for s in only:
+            pol = self.settings["policy"][coin][s]
+            sd = self.sides["%s|%s|%s" % (POLICY_TRACK, coin, s)]
+            if not pol.get("on") and not sd["qty"]:
+                continue
+            old = self.sides.get("%s|%s|%s" % (mt, coin, s)) or {}
+            allowed = mode == "hedge" or (mode == "long" and s == "L") or (mode == "short" and s == "S")
+            ctx = {"may_open": self.settings["running"] and allowed and not old.get("qty") and not self.day_hit("mine", coin), "slip": slip}
+            if coin in METALS:
+                hm, wk = t_ist.hour * 100 + t_ist.minute, t_ist.weekday()
+                if wk == 6 or (wk == 5 and hm >= 330) or (wk == 0 and hm < 330):
+                    ctx["may_open"] = False
+            step_policy(sd, px, t, pol, ctx, out, coin, lohi, self.settings["fee_pct"], gap)
+            for e in ctx.get("events", []):
+                self.note(e)
 
     def gold_switch(self, s, tr):
         """B681 (owner 24 Dec "हाँ, दोनों कर दो"): gold moves ~1/3 of SOL; its own paper setting 5x / range 30 % / TP 1 % - applied once
@@ -1093,7 +1417,7 @@ class Engine:
 
     def log_closed(self, out):
         for r in out:   # B660: today's closed P&L per coin and bot, for the daily loss limit
-            bot = "auto" if r.get("track") == FILTER_TRACK else ("mine" if r.get("track") == ((self.settings.get("coin_cfg") or {}).get(r.get("coin")) or {}).get("track") else None)
+            bot = "auto" if r.get("track") == FILTER_TRACK else ("mine" if r.get("track") in (POLICY_TRACK, ((self.settings.get("coin_cfg") or {}).get(r.get("coin")) or {}).get("track")) else None)   # B704: the new rule counts in the same daily limit
             if bot:
                 self.day_pnl(bot, r.get("coin"))
                 k = "%s|%s" % (bot, r.get("coin"))
@@ -1162,6 +1486,20 @@ class Engine:
     def apply_one(self, cmd):
         self.last_cmd = cmd.get("id")
         act = cmd.get("action")
+        if act == "pol":   # B704: hold / end hold / cut / resume on one side of the new rule; a refusal goes back to the page
+            c, sd_ = cmd.get("coin"), cmd.get("side")
+            sd = self.sides.get("%s|%s|%s" % (POLICY_TRACK, c, sd_))
+            px = (self.tick.get(c) or {}).get("px")
+            if sd is None or not px:
+                raise ValueError("no price")
+            out = []
+            why = pol_press(sd, cmd.get("what"), self.settings["policy"][c][sd_], px, self.now(), self.settings["fee_pct"], out, c)
+            if out:
+                self.log_closed(out)
+            self.note("%s %s %s %s" % (c, "LONG" if sd_ == "L" else "SHORT", cmd.get("what"), why or "ठीक"))
+            if why:
+                raise ValueError(why)
+            return
         s = dict(self.settings)
         if act == "start":
             s["running"] = True
@@ -1294,6 +1632,8 @@ class Engine:
                           "mine_hit": self.day_hit("mine", c), "auto_hit": self.day_hit("auto", c)}   # B660
             fsg = self.fsig.get(c) or (None, 0, 0)
             row["groups"] = {"g": self.fgroups.get(c, {}), "sig": fsg[0], "up": fsg[1], "dn": fsg[2]}
+            row["policy"] = {s: pol_view(self.sides["%s|%s|%s" % (POLICY_TRACK, c, s)], self.settings["policy"][c][s], px, t) for s in ("L", "S")}   # B704
+            row["wk"] = list(pol_week_lohi(self.h1.get(c), t))   # B704: 7-day low / high (finished hours) - the Demo's warning reads it from here
             coins.append(row)
         mine = {"equity": 0.0, "net": 0.0, "fees": 0.0, "fund": 0.0, "slip": 0.0, "open": 0, "tp": 0, "stops": 0, "liq": 0, "cycles": 0, "on": 0}
         for c in COINS:   # B637: your own hedge bot = each coin's chosen ladder with its own settings
@@ -1313,11 +1653,24 @@ class Engine:
                     mine[k] += sd[k]
         mine = {k: (round(v, 4 if k == "slip" else 2) if isinstance(v, float) else v) for k, v in mine.items()}
         mine["start"] = self.settings["wallet_side"] * len(COINS) * 2
+        pt = {"net": 0.0, "fees": 0.0, "fund": 0.0, "tp": 0, "stops": 0, "liq": 0, "open": 0, "cycles": 0, "on": 0}   # B704: the new rule, counted apart
+        for c in COINS:
+            px = (self.tick.get(c) or {}).get("px") or 0
+            for s in ("L", "S"):
+                sd = self.sides["%s|%s|%s" % (POLICY_TRACK, c, s)]
+                pt["net"] += side_net(sd, px)
+                pt["fees"] += sd["fees"]
+                pt["fund"] += sd["fund"]
+                pt["open"] += 1 if sd["qty"] else 0
+                pt["on"] += 1 if self.settings["policy"][c][s].get("on") else 0
+                for k in ("tp", "stops", "liq", "cycles"):
+                    pt[k] += sd[k]
+        pt = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in pt.items()}
         acc = {f: {"n": v["n"], "pct": round(100.0 * v["hit"] / v["n"]) if v["n"] else None} for f, v in self.shadow.items()}
         st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,
               "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
-              "coins": coins, "tracks": tracks, "mine": mine, "filter3": f3, "fb_lines": lines, "shadow": acc, "votes_ok_since": self.votes_ok_since, "pressed": self.pressed, "settings": self.settings, "events": list(self.events), "live_orders": False,
+              "coins": coins, "tracks": tracks, "mine": mine, "policy": pt, "filter3": f3, "fb_lines": lines, "shadow": acc, "votes_ok_since": self.votes_ok_since, "pressed": self.pressed, "settings": self.settings, "events": list(self.events), "live_orders": False,
               "recent": keep_recent(self.recent, 60), "pause": self.pause_info}
         st["lines"] = report_lines(st)
         return st
@@ -1470,7 +1823,7 @@ def trim_state(st, track):
     out["coins"] = rows
     mine_tr = {r.get("coin"): (r.get("mine") or {}).get("track") for r in rows}
     out["recent"] = [x for x in (st.get("recent") or []) if isinstance(x, dict) and (x.get("track") in (None, track) or
-                     (track == "mine" and x.get("track") in (FILTER_TRACK, mine_tr.get(x.get("coin")))))]
+                     (track == "mine" and x.get("track") in (FILTER_TRACK, POLICY_TRACK, mine_tr.get(x.get("coin")))))]
     out["recent"] = keep_recent(out["recent"], 30)   # B684: with "mine" the auto bot keeps its 15 beside the hedge bots
     out["trimmed"] = track
     return out

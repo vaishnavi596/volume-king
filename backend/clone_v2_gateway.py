@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 import os
 import stat
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
 from pydantic import BaseModel
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse, HTMLResponse, Response
@@ -1971,7 +1971,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     class CryptoCmd(BaseModel):
         action: str = ""
+        coin: str = ""
+        side: str = ""
+        what: str = ""
     globals()['CryptoCmd'] = CryptoCmd
+
+    class CryptoPatch(BaseModel):
+        path: str = ""
+        value: Any = None
+    globals()['CryptoPatch'] = CryptoPatch
 
     def _settings_log(folder, old, new, who):
         """B681 (owner 24 Dec: paper range changed, no record of when): every settings save adds one line - time, what changed,
@@ -2021,11 +2029,26 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         ce = _crypto_mod()
         try:
-            cmd = ce.clean_cmd({"action": body.action})
+            cmd = ce.clean_cmd({"action": body.action, "coin": body.coin, "side": body.side, "what": body.what})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         ce.push_cmd(_crypto_dir(), cmd)   # B700: a queue - a quick second press waits its turn
         return paper_json({"ok": True, "cmd": cmd})
+
+    @app.post("/clone-v2/crypto/settings-patch")
+    def crypto_settings_patch(body: CryptoPatch, x_botking_key: Optional[str] = Header(default=None)):
+        """B704: one changed setting from the phone, merged into the settings saved on the server"""
+        authorized(x_botking_key)
+        ce = _crypto_mod()
+        folder = _crypto_dir()
+        saved = ce._read(os.path.join(folder, "settings.json")) or {}
+        try:
+            clean = ce.patch_settings(saved, body.path, body.value)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        _settings_log(folder, saved, clean, "phone (one setting)")
+        ce._write(os.path.join(folder, "settings.json"), clean)
+        return paper_json({"ok": True, "settings": clean})
 
     # B677 (owner 24 Dec "10x, 15%"): SOL hedge on the Delta TESTNET (Demo account, play money). The gateway only reads the Demo
     # service's state file and writes its settings / command file; keys go once into an inbox file (600) that a root-only helper

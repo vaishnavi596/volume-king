@@ -124,7 +124,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","morning/skip","crypto/state","crypto/settings","crypto/cmd","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys","delta-demo/keys-remove","delta-rules/state","delta-rules/cmd")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B677: Delta TESTNET demo; B693: Delta rules
+        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","morning/skip","crypto/state","crypto/settings","crypto/cmd","crypto/settings-patch","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys","delta-demo/keys-remove","delta-rules/state","delta-rules/cmd")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B677: Delta TESTNET demo; B693: Delta rules
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -291,6 +291,14 @@ class CloneV2Gateway:
     def crypto_cmd(self, action):
         """B623: start / stop / close_all / reset of the PAPER crypto bot only (never an order)."""
         return self._paper_call("POST","crypto/cmd",body={"action":str(action)},timeout=15)
+
+    def crypto_pol_cmd(self, coin, side, what):
+        """B704: hold / end_hold / cut / resume on one side of the new hedge rule (PAPER only)."""
+        return self._paper_call("POST","crypto/cmd",body={"action":"pol","coin":str(coin),"side":str(side),"what":str(what)},timeout=15)
+
+    def crypto_settings_patch(self, path, value):
+        """B704: one changed setting; the server merges it into what it has (two quick saves no longer wipe each other)."""
+        return self._paper_call("POST","crypto/settings-patch",body={"path":str(path),"value":value},timeout=15)
 
     def demo_state(self):
         """B677: the Delta TESTNET demo (SOL hedge, play money) - read only."""

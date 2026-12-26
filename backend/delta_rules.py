@@ -43,6 +43,8 @@ ETH_SETTINGS = {"demo_on": False, "rest_avg": 2, "day_loss": 40.0, "ceiling": 60
                 "sides": {s: {"on": True, "lev": 10, "range": 10, "max_avg": 3, "base": 10.0, "avg": 7.5, "mult": 1.1, "tp": 1.6} for s in ("L", "S")}}
 DEFAULTS = {"on": {"btc": False, "gold": False}, "day_loss": {"btc": 15.0, "gold": 15.0}, "stake_btc": 500.0, "gold_margin": 15.0}
 CMDS = ("eth_on", "eth_off", "btc_on", "btc_off", "gold_on", "gold_off", "close_eth", "close_btc", "close_gold")
+ETH_POL = tuple("eth_" + x for x in dd.POL_CMDS) + ("eth_close_L", "eth_close_S")   # B704: the one hedge policy on the ETH hedge (owner's press only)
+CMDS = CMDS + ETH_POL
 TREND = {"look": 42, "atr_n": 14, "k": 2.5, "risk": 0.01, "max_x": 2.0, "lev": 10, "safety_atr": 1.0}
 F3 = {"rr": 2.0, "trail_at": 99.0}   # the 2x line (crypto engine NEW_LINES["f3_rr2"])
 FB = {"base": 15.0, "lev": 10, "atr_mult": 1.5, "stop_min": 0.8, "stop_max": 3.0, "rr": 2.0, "trail_at": 1.0, "adx_min": 20.0, "cooldown": 900}
@@ -374,6 +376,9 @@ class Rules:
         a = str(cmd.get("action") or "")
         if a in ("eth_on", "eth_off", "close_eth"):
             dd.ce.push_cmd(self.eth.dir, {"action": {"eth_on": "demo_on", "eth_off": "demo_off", "close_eth": "close_all"}[a]})
+            return
+        if a in ETH_POL:   # B704: Hold / end / averages again / its switch / cut one side, passed to the ETH hedge (its own answer shows there)
+            dd.ce.push_cmd(self.eth.dir, {"action": a[4:]})
             return
         k = a.split("_")[1] if a.startswith("close_") else a.split("_")[0]
         if k not in ("btc", "gold"):
@@ -792,9 +797,9 @@ class Rules:
             px = float(b.get("px") or 0)
             r = {}
             for rule, staged in (("h8", False), ("h32", True)):
-                if b.get(rule):
+                if b.get(rule) and px > 0:   # B704 (Doc list): no price yet = no number (the page shows "—"), never a made-up 0.0
                     r[rule] = round(PaperHedge(b[rule], staged).net(px), 2)
-            if b.get("trend"):
+            if b.get("trend") and px > 0:
                 r["trend"] = round(PaperTrend(b["trend"]).net(px), 2)
             if coin in f3c:
                 r["f3"] = f3c[coin]
@@ -809,7 +814,8 @@ class Rules:
             self.day(k)
         try:   # B696: ETH may use only what its own ladder needs at 9 averages (+5 %): nothing changes in an account of its own,
             # and in an account shared with SOL it stays off SOL's money
-            self.eth.budget = round(max(dd.ladder_loss(self.eth.stage_cf({"stage": 3}, self.eth.cf(x)))["need"] for x in ("L", "S")) * 1.05, 2)
+            self.eth.budget = round(max([dd.ladder_loss(self.eth.stage_cf({"stage": 3}, self.eth.cf(x)))["need"] for x in ("L", "S")]
+                                        + [self.eth.pol_plan(self.eth.pol(x), x)[0] for x in ("L", "S") if self.eth.pol_on.get(x)]) * 1.05, 2)   # B704: + the new rule's band
         except Exception:
             self.eth.budget = None
         try:
@@ -817,7 +823,7 @@ class Rules:
         except Exception as exc:
             self.err["eth"] = "%s %s" % (type(exc).__name__, str(exc)[:60])
         bad = [d for d in self.eth.pressed if not d["ok"] and self.now() - d["t"] <= 60]
-        mine = [x for x in self.pressed if x["a"] == "close_eth"]
+        mine = [x for x in self.pressed if x["a"] == "close_eth" or x["a"] in ETH_POL]
         if bad and mine:   # B700: an ETH press is carried out by the ETH hedge; its refusal is this press's answer
             mine[-1].update(ok=False, why=bad[-1]["why"])
         self.demo()
@@ -844,7 +850,7 @@ class Rules:
         eth = self.eth.state()
         eth_sides = {s: {x: eth["sides"][s].get(x) for x in ("open", "n", "max", "stage", "stage_hold", "stop", "avg", "size", "open_net", "pnl",
                                                              "tp_n", "stops", "key_state", "key_err", "block", "run_range", "loss_now", "bal",
-                                                             "order_err", "mode", "lev_note", "budget")}
+                                                             "order_err", "mode", "lev_note", "budget", "pol", "avg_why", "liq", "at_stop", "tp")}
                      for s in ("L", "S")}
         return {"ver": 1, "demo_only": True, "net": "testnet", "at": int(self.now()), "settings": self.settings,
                 "eth": {"on": eth["demo_on"], "px": eth["px"], "sides": eth_sides, "day": eth["day"], "day_hit": eth["day_hit"],
