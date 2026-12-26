@@ -10,6 +10,17 @@ SIG="$ROOT/signals"
 SERVICE="botking-clone-v2.service"
 RUNNER="botking-clone-signal-runner.service"
 test "$(id -un)" = "opc" || { echo "BLOCKED: run as opc"; exit 1; }
+# B703 (26 Dec): an update that stops half-way (memory, restart of the machine, full disk) must never leave new and old files mixed.
+# Before the first runtime file is changed ALL runtime .py files are copied aside in one go (.prev, put in place by one rename) with the mark
+# OPEN. The mark goes only when the new version is healthy or everything is back. A run that finds the mark first puts the old files back.
+PREV="$ROOT/.prev"
+prev_take(){ rm -rf "$PREV.tmp" && mkdir -p "$PREV.tmp/signals" && cp -p "$ROOT"/*.py "$PREV.tmp/" && { ! ls "$SIG"/*.py >/dev/null 2>&1 || cp -p "$SIG"/*.py "$PREV.tmp/signals/"; } \
+  && echo "$SRC" > "$PREV.tmp/OPEN" && rm -rf "$PREV" && mv "$PREV.tmp" "$PREV" && { sync -f "$PREV" 2>/dev/null || true; }; }
+prev_back(){ local _f _n=0; for _f in "$PREV"/*.py "$PREV"/signals/*.py; do   # one rename per file: never a half-written module
+    [ -f "$_f" ] || continue; cp -p "$_f" "$ROOT/${_f#"$PREV"/}.back" && mv -f "$ROOT/${_f#"$PREV"/}.back" "$ROOT/${_f#"$PREV"/}" || return 1; _n=$((_n+1)); done
+  rm -f "$PREV/OPEN"; echo "OLD_VERSION_BACK files=$_n"; }
+prev_serve(){ sudo systemctl try-restart botking-crypto.service botking-delta-demo.service botking-delta-rules.service 2>/dev/null || true; sudo systemctl restart "$SERVICE" "$RUNNER" || true; }   # the services may have started on new files
+if [ -f "$PREV/OPEN" ]; then echo "NOTE: the update to $(head -c 7 "$PREV/OPEN") stopped half-way"; prev_back || { echo "BLOCKED: old files could not be put back"; exit 1; }; prev_serve; fi
 sudo systemctl cat "$SERVICE" >/dev/null 2>&1 || { echo "BLOCKED: gateway unit missing or unreadable"; exit 1; }
 # B428: this installer may be invoked by an older updater; enforce the B3 gate here too.
 GATE_JSON="$(curl -fsSL -m 25 "https://api.github.com/repos/vaishnavi596/volume-king/actions/runs?head_sha=$SRC&event=push&per_page=100" 2>/dev/null)" || GATE_JSON='{"workflow_runs":[]}'   # B428: a failed/limited API call falls through to the ci-green feed below
@@ -24,7 +35,7 @@ TS="$(date +%Y%m%d%H%M%S)"
 # B621 (owner 18 Dec "हाँ, जोड़ें"): a check that fails AFTER files were copied (runtime import smoke test) puts every file of this run
 # back before it stops, so the runtime never keeps new modules beside the old running gateway (B617 left auto_bot.py without wv_engine.py).
 undo_run(){ _rbn=0; while IFS= read -r -d '' _rb; do { cp -p "$_rb" "${_rb%.rollback-$TS}" && _rbn=$((_rbn+1)); } || true; done < <(find /home/opc -maxdepth 3 -name "*.rollback-$TS" -print0 2>/dev/null); echo "UNDONE files=$_rbn"; }
-WORK="$(mktemp -d "$ROOT/.upd.XXXXXXXX")"; trap 'rm -rf "$WORK"' EXIT
+WORK="$(mktemp -d "$ROOT/.upd.XXXXXXXX")"; trap 'if [ -f "$PREV/OPEN" ]; then { prev_back && { [ ! -f "$PREV/LIVE" ] || prev_serve; }; } || echo "FAILED: old files not back yet, the next run tries again"; fi; rm -rf "$WORK"' EXIT
 mkdir -p "$SIG"
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/clone_v2_gateway.py" -o "$WORK/clone_v2_gateway.py"
 curl -fsSL -m 40 --retry 3 "$BASE/$SRC/backend/clone_signal_runner.py" -o "$WORK/clone_signal_runner.py"
@@ -139,6 +150,7 @@ grep -q "futures/candles" "$WORK/clone_v2_gateway.py" && grep -q "parse_future_c
 grep -q "snapshot/quotes" "$WORK/clone_v2_gateway.py" && grep -q "def quote_loop" "$WORK/clone_signal_runner.py" || { echo "BLOCKED: wrong quote-lane candidate"; exit 1; }
 grep -q "snapshot/chains" "$WORK/clone_v2_gateway.py" && grep -q "snapshot/candles" "$WORK/clone_v2_gateway.py" && grep -q "def box_fetch_loop" "$WORK/clone_signal_runner.py" && grep -q "snapshot/scanner" "$WORK/clone_v2_gateway.py" && grep -q "def scanner_publish" "$WORK/clone_signal_runner.py" && grep -q "def server_quote_price" "$WORK/clone_v2_gateway.py" && grep -q "entry_source" "$WORK/server_paper_positions.py" && grep -q "def report" "$WORK/server_paper_positions.py" && grep -q "def orders" "$WORK/server_paper_positions.py" && grep -q "def durability" "$WORK/clone_signal_runner.py" && grep -q "def build" "$WORK/server_report.py" && grep -q "server-report" "$WORK/clone_v2_gateway.py" && grep -q "def option_entry" "$WORK/trade_advisor.py" && grep -q "paper/option-entry" "$WORK/clone_v2_gateway.py" && grep -q "def assess" "$WORK/trade_advisor.py" && grep -q "paper/advice" "$WORK/clone_v2_gateway.py" && grep -q "def daily_fetch_loop" "$WORK/clone_signal_runner.py" || { echo "BLOCKED: wrong data-store candidate"; exit 1; }
 grep -q "snapshot/boxes" "$WORK/clone_v2_gateway.py" && grep -q "def box_refresh" "$WORK/clone_signal_runner.py" && grep -q "def build_row" "$WORK/box_table.py" || { echo "BLOCKED: wrong box-table candidate"; exit 1; }
+prev_take || { rm -rf "$PREV.tmp"; echo "BLOCKED: no room for a copy of the running version"; exit 1; }   # B703: from here on every way out either ends healthy or puts this copy back
 for f in oi_timeline.py telegram_alerts.py move_study.py server_cards.py call_stats.py app_status.py filter18.py clone_v2_gateway.py device_registry.py dhan_option_metrics.py dhan_feed.py server_paper_positions.py trade_advisor.py server_report.py brain_memory.py pin_login.py oi_backtest.py oi_lock.py history_bank.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done
 for f in auto_bot.py filter_lab.py server_doctor.py journal_stats.py; do [ -f "$ROOT/$f" ] && cp -p "$ROOT/$f" "$ROOT/$f.rollback-$TS"; install -m 640 "$WORK/$f" "$ROOT/$f"; done   # B318
 [ -f "$ROOT/v3_equity_session_calendar.py" ] && cp -p "$ROOT/v3_equity_session_calendar.py" "$ROOT/v3_equity_session_calendar.py.rollback-$TS"; install -m 640 "$WORK/v3_equity_session_calendar.py" "$ROOT/v3_equity_session_calendar.py"   # B661: the gateway knows the NSE holidays too
@@ -289,6 +301,7 @@ if [ "$DEMO_OK" = 1 ] || [ -f "$ROOT/delta_demo.py" ]; then
   fi
   { sudo systemctl daemon-reload && sudo systemctl enable --now botking-delta-key.path >/dev/null 2>&1 && sudo systemctl enable botking-delta-demo.service >/dev/null 2>&1; { [ ! -f /etc/systemd/system/botking-delta-rules.service ] || sudo systemctl enable botking-delta-rules.service >/dev/null 2>&1; }; } || echo "NOTE: demo enable skipped"
 fi
+touch "$PREV/LIVE"   # B703: from here on "back" also means starting the services again
 sudo systemctl restart "$SERVICE" "$RUNNER"
 # B429: the gateway needs more than 5 s to come up on this small server (big state files); wait up to 90 s for health instead of rolling back at once
 HEALTH_OK=0
@@ -297,6 +310,7 @@ for _i in $(seq 1 45); do
   if test "$(systemctl is-active "$SERVICE")" = active && curl -fsS -m 5 -o /dev/null http://127.0.0.1:8002/clone-v2/health; then HEALTH_OK=1; break; fi
 done
 if [ "$HEALTH_OK" = 1 ]; then
+  rm -f "$PREV/OPEN"   # B703
   echo "SERVER_AWAY_INSTALL_OK gateway=$(systemctl is-active "$SERVICE") runner=$(systemctl is-active "$RUNNER")"
   [ -f /etc/systemd/system/botking-crypto.service ] && { sudo systemctl restart botking-crypto.service && echo "CRYPTO $(systemctl is-active botking-crypto.service)" || echo "NOTE: crypto start skipped"; }   # B623
   [ -f /etc/systemd/system/botking-delta-demo.service ] && { sudo systemctl restart botking-delta-demo.service && echo "DEMO $(systemctl is-active botking-delta-demo.service)" || echo "NOTE: demo start skipped"; }   # B677
@@ -313,6 +327,7 @@ else
   echo "FAILED: rolling back all files of this run"
   _rbn=0
   while IFS= read -r -d '' _rb; do { cp -p "$_rb" "${_rb%.rollback-$TS}" && _rbn=$((_rbn+1)); } || true; done < <(find /home/opc -maxdepth 3 -name "*.rollback-$TS" -print0 2>/dev/null)
+  prev_back || true   # B703: the whole copy, before the services start again
   sudo systemctl try-restart botking-crypto.service 2>/dev/null || true   # B623: the crypto service goes back to its old file too
   sudo systemctl try-restart botking-delta-demo.service 2>/dev/null || true   # B677
   sudo systemctl try-restart botking-delta-rules.service 2>/dev/null || true   # B693

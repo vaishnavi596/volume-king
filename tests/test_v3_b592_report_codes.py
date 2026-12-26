@@ -20,7 +20,7 @@ DAY0 = 1797186600   # Mon 14 Dec 2026 00:00 IST
 
 class B592(unittest.TestCase):
     def test_updater_logs_install_history(self):
-        self.assertIn('status "$SHA" "UPDATED_OK"; uphist; [ "$MARKET" = 0 ] && replay now', UPD)
+        self.assertIn('status "$SHA" "UPDATED_OK"; uphist; if [ "$MARKET" = 0 ]; then replay now; fi', UPD)
         self.assertIn('autoupdate-history.jsonl', UPD)
         self.assertIn('HOW=force', UPD)
         self.assertIn('"${RID:-}"', UPD)

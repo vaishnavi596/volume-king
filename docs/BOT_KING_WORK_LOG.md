@@ -3935,3 +3935,11 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Home: its row under "स्टॉप 10 / टारगेट 7" ("28 दिसं से" until its first trade) with a one-line note; the past table has its 11-24 Dec estimate (246 trades, -12,371, worst day -6,554; profit-lock-study-2026-12-26.md).
 - Full report: M9D gets "ताला3/0.5" (today and total); new M9L line, day by day from duel-days.jsonl (trades, wins, net after Rs 50, how many ended by the lock).
 - The real bot's trades and rules are not changed; no old record touched.
+
+## B703 (26 Dec 2026) - updates: holiday, exit code, never half done (separate commit; paper only)
+1. ops/botking_autoupdate.sh: MARKET asks the server's own calendar (v3_equity_session_calendar.nse_day_off, once a day, kept in autoupdate-holiday.txt). Listed NSE holiday = closed day; no list or any error = normal market day.
+2. Same file: `[ "$MARKET" = 0 ] && replay now` was the last command, so a good daytime install ended with exit code 1. Now an `if`.
+3. ops/install_server_away_20261127.sh: before the first runtime file changes, all runtime .py files are copied to ROOT/.prev with the mark OPEN. A run that ends early (failed copy, refused restart) puts the copy back; a run that was killed is put back by the next run, services restarted. Before: the run just ended and new and old modules stood side by side.
+4. ops/ota_publish.sh (used by the B3 gate): the phone package is uploaded beside the old one, read back, then swapped by name; the old files go last. The release is never deleted (26 Dec 00:34: old one deleted, new one refused with 403, none left).
+Bench: tests/test_b703_half_done_update.py runs the REAL updater and installer in a box (cut download, failed copy, kill -9, refused restart, sick service, holiday, daytime); tests/test_b703_ota_publish.py refuses every single GitHub call in turn.
+Left as decided earlier: a failed download of crypto_engine / delta_demo / delta_rules / momentum_paper skips only that part, and it stays old until the next update.

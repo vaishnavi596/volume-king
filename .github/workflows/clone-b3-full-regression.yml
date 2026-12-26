@@ -10,6 +10,7 @@ on:
       - .github/workflows/clone-b3-full-regression.yml
       - ops/install_server_away_20261127.sh
       - ops/botking_autoupdate.sh
+      - ops/ota_publish.sh
       - backend/market_flow.py
       - backend/auto_bot.py
       - .github/workflows/v3-b218-side-by-side-preview-apk.yml
@@ -359,7 +360,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete ota-latest --yes --cleanup-tag || echo "release delete did not succeed (see above); falling back to replacing the assets"
-          if ! gh release create ota-latest bundle.zip manifest.json --target "$GITHUB_SHA" --prerelease --title "OTA code bundle" --notes "Gate-verified src bundle for the in-app code updater (not an APK)."; then
-            gh release upload ota-latest bundle.zip manifest.json --clobber
-          fi
+          bash ops/ota_publish.sh bundle.zip manifest.json

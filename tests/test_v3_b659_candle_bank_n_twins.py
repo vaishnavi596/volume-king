@@ -86,7 +86,7 @@ class DoctorAndOps(unittest.TestCase):
 
     def test_no_replay_in_market_and_backup_file(self):
         up = (ROOT / "ops" / "botking_autoupdate.sh").read_text(encoding="utf-8")
-        self.assertIn('uphist; [ "$MARKET" = 0 ] && replay now', up)
+        self.assertIn('uphist; if [ "$MARKET" = 0 ]; then replay now; fi', up)
         inst = (ROOT / "ops" / "install_server_away_20261127.sh").read_text(encoding="utf-8")
         self.assertIn('("candles-idx.json", PRIV)', inst)
         self.assertIn('("candles-idx.json", PRIV)', (ROOT / "ops" / "install_journal_backup_20261209.sh").read_text(encoding="utf-8"))

@@ -23,6 +23,17 @@ replay(){ [ -f /home/opc/botking-clone-v2-runtime/signals/clone_replay.py ] || r
 status(){ printf '{"at":"%s","applied_at":"%s","sha":"%s","result":"%s"}\n' "$(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST')" "$(cat "$APPLIED_AT" 2>/dev/null)" "$1" "$2" > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"; }
 HM="$(TZ=Asia/Kolkata date +%H%M)"; HM=$((10#$HM)); DOW="$(TZ=Asia/Kolkata date +%u)"
 MARKET=0; [ "$DOW" -le 5 ] && [ "$HM" -ge 900 ] && [ "$HM" -lt 1545 ] && MARKET=1
+# B703 (26 Dec): a listed NSE holiday is a closed day too - the same answer as the bot and the ARM ask (v3_equity_session_calendar.nse_day_off).
+# Asked once a day (and again when the list changes); no list or any doubt = a normal market day, so nothing restarts by mistake.
+if [ "$MARKET" = 1 ]; then
+  CAL="/home/opc/botking-clone-v2-runtime/v3_equity_session_calendar.py"; HDAYF="$PRIV/autoupdate-holiday.txt"
+  HKEY="$(TZ=Asia/Kolkata date +%F) $(stat -c %Y "$CAL" 2>/dev/null)"
+  if [ "$(cut -d'|' -f1 "$HDAYF" 2>/dev/null)" != "$HKEY" ]; then
+    HOFF="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="${CAL%/*}" python3 -c 'from v3_equity_session_calendar import nse_day_off; print("off" if nse_day_off() is True else "open")' 2>/dev/null)"
+    echo "$HKEY|${HOFF:-open}" > "$HDAYF"
+  fi
+  [ "$(cut -d'|' -f2 "$HDAYF" 2>/dev/null)" = "off" ] && MARKET=0
+fi
 ETAGF="$PRIV/autoupdate.etag"; SEENF="$PRIV/autoupdate-seen.sha"; LIVEOKF="$PRIV/autoupdate-liveok.sha"; FAILF="$PRIV/autoupdate-failed"
 # B279: whitelisted remote actions asked from the phone (master only). The gateway only writes a request file; this root-owned script runs a FIXED list - never a free shell.
 REQ="$PRIV/server-action-request.json"; RES="$PRIV/server-action-result.json"
@@ -373,7 +384,8 @@ grep -q '^LIVE_ORDERS_ENABLED = False' "$W/p.py" || { status "$SHA" "BLOCKED_LIV
 OUT="$(bash "$W/i.sh" "$SHA" 2>&1)"
 printf "%s\\n" "$OUT" > "$PRIV/autoupdate-install-$SHA.log"
 chmod 600 "$PRIV/autoupdate-install-$SHA.log"
-if echo "$OUT" | grep -q SERVER_AWAY_INSTALL_OK; then rm -f "$FAILF"; echo "$SHA" > "$STATE"; TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST' > "$APPLIED_AT"; status "$SHA" "UPDATED_OK"; uphist; [ "$MARKET" = 0 ] && replay now   # B659: never the 5-25 min replay (4 weeks of candles) in market hours - one ran 12:09 on 22 Dec, free RAM 51 MB at 12:11
+if [[ "$OUT" == *SERVER_AWAY_INSTALL_OK* ]]; then rm -f "$FAILF"; echo "$SHA" > "$STATE"; TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST' > "$APPLIED_AT"; status "$SHA" "UPDATED_OK"; uphist; if [ "$MARKET" = 0 ]; then replay now; fi   # B703: "if", because "&&" ended the whole run with code 1 after a good daytime install (systemd called it failed)
+  # B659: never the 5-25 min replay (4 weeks of candles) in market hours - one ran 12:09 on 22 Dec, free RAM 51 MB at 12:11
 else echo "$SHA $(date +%s)" > "$FAILF"; status "$SHA" "FAILED_ROLLED_BACK"; echo "$OUT" | tail -5
   # B597 (16 Dec): a failed install keeps its own log (the per-SHA log is overwritten when the same SHA later installs fine) and leaves a
   # res=fail row with a short reason in the history, so the report's UP line shows failures too. Reason = the installer's FAIL_WHY /
