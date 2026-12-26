@@ -314,8 +314,11 @@ class GoldPage(unittest.TestCase):
     def test_open_trade_and_closed_folded(self):
         cl = [{"id": "L1", "side": "L", "t0": T0 - 9000, "px": 3600.0, "t": T0 - 5000, "exit": 3708.0, "why": "tp", "net": 2.86, "pnl": 2.86}]
         p, _g, txt = self.panel(self.view(True, cl))
-        for w in ("SHORT • रिकॉर्ड सौदा", "3640.00", "3694.60", "3530.80", "+$0.57", "सौदे 1", "+$2.86", "टारगेट"):
+        for w in ("SHORT • रिकॉर्ड सौदा", "3640.00", "3694.60", "3530.80", "+$0.57", "रिकॉर्ड ", "100%", "+$2.86", "टारगेट"):
             self.assertIn(w, txt)
+        way = p.gold_way(self.view(True)["pos"], 3614.2)
+        self.assertAlmostEqual(way, 0.4908, places=3)
+        self.assertEqual((p.gold_way({"stop": 1, "tgt": 2}, None), p.gold_way({"stop": 3694.6, "tgt": 3530.8}, 3700)), (0.0, 0.0))
         self.assertFalse(p.folds["gr_closed"].initially_expanded)
 
     def test_before_the_server_update_and_on_other_pages(self):
