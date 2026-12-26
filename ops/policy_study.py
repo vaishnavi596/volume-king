@@ -56,7 +56,7 @@ def week_lohi(bars):
     return lo7, hi7
 
 
-def run(bars, fund, lohi, usd, tgt, stop, sp, warn, mult=1.0):
+def run(bars, fund, lohi, usd, tgt, stop, sp, warn, mult=1.0, slip_stop=0.0, rng=None, delay_max=0):
     lv = [x for x in SPACING[sp] + BANDS if x < stop]
     lo7, hi7 = lohi
     sides = []
@@ -91,6 +91,7 @@ def run(bars, fund, lohi, usd, tgt, stop, sp, warn, mult=1.0):
             wp = spx if hit(spx) else worst
             S["need"] = max(S["need"], S["cost"] / LEV + max(0.0, -g * (S["q"] * wp - S["cost"])))
             if hit(spx):
+                spx = spx * (1 - g * slip_stop / 100)
                 net = g * (S["q"] * spx - S["cost"]) - S["q"] * spx * FEE
                 add(booked, yr(t), net); add(month, ym(t), net)
                 trades.append((yr(S["t0"]), "stop", net)); S["q"] = S["cost"] = 0.0; S["wait"] = t + 1800
@@ -99,7 +100,8 @@ def run(bars, fund, lohi, usd, tgt, stop, sp, warn, mult=1.0):
             if (g == 1 and best >= tp) or (g == -1 and best <= tp):
                 net = g * (S["q"] * tp - S["cost"]) - S["q"] * tp * FEE
                 add(booked, yr(t), net); add(month, ym(t), net)
-                trades.append((yr(S["t0"]), "tp", net)); S["q"] = S["cost"] = 0.0; S["wait"] = t
+                trades.append((yr(S["t0"]), "tp", net)); S["q"] = S["cost"] = 0.0
+                S["wait"] = t + (rng.randint(0, delay_max) * 300 if rng else 0)
                 continue
             if warn and not S["frozen"] and g * (1 - c / p0) * 100 >= 10:
                 if (g == 1 and lo7[i] is not None and l < lo7[i]) or (g == -1 and hi7[i] is not None and h > hi7[i]):
