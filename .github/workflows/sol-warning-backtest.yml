@@ -22,6 +22,7 @@ on:
       - ops/near_study.py
       - ops/robust_study.py
       - ops/weekend_study.py
+      - ops/weekend2_study.py
       - .github/workflows/sol-warning-backtest.yml
 permissions:
   contents: read
@@ -34,8 +35,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python ops/weekend_study.py
+      - run: python ops/weekend2_study.py
       - uses: actions/upload-artifact@v4
         with:
           name: sol-warning-backtest
-          path: weekend_study.json
+          path: weekend2_study.json
