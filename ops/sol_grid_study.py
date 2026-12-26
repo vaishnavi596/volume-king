@@ -14,6 +14,8 @@ from metal_hedge_backtest import candles  # noqa: E402
 
 FEE, MAKER, MAINT, LEV = 0.0005, 0.0002, 0.005, 10.0
 LV = [1, 2, 3, 4] + [b + x for b in (5, 10, 15, 20, 25, 30) for x in (1.25, 2.5, 3.75)]
+# owner 11:18 "one step ahead": beyond 10 % the 3 averages sit in the last part of each band (13, 13.75, 14.5 in 10-15 %)
+LV_LATE = [1, 2, 3, 4, 6.25, 7.5, 8.75] + [b + x for b in (10, 15, 20, 25, 30) for x in (3.0, 3.75, 4.5)]
 
 
 def yr(t):
@@ -21,9 +23,9 @@ def yr(t):
 
 
 class Side:
-    def __init__(self, s, cv, first, avg, tp, stop):
+    def __init__(self, s, cv, first, avg, tp, stop, lvs=None):
         self.s, self.cv, self.first_n, self.avg_n, self.tp, self.stop = s, cv, first, avg, tp, stop
-        self.lv = [x for x in LV if x < stop]
+        self.lv = [x for x in (lvs or LV) if x < stop]
         self.sgn = 1 if s == "L" else -1
         self.q = self.cost = 0.0
         self.p0 = None
@@ -94,8 +96,8 @@ class Side:
             self.close(t, tpp, "tp")
 
 
-def run(bars, fund, cv, first, avg, tp, stop):
-    sides = [Side(s, cv, first, avg, tp, stop) for s in ("L", "S")]
+def run(bars, fund, cv, first, avg, tp, stop, lvs=None):
+    sides = [Side(s, cv, first, avg, tp, stop, lvs) for s in ("L", "S")]
     last = None
     both = 0.0
     for t, o, h, l, c in bars:
@@ -134,15 +136,15 @@ def main():
         for x in candles("FUNDING:" + sym, "1h", 3600, days):
             fund.setdefault((x[0] // 28800) * 28800, x[4])
         print("DATA %s %d last %.4f" % (coin, len(bars), bars[-1][4]), flush=True)
-        for first in (1, 2):
-            for tp in (1.0, 1.3, 1.6, 2.0):
-                for stop in (10, 15, 20, 25, 30, 35):
-                    r = run(bars, fund, cv * mult, first, 1, tp, stop)
+        for first, sp in (("plain", LV), ("late", LV_LATE)):
+            for tp in (1.3, 1.6, 2.0):
+                for stop in (15, 20, 25, 30, 35):
+                    r = run(bars, fund, cv * mult, 1, 1, tp, stop, sp)
                     a, b = r["y"]["2025"], r["y"]["2026"]
-                    print("ROW %s f%d tp%.1f st%d: 2025 %.0f (tp %d st %d fee %.0f fund %.0f worst %.0f) | 2026 %.0f (tp %d st %d fee %.0f fund %.0f worst %.0f) | open now %.0f | side need %.0f alive %.0f both %.0f | early %d/%d" % (
+                    print("ROW %s %s tp%.1f st%d: 2025 %.0f (tp %d st %d fee %.0f fund %.0f worst %.0f) | 2026 %.0f (tp %d st %d fee %.0f fund %.0f worst %.0f) | open now %.0f | side need %.0f alive %.0f both %.0f | early %d/%d" % (
                         coin, first, tp, stop, a["net"], a["tp"], a["stops"], a["fees"], a["funding"], a["worst"], b["net"], b["tp"], b["stops"], b["fees"], b["funding"], b["worst"],
                         r["open_now"], r["need_side"], r["alive_side"], r["need_both"], a["early"] + b["early"], a["tp"] + b["tp"] + a["stops"] + b["stops"]), flush=True)
-                    allres["%s f%d tp%.1f st%d" % (coin, first, tp, stop)] = r
+                    allres["%s %s tp%.1f st%d" % (coin, first, tp, stop)] = r
     json.dump(allres, open("range_lev_study.json", "w"), indent=1)
 
 
