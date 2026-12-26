@@ -43,6 +43,7 @@ F3_TRACK = "filter3_rec"   # B681 (coordinator, 24 Dec: the auto bot took no tra
                            # that opens when 3 of 4 groups agree - own book, same size / stop / costs; never counted in the totals or limits
 GOLD_OWN = {"lev": 5, "stop_pct": 30.0, "range": 30, "steps": [round(30 / 10.5, 3)], "tp_floor": 1.0, "tp_target": 1.0}   # B681 (owner 24 Dec "हाँ, दोनों कर दो")
 POLICY_TRACK = "policy"   # B704 (owner 26 Dec): the one hedge policy's own paper book per coin and side - counted apart from the old rule
+GOLD_RULE = {"on": True, "size": 100.0, "stop": 1.5, "tgt": 3.0, "lo": 30.0, "hi": 70.0}   # B705 (owner 26 Dec "गोल्ड वाला भी"): gold's own rule, RECORD ONLY
 STOP_PAUSE = 1800   # B660: after a stop the auto bot waits 30 min on that coin (900 s after a TP)
 RANGES = (5, 10, 15, 20, 25, 30, 35)   # B660: hedge range switch - stop at -X % from the first entry, the averages spread inside it
 DAY_LOSS = {"mine": 40.0, "auto": 8.0}   # B660: default daily loss limit per coin ($) - hedge bot / auto bot
@@ -134,6 +135,7 @@ def clean_settings(s):
     out["coin_cfg"] = {c: clean_coin_cfg(cc.get(c), out, c) for c in COINS}
     out["coin_fb"] = {c: clean_coin_fb(cf.get(c), out["coins"].get(c, True)) for c in COINS}
     out["policy"] = clean_policy(s.get("policy"), COINS)   # B704: every switch starts OFF
+    out["gold_rule"] = gr_clean(s.get("gold_rule"))   # B705
     return out
 
 
@@ -141,7 +143,7 @@ def patch_settings(saved, path, value):
     """B704: change ONE setting and keep every other one as saved on the server (two quick saves from the phone can no longer wipe each
     other). path = "policy.SOL.L.stop" or a list; only known roots may be changed. Returns the cleaned settings."""
     parts = path.split(".") if isinstance(path, str) else list(path or [])
-    if not parts or parts[0] not in ("policy", "coin_cfg", "coin_fb", "coins", "mode", "running", "main_track", "wallet_side", "fee_pct", "stop_pct"):
+    if not parts or parts[0] not in ("policy", "coin_cfg", "coin_fb", "coins", "mode", "running", "main_track", "wallet_side", "fee_pct", "stop_pct", "gold_rule"):
         raise ValueError("bad path")
     if len(parts) > 6 or any(not isinstance(p, str) or not p or len(p) > 20 for p in parts):
         raise ValueError("bad path")
@@ -987,6 +989,130 @@ def walk(seq, step_pct=0.05):
     return out
 
 
+# ---------------------------------------------------------------- B705: gold's own rule (RECORD ONLY, study bot-king/gold-rsi-study-2026-12-26, sketch A)
+# Direction = the 200-hour average (EMA), 15-minute RSI(14, Wilder) only for the moment: above the average LONG when RSI was under `lo` and
+# comes back over it, below the average SHORT when RSI was over `hi` and comes back under it. Works on Delta's own finished 15-minute candles
+# only, so a restart or an outage gives the same record as no outage. One trade at a time, 5 days at most, no order code.
+GR_BAR = 900
+GR_K = 2.0 / 801                  # EMA of 200 hours on 15-minute closes (as in the study)
+GR_KH = 1 - (1 - GR_K) ** 4       # the same average fed with hourly closes (start value only)
+GR_BARS = 480                     # 5 days
+GR_COST = 0.14                    # % a round trip: 2 x (0.05 fee + 0.02 slippage), as in the study
+GR_SEED = 400                     # 15-minute candles read once at the very start; the average's start value comes from the hours already in memory
+GR_WAIT = {"up_low": "RSI %g के नीचे जाए, फिर वापस %g के ऊपर आए, तब LONG", "up_back": "RSI %g के नीचे है, वापस %g के ऊपर आते ही LONG",
+           "dn_high": "RSI %g के ऊपर जाए, फिर वापस %g के नीचे आए, तब SHORT", "dn_back": "RSI %g के ऊपर है, वापस %g के नीचे आते ही SHORT"}
+
+
+def gr_clean(p):
+    p = p if isinstance(p, dict) else {}
+    d = GOLD_RULE
+    return {"on": bool(p.get("on", d["on"])), "size": _num(p.get("size"), 1, 100000, d["size"]), "stop": _num(p.get("stop"), 0.3, 10, d["stop"]),
+            "tgt": _num(p.get("tgt"), 0.3, 20, d["tgt"]), "lo": _num(p.get("lo"), 5, 45, d["lo"]), "hi": _num(p.get("hi"), 55, 95, d["hi"])}
+
+
+def gr_seed(h1, bars):
+    """a fresh start: the average from the finished hours before the first 15-minute candle, then nothing yet for RSI"""
+    old = [b for b in h1 or [] if int(b[0]) + 3600 <= bars[0][0]] if bars else []
+    if len(old) < 300:
+        return None
+    e = old[0][4]
+    for b in old[1:]:
+        e = b[4] * GR_KH + e * (1 - GR_KH)
+    return {"t": int(bars[0][0]) - GR_BAR, "c": old[-1][4], "ema": e, "n": 0, "ag": 0.0, "al": 0.0, "rsi": 50.0, "prev": 50.0, "pos": None, "miss": 0}
+
+
+def gr_bar(g, b, cfg, may_open=True):
+    """one finished 15-minute candle [t,o,h,l,c] -> list of events ("close" / "open"); g is changed in place"""
+    t, o, h, lo, c = int(b[0]), b[1], b[2], b[3], b[4]
+    out, po = [], g.get("pos")
+    if t <= g["t"]:
+        return out
+    g["miss"] = g.get("miss", 0) + max(0, (t - g["t"]) // GR_BAR - 1)
+    shut = False
+    if po:
+        k = 1 if po["side"] == "L" else -1
+        fav, bad = (h, lo) if k > 0 else (lo, h)
+        px = why = None
+        if (bad - po["stop"]) * k <= 0:   # stop first when both are in one candle; a candle that opens past the stop fills at its open
+            px, why = (o if (o - po["stop"]) * k < 0 else po["stop"]), "stop"
+        elif (fav - po["tgt"]) * k >= 0:
+            px, why = po["tgt"], "tp"
+        elif (t - po["bar"]) // GR_BAR >= GR_BARS:
+            px, why = c, "time"
+        po["best"] = max(po["best"], round((fav / po["px"] - 1) * 100 * k, 3))
+        po["worst"] = min(po["worst"], round((bad / po["px"] - 1) * 100 * k, 3))
+        if px is not None:
+            gross = (px / po["px"] - 1) * 100 * k
+            net = gross - po["cost"]
+            out.append(dict({x: po[x] for x in ("id", "side", "px", "stop", "tgt", "size", "cost", "best", "worst")}, kind="close", t0=po["t"], t=t + GR_BAR,
+                            exit=round(px, 4), why=why, gross=round(gross, 4), net=round(net, 4), pnl=round(net * po["size"] / 100, 4)))
+            g["pos"], shut = None, True
+    ch = c - g["c"]
+    up, dn = max(ch, 0.0), max(-ch, 0.0)
+    g["n"] += 1
+    if g["n"] <= 14:   # Wilder: the first value is the plain mean of 14 changes
+        g["ag"] += up / 14
+        g["al"] += dn / 14
+    else:
+        g["ag"], g["al"] = (g["ag"] * 13 + up) / 14, (g["al"] * 13 + dn) / 14
+    g["prev"] = g["rsi"]
+    if g["n"] > 14:
+        g["rsi"] = 100 - 100 / (1 + g["ag"] / g["al"]) if g["al"] > 0 else (100.0 if g["ag"] > 0 else 50.0)
+    g["ema"] = c * GR_K + g["ema"] * (1 - GR_K)
+    g["t"], g["c"] = t, c
+    if g.get("pos") or shut or not (may_open and cfg["on"]):
+        return out
+    side = "L" if c > g["ema"] and g["prev"] < cfg["lo"] <= g["rsi"] else ("S" if c <= g["ema"] and g["prev"] > cfg["hi"] >= g["rsi"] else None)
+    if side:
+        k = 1 if side == "L" else -1
+        g["pos"] = {"id": "%s%d" % (side, t + GR_BAR), "side": side, "bar": t, "t": t + GR_BAR, "px": c, "stop": round(c * (1 - k * cfg["stop"] / 100), 4),
+                    "tgt": round(c * (1 + k * cfg["tgt"] / 100), 4), "size": cfg["size"], "cost": GR_COST, "best": 0.0, "worst": 0.0}
+        out.append(dict({x: g["pos"][x] for x in ("id", "side", "t", "px", "stop", "tgt", "size", "cost")}, kind="open", rsi=round(g["rsi"], 2),
+                        prev=round(g["prev"], 2), ema=round(g["ema"], 4), rule={x: cfg[x] for x in ("stop", "tgt", "lo", "hi")}))
+    return out
+
+
+def gr_rows(path):
+    """the record file read once at start: closed trades and every id already written (the file is the truth, it is never rewritten)"""
+    closed, ids = [], set()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    r = json.loads(ln)
+                    ids.add((r["kind"], r["id"]))
+                    if r["kind"] == "close":
+                        closed.append({x: r.get(x) for x in ("id", "side", "t0", "px", "t", "exit", "why", "net", "pnl")})
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        pass
+    return closed, ids
+
+
+def gr_view(g, closed, cfg, px, t, since, err=""):
+    """what the phone's gold part shows"""
+    n = len(closed)
+    out = {"cfg": cfg, "since": since, "err": err, "ready": bool(g and g["n"] >= 100), "next": (int(t) // GR_BAR + 1) * GR_BAR,
+           "tot": {"n": n, "win": sum(1 for r in closed if (r["pnl"] or 0) > 0), "net": round(sum(r["pnl"] or 0 for r in closed), 2),
+                   "worst": round(min(r["pnl"] or 0 for r in closed), 2) if n else None, "tp": sum(1 for r in closed if r["why"] == "tp"),
+                   "stops": sum(1 for r in closed if r["why"] == "stop"), "time": sum(1 for r in closed if r["why"] == "time")},
+           "recent": closed[-10:]}
+    if not g:
+        return out
+    up = g["c"] > g["ema"]
+    w = ("up_back" if g["rsi"] < cfg["lo"] else "up_low") if up else ("dn_back" if g["rsi"] > cfg["hi"] else "dn_high")
+    lv = cfg["lo"] if up else cfg["hi"]
+    out.update(dir="UP" if up else "DOWN", ema=round(g["ema"], 2), rsi=round(g["rsi"], 1), bar=g["t"] + GR_BAR, wait=w, wait_text=GR_WAIT[w] % (lv, lv), miss=g.get("miss", 0))
+    po = g.get("pos")
+    if po:
+        k = 1 if po["side"] == "L" else -1
+        net = (px / po["px"] - 1) * 100 * k - po["cost"] if px else None
+        out["pos"] = dict({x: po[x] for x in ("side", "t", "px", "stop", "tgt", "size", "best", "worst")}, end=po["bar"] + (GR_BARS + 1) * GR_BAR,
+                          net=round(net, 3) if net is not None else None, pnl=round(net * po["size"] / 100, 2) if net is not None else None)
+    return out
+
+
 def http_json(path, params=None, timeout=15):
     url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
     req = urllib.request.Request(url, headers={"User-Agent": "botking-crypto/1", "Accept": "application/json"})
@@ -1091,6 +1217,10 @@ class Engine:
         self.f3_since = st.get("f3_since") or int(self.now())
         self.lines_since = st.get("lines_since") or int(self.now())   # B690
         self.shadow_day = st.get("shadow_day") if isinstance(st.get("shadow_day"), dict) else {"d": "", "k": {}}   # B690: per day and coin
+        gs = _read(os.path.join(self.dir, "gold-rule.json"), {}) or {}   # B705: gold's own rule, own state and record files
+        self.gr, self.gr_since = gs.get("g") if isinstance(gs.get("g"), dict) else None, gs.get("since") or int(self.now())
+        self.gr_closed, self.gr_ids = gr_rows(os.path.join(self.dir, "gold-trades.jsonl"))
+        self.gr_try, self.gr_tries, self.gr_err = 0, 0, ""
         self.sig3_last, self.sig_wait = {}, []   # B690: last 3-of-4 signal per coin; signals waiting for their 1 h / 4 h price
         if getattr(self, "votes_new", False) and st:
             self.note("1 और 4 घंटे के वोट अब से सही कैंडल पर")
@@ -1670,7 +1800,8 @@ class Engine:
         st = {"at": int(t), "mode": self.mode, "running": self.settings["running"], "trade_mode": self.settings["mode"], "main_track": main,
               "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
-              "coins": coins, "tracks": tracks, "mine": mine, "policy": pt, "filter3": f3, "fb_lines": lines, "shadow": acc, "votes_ok_since": self.votes_ok_since, "pressed": self.pressed, "settings": self.settings, "events": list(self.events), "live_orders": False,
+              "coins": coins, "tracks": tracks, "mine": mine, "policy": pt, "gold_rule": gr_view(self.gr, self.gr_closed, self.settings["gold_rule"], (self.tick.get("GOLD") or {}).get("px"), t, self.gr_since, self.gr_err),
+              "filter3": f3, "fb_lines": lines, "shadow": acc, "votes_ok_since": self.votes_ok_since, "pressed": self.pressed, "settings": self.settings, "events": list(self.events), "live_orders": False,
               "recent": keep_recent(self.recent, 60), "pause": self.pause_info}
         st["lines"] = report_lines(st)
         return st
@@ -1686,6 +1817,42 @@ class Engine:
                                                            "lines_since": self.lines_since, "shadow_day": self.shadow_day,
                                                            "votes_ok_since": self.votes_ok_since})
             self.last_save = t
+
+    def gold_step(self, t):
+        """B705: once per finished 15-minute candle one small request (normally 1 candle, 400 at the very first start; after an outage the
+        missed ones), then the rule. Record only: it touches no side, no wallet, no total and no order."""
+        last = int(t) // GR_BAR * GR_BAR - GR_BAR   # the newest finished candle
+        if (self.gr and self.gr["t"] >= last) or t - last - GR_BAR < 12 or t - self.gr_try < (30 if self.gr_tries < 4 else 300):
+            return   # an answer that does not come is asked again after 30 s, from the fourth time every 5 minutes
+        self.gr_try, self.gr_tries = t, self.gr_tries + 1
+        g = self.gr
+        start = g["t"] + GR_BAR if g else last - (GR_SEED - 1) * GR_BAR
+        got = self.fetch("/v2/history/candles", {"resolution": "15m", "symbol": SYMBOL["GOLD"], "start": int(start), "end": int(min(last + GR_BAR - 1, start + 1900 * GR_BAR))})
+        bars = {int(x["time"]): [int(x["time"]), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])] for x in (got or {}).get("result") or []}
+        bars = [bars[k] for k in sorted(bars) if start <= k <= last and k % GR_BAR == 0]
+        if not bars:
+            return
+        if g is None:
+            g = gr_seed(self.h1.get("GOLD"), bars)
+            if g is None:
+                self.gr_err = "1 घंटे का इतिहास कम"
+                return
+        else:
+            g = json.loads(json.dumps(g))   # worked on a copy: a failed write leaves the old state, the next try does the same candles again
+        rows, cfg = [], self.settings["gold_rule"]
+        live = (self.tick.get("GOLD") or {}).get("px")
+        for b in bars:
+            for e in gr_bar(g, b, cfg, b[0] + GR_BAR >= self.gr_since and g["n"] >= 100):
+                if (e["kind"], e["id"]) not in self.gr_ids:
+                    rows.append(dict(e, seen=int(t), live=live))   # live = Delta's price when the rule saw the candle (how far from the record's price)
+        if rows:
+            _append_lines(os.path.join(self.dir, "gold-trades.jsonl"), rows)
+            for r in rows:
+                self.gr_ids.add((r["kind"], r["id"]))
+                if r["kind"] == "close":
+                    self.gr_closed.append({x: r.get(x) for x in ("id", "side", "t0", "px", "t", "exit", "why", "net", "pnl")})
+        self.gr, self.gr_err, self.gr_tries = g, "", 0
+        _write(os.path.join(self.dir, "gold-rule.json"), {"since": self.gr_since, "g": g})
 
     # -- one loop pass; returns seconds to sleep
     def once(self):
@@ -1753,6 +1920,10 @@ class Engine:
             for c, tk in self.tick.items():
                 if t - tk["t"] < 60:
                     self.work(c, tk["px"], t)
+            try:   # B705: gold's own record rule never stops anything else
+                self.gold_step(t)
+            except Exception as exc:
+                self.gr_err = "%s %s" % (type(exc).__name__, str(exc)[:60])
         except Exception as exc:
             self.err += 1
             self.last_err = "%s %s" % (type(exc).__name__, str(exc)[:80])
@@ -1850,6 +2021,15 @@ def report_lines(st):
                                for f in FILTERS + ["LEAN"] if f in sh) if sh else "CF|अभी नमूना नहीं (60 मिनट बाद)")
     if st.get("votes_ok_since"):   # B700: rows older than this have votes from partly wrong hourly candles
         out.append("CO|वोट सही " + datetime.fromtimestamp(st["votes_ok_since"], IST).strftime("%d-%m %H:%M") + " से")
+    gr = st.get("gold_rule") or {}
+    if gr:   # B705: gold's own rule (record only)
+        tt, po, hm = gr.get("tot") or {}, gr.get("pos"), lambda x: datetime.fromtimestamp(x, IST).strftime("%d-%m %H:%M")
+        out.append("CG|%s|%s|EMA200h %s|RSI %s|कैंडल %s|%s|सौदे %s जीत %s नेट %+.2f बुरा %s|TP %s ST %s समय %s|छूटी %s%s" % (
+            "चालू" if (gr.get("cfg") or {}).get("on") else "बंद", gr.get("dir") or "-", gr.get("ema") or "-", gr.get("rsi") or "-", hm(gr["bar"]) if gr.get("bar") else "-",
+            "%s %.2f ST %.2f TG %.2f अभी %s" % (po["side"], po["px"], po["stop"], po["tgt"], po.get("pnl")) if po else "खाली", tt.get("n", 0), tt.get("win", 0), tt.get("net") or 0,
+            tt.get("worst"), tt.get("tp", 0), tt.get("stops", 0), tt.get("time", 0), gr.get("miss", 0), "|गड़बड़ " + gr["err"] if gr.get("err") else ""))
+        for r in (gr.get("recent") or [])[-3:]:
+            out.append("CG+|%s %s %.2f > %s %.2f|%s|%+.2f%%" % (hm(r["t0"]), r["side"], r["px"], hm(r["t"]), r["exit"], r["why"], r["net"]))
     if st.get("last_err"):
         out.append("CE|" + st["last_err"][:120])
     return out

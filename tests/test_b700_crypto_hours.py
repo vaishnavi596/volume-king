@@ -43,10 +43,13 @@ class World:
 
     def fetch(self, path, q=None):
         if path == "/v2/history/candles":
-            self.calls += 1
+            if q["resolution"] == "15m":   # B705: gold's own rule, one candle every 15 minutes - counted apart
+                self.gold_calls = getattr(self, "gold_calls", 0) + 1
+            else:
+                self.calls += 1
             if self.down:
                 raise OSError("down")
-            return {"result": self.bars(q["symbol"], q["start"], {"1h": 3600, "1m": 60}[q["resolution"]])}
+            return {"result": self.bars(q["symbol"], q["start"], {"1h": 3600, "15m": 900, "1m": 60}[q["resolution"]])}
         return {"result": [{"symbol": s, "mark_price": str(self.price(s, self.clock)), "funding_rate": "0.005", "oi": "1000"} for s in self.px]}
 
 
@@ -112,6 +115,7 @@ class Hours(unittest.TestCase):
             self.w.clock += 60
             self.e.once()
         self.assertLessEqual(self.w.calls - first, 3 * first)   # one set an hour, as before
+        self.assertLessEqual(self.w.gold_calls, 1 + 3 * 4)   # B705: one small request per finished 15-minute candle
 
     def test_part_of_an_hour_gives_no_volume_vote(self):
         h1 = [[0, 1, 1, 1, 1, 9.0], [3600, 1, 2, 1, 2, 3.0]]

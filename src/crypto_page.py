@@ -26,6 +26,14 @@ POL_TP_STEPS = (4, 7, 10, 13)
 POL_FIELDS = [("size", "हर ऑर्डर $"), ("lev", "लीवरेज"), ("stop", "स्टॉप %"), ("first4", "पहले 4 औसत % (कॉमा)"), ("tp", "लक्ष्य % 4/7/10/13/16 पर (कॉमा)")]
 
 
+GR_FIELDS = [("stop", "स्टॉप %"), ("tgt", "टारगेट %"), ("lo", "RSI नीचे"), ("hi", "RSI ऊपर"), ("size", "सौदा $")]   # B705: gold's own rule (record only)
+GR_WHY = {"tp": "टारगेट", "stop": "स्टॉप", "time": "5 दिन पूरे"}
+
+
+def _when(t):
+    return time.strftime("%d %b %H:%M", time.gmtime((t or 0) + 19800)) if t else "—"
+
+
 def pol_levels(p):
     """B704: % against the first entry where each average sits (the server's rule)"""
     try:
@@ -426,7 +434,7 @@ class CryptoPanel:
                             [self.split_pnl(st, view), self.best_worst(st), self.box([self.t("5 तरीकों की तुलना (पीछे चलती है)", 14, c["GOLD"], True)] + rows, pad=8)])
             new = [self.box(top, pad=8), self.dash_tiles(st, view)] + self.capital_box(st) + [self.bot_rows(st, view), pnl, folds]   # B670
         elif k in ("hedge", "metal"):   # B637: one row per coin; a tap opens that coin's own bot (settings, run/stop, averaging boxes)
-            new = ([self.box(stale, pad=8)] if stale else []) + [self.hedge_pnl(st)] + self.warn_box(st, view) + [coins, folds]   # B663: warnings once for all coins
+            new = ([self.box(stale, pad=8)] if stale else []) + ([self.gold_box(st)] if k == "metal" else []) + [self.hedge_pnl(st)] + self.warn_box(st, view) + [coins, folds]   # B663: warnings once for all coins
         elif k == "hset":
             new = [self.box([self.t("हेज सेटिंग • बोट चलते हुए भी बदल सकते हैं", 14, c["GOLD"], True),
                                             self.t("बदलाव अगले ऑर्डर से लागू होगा। लीवरेज सिर्फ़ नई पोज़िशन पर लगेगा, खुली पोज़िशन अपना लीवरेज रखेगी।", 12, c["MUTED"])] + stale, pad=8)]
@@ -1124,6 +1132,100 @@ class CryptoPanel:
             what, state, scol = "%s का ऑटो बोट" % coin, ("चालू" if on else "रुका"), (c["GREEN"] if on else c["RED"])
         return self.box([ft.Row([self.t(what, 14, c["GOLD"], True), self.t(state, 13, scol, True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True),
                          run, form["ctl"], self.t("बदलाव अगले ऑर्डर से लागू। लीवरेज सिर्फ़ नई पोज़िशन पर, खुली पोज़िशन अपना रखेगी।", 11, c["MUTED"])], pad=6)
+
+    # ---------- B705 (owner 26 Dec "गोल्ड वाला भी"): gold's own section on top of the gold and silver page - RECORD ONLY
+    def gold_box(self, st):
+        """price, direction (200 hours), RSI (15 minutes), what it waits for, the open record trade, totals; closed trades and settings folded.
+        The gold hedge, silver and the Demo gold rule are not part of it."""
+        ft, c = self.ft, self.c
+        g = st.get("gold_rule")
+        head = ft.Row([self.t("गोल्ड • अपना सिस्टम", 16, c["GOLD"], True), self.t("सिर्फ़ रिकॉर्ड, पैसा नहीं", 12, c["MUTED"])], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)
+        if not isinstance(g, dict):
+            return self.box([head, self.t("सर्वर अपडेट के बाद दिखेगा", 12, c["MUTED"])], pad=8)
+        cfg, tot, po = g.get("cfg") or {}, g.get("tot") or {}, g.get("pos")
+        r = next((x for x in st.get("coins") or [] if x.get("coin") == "GOLD"), {})
+        nx = g.get("next")
+        rows = [head, ft.Row([self.price_text("GOLD_RULE", r.get("px"), r.get("px_age"), 20), self.t("24 घंटे %s%%" % _f(r.get("chg24")), 12, c["MUTED"]),
+                              self.t("अगली जाँच %s" % (time.strftime("%H:%M", time.gmtime(nx + 19800)) if nx else "—"), 12, c["MUTED"])],
+                             alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)]
+        tile = lambda cap, val, sub, col: ft.Container(content=ft.Column([self.t(cap, 11, c["MUTED"]), self.t(val, 16, col, True), self.t(sub, 11, c["MUTED"])], spacing=0),
+                                                       padding=5, border_radius=6, bgcolor=c["PANEL2"], expand=1)
+        num = lambda x: "%g" % x if isinstance(x, (int, float)) else "—"
+        up = g.get("dir") == "UP"
+        dcol = c["CALL"] if up else c["PUT"]
+        ready = bool(g.get("ready") and g.get("dir"))
+        if not ready:
+            rows.append(self.t("तैयार हो रहा है%s" % (" • " + str(g["err"]) if g.get("err") else ""), 13, c["MUTED"]))
+        else:
+            rows.append(ft.Row([tile("दिशा (200 घंटे)", "ऊपर" if up else "नीचे", "औसत " + _px(g.get("ema")), dcol),
+                                tile("RSI (15 मिनट)", _f(g.get("rsi"), 1), "%s / %s" % (num(cfg.get("lo")), num(cfg.get("hi"))), c["WHITE"]),
+                                tile("अभी मौका", "सिर्फ़ LONG" if up else "सिर्फ़ SHORT", "SHORT बंद" if up else "LONG बंद", dcol)], spacing=4))
+        if po:
+            long_ = po.get("side") == "L"
+            pn = po.get("pnl")
+            left = max(0, int((po.get("end") or 0) - (st.get("at") or 0)))
+            two = lambda a, b, a2, b2: ft.Row([ft.Row([self.t(a, 12, c["MUTED"]), self.t(b, 13, c["WHITE"], True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, expand=1),
+                                               ft.Row([self.t(a2, 12, c["MUTED"]), self.t(b2, 13, c["WHITE"], True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, expand=1)], spacing=14)
+            rows.append(ft.Container(content=ft.Column([
+                ft.Row([self.t("%s • रिकॉर्ड सौदा" % ("LONG" if long_ else "SHORT"), 14, c["CALL"] if long_ else c["PUT"], True),
+                        self.t("%s (%s%%)" % (_m(pn), _f(po.get("net"))), 16, c["MUTED"] if pn is None else c["GREEN"] if pn >= 0 else c["RED"], True)],
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                two("घुसा", _px(po.get("px")), "कब", _when(po.get("t"))), two("स्टॉप", _px(po.get("stop")), "टारगेट", _px(po.get("tgt"))),
+                two("सबसे अच्छा", _f(po.get("best")) + "%", "समय बचा", "%d दिन %d घंटे" % (left // 86400, left % 86400 // 3600))], spacing=2),
+                padding=6, border_radius=6, bgcolor=c["PANEL2"]))
+        elif ready:
+            rows.append(self.t(("इंतज़ार: " + str(g.get("wait_text") or "—")) if cfg.get("on") else "नियम बंद है, नया सौदा नहीं लिखा जाएगा", 13, c["WHITE"] if cfg.get("on") else c["RED"], True))
+        if ready and g.get("err"):
+            rows.append(self.t("आख़िरी जाँच में गड़बड़: %s • अपने-आप फिर कोशिश" % g["err"], 11, c["GOLD"]))
+        n, net = int(tot.get("n") or 0), float(tot.get("net") or 0)
+        rows.append(self.t("%s से • सौदे %d • जीते %s • नेट %s • सबसे बुरा %s • $%s का सौदा, ख़र्च काटकर" % (
+            _when(g.get("since")), n, "%d (%d%%)" % (tot.get("win") or 0, round(100.0 * (tot.get("win") or 0) / n)) if n else "0", _m(net), _m(tot.get("worst")), num(cfg.get("size"))),
+            12, c["GREEN"] if net > 0 else c["RED"] if net < 0 else c["MUTED"], True))
+        old = [self.t("%s %s %s → %s %s • %s %s" % (_when(x.get("t0")), "LONG" if x.get("side") == "L" else "SHORT", _px(x.get("px")), _when(x.get("t")), _px(x.get("exit")),
+                                                   GR_WHY.get(x.get("why"), x.get("why")), _m(x.get("pnl"))), 12, c["GREEN"] if (x.get("pnl") or 0) > 0 else c["RED"]) for x in reversed(g.get("recent") or [])]
+        rows.append(self.fold("gr_closed", self.t("बंद सौदे (%d)" % n, 13, c["GOLD"], True), old or [self.t("अभी कोई बंद सौदा नहीं", 12, c["MUTED"])]))
+        rows.append(self.fold("gr_set", self.t("गोल्ड नियम की सेटिंग", 13, c["GOLD"], True), [self.gold_form(cfg)]))
+        return ft.Container(content=ft.Column(rows, spacing=4), padding=8, border_radius=8, bgcolor=c["PANEL"], border=ft.border.all(1, c["GOLD"]))
+
+    def gold_form(self, cfg):
+        ft, c = self.ft, self.c
+        sig = repr(sorted(cfg.items()))
+        form = self.forms.get("gold_rule")
+        if form is not None and form["sig"] == sig:
+            return form["ctl"]
+        fs = {k: ft.TextField(label=lbl, value="%g" % cfg[k] if isinstance(cfg.get(k), (int, float)) else "", dense=True, text_size=13, border_color=c["BORDER"], color=c["WHITE"],
+                              bgcolor=c["PANEL2"], content_padding=ft.padding.only(left=6, right=6, top=10, bottom=6), col={"xs": 4}) for k, lbl in GR_FIELDS}
+        on = bool(cfg.get("on"))
+        btns = ft.Row([ft.Container(content=ft.ElevatedButton("सहेजें", icon=ft.Icons.SAVE, bgcolor=c["GREEN"], color=c["BG"], height=36, on_click=lambda e: self.ask_gold_save()), expand=1),
+                       ft.Container(content=ft.ElevatedButton("■ नियम रोकें" if on else "▶ नियम चालू", bgcolor=c["RED"] if on else c["GREEN"], color=c["BG"], height=36,
+                                                              on_click=lambda e, v=not on: self.ask_gold_switch(v)), expand=1)], spacing=6)
+        ctl = ft.Column([ft.ResponsiveRow(list(fs.values()), spacing=4, run_spacing=16),
+                         self.t("दिशा 200 घंटे के औसत से, सौदा ज़्यादा से ज़्यादा 5 दिन, ख़र्च 0.14%। सौदे का $ सिर्फ़ हिसाब दिखाने को है, % वही रहता है। बदलाव अगले सौदे से; खुला सौदा अपना स्टॉप और टारगेट रखता है।", 11, c["MUTED"]), btns], spacing=6)
+        self.forms["gold_rule"] = {"sig": sig, "fields": fs, "ctl": ctl}
+        return ctl
+
+    def ask_gold_switch(self, value):
+        self.confirm("गोल्ड का रिकॉर्ड नियम चालू करें? सिर्फ़ रिकॉर्ड, कोई ऑर्डर नहीं।" if value else "गोल्ड का रिकॉर्ड नियम रोकें? खुला सौदा पूरा होगा, नया नहीं लिखा जाएगा।",
+                     lambda: self.page.run_task(self.patch_many, [("gold_rule.on", bool(value))], "गोल्ड नियम"))
+
+    def ask_gold_save(self):
+        form, cfg = self.forms.get("gold_rule"), ((self.state or {}).get("gold_rule") or {}).get("cfg") or {}
+        if not form:
+            return
+        pairs = []
+        for k, w in form["fields"].items():
+            v = str(w.value or "").strip()
+            try:
+                x = float(v)
+            except ValueError:
+                self.snack("%s में अंक लिखें" % dict(GR_FIELDS)[k])
+                return
+            if x != cfg.get(k):
+                pairs.append(("gold_rule." + k, x))
+        if not pairs:
+            self.snack("कुछ नहीं बदला")
+            return
+        self.confirm("गोल्ड नियम में %d बदलाव सहेजें? अगले सौदे से लागू। पुराना रिकॉर्ड वैसा ही रहेगा।" % len(pairs), lambda: self.page.run_task(self.patch_many, pairs, "गोल्ड नियम"))
 
     def policy_box(self, r, st):
         """B704 (owner 26 Dec "पूरे क्रिप्टो का एक ही पॉलिसी"): the new hedge rule for this coin - each side's switch (starts OFF), the
