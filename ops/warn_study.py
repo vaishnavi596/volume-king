@@ -183,7 +183,7 @@ class Side:
         if self.used(c) >= 10 and not self.warned:
             first10 = not self.seen10
             self.seen10 = True
-            w = self.warn_now(i, h, l, sig) if self.warn in ("W1", "W2") else (first10 and self.warn in ("R1", "R2") and self.rng.random() < self.p)
+            w = self.warn_now(i, h, l, sig) if self.warn in ("W1", "W2", "T10", "T15") else (first10 and self.warn in ("R1", "R2") and self.rng.random() < self.p)
             if w:
                 self.warned = True
                 self.t_w = t
