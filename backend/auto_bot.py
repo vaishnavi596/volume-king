@@ -259,7 +259,8 @@ SIG_OFF_RS = float(os.environ.get("BOTKING_SIG_OFF_RS", "2") or 2)   # B651: rup
 SIG_WAIT_S = int(float(os.environ.get("BOTKING_SIG_WAIT_S", "600") or 600))   # B651: an unfilled order is cancelled after this long (or earlier when the money turns against it) and recorded as missed (K|MS)
 LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minutes)
 DAY_KEYS = ("s", "s2", "f2", "m4", "m6")   # B683: record lines beside the old bot - stop at +500 / stop at +500 or -1,000 / the day's first 2 trades / lots 1-2-4 / lots 1-3-6
-DUEL_KEYS = ("o", "r", "b", "w", "x", "p", "q") + DAY_KEYS
+LOCK_ARM, LOCK_BACK = 3.0, 0.5   # B702 (owner 26 Dec 12:24 "आप रुके नहीं, ये सबको लागू करें"): record line L3 - once the option is 3% up, out when it falls 0.5 points (of the entry) from its best; stop 7%, target 5%, 15:15 as the real trades
+DUEL_KEYS = ("o", "r", "b", "w", "x", "p", "q", "lk") + DAY_KEYS
 DAY_STOP_RS = float(os.environ.get("BOTKING_DAY_STOP_RS", "500") or 500)   # B683 (owner 24 Dec "हाँ, डाल दो"): "₹500 पर रुकता तो" - the level, in one place
 DAY_LOSS_RS = 1000.0       # B683: "₹500 / −₹1,000 पर रुकना" - frozen until the 1-2 Jan decision
 DAY_FIRST_N = 2            # B683: "रोज़ पहले 2 सौदे"
@@ -270,7 +271,7 @@ DAY_LINES_FROM = "2026-12-28"   # B683: all four lines count from Monday 28 Dec
 WIDE_STOP, WIDE_MARKS = 15.0, (-7, -10, -12, -15, 5)   # B667 (owner 23 Dec 14:38 "सीधा 15% और 5%"): the wide-stop record and the levels whose first touch is kept
 FIVE_S, FIVE_FRESH_S, FIVE_NO_BID_S = 300, 5.0, 30   # B673 (owner 24 Dec 11:34 "हाँ, रिकॉर्ड में जोड़ो"): the X5 record leaves 5 minutes after the entry; a quote older than 5 s is not taken; no buyer's price for 30 s more -> the last traded price
 TEN_STOP, TEN_TARGET, TEN_MARKS = 10.0, 7.0, (-7, 5, 7)   # B674 (owner 24 Dec 11:50 "दोनों रिकॉर्ड करो"): one followed record (S10) gives two lines - stop 10 / target 7, and stop 10 / target 5 from its first +5% touch
-PLAIN_KINDS = ("I5", "RD", "RX", "S15", "X5", "S10")   # B667: records with nothing but stop, target and 15:15, followed every 3 s
+PLAIN_KINDS = ("I5", "RD", "RX", "S15", "X5", "S10", "L3")   # B667: records with nothing but stop, target and 15:15, followed every 3 s
 TWIN_KEEP = int(os.environ.get("BOTKING_TWIN_KEEP", "1200"))   # B668 (owner 23 Dec): was 400 - a busy day (53 trades by 12:37 x ~8 shadows) filled it by noon and the day's K lines lost the morning
 
 
@@ -2164,6 +2165,16 @@ class AutoBot:
                         j = self._jfind(w["rid"])
                         if j is not None:
                             j["x5"] = dict({k: w[k] for k in ("late", "src", "ltp") if w.get(k) is not None}, e=w["entry"], x=[ex.get("t"), ex.get("px"), ex.get("reason")], pnl=ex["pnl"])
+                elif w.get("kind") == "L3" and w.get("entry") and w.get("rid") in du["o"] and not isinstance(du["lk"].get(w["rid"]), (int, float)):   # B702
+                    ex = w.get("exit") or {}
+                    du.setdefault("from", {})["lk"] = DAY_LINES_FROM
+                    du["lk"][w["rid"]] = ex["pnl"] if isinstance(ex.get("pnl"), (int, float)) else None
+                    if du["lk"][w["rid"]] is None:
+                        run["lk"] += ((w.get("lp") or w["entry"]) - w["entry"]) * (w.get("qty") or 1) - 50.0
+                    else:
+                        j = self._jfind(w["rid"])
+                        if j is not None:
+                            j["l3"] = {"e": w["entry"], "arm": w.get("arm"), "x": [ex.get("t"), ex.get("px"), ex.get("reason")], "pnl": ex["pnl"], "hi": w.get("hi")}
                 elif w.get("kind") == "S10" and w.get("entry") and w.get("rid") in du["o"] and not isinstance(du["q"].get(w["rid"]), (int, float)):   # B674: until +5% is touched both pairs are the same trade
                     ex, t5, rid = w.get("exit") or {}, w.get("t5") or {}, w["rid"]
                     for k, v in (("p", t5.get("pnl", ex.get("pnl"))), ("q", ex.get("pnl"))):
@@ -2184,7 +2195,7 @@ class AutoBot:
         backup), one line each. The totals never come from the list: they are in state["duel"]."""
         try:
             row = {"d": datetime.fromtimestamp(w["t"], IST).date().isoformat()}
-            row.update({k: w.get(k) for k in ("id", "kind", "rid", "name", "side", "strike", "t", "qty", "entry", "hi", "hi_t", "lo", "lo_t", "hit", "also", "sigp", "mv", "late", "src", "ltp", "bid", "t5") if w.get(k) is not None})
+            row.update({k: w.get(k) for k in ("id", "kind", "rid", "name", "side", "strike", "t", "qty", "entry", "hi", "hi_t", "lo", "lo_t", "hit", "also", "sigp", "mv", "late", "src", "ltp", "bid", "t5", "arm") if w.get(k) is not None})
             row["x"] = [w["exit"].get(k) for k in ("t", "px", "reason", "pnl")]
             with open(os.path.join(self.deep.folder, "duel-days.jsonl"), "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
@@ -2595,11 +2606,15 @@ class AutoBot:
             if w.get("kind") == "S10" and not w.get("t5") and px >= w["entry"] * (1 + SIMPLE_PCT / 100.0):   # B674: the 5% pair ends here, booked at its target like the real trades; the record runs on for the 7% one
                 _t5 = round(w["entry"] * (1 + SIMPLE_PCT / 100.0), 2)
                 w["t5"] = {"t": int(now), "px": _t5, "pnl": round((_t5 - w["entry"]) * (w.get("qty") or 1) - 50.0, 2), "bid": self._fresh_bid(w, now)[0]}
+            if w.get("kind") == "L3" and not w.get("arm") and px >= w["entry"] * (1 + LOCK_ARM / 100.0):   # B702: when the 3% was first seen
+                w["arm"] = [int(now), round(float(px), 2)]
             reason = ex = None
             if px <= w["stop"]:
                 reason, ex = "STOP_LOSS", (min(px, w["stop"]) if w.get("kind") in PLAIN_KINDS else w["stop"])   # B667: a jump past the stop counts in full, as in the real trades
             elif w["target"] is not None and px >= w["target"]:
                 reason, ex = "TARGET", w["target"]
+            elif w.get("kind") == "L3" and w.get("arm") and px <= w["hi"] - w["entry"] * LOCK_BACK / 100.0:
+                reason, ex = "LOCK", px   # B702: booked at the price seen, never at the level (a jump past it counts in full)
             elif w.get("kind") in PLAIN_KINDS and (hm.hour, hm.minute) < (15, 15):
                 pass   # B667: stop, target or 15:15, nothing in between
             elif EARLY_CUT_ON and EXP_CUT5 and 60 <= age <= 300 and px <= w["entry"] * 0.97:   # B540: same 5-minute -3% cut as the real trades (B534)
@@ -4224,6 +4239,11 @@ class AutoBot:
                                 "qty": pos.get("qty"), "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": TEN_STOP, "tpct": TEN_TARGET, "gd": True})
                 if _we > 0 and wait_px is None:
                     self.state["twins"][-1].update(entry=round(_we, 2), t0=int(now), stop=round(_we * (1.0 - TEN_STOP / 100.0), 2), target=round(_we * (1.0 + TEN_TARGET / 100.0), 2))
+                if datetime.fromtimestamp(now, IST).date().isoformat() >= DAY_LINES_FROM:   # B702: the lock line counts from 28 Dec, like the day lines
+                    self._twin_add({"id": "%s-L3" % pos["id"], "kind": "L3", "rid": pos["id"], "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
+                                    "qty": pos.get("qty"), "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": SIMPLE_STOP_PCT, "tpct": SIMPLE_PCT, "gd": True})
+                    if _we > 0 and wait_px is None:
+                        self.state["twins"][-1].update(entry=round(_we, 2), t0=int(now), stop=round(_we * (1.0 - SIMPLE_STOP_PCT / 100.0), 2), target=round(_we * (1.0 + SIMPLE_PCT / 100.0), 2))
         except Exception:
             pass
         self._duel_day(now)["o"].setdefault(pos["id"], None)   # B667: every trade of the bot itself is in the comparison, with or without its other side

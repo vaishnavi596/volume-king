@@ -3929,3 +3929,9 @@ B627 shipped 20 Dec 08:15 IST after the owner's 08:08 crypto report (CR FULL, rs
 - Phone Doctor: with Dhan down it names Dhan, says wait and offers (and runs) no restart; a refusal says that waiting does not help. Background / return lines, "new code" and "settings restored" are no errors any more.
 - Words: 15:30-15:45 "शेयर बंद • F&O 15:45 तक". The waiting paper order still lapses at 15:30, so that text stays.
 - Tests: test_b702_dhan_state, test_b702_day_off.
+
+## B702 (26 Dec 2026, owner 12:13 idea, 12:24 "अभी जो आपको जोड़ना है सुधार के लिए, या अभी जो जोड़ना है रिपोर्ट के लिए, वो सब करें, आप रुके नहीं") - record line "3% पर चालू, 0.5% लौटे" (record only)
+- New followed record L3 for each trade of the old bot from Mon 28 Dec: same entry, stop 7%, target 5%, 15:15; once the option is 3% up, out as soon as it is 0.5 points (of the entry) below its best, booked at the price seen. Duel key "lk", in duel-days.jsonl, on the journal row (l3).
+- Home: its row under "स्टॉप 10 / टारगेट 7" ("28 दिसं से" until its first trade) with a one-line note; the past table has its 11-24 Dec estimate (246 trades, -12,371, worst day -6,554; profit-lock-study-2026-12-26.md).
+- Full report: M9D gets "ताला3/0.5" (today and total); new M9L line, day by day from duel-days.jsonl (trades, wins, net after Rs 50, how many ended by the lock).
+- The real bot's trades and rules are not changed; no old record touched.

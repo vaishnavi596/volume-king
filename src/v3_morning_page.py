@@ -4,7 +4,7 @@ Home after 09:31: a thin market line, today's chosen names, the hedge record, ho
 The server does everything; this file only turns the "morning" part of the cards answer into controls. No clock, no network, no order here."""
 
 
-LATE_LINES, LATE_FROM, LATE_TEXT = ("s", "s2", "f2", "m4", "m6", "p", "q", "x", "f"), 1798396200, "28 दिसं से"   # B688: lines whose first day is Monday 28 Dec 2026 (00:00 IST, against the server's own time in the block)
+LATE_LINES, LATE_FROM, LATE_TEXT = ("s", "s2", "f2", "m4", "m6", "p", "q", "lk", "x", "f"), 1798396200, "28 दिसं से"   # B688: lines whose first day is Monday 28 Dec 2026 (00:00 IST, against the server's own time in the block)
 # B691 (owner 25 Dec "जो हम लोग का डेटा पीछे से भी है उससे भी तो गणना करके उसमें डेटा डाला जा सकता है"): the same lines worked out on the old bot's
 # 246 trades of 11-24 Dec (10 days, hand trades left out, costs taken off) - frozen history, shown apart, never added to the live record above.
 # (name, trades, won, lost, net, worst day, estimate from the price path?) - day lines by the server's own rules (day_stop_pick / day_lots_pick).
@@ -13,6 +13,7 @@ PAST = (("पुराना बोट (असली)", 246, 126, 120, -18486, -
         ("1-2-4 लॉट", 19, 15, 4, 9718, 170, False), ("1-3-6 लॉट", 19, 15, 4, 12125, 498, False),
         ("उल्टा होता तो", 246, 128, 118, -14219, -6598, True), ("स्टॉप 15 / टारगेट 5", 246, 161, 85, -33712, -18438, True),
         ("स्टॉप 10 / टारगेट 5", 246, 152, 94, -22300, -10784, True), ("स्टॉप 10 / टारगेट 7", 246, 129, 117, -29516, -14991, True),
+        ("3% पर चालू, 0.5% लौटे", 246, 146, 100, -12371, -6554, True),
         ("5 मिनट पर निकलना", 192, 87, 105, -1865, -4298, True))
 PAST_DAYS = "11-24 दिसं, 10 दिन"
 
@@ -232,7 +233,7 @@ class Page:
         lvl = (b.get("s") or {}).get("lvl") or 500
         loss = (b.get("s2") or {}).get("loss") or 1000
         day_lines = (("₹%d पर रुकता तो" % lvl, "s", True), ("₹%d / −₹%s पर रुकना" % (lvl, format(int(loss), ",")), "s2", True), ("रोज़ पहले 2 सौदे", "f2", True), ("1-2-4 लॉट", "m4", True), ("1-3-6 लॉट", "m6", True))
-        for name, k, bold in (("पुराना बोट", "o", True),) + tuple(x for x in day_lines if b.get(x[1])) + (("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("स्टॉप 10 / टारगेट 5", "p", False), ("स्टॉप 10 / टारगेट 7", "q", False), ("5 मिनट पर निकलना", "x", False)) + morning:
+        for name, k, bold in (("पुराना बोट", "o", True),) + tuple(x for x in day_lines if b.get(x[1])) + (("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("स्टॉप 10 / टारगेट 5", "p", False), ("स्टॉप 10 / टारगेट 7", "q", False), ("3% पर चालू, 0.5% लौटे", "lk", False), ("5 मिनट पर निकलना", "x", False)) + morning:
             d = b.get(k) or {}
             n, tn, col = d.get("n") or 0, d.get("tn") or 0, self.WHITE if bold and k == "o" else self.GOLD   # B683: the day lines are records (gold), bold beside the bot
             label = self.txt(name, 12 if bold else 11, col, bold)
@@ -255,8 +256,9 @@ class Page:
             rows.append(self.txt("ये पाँच लाइनें सिर्फ़ रिकॉर्ड, गिनती 28/12 से, नियम 1-2 जनवरी तक तय; बोट पूरे दिन चलता है", 10, self.MUTED))
         rows.append(self.txt("15/5, 10/5 और 10/7: वही सौदे, वही दिशा, चौड़े स्टॉप के साथ दिन के अंत तक", 10, self.MUTED))
         rows.append(self.txt("5 मिनट पर निकलना: वही सौदे, स्टॉप 7%, टारगेट नहीं", 10, self.MUTED))
+        rows.append(self.txt("3% पर चालू: वही सौदे, स्टॉप 7% टारगेट 5%; भाव एक बार 3% ऊपर गया तो सबसे ऊँचे से 0.5% लौटते ही निकलना (उसी देखे भाव पर)", 10, self.MUTED))
         late = {}   # the younger lines count from their own first day
-        for k, name in (("p", "10/5"), ("q", "10/7"), ("x", "5 मिनट")):
+        for k, name in (("p", "10/5"), ("q", "10/7"), ("lk", "3% चालू"), ("x", "5 मिनट")):
             f = str((b.get(k) or {}).get("from") or "")
             if len(f) == 10:
                 late.setdefault("%d/%d" % (int(f[8:10]), int(f[5:7])), []).append(name)
