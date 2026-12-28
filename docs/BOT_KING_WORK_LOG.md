@@ -3946,3 +3946,8 @@ Left as decided earlier: a failed download of crypto_engine / delta_demo / delta
 
 ## B705 (26 Dec 2026) - Demo account C on isolated margin by itself (Delta testnet only)
 Report: "gold HTTP_400 trading_not_allowed_on_current_margin_mode". When Delta refuses the BTC / gold opening order with a margin mode reason, delta_rules changes account C to isolated (PUT /v2/users/margin_mode), at most once an hour, and writes the result in the Demo events; if Delta refuses the change too, the event says to do it by hand. Not yet seen against the real testnet. Test: tests/test_b705_margin_mode.py.
+
+## B706 (28 Dec) - भार एकतरफ़ा हो तो काग़ज़ी जाँच (सिर्फ़ रिकॉर्ड)
+- रिपोर्ट 28 Dec 13:35: 19/19 सौदे PE; WV भार में CE की तरफ़ सिर्फ़ FL (बाक़ी 0)।
+- किसी तरफ़ 2 से कम भार वाले इनपुट हों तो दो काग़ज़ी ट्रैक: BO (आज के भार) और BW (सब बराबर)। असली फ़ैसला नहीं बदला।
+- रिपोर्ट में K|BO, K|BW और BW|दिन लाइनें। 3-5 दिन के आँकड़े देखकर मालिक का फ़ैसला।

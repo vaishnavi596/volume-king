@@ -140,6 +140,19 @@ def decide(votes, weights):
     return d, round(share, 1), len(have), round(up, 2), round(dn, 2)
 
 
+BAL_MIN_SIDE = 2   # B706 (owner 28 Dec): a side with fewer weighted inputs than this = lopsided weights
+
+
+def lopsided(weights):
+    """B706: True when the CE side or the PE side has fewer than BAL_MIN_SIDE inputs with any weight."""
+    return min(sum(1 for k in INPUTS if (weights or {}).get(k, {}).get(s, 0) > 0) for s in ("CE", "PE")) < BAL_MIN_SIDE
+
+
+def balanced():
+    """B706: every input weighs 1 on both sides."""
+    return {k: {"CE": 1.0, "PE": 1.0} for k in INPUTS}
+
+
 def archive_rows(tape_path, today_iso, days=WV_DAYS):
     """Decision rows of the last `days` dated tape archives before today (files <tape>-YYYYMMDD.json)."""
     if not tape_path:

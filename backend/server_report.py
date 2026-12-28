@@ -107,6 +107,10 @@ def _days_update(base, day_iso, ks, extra):
         tb = v.get("TB")
         out.append("H|%s|" % k[5:] + "|".join(("%d/%d/%+d" % tuple(kk[x])) if x in kk else "-" for x in ("AS", "CI", "CS", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG"))
                    + "|%s|%s|%s" % (("%d/%d/%+d" % tuple(tb)) if isinstance(tb, (list, tuple)) and len(tb) == 3 else "-", v.get("ramMin", "-"), v.get("bank", "-")))
+    for k in sorted(d)[-5:]:   # B706: today's weights (BO) against equal weights (BW), count/wins/rupees, paper only
+        kk = (d[k] or {}).get("K") or {}
+        if "BO" in kk or "BW" in kk:
+            out.append("BW|%s|पुराना भार %s|बराबर भार %s" % (k[5:], *(("%d/%d/%+d" % tuple(kk[x])) if x in kk else "-" for x in ("BO", "BW"))))
     _hx = []   # B598 (owner 16 Dec): each box's 15-min hit % per day (M measured, not voting) - for the 21 Dec filter decision
     for k in sorted(d)[-5:]:
         x = (d[k] or {}).get("X")

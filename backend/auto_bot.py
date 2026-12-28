@@ -1911,8 +1911,14 @@ class AutoBot:
         sx = self._wv_sx(name, now)
         st["dm"] = sx.get("dm")
         votes = wv_engine.row_votes(st.get("bx"), fd, sx)
-        d, share, nin, up, dn = wv_engine.decide(votes, self._wv_weights(now))
+        _w = self._wv_weights(now)
+        d, share, nin, up, dn = wv_engine.decide(votes, _w)
         st["wv"], st["wvd"], st["tl"] = share, d, wv_engine.trend_label(sx)
+        try:   # B706 (owner 28 Dec "ओके"): paper only - what equal weights would have done while one side has almost no weighted input
+            if wv_engine.lopsided(_w) and _alt_on_now(now) and not self._rechk:
+                self._shadow_balanced(name, now, minute, scan_row, d, wv_engine.decide(votes, wv_engine.balanced())[0])
+        except Exception:
+            pass
         if not d:
             st["why"] = "वोट-भार कम: %.0f%% (चाहिए %g), %d इनपुट (चाहिए %d)" % (share, wv_engine.WV_SHARE, nin, wv_engine.WV_MIN_INPUTS)
             return None
@@ -2401,6 +2407,41 @@ class AutoBot:
         self._twin_add({"id": wid, "kind": "WV", "name": name, "side": side, "real_side": None, "strike": strike, "t": int(now), "wv": wp, "flt": [fd, fp],
                         "mv": (self._regime(now) or {}).get("move_pct"), "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
         last[key] = int(now)
+
+    def _shadow_balanced(self, name, now, minute, scan_row, d_old, d_bal):
+        """B706: two paper tracks under the same rules while the vote weights are lopsided - BO = today's weights, BW = equal weights.
+        Each passes the same range / trend gates as the vote; same stop / target as the other instant tracks. Records only, never an order."""
+        if not (self.deps.get("contract") and self.deps.get("watch_raw") and self.deps.get("px_raw") and self.deps.get("strikes") and self.deps.get("spot")):
+            return
+        today = datetime.fromtimestamp(now, IST).date()
+        gb = self.deps.get("day_bars")
+        for kind, d in (("BO", d_old), ("BW", d_bal)):
+            if not d:
+                continue
+            side = "CE" if d > 0 else "PE"
+            key = "%s|%s|%s" % (kind, name, d)
+            last = self.state.setdefault("sh_last", {})
+            if now - last.get(key, 0) < 1200:
+                continue
+            mine = [w for w in self.state.get("twins") or [] if w.get("kind") == kind]
+            if sum(1 for w in mine if w.get("exit") is None) >= 6 or sum(1 for w in mine if datetime.fromtimestamp(w["t"], IST).date() == today) >= 40:
+                continue
+            bars = gb(name) if gb else None
+            if wv_engine.gates(minute, move_ctx(bars, side).get("pos") if gb else None, side, scan_row) or (bars and trend_gate(bars, side, label=name)):
+                continue
+            pick, spot = self.deps["strikes"](name), self.deps["spot"](name)
+            if not pick or not spot:
+                continue
+            expiry, strikes = pick
+            strike = min(strikes, key=lambda k: abs(k - spot))
+            tc = self.deps["contract"](name, expiry, strike, side)
+            if not (isinstance(tc, dict) and tc.get("seg") is not None and tc.get("sid") is not None):
+                continue
+            wid = "%s-%s-%d" % (name, kind, int(now))
+            self.deps["watch_raw"]("twin:%s" % wid, tc["seg"], tc["sid"], 8 * 3600)
+            self._twin_add({"id": wid, "kind": kind, "name": name, "side": side, "real_side": None, "strike": strike, "t": int(now),
+                            "qty": tc.get("lot") or 1, "seg": str(tc["seg"]), "sid": str(tc["sid"])})
+            last[key] = int(now)
 
     def _shadow_trend(self, name, bd, now):
         """B522 (owner 11 Dec): TREND-DAY track. When NIFTY is >= TREND_PCT away from the open and this name's signal points the SAME way, open a STRAIGHT paper shadow
@@ -4731,7 +4772,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "I5", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS", "RD", "RX", "S15", "X5", "S10", "P5", "P8", "N1", "N2"):
+    for k in ("S", "I", "I5", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS", "RD", "RX", "S15", "X5", "S10", "BO", "BW", "P5", "P8", "N1", "N2"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))
