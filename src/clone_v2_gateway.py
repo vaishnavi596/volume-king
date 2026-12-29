@@ -297,7 +297,7 @@ class CloneV2Gateway:
         return self._paper_call("POST","crypto/cmd",body={"action":"pol","coin":str(coin),"side":str(side),"what":str(what)},timeout=15)
 
     def crypto_wk_cmd(self, coin, side, what):
-        """B707: open / cut in the weekend tool (PAPER only, its own book)."""
+        """B708: open / cut in the weekend tool (PAPER only, its own book)."""
         return self._paper_call("POST","crypto/cmd",body={"action":"wk","coin":str(coin),"side":str(side),"what":str(what)},timeout=15)
 
     def crypto_settings_patch(self, path, value):

@@ -3951,16 +3951,16 @@ Report: "gold HTTP_400 trading_not_allowed_on_current_margin_mode". When Delta r
 - रिपोर्ट 28 Dec 13:35: 19/19 सौदे PE; WV भार में CE की तरफ़ सिर्फ़ FL (बाक़ी 0)।
 - किसी तरफ़ 2 से कम भार वाले इनपुट हों तो दो काग़ज़ी ट्रैक: BO (आज के भार) और BW (सब बराबर)। असली फ़ैसला नहीं बदला।
 - रिपोर्ट में K|BO, K|BW और BW|दिन लाइनें। 3-5 दिन के आँकड़े देखकर मालिक का फ़ैसला।
-## B705 (26 Dec 2026) - gold's own rule, RECORD ONLY (owner 26 Dec "सारे सुधार को लागू करें, गोल्ड वाला भी"; study bot-king/gold-rsi-study-2026-12-26, sketch A)
+## B707 (26 Dec 2026, was B705 on its first branch) - gold's own rule, RECORD ONLY (owner 26 Dec "सारे सुधार को लागू करें, गोल्ड वाला भी"; study bot-king/gold-rsi-study-2026-12-26, sketch A)
 1. backend/crypto_engine.py: gr_* functions + Engine.gold_step. Direction = 200-hour EMA, moment = 15-minute RSI(14) back over 30 (LONG, above the average) / back under 70 (SHORT, below it), stop 1.5 %, target 3 %, 5 days at most, one trade at a time, cost 0.14 % a round trip. Works on Delta's finished 15-minute candles: one small request per candle (400 candles once at the first start; the average's start value comes from the 30 days of hours already in memory). No order code, no side / wallet / total touched.
-2. Records: crypto/gold-trades.jsonl (open + close rows, append only), crypto/gold-rule.json (state); both in the nightly backup (ops/backup_b705_patch.py, away script). Report lines CG| and CG+|.
+2. Records: crypto/gold-trades.jsonl (open + close rows, append only), crypto/gold-rule.json (state); both in the nightly backup (ops/backup_b707_patch.py, away script). Report lines CG| and CG+|.
 3. src/crypto_page.py: gold's own section on top of the gold and silver page (price, direction, RSI, what it waits for, open record trade, totals; closed trades and settings folded). Settings go one by one through settings-patch (root gold_rule).
 Not changed: gold paper hedge (5x / 30 % / TP 1 %), the Demo gold rule, the shared M15 vote (it still feeds gold's auto bot groups, filter3_rec, f3_rr2 / f3_rr3 and through f3_rr2 the Demo gold rule).
-Bench: tests/test_b705_gold_rule.py (the study's rule written a second time gives the same trades on the same candles; restarts, outages and a crash between record and state change nothing).
+Bench: tests/test_b707_gold_rule.py (the study's rule written a second time gives the same trades on the same candles; restarts, outages and a crash between record and state change nothing).
 
-## B707 (29 Dec 2026) - "शनिवार-रविवार": a hand tool on the hedge page, PAPER ONLY, own book (owner 26 Dec "हाँ, पेपर पर बनाओ", 29 Dec "हाँ, आगे बनाओ"; study bot-king/weekend-tool-study-2026-12-26)
+## B708 (29 Dec 2026) - "शनिवार-रविवार": a hand tool on the hedge page, PAPER ONLY, own book (owner 26 Dec "हाँ, पेपर पर बनाओ", 29 Dec "हाँ, आगे बनाओ"; study bot-king/weekend-tool-study-2026-12-26)
 1. backend/crypto_engine.py: wk_* functions + Engine.wk_press / wk_step / wk_view. BTC, ETH, SOL. The owner picks हेज / LONG / SHORT, target 1 / 1.5 %, stop 2 / 2.5 / 3 %, $50-500, and presses खोलें inside Sat 00:00 - Mon 00:00 IST (switch "weekend.on", starts OFF). Stop and target on the paper hedge's own prices (a jump past the stop counts whole, the target fills at the target), funding as the paper hedge, Sun 23:55 closes what is open (after an outage at the first price, marked late). A double press opens once (the phone's key), one trade per coin and side, अभी काटें at any time. Fees as in the study (entry 0.07 %, target 0.02 %, other exits 0.08 %).
 2. Record-only line: the study's rule (200-hour average side, Sat 09:00 IST, target 1.5 %, stop 3 %, $100), opened up to 30 minutes late, else counted as missed; never cut by hand.
-3. Records: crypto/weekend-trades.jsonl (open / close / miss rows, append only), crypto/weekend.json (state); both in the nightly backup (ops/backup_b707_patch.py, away script, after B705). Report lines CW| and CW+|. No request of its own, no order code, no wallet, limit, hedge book or Demo touched.
+3. Records: crypto/weekend-trades.jsonl (open / close / miss rows, append only), crypto/weekend.json (state); both in the nightly backup (ops/backup_b708_patch.py, away script, after B707). Report lines CW| and CW+|. No request of its own, no order code, no wallet, limit, hedge book or Demo touched.
 4. src/crypto_page.py: the section on the hedge bot page as in the owner's picture; src/clone_v2_gateway.py crypto_wk_cmd (the same crypto/cmd route).
-Bench: tests/test_b707_weekend_tool.py.
+Bench: tests/test_b708_weekend_tool.py.

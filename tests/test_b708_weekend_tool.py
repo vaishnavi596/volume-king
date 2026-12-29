@@ -1,4 +1,4 @@
-"""B707 (owner 26 Dec "हाँ, पेपर पर बनाओ"): "शनिवार-रविवार" - a hand tool, PAPER ONLY, its own book. The owner picks hedge / LONG / SHORT,
+"""B708 (owner 26 Dec "हाँ, पेपर पर बनाओ"): "शनिवार-रविवार" - a hand tool, PAPER ONLY, its own book. The owner picks hedge / LONG / SHORT,
 target 1 / 1.5, stop 2 / 2.5 / 3 and the size, and presses खोलें inside Sat 00:00 - Mon 00:00 IST; stop and target are watched on the server
 on the same prices as the paper hedge; Sun 23:55 closes what is open (late = at the first price after, marked). A record-only line does the
 study's rule (200-hour side, Sat 09:00, target 1.5, stop 3). Nothing else in the engine may move, and there is no order code."""
@@ -213,8 +213,8 @@ class Book(unittest.TestCase):
         self.assertEqual(sett, json.dumps({k: v for k, v in w.e.settings.items() if k != "weekend"}, sort_keys=True))
         self.assertFalse(ce.LIVE_ORDERS_ENABLED)
         src = open(os.path.join(ROOT, "backend", "crypto_engine.py"), encoding="utf-8").read()
-        part = src[src.index("# ---------------------------------------------------------------- B707"):src.index("def http_json")]
-        part += src[src.index("    # -- B707: the weekend tool"):src.index("    def gold_step(self, t):")]
+        part = src[src.index("# ---------------------------------------------------------------- B708"):src.index("def http_json")]
+        part += src[src.index("    # -- B708: the weekend tool"):src.index("    def gold_step(self, t):")]
         code = "\n".join(ln.split("#")[0] for ln in part.split("\n") if not ln.strip().startswith('"""')).lower()
         for bad in ("http", "urllib", "fetch(", "api_key", "order", "delta_demo", "wallet", "day_loss", "self.sides"):
             self.assertNotIn(bad, code)
@@ -235,8 +235,8 @@ class Book(unittest.TestCase):
         self.assertIn("weekend", ce.trim_state(st, "mine"))
 
     def test_backup_gets_the_record(self):
-        import backup_b707_patch as bk
-        import backup_b705_patch as b5
+        import backup_b708_patch as bk
+        import backup_b707_patch as b5
         src = "FILES = []\nPRIV = 'x'\n" + b5.ANCHOR + "    pass\n"
         src = b5.patch(src)
         ns = {}
@@ -245,8 +245,8 @@ class Book(unittest.TestCase):
         self.assertIn(("crypto/gold-trades.jsonl", "x"), ns["FILES"])
         self.assertIsNone(bk.patch(bk.patch(src)))
         sh = open(os.path.join(ROOT, "ops", "install_server_away_20261127.sh"), encoding="utf-8").read()
-        self.assertIn("backup_b707_patch.py", sh)
-        self.assertLess(sh.index("backup_b705_patch.py"), sh.index("backup_b707_patch.py"))
+        self.assertIn("backup_b708_patch.py", sh)
+        self.assertLess(sh.index("backup_b707_patch.py"), sh.index("backup_b708_patch.py"))
 
 
 class Page(unittest.TestCase):

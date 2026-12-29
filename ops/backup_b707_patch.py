@@ -1,11 +1,11 @@
-"""B707: add the weekend tool's own book (weekend-trades.jsonl, weekend.json) to the nightly backup (records only). Applied once by the away
-script after B705; unknown shape = no change; the away script keeps a rollback copy."""
+"""B707: add gold's own record rule (gold-trades.jsonl, gold-rule.json) to the nightly backup (records only). Applied once by the away
+script after B693; unknown shape = no change; the away script keeps a rollback copy."""
 import sys
 
-MARK = "# B707 weekend tool"
+MARK = "# B707 gold rule"
 ANCHOR = 'for _x in (("filter-lab.json", PRIV), ("morning-spread.json", PRIV), ("morning-spread-days.jsonl", PRIV)):\n'
 ADD = (MARK + "\n"
-       'for _x in (("crypto/weekend-trades.jsonl", PRIV), ("crypto/weekend.json", PRIV)):\n'
+       'for _x in (("crypto/gold-trades.jsonl", PRIV), ("crypto/gold-rule.json", PRIV)):\n'
        '    if _x not in FILES: FILES.append(_x)\n')
 
 

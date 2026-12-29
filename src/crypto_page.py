@@ -26,17 +26,17 @@ POL_TP_STEPS = (4, 7, 10, 13)
 POL_FIELDS = [("size", "हर ऑर्डर $"), ("lev", "लीवरेज"), ("stop", "स्टॉप %"), ("first4", "पहले 4 औसत % (कॉमा)"), ("tp", "लक्ष्य % 4/7/10/13/16 पर (कॉमा)")]
 
 
-GR_FIELDS = [("stop", "स्टॉप %"), ("tgt", "टारगेट %"), ("lo", "RSI नीचे"), ("hi", "RSI ऊपर"), ("size", "सौदा $")]   # B705: gold's own rule (record only)
+GR_FIELDS = [("stop", "स्टॉप %"), ("tgt", "टारगेट %"), ("lo", "RSI नीचे"), ("hi", "RSI ऊपर"), ("size", "सौदा $")]   # B707: gold's own rule (record only)
 GR_WHY = {"tp": "टारगेट", "stop": "स्टॉप", "time": "5 दिन पूरे"}
 
 
-WK_COINS_P = ("BTC", "ETH", "SOL")   # B707: the weekend tool's coins (gold lost every time in the study)
+WK_COINS_P = ("BTC", "ETH", "SOL")   # B708: the weekend tool's coins (gold lost every time in the study)
 WK_SEEN = {"BTC": "33-39%", "ETH": "57-58%", "SOL": "67%"}   # study 26 Dec, target 1.5 / stop 3, 2025 / 2026
 WK_WHY = {"tp": "लक्ष्य", "stop": "स्टॉप", "sun": "रविवार रात", "hand": "हाथ से"}
 
 
 def wk_money(tgt, stop, size):
-    """B707: the server's sums (fees as in the study): win at the target, loss at the stop, % of targets needed to break even"""
+    """B708: the server's sums (fees as in the study): win at the target, loss at the stop, % of targets needed to break even"""
     win, loss = size * (tgt - 0.07 - 0.02) / 100, size * (stop + 0.07 + 0.08) / 100
     return round(win, 2), round(loss, 2), round(100 * loss / (win + loss))
 
@@ -445,7 +445,7 @@ class CryptoPanel:
                             [self.split_pnl(st, view), self.best_worst(st), self.box([self.t("5 तरीकों की तुलना (पीछे चलती है)", 14, c["GOLD"], True)] + rows, pad=8)])
             new = [self.box(top, pad=8), self.dash_tiles(st, view)] + self.capital_box(st) + [self.bot_rows(st, view), pnl, folds]   # B670
         elif k in ("hedge", "metal"):   # B637: one row per coin; a tap opens that coin's own bot (settings, run/stop, averaging boxes)
-            new = ([self.box(stale, pad=8)] if stale else []) + ([self.gold_box(st)] if k == "metal" else []) + [self.hedge_pnl(st)] + self.warn_box(st, view) + [coins] + ([self.weekend_box(st)] if k == "hedge" else []) + [folds]   # B707   # B663: warnings once for all coins
+            new = ([self.box(stale, pad=8)] if stale else []) + ([self.gold_box(st)] if k == "metal" else []) + [self.hedge_pnl(st)] + self.warn_box(st, view) + [coins] + ([self.weekend_box(st)] if k == "hedge" else []) + [folds]   # B708   # B663: warnings once for all coins
         elif k == "hset":
             new = [self.box([self.t("हेज सेटिंग • बोट चलते हुए भी बदल सकते हैं", 14, c["GOLD"], True),
                                             self.t("बदलाव अगले ऑर्डर से लागू होगा। लीवरेज सिर्फ़ नई पोज़िशन पर लगेगा, खुली पोज़िशन अपना लीवरेज रखेगी।", 12, c["MUTED"])] + stale, pad=8)]
@@ -1144,7 +1144,7 @@ class CryptoPanel:
         return self.box([ft.Row([self.t(what, 14, c["GOLD"], True), self.t(state, 13, scol, True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True),
                          run, form["ctl"], self.t("बदलाव अगले ऑर्डर से लागू। लीवरेज सिर्फ़ नई पोज़िशन पर, खुली पोज़िशन अपना रखेगी।", 11, c["MUTED"])], pad=6)
 
-    # ---------- B705 (owner 26 Dec "गोल्ड वाला भी"): gold's own section on top of the gold and silver page - RECORD ONLY
+    # ---------- B707 (owner 26 Dec "गोल्ड वाला भी"): gold's own section on top of the gold and silver page - RECORD ONLY
     def gold_box(self, st):
         """price, direction (200 hours), RSI (15 minutes), what it waits for, the open record trade, totals; closed trades and settings folded.
         The gold hedge, silver and the Demo gold rule are not part of it."""
@@ -1250,7 +1250,7 @@ class CryptoPanel:
             return
         self.confirm("गोल्ड नियम में %d बदलाव सहेजें? अगले सौदे से लागू। पुराना रिकॉर्ड वैसा ही रहेगा।" % len(pairs), lambda: self.page.run_task(self.patch_many, pairs, "गोल्ड नियम"))
 
-    # ---------- B707 (owner 26 Dec "हाँ, पेपर पर बनाओ"): "शनिवार-रविवार" - a hand tool on the hedge page, PAPER ONLY, its own book and total
+    # ---------- B708 (owner 26 Dec "हाँ, पेपर पर बनाओ"): "शनिवार-रविवार" - a hand tool on the hedge page, PAPER ONLY, its own book and total
     def wk_chip(self, text, on, fn, col=None):
         ft, c = self.ft, self.c
         return ft.Container(content=self.t(text, 13, c["BG"] if on else c["WHITE"], True), bgcolor=(col or c["GOLD"]) if on else c["PANEL2"], padding=ft.padding.symmetric(horizontal=9, vertical=5),

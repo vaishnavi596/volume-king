@@ -1,4 +1,4 @@
-"""B705 (owner 26 Dec "गोल्ड वाला भी"): gold's own rule, RECORD ONLY - 200-hour direction, 15-minute RSI coming back over 30 / under 70,
+"""B707 (owner 26 Dec "गोल्ड वाला भी"): gold's own rule, RECORD ONLY - 200-hour direction, 15-minute RSI coming back over 30 / under 70,
 stop 1.5 %, target 3 %, 5 days, one trade at a time. The study's rule is written here a second time, on its own, and must give the same trades
 on the same candles; restarts and outages must not change the record; nothing else in the engine may move."""
 import asyncio
@@ -271,13 +271,13 @@ class GoldRule(unittest.TestCase):
             self.assertIn("gold_rule", ce.trim_state(e.state(), "mine"))
 
     def test_backup_gets_the_record(self):
-        import backup_b705_patch as bk
+        import backup_b707_patch as bk
         src = "FILES = []\nPRIV = 'x'\n" + bk.ANCHOR + "    pass\n"
         ns = {}
         exec(bk.patch(src), ns)
         self.assertIn(("crypto/gold-trades.jsonl", "x"), ns["FILES"])
         self.assertIsNone(bk.patch(bk.patch(src)))
-        self.assertIn("backup_b705_patch.py", open(os.path.join(ROOT, "ops", "install_server_away_20261127.sh"), encoding="utf-8").read())
+        self.assertIn("backup_b707_patch.py", open(os.path.join(ROOT, "ops", "install_server_away_20261127.sh"), encoding="utf-8").read())
 
 
 class GoldPage(unittest.TestCase):

@@ -43,7 +43,7 @@ F3_TRACK = "filter3_rec"   # B681 (coordinator, 24 Dec: the auto bot took no tra
                            # that opens when 3 of 4 groups agree - own book, same size / stop / costs; never counted in the totals or limits
 GOLD_OWN = {"lev": 5, "stop_pct": 30.0, "range": 30, "steps": [round(30 / 10.5, 3)], "tp_floor": 1.0, "tp_target": 1.0}   # B681 (owner 24 Dec "हाँ, दोनों कर दो")
 POLICY_TRACK = "policy"   # B704 (owner 26 Dec): the one hedge policy's own paper book per coin and side - counted apart from the old rule
-GOLD_RULE = {"on": True, "size": 100.0, "stop": 1.5, "tgt": 3.0, "lo": 30.0, "hi": 70.0}   # B705 (owner 26 Dec "गोल्ड वाला भी"): gold's own rule, RECORD ONLY
+GOLD_RULE = {"on": True, "size": 100.0, "stop": 1.5, "tgt": 3.0, "lo": 30.0, "hi": 70.0}   # B707 (owner 26 Dec "गोल्ड वाला भी"): gold's own rule, RECORD ONLY
 STOP_PAUSE = 1800   # B660: after a stop the auto bot waits 30 min on that coin (900 s after a TP)
 RANGES = (5, 10, 15, 20, 25, 30, 35)   # B660: hedge range switch - stop at -X % from the first entry, the averages spread inside it
 DAY_LOSS = {"mine": 40.0, "auto": 8.0}   # B660: default daily loss limit per coin ($) - hedge bot / auto bot
@@ -135,8 +135,8 @@ def clean_settings(s):
     out["coin_cfg"] = {c: clean_coin_cfg(cc.get(c), out, c) for c in COINS}
     out["coin_fb"] = {c: clean_coin_fb(cf.get(c), out["coins"].get(c, True)) for c in COINS}
     out["policy"] = clean_policy(s.get("policy"), COINS)   # B704: every switch starts OFF
-    out["gold_rule"] = gr_clean(s.get("gold_rule"))   # B705
-    out["weekend"] = wk_clean(s.get("weekend"))   # B707: the main switch starts OFF
+    out["gold_rule"] = gr_clean(s.get("gold_rule"))   # B707
+    out["weekend"] = wk_clean(s.get("weekend"))   # B708: the main switch starts OFF
     return out
 
 
@@ -204,7 +204,7 @@ def clean_cmd(body):
         if body.get("coin") not in COINS or body.get("side") not in ("L", "S") or body.get("what") not in ("hold", "end_hold", "cut", "resume"):
             raise ValueError("bad press")
         return {"action": "pol", "coin": body["coin"], "side": body["side"], "what": body["what"], "id": "%d" % int(time.time() * 1000), "at": int(time.time())}
-    if act == "wk":   # B707: the owner's press in the weekend tool (paper only)
+    if act == "wk":   # B708: the owner's press in the weekend tool (paper only)
         if body.get("coin") not in WK_COINS:
             raise ValueError("bad press")
         return dict(wk_parse(body.get("side"), body.get("what")), action="wk", coin=body["coin"], side=body["side"], id="%d" % int(time.time() * 1000), at=int(time.time()))
@@ -994,7 +994,7 @@ def walk(seq, step_pct=0.05):
     return out
 
 
-# ---------------------------------------------------------------- B705: gold's own rule (RECORD ONLY, study bot-king/gold-rsi-study-2026-12-26, sketch A)
+# ---------------------------------------------------------------- B707: gold's own rule (RECORD ONLY, study bot-king/gold-rsi-study-2026-12-26, sketch A)
 # Direction = the 200-hour average (EMA), 15-minute RSI(14, Wilder) only for the moment: above the average LONG when RSI was under `lo` and
 # comes back over it, below the average SHORT when RSI was over `hi` and comes back under it. Works on Delta's own finished 15-minute candles
 # only, so a restart or an outage gives the same record as no outage. One trade at a time, 5 days at most, no order code.
@@ -1118,7 +1118,7 @@ def gr_view(g, closed, cfg, px, t, since, err=""):
     return out
 
 
-# ---------------------------------------------------------------- B707: "शनिवार-रविवार" (owner 26 Dec "हाँ, पेपर पर बनाओ"): a hand tool, PAPER ONLY
+# ---------------------------------------------------------------- B708: "शनिवार-रविवार" (owner 26 Dec "हाँ, पेपर पर बनाओ"): a hand tool, PAPER ONLY
 # Own book (weekend-trades.jsonl, append only; weekend.json), own total and report line. It never touches the hedge book, a wallet, a daily
 # limit or the Demo, and it has no order code. The owner presses खोलें inside the window (Sat 00:00 to Mon 00:00 IST); stop and target are
 # watched here on the same prices as the paper hedge; whatever is open closes at Sun 23:55 IST (late = at the first price after, marked).
@@ -1342,11 +1342,11 @@ class Engine:
         self.f3_since = st.get("f3_since") or int(self.now())
         self.lines_since = st.get("lines_since") or int(self.now())   # B690
         self.shadow_day = st.get("shadow_day") if isinstance(st.get("shadow_day"), dict) else {"d": "", "k": {}}   # B690: per day and coin
-        gs = _read(os.path.join(self.dir, "gold-rule.json"), {}) or {}   # B705: gold's own rule, own state and record files
+        gs = _read(os.path.join(self.dir, "gold-rule.json"), {}) or {}   # B707: gold's own rule, own state and record files
         self.gr, self.gr_since = gs.get("g") if isinstance(gs.get("g"), dict) else None, gs.get("since") or int(self.now())
         self.gr_closed, self.gr_ids = gr_rows(os.path.join(self.dir, "gold-trades.jsonl"))
         self.gr_try, self.gr_tries, self.gr_err = 0, 0, ""
-        ws = _read(os.path.join(self.dir, "weekend.json"), {}) or {}   # B707: the weekend tool's own state and record files
+        ws = _read(os.path.join(self.dir, "weekend.json"), {}) or {}   # B708: the weekend tool's own state and record files
         self.wk_pos = {k: v for k, v in (ws.get("pos") or {}).items() if isinstance(v, dict)}
         self.wk_keys, self.wk_fund_at = list(ws.get("keys") or [])[-50:], ws.get("fund_at") or int(self.now())
         self.wk_since = ws.get("since") or int(self.now())
@@ -1747,7 +1747,7 @@ class Engine:
     def apply_one(self, cmd):
         self.last_cmd = cmd.get("id")
         act = cmd.get("action")
-        if act == "wk":   # B707: open / cut in the weekend tool; a refusal goes back to the page
+        if act == "wk":   # B708: open / cut in the weekend tool; a refusal goes back to the page
             why = ""
             try:
                 why = self.wk_press(cmd, self.now()) or ""
@@ -1961,7 +1961,7 @@ class Engine:
                                                            "votes_ok_since": self.votes_ok_since})
             self.last_save = t
 
-    # -- B707: the weekend tool
+    # -- B708: the weekend tool
     def wk_px(self, c, t):
         tk = self.tick.get(c) or {}
         return tk.get("px") if tk.get("px") and t - tk.get("t", 0) < 60 else None
@@ -2078,7 +2078,7 @@ class Engine:
                 "recent": hand[-10:], "last": self.wk_last, "err": self.wk_err}
 
     def gold_step(self, t):
-        """B705: once per finished 15-minute candle one small request (normally 1 candle, 400 at the very first start; after an outage the
+        """B707: once per finished 15-minute candle one small request (normally 1 candle, 400 at the very first start; after an outage the
         missed ones), then the rule. Record only: it touches no side, no wallet, no total and no order."""
         last = int(t) // GR_BAR * GR_BAR - GR_BAR   # the newest finished candle
         if (self.gr and self.gr["t"] >= last) or t - last - GR_BAR < 12 or t - self.gr_try < (30 if self.gr_tries < 4 else 300):
@@ -2179,11 +2179,11 @@ class Engine:
             for c, tk in self.tick.items():
                 if t - tk["t"] < 60:
                     self.work(c, tk["px"], t)
-            try:   # B705: gold's own record rule never stops anything else
+            try:   # B707: gold's own record rule never stops anything else
                 self.gold_step(t)
             except Exception as exc:
                 self.gr_err = "%s %s" % (type(exc).__name__, str(exc)[:60])
-            try:   # B707: the weekend tool never stops anything else either
+            try:   # B708: the weekend tool never stops anything else either
                 self.wk_step(t)
             except Exception as exc:
                 self.wk_err = "%s %s" % (type(exc).__name__, str(exc)[:60])
@@ -2285,7 +2285,7 @@ def report_lines(st):
     if st.get("votes_ok_since"):   # B700: rows older than this have votes from partly wrong hourly candles
         out.append("CO|वोट सही " + datetime.fromtimestamp(st["votes_ok_since"], IST).strftime("%d-%m %H:%M") + " से")
     gr = st.get("gold_rule") or {}
-    if gr:   # B705: gold's own rule (record only)
+    if gr:   # B707: gold's own rule (record only)
         tt, po, hm = gr.get("tot") or {}, gr.get("pos"), lambda x: datetime.fromtimestamp(x, IST).strftime("%d-%m %H:%M")
         out.append("CG|%s|%s|EMA200h %s|RSI %s|कैंडल %s|%s|सौदे %s जीत %s नेट %+.2f बुरा %s|TP %s ST %s समय %s|छूटी %s%s" % (
             "चालू" if (gr.get("cfg") or {}).get("on") else "बंद", gr.get("dir") or "-", gr.get("ema") or "-", gr.get("rsi") or "-", hm(gr["bar"]) if gr.get("bar") else "-",
@@ -2294,7 +2294,7 @@ def report_lines(st):
         for r in (gr.get("recent") or [])[-3:]:
             out.append("CG+|%s %s %.2f > %s %.2f|%s|%+.2f%%" % (hm(r["t0"]), r["side"], r["px"], hm(r["t"]), r["exit"], r["why"], r["net"]))
     wk = st.get("weekend") or {}
-    if wk:   # B707: the weekend tool (paper, own book)
+    if wk:   # B708: the weekend tool (paper, own book)
         tt, ru, th, hm = wk.get("tot") or {}, wk.get("rule") or {}, wk.get("this") or {}, lambda x: datetime.fromtimestamp(x, IST).strftime("%d-%m %H:%M")
         out.append("CW|%s|%s|खुले %d|इस वीकेंड बंद %+.2f खुला %+.2f|कुल %+.2f सौदे %s जीत %s वीकेंड %s|TP %s ST %s रवि %s देर %s|नियम %+.2f सौदे %s जीत %s छूटे %s%s" % (
             "चालू" if wk.get("on") else "बंद", "खिड़की खुली" if wk.get("inside") else "खिड़की " + hm(wk["start"]) if wk.get("start") else "-",
