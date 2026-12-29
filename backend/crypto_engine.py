@@ -332,6 +332,18 @@ def group(bars, sec):
     return out
 
 
+def oi_vote(oi_now, oi_then, px, px_then):
+    """New money (open interest up by more than 0.2 %) goes the way the price went (more than 0.1 %); no new money = no vote."""
+    dpx = px / px_then - 1
+    return 0 if oi_now / oi_then - 1 <= 0.002 else (1 if dpx > 0.001 else (-1 if dpx < -0.001 else 0))
+
+
+def oi_hour(points, t):
+    """B714: the point (t, oi, price) of an hour ago - the newest one that is at least 60 minutes old, None when the feed was out then (older than 75)."""
+    old = next((p for p in reversed(points) if p[0] <= t - 3600), None)
+    return old if old and old[0] >= t - 4500 else None
+
+
 def votes(h1, m1, funding, oi_now, oi_then, px_then, btc_t1=None):
     """Per-filter vote (+1 up, -1 down, 0 none) and the regime numbers. h1/m1 bars [t,o,h,l,c]."""
     v = {}
@@ -357,8 +369,7 @@ def votes(h1, m1, funding, oi_now, oi_then, px_then, btc_t1=None):
     if funding is not None:
         v["FUND"] = -1 if funding > 0.03 else (1 if funding < -0.01 else 0)   # crowded side tends to get squeezed
     if oi_now and oi_then and px_then and m1:
-        doi, dpx = oi_now / oi_then - 1, m1[-1][4] / px_then - 1
-        v["OI"] = 0 if doi <= 0.002 else (1 if dpx > 0.001 else (-1 if dpx < -0.001 else 0))
+        v["OI"] = oi_vote(oi_now, oi_then, m1[-1][4], px_then)
     done = [b for b in h1[:-1] if len(b) > 5 and b[5] > 0]   # B625: volume vote on the last COMPLETED hour (the running hour has no volume yet)
     if len(done) >= 21:
         last, avg = done[-1], sum(b[5] for b in done[-21:-1]) / 20.0
@@ -1289,7 +1300,9 @@ class Engine:
         self.m1 = {c: deque(maxlen=1500) for c in COINS}
         self.h1 = {c: [] for c in COINS}
         self.tick = {}
-        self.oi_hist = {c: deque(maxlen=200) for c in COINS}
+        self.oi_hist = {c: deque(maxlen=200) for c in COINS}   # one point per look = 17-33 minutes, so the hour-old point of the OI vote is (almost) never there
+        self.oi_min = {c: deque(maxlen=90) for c in COINS}   # B714 (owner 29 Dec 21:23 "बाकी भी सुधार लगा दें"): one point a minute, for the auto bot's own vote only
+        self.auto_sig = {}
         self.snaps = {c: deque(maxlen=40) for c in COINS}
         self.lean = {}
         self.fsig = {}
@@ -1418,6 +1431,8 @@ class Engine:
             self.tick[c] = {"px": px, "fund": float(fr) if fr is not None else None, "oi": float(oi) if oi not in (None, "") else None, "t": t, "slip": sp or 0.0}
             if self.tick[c]["oi"]:
                 self.oi_hist[c].append((t, self.tick[c]["oi"], px))
+                if not self.oi_min[c] or t - self.oi_min[c][-1][0] >= 55:
+                    self.oi_min[c].append((t, self.tick[c]["oi"], px))
             bars = self.m1[c]
             mt = int(t) - int(t) % 60
             if bars and bars[-1][0] == mt:
@@ -1457,7 +1472,8 @@ class Engine:
             g, sg, up, dn = group_votes(v)   # B630: the filter bot's 4 groups
             self.fgroups[c] = g
             self.fsig[c] = (sg, up, dn)
-            self.snaps[c].append((t, self.tick[c]["px"], v, self.lean[c][0]))
+            va = self.auto_votes(c, v, m1, t)
+            self.snaps[c].append((t, self.tick[c]["px"], dict(v, OI60=va["OI"]) if "OI" in va else v, self.lean[c][0]))   # OI60: only counted (right / wrong), it votes nowhere else
         try:   # B693: completed 4-hour bars of every coin for the Demo rules' record table (4-hour trend), written when a new one closes
             self.write_h4(t)
         except Exception as exc:
@@ -1468,6 +1484,18 @@ class Engine:
         except Exception as exc:
             self.note("sig %s" % type(exc).__name__)
         self.last_vote = t
+
+    def auto_votes(self, c, v, m1, t):
+        """B714: the auto bot (paper) needs all 4 groups, and its O group waits for an hour-old open interest. That vote goes to the auto bot ALONE:
+        the hedge bot's lean, the 3-of-4 record lines and the Delta Demo's gold rule (delta_rules reads row["groups"]) keep the votes they had."""
+        va, old, now = dict(v), oi_hour(self.oi_min[c], t), self.tick[c].get("oi")
+        va.pop("OI", None)
+        if old and now and m1:
+            va["OI"] = oi_vote(now, old[1], m1[-1][4], old[2])
+        g, sg, up, dn = group_votes(va)
+        pts = self.oi_min[c]
+        self.auto_sig[c] = {"v": va, "g": g, "sig": sg, "up": up, "dn": dn, "oi": va.get("OI"), "min": int((t - pts[0][0]) // 60) if pts else 0}
+        return va
 
     def score_shadow(self, t):
         """Each vote is judged 60 minutes later: right when the price moved >= 0.2 % its way."""
@@ -1519,7 +1547,8 @@ class Engine:
                     may = self.settings["running"] and fb.get("on", True) and not self.day_hit("auto", coin)   # B660: daily loss limit
                     rg = self.regime.get(coin) or {}
                     was = self.rec_before(coin)
-                    step_filter({s: self.sides["%s|%s|%s" % (tr, coin, s)] for s in ("L", "S")}, px, t, fs, rg.get("adx"), rg.get("atr"),
+                    au = self.auto_sig.get(coin)
+                    step_filter({s: self.sides["%s|%s|%s" % (tr, coin, s)] for s in ("L", "S")}, px, t, (au["sig"], au["up"], au["dn"]) if au else fs, rg.get("adx"), rg.get("atr"),
                                 may, self.settings["fee_pct"], slip, out, coin, fb)
                     f3 = (("UP" if fs[1] >= 3 else ("DOWN" if fs[2] >= 3 else None)), fs[1], fs[2])   # B681: 3 of 4, record only
                     step_filter({s: self.sides["%s|%s|%s" % (F3_TRACK, coin, s)] for s in ("L", "S")}, px, t, f3, rg.get("adx"), rg.get("atr"),
@@ -1623,9 +1652,10 @@ class Engine:
             if not sd["qty"]:
                 continue
             r = sd.get("rec")
+            au = (self.auto_sig.get(coin) if tr == FILTER_TRACK else None) or {}
             if not w or not isinstance(r, dict):
                 r = sd["rec"] = {"t0": int(t), "px0": round(side_avg(sd), 6), "stop": round(sd.get("fstop") or 0, 6), "tgt": round(sd.get("ftgt") or 0, 6),
-                                 "votes": dict(self.votes.get(coin) or {}), "groups": dict(self.fgroups.get(coin) or {}), "adx": rg.get("adx"), "atr": rg.get("atr"),
+                                 "votes": dict(au.get("v") or self.votes.get(coin) or {}), "groups": dict(au.get("g") or self.fgroups.get(coin) or {}), "adx": rg.get("adx"), "atr": rg.get("atr"),
                                  "fund0": round(sd.get("fund", 0.0), 6), "fee_in": round(side_avg(sd) * sd["qty"] * self.settings["fee_pct"] / 100, 6),
                                  "hi": px, "lo": px, "path": [round(px, 6)], "pt": int(t)}
             r["hi"], r["lo"] = max(r.get("hi", px), px), min(r.get("lo", px), px)
@@ -1905,6 +1935,8 @@ class Engine:
                           "mine_hit": self.day_hit("mine", c), "auto_hit": self.day_hit("auto", c)}   # B660
             fsg = self.fsig.get(c) or (None, 0, 0)
             row["groups"] = {"g": self.fgroups.get(c, {}), "sig": fsg[0], "up": fsg[1], "dn": fsg[2]}
+            if c in self.auto_sig:   # B714: what the auto bot itself goes by
+                row["auto"] = {k: x for k, x in self.auto_sig[c].items() if k != "v"}
             row["policy"] = {s: pol_view(self.sides["%s|%s|%s" % (POLICY_TRACK, c, s)], self.settings["policy"][c][s], px, t) for s in ("L", "S")}   # B704
             row["wk"] = list(pol_week_lohi(self.h1.get(c), t))   # B704: 7-day low / high (finished hours) - the Demo's warning reads it from here
             coins.append(row)

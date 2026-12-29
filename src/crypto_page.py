@@ -654,7 +654,9 @@ class CryptoPanel:
                self.t("दिशा: %s %s%% • ADX %s • ATR %s%%" % ({"UP": "ऊपर", "DOWN": "नीचे", "RANGE": "दायरा"}.get(r.get("lean"), r.get("lean") or "—"), r.get("conf", "—"),
                                                           _f(r.get("adx"), 0), _f(r.get("atr"))), 13)]
         sh = st.get("shadow") or {}
-        vv = r.get("votes") or {}
+        vv, au = dict(r.get("votes") or {}), r.get("auto") or {}
+        if au:   # B714: the OI vote of the auto bot, over a full hour
+            vv["OI"], sh = au.get("oi"), dict(sh, OI=sh.get("OI60") or {})
         vl = []
         for f, name in VOTE_NAMES.items():
             if f == "BTC" and r["coin"] not in ("ETH", "SOL"):   # B713: the server counts this vote only for ETH and SOL
@@ -664,7 +666,7 @@ class CryptoPanel:
             pct = (sh.get(f) or {}).get("pct")
             vl.append(self.t("%s: %s • %s" % (name, word, ("सही %s%%" % pct) if pct is not None else "अब तक एक भी वोट नहीं"), 12, col))
         out.append(self.box([self.t("फ़िल्टर वोट (सही % = अब तक)", 13, c["GOLD"], True)] + vl, pad=6))
-        gr = r.get("groups") or {}
+        gr = au or r.get("groups") or {}
         if gr.get("g"):   # B630: the filter bot's 4 groups (3 the same way = a trade)
             gw = lambda x: "ऊपर" if x > 0 else ("नीचे" if x < 0 else "—")
             sig = {"UP": "LONG ले सकता है", "DOWN": "SHORT ले सकता है"}.get(gr.get("sig"), "सौदा नहीं (चारों चाहिए)")
@@ -1029,7 +1031,12 @@ class CryptoPanel:
         return ft.Column([hedge, fbox, total], spacing=6)
 
     def no_oi_line(self, st):
-        """B713: the auto bot needs all 4 groups; while the OI vote never comes it cannot trade, so the page says that instead of only "waiting"."""
+        """B713: the auto bot needs all 4 groups; while the OI vote never comes it cannot trade, so the page says that instead of only "waiting".
+        B714: the vote comes now, an hour after each start of the crypto engine; until then the page says how long it still takes."""
+        au = [x["auto"] for x in st.get("coins") or [] if isinstance(x.get("auto"), dict)]
+        if au:
+            left = 60 - max(int(a.get("min") or 0) for a in au)
+            return [self.box([self.t("OI का 1 घंटे का इतिहास बन रहा है: करीब %d मिनट बाद ऑटो बोट सौदा ले सकेगा" % left, 12, self.c["GOLD"], True)], pad=8)] if left > 0 else []
         sh = st.get("shadow") or {}
         if not sh or (sh.get("OI") or {}).get("n"):
             return []
