@@ -99,6 +99,34 @@ def order_tag(o, i, n):
     return " • ".join(parts)
 
 
+def bot_day_lines(d):
+    """B710: Home's stop row from the book's "bot_day": (state text, stopped?, button label, small line) or None (old server, market over, bot off on the Options page)."""
+    if not isinstance(d, dict) or not d.get("on"):
+        return None
+    h = d.get("held")
+    if not h:
+        return ("ऑटो-बोट चल रहा है", False, "आज के लिए रोकें", "") if d.get("hours") else None
+    from datetime import datetime, timedelta, timezone
+    at = datetime.fromtimestamp(h["t"], timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M")
+    net = h.get("net")
+    text = "आज के लिए रुका • %s पर%s" % (at, " %s₹%s" % ("+" if net >= 0 else "-", format(abs(net), ",.0f")) if isinstance(net, (int, float)) else "")
+    a = d.get("after") or {}
+    small = "रोकने के बाद लेता तो: %d सौदे, %s₹%s%s (सिर्फ़ रिकॉर्ड)" % (a["n"], "+" if a["net"] >= 0 else "-", format(abs(a["net"]), ",.0f"), " • %d चल रहे" % a["open"] if a.get("open") else "") if a.get("n") else ""
+    return text, True, "फिर चालू करें" if d.get("hours") else None, " • ".join(x for x in ("रोज़ के 5 और खुले सौदे चलते रहेंगे" if d.get("hours") else "", small) if x)
+
+
+def step_mark(o, lots=None):
+    """B710 (owner 29 Dec 11:07): (lots, losses before it) of a trade the 1-3-6 rule took with 3 or 6 lots, else None. `lots` = what the phone knows of it from
+    the server's position list, for a server that does not send "step" yet (3 lots = after one loss, more = after two)."""
+    if not o.get("bot"):
+        return None
+    n = o.get("lots") if type(o.get("lots")) is int else lots
+    if type(n) is not int or n < 2:
+        return None
+    k = o.get("step") or (None if "step" in o or n < 3 else 2 if n == 3 else 3)
+    return (n, k - 1) if k in (2, 3) else None
+
+
 def report_line(d):
     net, gross = day_net(d), d.get("pnl") or 0
     tail = " (खर्च से पहले %+.2f)" % gross if abs(net - gross) >= 0.01 else ""

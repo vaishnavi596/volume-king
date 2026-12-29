@@ -881,7 +881,7 @@ class PaperEngine:
                 closed = (datetime.fromtimestamp(p["closed_at"], ist).date().isoformat() if self._num(p.get("closed_at")) else None)
                 if not (p.get("status") in ("OPEN", "PENDING") or day in (opened, closed)):
                     continue
-                row = {"id": p["id"], "symbol": p["symbol"], "side": p["side"], "qty": p.get("qty"), "mode": p.get("mode", "PAPER"),
+                row = {"id": p["id"], "symbol": p["symbol"], "side": p["side"], "qty": p.get("qty"), "lots": p.get("lots"), "mode": p.get("mode", "PAPER"),
                        "entry": p.get("entry"), "stop": p.get("stop"), "target": p.get("target"), "status": p.get("status"),
                        "opened_at": p.get("opened_at"), "entry_source": p.get("entry_source"),
                        "limit": p.get("limit"), "fill_wait_s": p.get("fill_wait_s"), "tag": p.get("tag"), "sig_px": p.get("sig_px"),

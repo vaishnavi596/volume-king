@@ -1652,9 +1652,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         book = paper.orders(day)
         try:   # B347: every order says whether the auto-bot or the owner's hand placed it (phone shows them apart)
             _ids = set(app.state.auto_bot.taken_ids())   # B644: never waits > 2 s for the bot's lock (phone TIMEOUTs 10:49-12:09)
+            _steps = app.state.auto_bot.step_ids()   # B710: which of them the 1-3-6 rule took with 3 or 6 lots
             for _o in (book.get("orders") or []):
                 if isinstance(_o, dict):
                     _o["bot"] = _o.get("id") in _ids
+                    _o["step"] = _steps.get(_o.get("id"), 0)
+            book["bot_day"] = app.state.auto_bot.hold_view()   # B710: the stop button of Home's top card
         except Exception:
             pass
         return paper_json(book)
@@ -4335,6 +4338,25 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         authorized(x_botking_key)
         try:
             return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry, body.lots136))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    class AutoHoldIn(BaseModel):
+        on: bool
+    globals()['AutoHoldIn'] = AutoHoldIn
+
+    @app.post("/clone-v2/auto/hold")
+    def auto_hold(body: AutoHoldIn, x_botking_key: Optional[str] = Header(default=None)):
+        """B710: no new automatic trade today / take trades again. Paper bot only; the open trades and the permanent switch are not touched."""
+        authorized(x_botking_key)
+        net = None
+        try:   # the day's result at that moment, counted as on Home: closed after costs + running
+            net = sum((o.get("net_pnl") if isinstance(o.get("net_pnl"), (int, float)) else o.get("pnl") or 0) if o.get("status") == "CLOSED" else (o.get("floating_pnl") or 0)
+                      for o in paper.orders().get("orders") or [] if o.get("status") in ("OPEN", "CLOSED"))
+        except Exception:
+            pass
+        try:
+            return paper_json(auto.set_hold(body.on, net))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 

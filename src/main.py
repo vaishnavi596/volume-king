@@ -7071,7 +7071,7 @@ def app_main(page:ft.Page):
             ab_status.controls.append(note("बोट की स्थिति आ रही है…"));return
         if not st.get("ok",True) and not st.get("names"):
             ab_status.controls.append(note("स्थिति नहीं मिली"));return
-        ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"चालू" if st.get("enabled") else "बंद"),12,NAME_COL,True))
+        ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"बंद" if not st.get("enabled") else "आज के लिए रुका" if (st.get("hold") or {}).get("held") else "चालू"),12,NAME_COL,True))
         ab_summary[0]=(bool(st.get("enabled")),st.get("trades_today",0),st.get("max_day","?"))
         for nm,v in (st.get("names") or {}).items():
             ab_status.controls.append(txt("%s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s"%(nm,v.get("box","—"),v.get("filter","—"),v.get("cats","—"),v.get("why","")),11,MUTED))
@@ -11957,6 +11957,19 @@ console.log('BOT KING Lightweight Charts ready');
         if kind:parts.append(ft.Container(content=ft.Text(kind,size=13,weight=ft.FontWeight.BOLD,color=BG),bgcolor=CALL if kind=="CE" else PUT,padding=ft.padding.symmetric(horizontal=7,vertical=1),border_radius=6))
         parts.append(ft.Text(name,size=size,weight=ft.FontWeight.BOLD,color=NAME_COL))   # B663: the name keeps one colour; its CE / PE chip says the side, green / red stay for profit / loss
         return ft.Row(parts,spacing=6,wrap=True,vertical_alignment=ft.CrossAxisAlignment.CENTER)
+    def lot_mark(o):
+        """B710: the 1-3-6 trade's lots and the losses before it, or None for every ordinary 1-lot trade."""
+        full_=next((x for x in (paper_hb_cache.get("positions") or []) if x.get("id")==o.get("id")),None) or {}
+        return desk.step_mark(o,full_.get("lots"))
+    def lot_chip(mark):
+        """B710: "3 लॉट" = orange frame, "6 लॉट" = filled orange - never green / red (profit / loss) nor the CE / PE colours."""
+        big_=mark[1]>=2
+        return ft.Container(content=ft.Text("%d लॉट"%mark[0],size=11,weight=ft.FontWeight.BOLD,color=BG if big_ else GOLD,no_wrap=True),bgcolor=GOLD if big_ else None,
+                            border=ft.border.all(1,GOLD),padding=ft.padding.symmetric(horizontal=5,vertical=0),border_radius=5)
+    def lot_line(o):
+        """B710: one thin line under the name, only on a 3 / 6 lot trade."""
+        m_=lot_mark(o)
+        return [ft.Row([lot_chip(m_),txt("लगातार %d हार के बाद"%m_[1] if m_[1]>1 else "1 हार के बाद",11,GOLD)],spacing=5,vertical_alignment=ft.CrossAxisAlignment.CENTER)] if m_ else []
     def rest_of(text,sym):
         t_=str(text or "");s_=str(sym or "")
         return t_[len(s_):].strip() if s_ and t_.startswith(s_) else t_
@@ -11971,7 +11984,7 @@ console.log('BOT KING Lightweight Charts ready');
             title=ft.Row([title,txt(("● ₹%g"%_l) if _mk else ("₹%g • बंद"%_l),14,px_color("ord|"+str(o.get("id")),float(_l),"orders") if _mk else STALE,True)],spacing=6,wrap=True)
         if o.get("status")=="OPEN" and isinstance(o.get("floating_pnl"),(int,float)):   # B663: only the profit / loss is coloured
             _far=(" • स्टॉप से %s%% दूर"%o["to_stop_pct"]) if o.get("to_stop_pct") is not None else ""
-            return ft.Column([title,ft.Row([pl_txt(o["floating_pnl"],14),txt("%s मात्रा • एंट्री ₹%s%s"%(o.get("qty"),o.get("entry"),_far),11,MUTED)],spacing=6,wrap=True,run_spacing=0)],spacing=1)
+            return ft.Column([title]+lot_line(o)+[ft.Row([pl_txt(o["floating_pnl"],14),txt("%s मात्रा • एंट्री ₹%s%s"%(o.get("qty"),o.get("entry"),_far),11,MUTED)],spacing=6,wrap=True,run_spacing=0)],spacing=1)
         return ft.Column([title,txt(rest_of(text,sym),12,MUTED)],spacing=1)
     def desk_text(line):
         text,color=line
@@ -13196,13 +13209,14 @@ console.log('BOT KING Lightweight Charts ready');
         w_=txt(("प्रतीक्षा रद्द • " if dead else "")+why+(" • %s पर"%("%g"%o["exit"]) if isinstance(o.get("exit"),(int,float)) else ""),11,MUTED);w_.max_lines=1;w_.overflow=ft.TextOverflow.ELLIPSIS
         n_=ft.Text(name,size=text_size(12)-1,weight=ft.FontWeight.BOLD,color=NAME_COL,no_wrap=True)
         chip=ft.Container(content=ft.Text(kind or "—",size=11,weight=ft.FontWeight.BOLD,color=BG),bgcolor=CALL if kind=="CE" else PUT if kind=="PE" else MUTED,padding=ft.padding.symmetric(horizontal=5,vertical=0),border_radius=5)
-        full=desk_cache.setdefault("closed_full",set());oid=o.get("id")
+        full=desk_cache.setdefault("closed_full",set());oid=o.get("id");mk_=lot_mark(o)   # B710
         def flip(e,i=oid):
             (full.discard if i in full else full.add)(i);desk_hosts_refresh("positions","orders")
-        rows_=[ft.Row([txt("🤖" if o.get("bot") else "✋",11),chip,n_,ft.Container(content=w_,expand=True)]+([] if dead else [pl_txt(order_net(o),12)]),spacing=5,vertical_alignment=ft.CrossAxisAlignment.CENTER)]
+        rows_=[ft.Row([txt("🤖" if o.get("bot") else "✋",11),chip,n_]+([lot_chip(mk_)] if mk_ else [])+[ft.Container(content=w_,expand=True)]+([] if dead else [pl_txt(order_net(o),12)]),spacing=5,vertical_alignment=ft.CrossAxisAlignment.CENTER)]
         if oid in full:
             t_,_k=desk.order_line(o)
             rows_.append(txt(t_+((" • खर्च काटकर %+.0f"%o["net_pnl"]) if isinstance(o.get("net_pnl"),(int,float)) else ""),11,MUTED))
+            rows_.extend(lot_line(o))
         return ft.Container(content=ft.Column(rows_,spacing=0),padding=ft.padding.symmetric(vertical=2),on_click=flip)
     def pos_more_on():return bool(desk_cache.get("pos_more"))
     def pos_more_flip(e=None):
@@ -13217,6 +13231,29 @@ console.log('BOT KING Lightweight Charts ready');
         on=pos_more_on()
         head=ft.Row([ft.Container(content=txt("🤖 "+vals[0],11,MUTED),expand=True)]+([txt("कम ▴" if on else "हर नाम ▾",11,GOLD)] if len(vals)>1 else []),spacing=4)
         return [ft.Container(content=head,on_click=pos_more_flip)]+([txt(v,11,MUTED) for v in vals[1:6]] if on else [])
+    def bot_hold_row():
+        """B710 (owner 29 Dec 11:08): the bot's stop for the rest of the day, right under the day's profit; both ways ask once."""
+        d_=desk.bot_day_lines((desk_cache.get("book") or {}).get("bot_day"))
+        if not d_:return []
+        text_,held_,label_,small_=d_
+        async def send():
+            res=await asyncio.to_thread(clone_v2_gateway.auto_hold,not held_)
+            if isinstance(res,dict) and "held" in res:
+                (desk_cache.get("book") or {})["bot_day"]={k:res[k] for k in ("on","hours","held","after") if k in res}
+                say_=("रुक गया: आज नया ऑटो सौदा नहीं" if res["held"] else "फिर चालू: बोट नए सौदे लेगा")
+            else:say_="नहीं हुआ: "+str((res or {}).get("detail") or (res or {}).get("reason"))[:80]
+            page.open(ft.SnackBar(content=ft.Text(say_)))
+            desk_hosts_refresh("positions");request_desk_refresh(True)
+        def ask(e):
+            def yes(ev):
+                page.close(dlg_);page.run_task(send)
+            dlg_=ft.AlertDialog(title=txt("ऑटो-बोट फिर चालू करें?" if held_ else "आज के लिए ऑटो-बोट रोकें?",14,GOLD,True),
+                content=txt("बोट आज फिर से नए सौदे लेने लगेगा।" if held_ else "आज कोई नया ऑटो सौदा नहीं लगेगा। खुले सौदे अपने स्टॉप, टारगेट या 15:15 पर ही बंद होंगे। रोज़ के 5 शेयर अलग हैं, वे चलते रहेंगे। अगले बाज़ार के दिन बोट अपने-आप चालू हो जाएगा।",12,MUTED),
+                actions=[ft.TextButton("हाँ, चालू करें" if held_ else "हाँ, रोकें",on_click=yes),ft.TextButton("नहीं",on_click=lambda ev:page.close(dlg_))])
+            page.open(dlg_)
+        row_=[ft.Container(content=txt(("⏸ " if held_ else "🤖 ")+text_,12,GOLD if held_ else MUTED,held_),expand=True)]
+        if label_:row_.append(ft.OutlinedButton(label_,on_click=ask,height=30,style=ft.ButtonStyle(color=GOLD,side=ft.BorderSide(1,GOLD),padding=ft.padding.symmetric(horizontal=12,vertical=0))))
+        return [ft.Row(row_,spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER)]+([txt(small_,11,MUTED)] if small_ else [])
     def desk_positions_build():
         book=desk_cache.get("book") or {}
         orders=book.get("orders") or []
@@ -13256,6 +13293,7 @@ console.log('BOT KING Lightweight Charts ready');
             out=[txt(big_,22,DESK_COLORS.get(col_,GOLD),True),
                  ctxt([("कटे (खर्च काटकर) %+.0f"%_rz,sgn_col(_rz)),(" • ",MUTED),("चल रहे %+.0f"%_fl,sgn_col(_fl)),(" • ",MUTED),
                        ("जीते %d"%(sp_.get("wins") or 0),GREEN),(" • ",MUTED),("हारे %d"%(sp_.get("losses") or 0),RED)],12,True)]
+            if not opens:out.extend(bot_hold_row())   # B710: with open trades the row stands under the four numbers instead
             try:   # B320: bullish (CE) vs bearish (PE) trades, counted apart, so the weaker side shows within a few days
                 import re as _re
                 _tally={"CE":[0,0,0.0],"PE":[0,0,0.0]}
@@ -13303,6 +13341,7 @@ console.log('BOT KING Lightweight Charts ready');
                               pos_tile("लगी","₹"+format(_tot,",.0f"),NAME_COL),
                               pos_tile("पीक",("₹"+format(_pk,",.0f")) if isinstance(_pk,(int,float)) else "—",NAME_COL),
                               pos_tile("स्टॉप पर","-₹"+format(summ["max_loss"],",.0f"),RED if summ["max_loss"] else MUTED)],spacing=4))
+        rows[1:1]=bot_hold_row()   # B710
         if _more:
             rows.append(txt("पूँजी ₹%s • बची ₹%s • लगी ₹%s • स्टॉप लगे तो अधिकतम नुकसान ₹%s (%s%%)"%(format(summ["capital"],",.0f"),format(summ["free"],",.0f"),format(summ["invested"],",.0f"),format(summ["max_loss"],",.0f"),format(summ["max_loss_pct"] or 0,".1f")),11,MUTED))
             rows.append(txt("कुल लगी पूँजी अभी ₹%s%s%s"%(format(_tot,",.0f"),(" (%.0f%%)"%(100*_tot/_capv)) if _capv else "",
@@ -13331,6 +13370,7 @@ console.log('BOT KING Lightweight Charts ready');
             _pp=(" (%+.1f%%)"%(100*(_lt-_en)/_en)) if (isinstance(_lt,(int,float)) and isinstance(_en,(int,float)) and _en) else ""
             _pl=ft.Text((("+" if _fp>=0 else "-")+"₹"+format(abs(_fp),",.0f")+_pp) if isinstance(_fp,(int,float)) else "भाव नहीं",size=text_size(15),weight=ft.FontWeight.BOLD,color=DESK_COLORS.get("green" if (_fp or 0)>0 else "red" if (_fp or 0)<0 else "muted",MUTED),no_wrap=True)   # B301: big profit/loss
             col=[ft.Row([ft.Container(content=trade_title(o.get("symbol",""),min(15,text_size(13)),"🤖" if o.get("bot") else "✋" if _flagged else ""),expand=True),_pl],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER)]
+            col.extend(lot_line(o))   # B710
             col.extend(home_trade_detail(o))   # B359: entry -> now, time held, SL/target bar with rupee outcomes
             if _full_on:
                 col.append(txt(desk.order_tag(o,_i,min(len(opens),12)),11,MUTED))
