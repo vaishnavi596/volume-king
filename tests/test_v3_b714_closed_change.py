@@ -57,7 +57,7 @@ class Shares(unittest.TestCase):
         rows = [{"s": "ATHERENERG", "q": 2, "b": 2165.2, "p": 2160.0, "g": -0.25}, {"s": "SHREEJISPG", "q": 5, "b": 940.1, "p": 760.0, "g": -19.3}]
         snap = dict(card.snap(), rows=rows)
         out = mc.build(T.FakeFt(), dict(card.C, ORANGE="ORANGE"), lambda s, size=14, color="WHITE", bold=False: T.Ctl(t=str(s), colour=color), snap, lambda k, t, c: T.Ctl(t=t))
-        pair = next(x for x in out if x.kind == "Row" and "1. ATHERENERG" in T.words(x))
+        pair = next(x for x in out if getattr(x, "kind", "") == "Row" and "1. ATHERENERG" in T.words(x))
         boxes = [[w for w in T.words(b) if w[-1:] == "%" or "₹" in w or ". " in w] for b in pair.args[0]]
         self.assertEqual(boxes, [["1. ATHERENERG", "-0.2%", "2 × ₹2,165", "अब ₹4,320"], ["2. SHREEJISPG", "-19.3%", "5 × ₹940", "अब ₹3,800"]])
 
