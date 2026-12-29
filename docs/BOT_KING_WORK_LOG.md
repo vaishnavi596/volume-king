@@ -3964,3 +3964,13 @@ Bench: tests/test_b707_gold_rule.py (the study's rule written a second time give
 3. Records: crypto/weekend-trades.jsonl (open / close / miss rows, append only), crypto/weekend.json (state); both in the nightly backup (ops/backup_b708_patch.py, away script, after B707). Report lines CW| and CW+|. No request of its own, no order code, no wallet, limit, hedge book or Demo touched.
 4. src/crypto_page.py: the section on the hedge bot page as in the owner's picture; src/clone_v2_gateway.py crypto_wk_cmd (the same crypto/cmd route).
 Bench: tests/test_b708_weekend_tool.py.
+
+## B709 (29 Dec 2026) - 1-3-6 lots on the bot's own trades, PAPER ONLY (owner 29 Dec 09:49 the rule, 09:58 "इसको आज से ही लागू करें")
+1. backend/auto_bot.py: 1 lot; after a loss the next trade 3, after a second loss 6; a win or a third loss puts it back to 1 and the day goes on. New count every day, taken from the journal (a restart loses nothing). step_state / step_lots are pure; AutoBot._step_plan reads the journal.
+2. One raised trade at a time; the others are 1 lot and do not move the chain. With none under way, the first loss that closes starts one. Losses closed before the install start nothing.
+3. Money: CAP_PER_TRADE (Rs 40,000) still judges the trade at 1 lot, so the same trades are taken as before; a raised trade may hold Rs 2,00,000 (STEP_CAP), past it the lots are cut and it is written down.
+4. Paper only: no word from the gateway (deps["paper_only"]: live orders off in the code and the paper engine) = 1 lot; auto_open refuses more than 1 lot without it. Board taps, 09:31, the daily five, crypto and Demo are untouched. Entry, stop 7, target 5, tag, every other rule unchanged.
+5. Records: journal st = {k step, c chain, m money, want}, lots = the real lots. qty and exit.pnl of the journal stay ON 1 LOT (every record line, statistic and name ranking reads them); qty_all and exit.all are the real size and net. Twins follow 1 lot. Cost: the paper book's own Rs 25 per order, a trade and not a lot.
+6. Shown: Home table "पुराना बोट" (real) with the next trade's lots, "1 लॉट पर होता तो" under it; report L136| line, M9D असल / सीधा1लॉट, T lines L3k2. The old m6 line is renamed "1-3-6, पहले फ़ायदे तक" (the day ends at the first profit); its count is not changed.
+7. Switch: Options, auto-bot card, "1-3-6 लॉट"; off = plain 1 lot from the next trade, on again = a new count. BOTKING_LOTS136=0 on the server does the same.
+Study: bot-king/lots-136-chain-study-2026-12-29 (11-28 Dec: loses more than 1 lot in every version). Test: tests/test_v3_b709_lots136.py.

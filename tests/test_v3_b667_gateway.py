@@ -60,6 +60,10 @@ p5.last_price["BSE 2700 PE 29Dec26"] = 66.0
 out["five_hand"] = (c.post("/clone-v2/paper/close", headers=h, json={"id": a["id"]}).json()["position"]["status"], len(m9.open_positions()))
 five.step(); v = c.get("/clone-v2/paper/cards", headers=h).json()["morning"]["five"]
 out["five_card"] = (v["of"], v["st"], v["today"]["n"], v["check"]["paused"])
+auto = app.state.auto_bot   # B709: the 1-3-6 lots - the paper word, and the switch over the phone's own route
+r0 = c.get("/clone-v2/auto/config", headers=h).json()
+save = lambda **k: c.post("/clone-v2/auto/config", headers=h, json=dict({"enabled": True, "rules": [{"name": "NIFTY", "start": "09:20", "end": "15:15"}]}, **k)).json()["lots136"]
+out["l136"] = (auto.deps["paper_only"]() is True, r0["lots136"], save(), save(lots136=False), save(), save(lots136=True), c.get("/clone-v2/auto/status", headers=h).json()["l136"]["on"])
 out["files"] = sorted(f for f in os.listdir(os.path.dirname(os.environ["BOTKING_PAPER_STATE_FILE"])) if "paper" in f)
 print("OUT" + json.dumps(out))
 sys.stdout.flush()
@@ -86,6 +90,7 @@ class Gateway(unittest.TestCase):
         self.assertEqual((o["skip"], o["bad"], o["nomode"]), (["BSE"], 422, 404))
         self.assertIn(o["noauth"], (401, 403))
         self.assertIn("paper.json.m931.json", o["files"])
+        self.assertEqual(o["l136"], [True, True, True, False, False, True, True])
         self.assertEqual(o["five"], [1, 1, 1, True, "रोज़ के 5"])
         self.assertEqual(o["five_hand"], ["CLOSED", 1])
         self.assertEqual(o["five_card"], [5, "wait", 0, False])

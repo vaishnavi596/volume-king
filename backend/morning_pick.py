@@ -886,12 +886,12 @@ class MorningBot:
                 "net": sum(x["net"] for x in t if num(x.get("net"))), "tn": tot["n"], "tw": tot.get("w", 0), "tnet": tot.get("sum", 0)}
 
     def both(self, day):
-        """{"m": the 09:31 version, "o": the old bot, "r": the old bot's trades the other way round, "b": trades its direction rule stopped, "w": its trades with a 15% stop, "x": its trades sold after 5 minutes, "p" / "q": with stop 10% and target 5% / 7% (all but m and o record only)}"""
+        """{"m": the 09:31 version, "a": the old bot with the lots it took (1-3-6), "l136": the chain now, "o": the same at 1 lot, "r": the old bot's trades the other way round, "b": trades its direction rule stopped, "w": its trades with a 15% stop, "x": its trades sold after 5 minutes, "p" / "q": with stop 10% and target 5% / 7% (all but m and o record only)}"""
         try:
             d = self.deps["duel"]() or {}
         except Exception:
             d = {}
-        return {"m": self.today(day), "o": d.get("o"), "r": d.get("r"), "b": d.get("b"), "w": d.get("w"), "x": d.get("x"), "p": d.get("p"), "q": d.get("q"), "lk": d.get("lk"), "s": d.get("s"), "s2": d.get("s2"), "f2": d.get("f2"), "m4": d.get("m4"), "m6": d.get("m6"), "since": d.get("since")}
+        return {"m": self.today(day), "a": d.get("a"), "l136": d.get("l136"), "o": d.get("o"), "r": d.get("r"), "b": d.get("b"), "w": d.get("w"), "x": d.get("x"), "p": d.get("p"), "q": d.get("q"), "lk": d.get("lk"), "s": d.get("s"), "s2": d.get("s2"), "f2": d.get("f2"), "m4": d.get("m4"), "m6": d.get("m6"), "since": d.get("since")}
 
     def _show(self, t):
         h = t.get("h") or {}

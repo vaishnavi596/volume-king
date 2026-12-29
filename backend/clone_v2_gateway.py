@@ -1599,10 +1599,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     # ---- B244: server-side PAPER position manager (no orders of any kind) ----
     try:
-        from .server_paper_positions import PaperBooks, PaperEngine, scenarios as paper_scenarios
+        from .server_paper_positions import LIVE_ORDERS_ENABLED, PaperBooks, PaperEngine, scenarios as paper_scenarios
         from . import morning_pick as mpick
     except ImportError:
-        from server_paper_positions import PaperBooks, PaperEngine, scenarios as paper_scenarios
+        from server_paper_positions import LIVE_ORDERS_ENABLED, PaperBooks, PaperEngine, scenarios as paper_scenarios
         import morning_pick as mpick
     paper = PaperEngine(os.environ.get("BOTKING_PAPER_STATE_FILE"))
     # B667 (owner 23 Dec 12:59 "हाँ, जोड़ दो"): the 09:31 version trades in a paper book of its own, beside the old four-name bot. Two books, so an open
@@ -4085,6 +4085,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         finally:
             quote_mode.v = ""
 
+    def auto_paper_only():
+        """B709: True only while the bot's orders go to the paper engine and live orders are off in the code - the 1-3-6 lots need this word on every trade."""
+        return LIVE_ORDERS_ENABLED is False and type(paper) is PaperEngine
+
     def auto_open(name, expiry_iso, strike, side, lots, stop, target, partial, limit=None, levels=None, target_avg=None):
         body = PaperOpenOption(underlying=name, expiry=date.fromisoformat(expiry_iso), strike=strike, side=side, lots=lots,
                                stop=stop, target=target, partial_pct=partial, limit=limit,
@@ -4094,6 +4098,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             bank_st["gate"] += 1
             bank_st["gate_why"] = _g
             raise RuntimeError("भाव-बैंक तैयार नहीं: " + _g)
+        if lots > 1 and not auto_paper_only():   # B709: more than one lot is for paper alone
+            raise RuntimeError("एक से ज़्यादा लॉट सिर्फ़ पेपर पर")
         quote_mode.v = "bot"
         try:
             res = paper_open_option(body, x_botking_key=own_key)
@@ -4296,7 +4302,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
-                    "plan": auto_plan, "tag": auto_tag, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
+                    "plan": auto_plan, "tag": auto_tag, "paper_only": auto_paper_only, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "edit_levels": lambda pid, ch: paper.edit_levels(pid, ch), "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "sig_px": paper.set_sig, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
                     "fresh": auto_fresh, "want_fresh": auto_want, "px_src": auto_px_src, "delta": auto_delta,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
@@ -4316,6 +4322,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         max_open: int = 2
         rules: List[AutoRuleIn] = []
         carry: Optional[bool] = None
+        lots136: Optional[bool] = None   # B709: 1-3-6 lots on / off; an app that does not know it changes nothing
     globals()['AutoConfigIn'] = AutoConfigIn
 
     @app.get("/clone-v2/auto/config")
@@ -4327,7 +4334,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def auto_config_set(body: AutoConfigIn, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         try:
-            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry))
+            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry, body.lots136))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 

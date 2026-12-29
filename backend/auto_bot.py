@@ -260,12 +260,18 @@ SIG_WAIT_S = int(float(os.environ.get("BOTKING_SIG_WAIT_S", "600") or 600))   # 
 LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minutes)
 DAY_KEYS = ("s", "s2", "f2", "m4", "m6")   # B683: record lines beside the old bot - stop at +500 / stop at +500 or -1,000 / the day's first 2 trades / lots 1-2-4 / lots 1-3-6
 LOCK_ARM, LOCK_BACK = 3.0, 0.5   # B702 (owner 26 Dec 12:24 "आप रुके नहीं, ये सबको लागू करें"): record line L3 - once the option is 3% up, out when it falls 0.5 points (of the entry) from its best; stop 7%, target 5%, 15:15 as the real trades
-DUEL_KEYS = ("o", "r", "b", "w", "x", "p", "q", "lk") + DAY_KEYS
+DUEL_KEYS = ("a", "o", "r", "b", "w", "x", "p", "q", "lk") + DAY_KEYS   # B709: "a" = the bot's real net (its real lots), "o" = the same trades at 1 lot (the base of every record line)
 DAY_STOP_RS = float(os.environ.get("BOTKING_DAY_STOP_RS", "500") or 500)   # B683 (owner 24 Dec "हाँ, डाल दो"): "₹500 पर रुकता तो" - the level, in one place
 DAY_LOSS_RS = 1000.0       # B683: "₹500 / −₹1,000 पर रुकना" - frozen until the 1-2 Jan decision
 DAY_FIRST_N = 2            # B683: "रोज़ पहले 2 सौदे"
 DAY_LOTS = (1, 2, 4)       # B683: "1-2-4 लॉट" - a loss doubles the next trade's lots; the day stops at the first profit or the third straight loss
 DAY_LOTS6 = (1, 3, 6)      # B683 (owner 24 Dec 16:52 "1 3 6"): the same with 1-3-6
+# B709 (owner 29 Dec 09:58 "इसको आज से ही लागू करें"): the bot's own trades take 1 lot, after a loss 3, after a second loss 6; a win or a third loss puts it back to 1, the day goes on.
+# PAPER ONLY (deps["paper_only"]). Switch: cfg["lots136"] (Options, auto-bot card); BOTKING_LOTS136=0 turns it off whatever the switch says.
+STEP_LOTS = (1, 3, 6)
+STEP_LOTS_ON = os.environ.get("BOTKING_LOTS136", "1") != "0"
+STEP_CAP = float(os.environ.get("BOTKING_STEP_CAP", "200000"))   # money in one 3 / 6 lot trade; past it the lots are cut to fit. CAP_PER_TRADE still judges the trade at 1 lot, so the same trades are taken as before
+TRADE_COST = 50.0          # Rs 25 per order, flat (server_paper_positions.ORDER_FEE): the paper book charges a trade, not a lot
 DAY_LOT_COST = 30.0        # each extra lot costs about Rs 30 more than Rs 50 per lot already in the net (study 24 Dec)
 DAY_LINES_FROM = "2026-12-28"   # B683: all four lines count from Monday 28 Dec
 WIDE_STOP, WIDE_MARKS = 15.0, (-7, -10, -12, -15, 5)   # B667 (owner 23 Dec 14:38 "सीधा 15% और 5%"): the wide-stop record and the levels whose first touch is kept
@@ -1070,7 +1076,7 @@ class AutoBot:
         self.lock = threading.Lock()
         self._rc = {}   # B644: last good answer of each phone read (board, picks, cfg, status, ids) - used while step() holds the lock
         self._rechk = False   # B570: True while fresh_recheck() re-runs one held name (no shadow records, no tape row)
-        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True}
+        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True, "lots136": True}
         self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": [], "pool": {}}
         self.pool_hist = {}
         self._pool_last = 0.0
@@ -1083,6 +1089,7 @@ class AutoBot:
         self._spots = {}
         self.deep = deep_record.DeepRecord(os.path.dirname(os.path.abspath(path)) if path else None, clock)   # B551: deep record (records only)
         self._load()
+        self.state.setdefault("l136_from", int(clock()))   # B709: the lot chain counts losses closed from here on
         self._tape_load()
         self._scout_load()
 
@@ -1775,7 +1782,7 @@ class AutoBot:
         finally:
             self.lock.release()
 
-    def set_config(self, enabled, max_day, max_open, rules, carry=None):
+    def set_config(self, enabled, max_day, max_open, rules, carry=None, lots136=None):
         if not isinstance(enabled, bool):
             raise ValueError("चालू/बंद सही नहीं")
         if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 200:   # B380 (owner 03 Dec 14:50): paper only - up to 200 a day so the whole day can be analysed
@@ -1786,9 +1793,15 @@ class AutoBot:
         if len({r["name"] for r in cleaned}) != len(cleaned):
             raise ValueError("हर नाम का एक ही नियम")
         with self.lock:
+            _was136 = self.cfg.get("lots136", True)
             self.cfg = {"enabled": enabled, "max_day": max_day, "max_open": max_open, "rules": cleaned,
                         "morning": dict(self.cfg.get("morning") or MORNING_DEFAULT), "pool": dict(self.cfg.get("pool") or POOL_DEFAULT),
-                        "carry": (carry if isinstance(carry, bool) else self.cfg.get("carry", True))}
+                        "carry": (carry if isinstance(carry, bool) else self.cfg.get("carry", True)),
+                        "lots136": (lots136 if isinstance(lots136, bool) else self.cfg.get("lots136", True))}
+            if self.cfg["lots136"] and not _was136:
+                self.state["l136_from"] = int(self.clock())   # B709: switched on again = a fresh count
+            if self.cfg["lots136"] != _was136:
+                self._log("1-3-6 लॉट: %s" % ("चालू, गिनती नई" if self.cfg["lots136"] else "बंद, नए सौदे 1 लॉट"))
             self._log("नियम सहेजे: %s, %d नियम" % ("चालू" if enabled else "बंद", len(cleaned)))
             self._save()
             return json.loads(json.dumps(self.cfg))
@@ -1801,7 +1814,7 @@ class AutoBot:
         try:
             out_ = {"enabled": self.cfg["enabled"], "day": self.state["day"], "trades_today": len(self.state["taken"]),
                     "max_day": self.cfg["max_day"], "max_open": self.cfg["max_open"], "names": json.loads(json.dumps(self.state["status"], default=str)),
-                    "log": list(self.state["log"]), "paper_only": True}
+                    "log": list(self.state["log"]), "paper_only": True, "l136": self._step_view(self.clock())}
             self._rc["status"] = out_
             return out_
         finally:
@@ -1956,18 +1969,20 @@ class AutoBot:
         if newx and "w" not in du and v.get("lean") == (-1 if up else 1) and isinstance(prem, (int, float)):
             du["w"] = [int(now), prem]
 
-    def _jopen(self, pos, name, side, strike, lots, premium, stop, target, partial, label, why, now):
+    def _jopen(self, pos, name, side, strike, lots, premium, stop, target, partial, label, why, now, st=None):
         self.state.setdefault("journal", []).append({
             "id": pos["id"], "name": name, "side": side, "strike": strike, "lots": lots, "t": int(now), "entry": premium,
             "stop": stop, "target": target, "partial": partial, "label": label, "why": why,
             "path": [[int(now), premium]], "peak": premium, "peak_t": int(now), "trough": premium, "trough_t": int(now),
-            "events": [], "exit": None, "lines": []})
+            "events": [], "exit": None, "lines": [], **({"st": st} if st else {})})
         try:   # B592 (owner 16 Dec): what the bot saw at entry - age (s) of each box's data, each box's lean, and the paper fill vs the plan premium
             j = self.state["journal"][-1]
             if isinstance(pos.get("entry"), (int, float)):
                 j["fill"] = pos["entry"]
             if isinstance(pos.get("qty"), (int, float)) and pos["qty"] > 0:
                 j["qty"] = pos["qty"]   # B608: to put the U-turn shadow exit in rupees
+                if st and lots > 1:   # B709: "qty" and exit["pnl"] stay on 1 lot (every record line, statistic and name ranking reads them); the real size and money are beside them
+                    j["qty"], j["qty_all"] = pos["qty"] // lots, pos["qty"]
             br = (self.deps["signals"](name) or (None, None))[0] if self.deps.get("signals") else None
             if isinstance(br, dict):
                 j["bx"] = self._bx_with_d(box_leans(br), name)
@@ -2044,6 +2059,8 @@ class AutoBot:
                         info = None
                 info = info or {}
                 j["exit"] = {"t": int(info.get("closed_at") or now), "px": info.get("exit"), "reason": info.get("reason") or "?", "pnl": info.get("pnl")}
+                if j.get("qty_all") and isinstance(info.get("pnl"), (int, float)):   # B709
+                    j["exit"]["all"], j["exit"]["pnl"] = info["pnl"], pnl_one_lot(info["pnl"], j["lots"])
                 try:   # B551: deep record of the exit (records only)
                     self.deep.write("exit", {"id": j["id"], "name": j.get("name"), "side": j.get("side"), "strike": j.get("strike"), "entry": j.get("entry"),
                                              "exit": j["exit"], "peak": j.get("peak"), "peak_t": j.get("peak_t"), "trough": j.get("trough"),
@@ -2075,6 +2092,8 @@ class AutoBot:
         du = self.state.get("duel")
         if not isinstance(du, dict) or not isinstance(du.get("tot"), dict):
             du = self.state["duel"] = {"since": day, "d": day, "o": {}, "r": {}, "tot": {}}
+        if "a" not in du["tot"]:   # B709: until today the bot's real net and its 1-lot net were the same thing
+            du["a"], du["tot"]["a"] = dict(du.get("o") or {}), list(du["tot"].get("o") or [0, 0, 0.0])
         for k in DUEL_KEYS:
             du.setdefault(k, {})
             du["tot"].setdefault(k, [0, 0, 0.0])
@@ -2137,6 +2156,16 @@ class AutoBot:
                             du["o"].pop(j["id"])
                         elif isinstance(j.get("lp"), (int, float)):
                             run["o"] += (j["lp"] - (j.get("fill") or j["entry"])) * (j.get("qty") or 0) - 50.0
+            if any(v is None for v in du["a"].values()):   # B709: the same trades with the lots the bot really took
+                for j in self.state.get("journal") or []:
+                    if du["a"].get(j["id"], 0) is None:
+                        ex = j.get("exit") or {}
+                        if isinstance(ex.get("pnl"), (int, float)):
+                            du["a"][j["id"]] = real_pnl(ex)
+                        elif j.get("exit") is not None:
+                            du["a"].pop(j["id"])
+                        elif isinstance(j.get("lp"), (int, float)):
+                            run["a"] += (j["lp"] - (j.get("fill") or j["entry"])) * (j.get("qty_all") or j.get("qty") or 0) - TRADE_COST
             self._day_stop(du, run)   # B680
             for w in self.state.get("twins") or []:
                 if w.get("kind") in PLAIN_KINDS and w.get("entry") and w.get("exit") is not None and not w.get("kept"):
@@ -2192,7 +2221,7 @@ class AutoBot:
                         j = self._jfind(rid)
                         if j is not None:
                             j["s10"] = {"e": w["entry"], "hit": w.get("hit") or {}, "x": [ex.get("t"), ex.get("px"), ex.get("reason")], "pnl": ex["pnl"], "bid": w.get("bid"), "t5": w.get("t5"), "lo": w.get("lo"), "hi": w.get("hi")}
-            self.duel_pub = duel_view(du, run)
+            self.duel_pub = dict(duel_view(du, run), l136=self._step_view(now))   # B709
         except Exception:
             pass
 
@@ -2762,7 +2791,9 @@ class AutoBot:
             reason = "ऊपर उठा स्टॉप लगा (मुनाफ़ा बचा)"
         xpx = ex.get("px")
         out.append("निकास %s • %s%s • नतीजा %s" % (hm(ex["t"]), reason, (" @ %.2f" % xpx) if isinstance(xpx, (int, float)) else "",
-                                                    ("%+.0f" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "—"))
+                                                    ("%+.0f" % real_pnl(ex)) if isinstance(ex.get("pnl"), (int, float)) else "—"))
+        if ex.get("all") is not None:   # B709
+            out.append("  %d लॉट, कड़ी %s का सौदा %d • 1 लॉट पर होता तो %+.0f" % (j["lots"], (j.get("st") or {}).get("c"), (j.get("st") or {}).get("k") or 1, ex["pnl"]))
         # why not booked at the top / why not out earlier (rule-based explanation, no guessing)
         trig = j.get("partial")
         half_px = e + (j["target"] - e) * (trig / 100.0) if trig else None
@@ -3730,6 +3761,52 @@ class AutoBot:
                 pass
             self._save()
 
+    # ---- B709: the owner's 1-3-6 lots ----
+    def _step_ok(self):
+        """The bigger lots exist on paper only: without the gateway's own word that its order engine is the paper one there is no chain at all."""
+        fn = self.deps.get("paper_only")
+        try:
+            return bool(STEP_LOTS_ON and self.cfg.get("lots136", True) and callable(fn) and fn() is True)
+        except Exception:
+            return False
+
+    def _step_rows(self, now):
+        """The bot's own trades of the day out of the journal (board taps left out); a raised trade that is still open counts whatever its day."""
+        day, out, info = datetime.fromtimestamp(now, IST).date(), [], self.deps.get("closed_info")
+        for j in self.state.get("journal") or []:
+            st = j.get("st") or {}
+            today = datetime.fromtimestamp(j["t"], IST).date() == day
+            if _is_tap(j) or not (today or ((st.get("k") or 1) > 1 and j.get("exit") is None)):
+                continue
+            ex = j.get("exit")
+            if ex is None and info:   # closed a moment ago, not yet written into the journal
+                try:
+                    c = info(j["id"])
+                except Exception:
+                    c = None
+                ex = {"t": int(c.get("closed_at") or now), "pnl": c.get("pnl")} if c else None
+            out.append({"id": j["id"], "t": j["t"], "k": st.get("k") or 1, "c": st.get("c"), "x": None if ex is None else (ex.get("t") or now, real_pnl(ex))})
+        return out
+
+    def _step_plan(self, now):
+        """{"k": step 1-3 of the next trade, "c": chain id, "from": the loss that starts it, "busy": the chain whose raised trade is open}, or None (switched off / not paper)."""
+        if not self._step_ok():
+            return None
+        day0 = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        rows = self._step_rows(now)
+        p = step_state(rows, max(day0, self.state.get("l136_from") or 0))
+        if p["k"] > 1 and not p.get("c"):
+            p["c"] = "%s-%d" % (datetime.fromtimestamp(now, IST).strftime("%d%m"), 1 + len({r["c"] for r in rows if r["c"]}))
+        return p
+
+    def _step_view(self, now):
+        """For the phone and the report: is it on, and what the next trade takes. Never raises."""
+        try:
+            p = self._step_plan(now)
+            return {"on": p is not None, "next": STEP_LOTS[p["k"] - 1] if p else 1, "busy": bool((p or {}).get("busy"))}
+        except Exception:
+            return {"on": False, "next": 1, "busy": False}
+
     def loss_streak(self):
         """B320 (owner 02 Dec): consecutive CLOSED losing trades today, newest first (a win or a still-open trade ends the count)."""
         res = self.deps.get("result")
@@ -4145,6 +4222,9 @@ class AutoBot:
                     _ps_now = {"score": _ps.get("score"), "label": _ps.get("label")}
             except Exception:
                 pass
+        _stp = self._step_plan(now) if simple and PLAIN_EXITS else None   # B709: 1-3-6 lots; the premium gate below still judges the trade at 1 lot
+        if _stp:
+            lots = 1
         _gate = self._entry_gate(premium_ref if sig_lim else (wait_px if wait_px is not None else premium), plan.get("lot_size"), lots, minute) if B484 else None   # B651: the floor is checked on the signal's (market) premium
         if _gate:
             st["why"] = _gate
@@ -4164,6 +4244,13 @@ class AutoBot:
             except Exception:
                 pass
             return
+        if _stp and _stp["k"] > 1:
+            lots, _money = step_lots(_stp["k"], premium, plan.get("lot_size"))
+            _stp["m"] = round(_money)
+            if lots < STEP_LOTS[_stp["k"] - 1]:
+                _stp["want"] = STEP_LOTS[_stp["k"] - 1]
+                notes.append("₹%d की सीमा: %d की जगह %d लॉट" % (STEP_CAP, _stp["want"], lots))
+            notes.append("1-3-6 कड़ी %s: सौदा %d, %d लॉट, ₹%d" % (_stp["c"], _stp["k"], lots, _money))
         partial = None if (simple and PLAIN_EXITS) else (50.0 if lots >= 2 else None)   # B652: no half booking in the plain mode
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
@@ -4237,6 +4324,7 @@ class AutoBot:
                     notes.append("भरा ₹%.2f (संकेत ₹%.2f) → स्टॉप/टारगेट भरे भाव से" % (_fe, premium))
             except Exception:
                 pass
+        _q1 = pos.get("qty") // lots if _stp and lots > 1 and pos.get("qty") else pos.get("qty")   # B709: every record line follows the trade at 1 lot
         self.state["taken"].append({"id": pos["id"], "name": name, "t": int(now), "side": side, "strike": strike,
                                     "exit_by": _hhmm(morn.get("exit"), None) if in_morning else None, "morning": in_morning,
                                     **({"exp": True} if simple else {}),   # B507: persisted flag (B503 put it only on the throw-away local list, so the 15:15 close never saw it)
@@ -4246,7 +4334,7 @@ class AutoBot:
         self.state["seen"].pop(name, None)
         if sig_lim:
             self._fstat("sig_place")
-            self._ms_add(pos, name, expiry, strike, side, premium_ref, now)
+            self._ms_add(dict(pos, qty=_q1), name, expiry, strike, side, premium_ref, now)
         mine_open.append({"id": pos["id"], "name": name, **({"exp": True} if simple else {}), **({"wait": True, "filled": False} if wait_px is not None else {}), **({"sig": 1} if sig_lim else {})})
         try:   # B519 (owner 11 Dec): paper "twin" of every inverted experiment trade = the STRAIGHT trade (signal's own side), same +-5% levels, early cut and costs; the entry is the first live tick of that contract. Records only.
             if simple and self.deps.get("contract") and self.deps.get("px_raw"):   # B533: a straight real trade gets the INVERTED twin (kind I)
@@ -4255,10 +4343,10 @@ class AutoBot:
                 if isinstance(_tc, dict) and _tc.get("seg") is not None and _tc.get("sid") is not None:
                     self.deps["watch_raw"]("twin:%s" % pos["id"], _tc["seg"], _tc["sid"], 8 * 3600)
                     self._twin_add({"id": pos["id"], "kind": "S" if inv else "I", "name": name, "side": _ts, "real_side": side, "strike": strike, "t": int(now),
-                                    "qty": pos.get("qty"), "seg": str(_tc["seg"]), "sid": str(_tc["sid"])})
+                                    "qty": _q1, "seg": str(_tc["seg"]), "sid": str(_tc["sid"])})
                     if not inv:   # B667 (owner 23 Dec 12:59 "हाँ, जोड़ दो"): "उल्टा होता तो" = the same moment, the other option, stop 5% and target 5%. Record only; I (7/5) stays as it was
                         self._twin_add({"id": "%s-I5" % pos["id"], "kind": "I5", "rid": pos["id"], "name": name, "side": _ts, "real_side": side, "strike": strike, "t": int(now),
-                                        "qty": pos.get("qty"), "seg": str(_tc["seg"]), "sid": str(_tc["sid"]), "spct": REV_PCT, "tpct": REV_PCT})
+                                        "qty": _q1, "seg": str(_tc["seg"]), "sid": str(_tc["sid"]), "spct": REV_PCT, "tpct": REV_PCT})
         except Exception:
             pass
         try:   # B667 (owner 23 Dec 14:38): the same trade, same entry, stop 15% and target 5%, followed to 15:15 also after the real one has ended. The contract is on the live feed already
@@ -4267,37 +4355,38 @@ class AutoBot:
             if isinstance(_wc, dict) and _wc.get("seg") is not None and _wc.get("sid") is not None:
                 self.deps["watch_raw"]("twin:%s-S15" % pos["id"], _wc["seg"], _wc["sid"], 8 * 3600)
                 self._twin_add({"id": "%s-S15" % pos["id"], "kind": "S15", "rid": pos["id"], "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
-                                "qty": pos.get("qty"), "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": WIDE_STOP, "tpct": SIMPLE_PCT})
+                                "qty": _q1, "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": WIDE_STOP, "tpct": SIMPLE_PCT})
                 if _we > 0 and wait_px is None:   # the real fill, not a later tick
                     self.state["twins"][-1].update(entry=round(_we, 2), t0=int(now), stop=round(_we * (1.0 - WIDE_STOP / 100.0), 2), target=round(_we * (1.0 + SIMPLE_PCT / 100.0), 2))
                 # B673 (owner 24 Dec 11:34): the same trade once more - the real stop, no target, sold 5 minutes after the entry at the buyer's price
                 self._twin_add({"id": "%s-X5" % pos["id"], "kind": "X5", "rid": pos["id"], "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
-                                "qty": pos.get("qty"), "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": SIMPLE_STOP_PCT, "gd": True})
+                                "qty": _q1, "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": SIMPLE_STOP_PCT, "gd": True})
                 if _we > 0 and wait_px is None:
                     self.state["twins"][-1].update(entry=round(_we, 2), t0=int(now), stop=round(_we * (1.0 - SIMPLE_STOP_PCT / 100.0), 2), target=None)
                 # B674 (owner 24 Dec 11:50): stop 10% with target 5% and with target 7%, both out of one followed record
                 self._twin_add({"id": "%s-S10" % pos["id"], "kind": "S10", "rid": pos["id"], "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
-                                "qty": pos.get("qty"), "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": TEN_STOP, "tpct": TEN_TARGET, "gd": True})
+                                "qty": _q1, "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": TEN_STOP, "tpct": TEN_TARGET, "gd": True})
                 if _we > 0 and wait_px is None:
                     self.state["twins"][-1].update(entry=round(_we, 2), t0=int(now), stop=round(_we * (1.0 - TEN_STOP / 100.0), 2), target=round(_we * (1.0 + TEN_TARGET / 100.0), 2))
                 if datetime.fromtimestamp(now, IST).date().isoformat() >= DAY_LINES_FROM:   # B702: the lock line counts from 28 Dec, like the day lines
                     self._twin_add({"id": "%s-L3" % pos["id"], "kind": "L3", "rid": pos["id"], "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
-                                    "qty": pos.get("qty"), "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": SIMPLE_STOP_PCT, "tpct": SIMPLE_PCT, "gd": True})
+                                    "qty": _q1, "seg": str(_wc["seg"]), "sid": str(_wc["sid"]), "spct": SIMPLE_STOP_PCT, "tpct": SIMPLE_PCT, "gd": True})
                     if _we > 0 and wait_px is None:
                         self.state["twins"][-1].update(entry=round(_we, 2), t0=int(now), stop=round(_we * (1.0 - SIMPLE_STOP_PCT / 100.0), 2), target=round(_we * (1.0 + SIMPLE_PCT / 100.0), 2))
         except Exception:
             pass
-        self._duel_day(now)["o"].setdefault(pos["id"], None)   # B667: every trade of the bot itself is in the comparison, with or without its other side
+        for _dk in ("o", "a"):
+            self._duel_day(now)[_dk].setdefault(pos["id"], None)   # B667: every trade of the bot itself is in the comparison, with or without its other side
         try:   # B560 (owner 14 Dec "हाँ"): PLAIN twin of every real simple trade = SAME contract, only +-SIMPLE_PCT stop/target (no +3%% break-even stop, no money-flow exit), same costs. Records only: shows what the +3%% BE and the flow exit cost or save.
             if simple and self.deps.get("contract") and self.deps.get("px_raw"):
                 _pc = self.deps["contract"](name, expiry, strike, side)
                 if isinstance(_pc, dict) and _pc.get("seg") is not None and _pc.get("sid") is not None:
                     self.deps["watch_raw"]("twin:%s-AP" % pos["id"], _pc["seg"], _pc["sid"], 8 * 3600)
                     self._twin_add({"id": "%s-AP" % pos["id"], "kind": "AP", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
-                                    "qty": pos.get("qty"), "seg": str(_pc["seg"]), "sid": str(_pc["sid"])})
+                                    "qty": _q1, "seg": str(_pc["seg"]), "sid": str(_pc["sid"])})
                     for _k, _s in (("P5", 5.0), ("P8", 8.0)):   # B652 (owner 22 Dec): plain twins of the same contract - P5 = the old 5%/5% rule, P8 = 8% stop / 5% target - to compare with the real 7%/5%
                         self._twin_add({"id": "%s-%s" % (pos["id"], _k), "kind": _k, "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
-                                        "qty": pos.get("qty"), "seg": str(_pc["seg"]), "sid": str(_pc["sid"]), "spct": _s, "tpct": SIMPLE_PCT})
+                                        "qty": _q1, "seg": str(_pc["seg"]), "sid": str(_pc["sid"]), "spct": _s, "tpct": SIMPLE_PCT})
         except Exception:
             pass
         try:   # B646 (owner 21 Dec "इसे शैडो में चलाओ"): LF "कम सौदे" twin - same contract, only entries 09:45-10:59, the first trade of a name+side
@@ -4310,14 +4399,14 @@ class AutoBot:
                 if isinstance(_lc, dict) and _lc.get("seg") is not None and _lc.get("sid") is not None:
                     self.deps["watch_raw"]("twin:%s-LF" % pos["id"], _lc["seg"], _lc["sid"], 8 * 3600)
                     self._twin_add({"id": "%s-LF" % pos["id"], "kind": "LF", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
-                                    "qty": pos.get("qty"), "seg": str(_lc["seg"]), "sid": str(_lc["sid"]), "spct": SIMPLE_PCT, "tpct": 2 * SIMPLE_PCT})
+                                    "qty": _q1, "seg": str(_lc["seg"]), "sid": str(_lc["sid"]), "spct": SIMPLE_PCT, "tpct": 2 * SIMPLE_PCT})
                 # B647 (owner 21 Dec "हाँ, लागू कर दें"): LI = the same LF trade in the OTHER direction (same strike, other option type)
                 _ls = "PE" if side == "CE" else "CE"
                 _li = self.deps["contract"](name, expiry, strike, _ls)
                 if isinstance(_li, dict) and _li.get("seg") is not None and _li.get("sid") is not None:
                     self.deps["watch_raw"]("twin:%s-LI" % pos["id"], _li["seg"], _li["sid"], 8 * 3600)
                     self._twin_add({"id": "%s-LI" % pos["id"], "kind": "LI", "name": name, "side": _ls, "real_side": side, "strike": strike, "t": int(now),
-                                    "qty": pos.get("qty"), "seg": str(_li["seg"]), "sid": str(_li["sid"]), "spct": SIMPLE_PCT, "tpct": 2 * SIMPLE_PCT})
+                                    "qty": _q1, "seg": str(_li["seg"]), "sid": str(_li["sid"]), "spct": SIMPLE_PCT, "tpct": 2 * SIMPLE_PCT})
         except Exception:
             pass
         try:   # B647 (owner 21 Dec "हाँ, लागू कर दें"): SB "सबसे मज़बूत बॉक्स" twin - at the real entry, the one box with the highest % alone picks
@@ -4329,7 +4418,7 @@ class AutoBot:
                 if isinstance(_sc, dict) and _sc.get("seg") is not None and _sc.get("sid") is not None:
                     self.deps["watch_raw"]("twin:%s-SB" % pos["id"], _sc["seg"], _sc["sid"], 8 * 3600)
                     self._twin_add({"id": "%s-SB" % pos["id"], "kind": "SB", "name": name, "side": _ss, "real_side": side, "strike": strike, "t": int(now),
-                                    "qty": pos.get("qty"), "seg": str(_sc["seg"]), "sid": str(_sc["sid"]), "sb": "%s%d" % (_sb[0], round(_sb[2]))})
+                                    "qty": _q1, "seg": str(_sc["seg"]), "sid": str(_sc["sid"]), "sb": "%s%d" % (_sb[0], round(_sb[2]))})
         except Exception:
             pass
         _mc = {}
@@ -4348,7 +4437,7 @@ class AutoBot:
                         self.deps["watch_raw"]("twin:%s-N" % pos["id"], _nc["seg"], _nc["sid"], 8 * 3600)
                         for _k in _nk:
                             self._twin_add({"id": "%s-%s" % (pos["id"], _k), "kind": _k, "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
-                                            "qty": pos.get("qty"), "seg": str(_nc["seg"]), "sid": str(_nc["sid"]), "spct": SIMPLE_STOP_PCT, "tpct": SIMPLE_PCT})
+                                            "qty": _q1, "seg": str(_nc["seg"]), "sid": str(_nc["sid"]), "spct": SIMPLE_STOP_PCT, "tpct": SIMPLE_PCT})
             _sp5 = self.deps["spot"](name) if self.deps.get("spot") else None
             if (VS_TWIN and _mc.get("m15") and isinstance(_sp5, (int, float)) and _sp5 > 0 and premium and premium > 0
                     and self.deps.get("contract") and self.deps.get("px_raw")):
@@ -4357,7 +4446,7 @@ class AutoBot:
                 if isinstance(_vc, dict) and _vc.get("seg") is not None and _vc.get("sid") is not None:
                     self.deps["watch_raw"]("twin:%s-VS" % pos["id"], _vc["seg"], _vc["sid"], 8 * 3600)
                     self._twin_add({"id": "%s-VS" % pos["id"], "kind": "VS", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now),
-                                    "qty": pos.get("qty"), "seg": str(_vc["seg"]), "sid": str(_vc["sid"]), "spct": round(_pct, 1)})
+                                    "qty": _q1, "seg": str(_vc["seg"]), "sid": str(_vc["sid"]), "spct": round(_pct, 1)})
         except Exception:
             pass
         self.state["alt_n"] = int(self.state.get("alt_n") or 0) + 1   # B496: next trade takes the other side
@@ -4372,7 +4461,7 @@ class AutoBot:
             _vxv = _vxg() if _vxg else None
             _gbd = self.deps.get("day_bars")
             _sxd = shadow_extra(_gbd(name), _gbd("NIFTY") if name not in NAMES else None, _chq, (_vxv or {}).get("ltp") if isinstance(_vxv, dict) else None) if _gbd else {}
-            self.deep.write("entry", {"id": pos["id"], "name": name, "side": side, "sig": gside, "strike": strike, "expiry": str(expiry)[:10], "lots": lots,
+            self.deep.write("entry", {"id": pos["id"], "name": name, "side": side, "sig": gside, "strike": strike, "expiry": str(expiry)[:10], "lots": lots, "st": _stp,
                                       "prem": premium, "wait": wait_px, "stop": stop, "target": target, "label": label, "morning": in_morning,
                                       "box": bp, "box_dir": bd, "flt": fp, "flt_dir": fd, "cats": ncat, "advisor": plan.get("agree_pct"),
                                       "leans": box_leans(box_row), "fv": deep_record.votes_by_filter(scan_row), "sx": _sxd,
@@ -4382,7 +4471,9 @@ class AutoBot:
             pass
         try:
             self._jopen(pos, name, side, strike, lots, premium, stop, target, partial, label + (" सुबह" if in_morning else ""),
-                        {"box": bp, "filter": fp, "cats": ncat, "advisor": plan.get("agree_pct"), "notes": [n for n in notes if n]}, now)
+                        {"box": bp, "filter": fp, "cats": ncat, "advisor": plan.get("agree_pct"), "notes": [n for n in notes if n]}, now, st=_stp)
+            if _stp and _stp.get("from") and self._jfind(_stp["from"]):   # B709: the loss that started the chain is its first trade
+                self._jfind(_stp["from"]).setdefault("st", {"k": 1})["c"] = _stp["c"]
             if _mc:
                 (self._jfind(pos["id"]) or {})["mc"] = _mc   # B585
             if _wvon:   # B617: the weighted score of this trade, the trend label and which old filters would have blocked it
@@ -4619,6 +4710,65 @@ def twin_lines(twins, journal, day_start=None):
     return out + pairs[-8:]
 
 
+def pnl_one_lot(net, lots):
+    """B709: a trade's net at 1 lot out of its net at `lots` lots (the paper book takes Rs 50 a trade, whatever its size)."""
+    return round((net + TRADE_COST) / float(max(1, lots)) - TRADE_COST, 2)
+
+
+def real_pnl(ex):
+    """B709: the money a closed trade really made (journal exit["pnl"] is the 1-lot net, "all" the net with the lots taken)."""
+    return ex["all"] if ex.get("all") is not None else ex.get("pnl")
+
+
+def step_state(rows, since):
+    """B709, pure. rows = [{"id", "t", "k": step the trade was opened at, "c": chain, "x": None while open or (closed at, net or None = never filled)}] of the bot's own trades.
+    Only the raised trades (k 2 / 3) move a chain, one at a time; with none under way the first loss closed after `since` (or after the last chain's end) starts one."""
+    raised = sorted((r for r in rows if r["k"] > 1), key=lambda r: r["t"])
+    for r in raised:
+        if r["x"] is None:
+            return {"k": 1, "c": None, "busy": r["c"]}
+    raised = [r for r in raised if r["t"] >= since]
+    if raised:
+        last = raised[-1]
+        t, net = last["x"]
+        if net is None:   # the order never filled: the same step again
+            return {"k": last["k"], "c": last["c"]}
+        if net <= 0 and last["k"] < len(STEP_LOTS):
+            return {"k": last["k"] + 1, "c": last["c"]}
+        since = max(since, t)
+    lost = [r for r in rows if r["k"] < 2 and r["x"] is not None and isinstance(r["x"][1], (int, float)) and r["x"][1] <= 0 and r["x"][0] > since]
+    if not lost:
+        return {"k": 1, "c": None}
+    return {"k": 2, "c": None, "from": min(lost, key=lambda r: (r["x"][0], r["t"]))["id"]}
+
+
+def step_lots(k, premium, lot_size):
+    """B709, pure: (lots, rupees) of a raised trade - 3 or 6 lots, cut down to what fits in STEP_CAP."""
+    one = float(premium) * int(lot_size or 1)
+    n = STEP_LOTS[k - 1]
+    if STEP_CAP > 0 and one > 0:
+        n = max(1, min(n, int(STEP_CAP // one)))
+    return n, one * n
+
+
+def step_line(js):
+    """B709: the day's report line - the bot's own closed trades with their real lots against the same trades at 1 lot, and how the chains went."""
+    own = [j for j in js if not _is_tap(j)]
+    done = [j for j in own if isinstance((j.get("exit") or {}).get("pnl"), (int, float))]
+    up = [j for j in own if ((j.get("st") or {}).get("k") or 1) > 1]
+    if not any(j.get("st") for j in own):
+        return []
+    end = {}
+    for j in up:
+        if j in done:
+            e = end.setdefault(j["st"].get("c"), {})
+            e[j["st"]["k"]] = real_pnl(j["exit"]) > 0
+    return ["L136|असल %+d|1लॉट %+d|3लॉट n%d w%d|6लॉट n%d w%d|कड़ी जीती %d, तीनों हार %d|खुला %d|सीमा से कटे %d" % (
+        sum(real_pnl(j["exit"]) for j in done), sum(j["exit"]["pnl"] for j in done),
+        sum(1 for j in up if j["st"]["k"] == 2), sum(1 for e in end.values() if e.get(2)), sum(1 for j in up if j["st"]["k"] == 3), sum(1 for e in end.values() if e.get(3)),
+        sum(1 for e in end.values() if e.get(2) or e.get(3)), sum(1 for e in end.values() if e.get(3) is False), sum(1 for j in up if j.get("exit") is None), sum(1 for j in up if j["st"].get("want")))]
+
+
 def _is_tap(j):
     """B584: journal entry opened by a tap on the board (take_pick labels it 'हाथ से चुना (बोर्ड)')."""
     return "बोर्ड" in str(j.get("label") or "")
@@ -4681,17 +4831,18 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
         pk = 100.0 * (j.get("peak", 0) / j["entry"] - 1) if j.get("entry") and j.get("peak") else 0
         tr = 100.0 * (j.get("trough", 0) / j["entry"] - 1) if j.get("entry") and j.get("trough") else 0
         out.append("T|%s|%s %s|%s-%s|pk%+.1f lo%+.1f|%s|%s|%s" % (j.get("name"), j.get("side"), j.get("strike"), hm(j["t"]), hm(ex["t"]) if ex.get("t") else "..", pk, tr,
-                                                          str(ex.get("reason") or "OPEN")[:14], ("%+d" % ex["pnl"]) if isinstance(ex.get("pnl"), (int, float)) else "-", "L%s" % (j.get("lots") or 1))
+                                                          str(ex.get("reason") or "OPEN")[:14], ("%+d" % real_pnl(ex)) if isinstance(ex.get("pnl"), (int, float)) else "-", "L%s%s" % (j.get("lots") or 1, ("k%d" % j["st"]["k"]) if (j.get("st") or {}).get("k", 1) > 1 else ""))
                    + _prem_vs_code(j, _vsm.get(str(j.get("id")))) + ("|टैप" if _is_tap(j) else "") + _mc_code(j.get("mc")) + _entry_code(j))   # B585: market context at entry   # B584: a trade opened by a tap on the board (take_pick) is marked - it skips the bot's direction/wait limits and uses the board's stop/target
     if js:
         done = [j for j in js if isinstance(((j.get("exit") or {}).get("pnl")), (int, float))]
-        line = "T=|n%d|w%d|%+d" % (len(js), sum(1 for j in done if j["exit"]["pnl"] > 0), sum(j["exit"]["pnl"] for j in done))
+        line = "T=|n%d|w%d|%+d" % (len(js), sum(1 for j in done if j["exit"]["pnl"] > 0), sum(real_pnl(j["exit"]) for j in done))
         taps = [j for j in done if _is_tap(j)]
         if any(_is_tap(j) for j in js):   # B584: split the day into board taps and the bot's own trades
             bot = [j for j in done if not _is_tap(j)]
             line += "|टैप n%d %+d|बोट n%d %+d" % (sum(1 for j in js if _is_tap(j)), sum(j["exit"]["pnl"] for j in taps),
-                                                    sum(1 for j in js if not _is_tap(j)), sum(j["exit"]["pnl"] for j in bot))
+                                                    sum(1 for j in js if not _is_tap(j)), sum(real_pnl(j["exit"]) for j in bot))
         out.append(line)
+        out.extend(step_line(js))   # B709
         mcd = [j for j in done if isinstance(j.get("mc"), dict) and j["mc"].get("m15") and not _is_tap(j)]
         if mcd:   # B585 idea B (records only): the bot's trades split by 'the move had already run' at entry
             a = [j for j in mcd if _mc_ran(j["mc"])]
@@ -5037,8 +5188,10 @@ def day_lots_pick(trades, seq=None):
     return out
 
 def duel_view(du, run=None):
-    """B667: {"since", "d", "o": the old bot, "r": every trade the other way round, "b": what the direction rule stopped, "w": stop 15% / target 5%, "x": sold after 5 minutes, "p" / "q": stop 10% with target 5% / 7%} - each {"n", "open", "w", "l", "net"} of the day (running trades at their price now)
+    """B667: {"since", "d", "a": the bot with its real lots, "o": the same trades at 1 lot, "r": every trade the other way round, "b": what the direction rule stopped, "w": stop 15% / target 5%, "x": sold after 5 minutes, "p" / "q": stop 10% with target 5% / 7%} - each {"n", "open", "w", "l", "net"} of the day (running trades at their price now)
     and {"tn", "tw", "tnet"} since the first day, today included."""
+    if "a" not in du["tot"]:   # B709: a record from before the lot chain
+        du = dict(du, a=du.get("o") or {}, tot=dict(du["tot"], a=du["tot"].get("o")))
     out = {"since": du.get("since"), "d": du.get("d")}
     for k in DUEL_KEYS:
         du.setdefault(k, {})
@@ -5106,7 +5259,7 @@ def compact_extra(journal, tape, day_start, fstat=None, cost_per_order=25.0, vix
     js = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0)]
     done = [j for j in js if isinstance((j.get("exit") or {}).get("pnl"), (int, float))]
     if js:
-        net = sum(j["exit"]["pnl"] for j in done)
+        net = sum(real_pnl(j["exit"]) for j in done)   # B709: the real lots
         cost = 2 * cost_per_order * len(done)
         out.append("P|bot n%d|net%+d|cost~%d|gross~%+d|(सिर्फ़ बोट + बोर्ड के सौदे; दिन का कुल नहीं, वह HS में)" % (len(done), net, cost, net + cost))
     dec = [r for r in tape or [] if isinstance(r, dict) and r.get("k") == "d" and r.get("t", 0) >= (day_start or 0)]

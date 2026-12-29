@@ -10,7 +10,7 @@ LATE_LINES, LATE_FROM, LATE_TEXT = ("s", "s2", "f2", "m4", "m6", "p", "q", "lk",
 # (name, trades, won, lost, net, worst day, estimate from the price path?) - day lines by the server's own rules (day_stop_pick / day_lots_pick).
 PAST = (("पुराना बोट (असली)", 246, 126, 120, -18486, -8472, False), ("₹500 पर रुकता तो", 96, 55, 41, -2754, -8472, False),
         ("₹500 / −₹1,000 पर रुकना", 20, 14, 6, 5088, -1307, False), ("रोज़ पहले 2 सौदे", 20, 15, 5, 6974, -579, False),
-        ("1-2-4 लॉट", 19, 15, 4, 9718, 170, False), ("1-3-6 लॉट", 19, 15, 4, 12125, 498, False),
+        ("1-2-4 लॉट", 19, 15, 4, 9718, 170, False), ("1-3-6, पहले फ़ायदे तक", 19, 15, 4, 12125, 498, False),
         ("उल्टा होता तो", 246, 128, 118, -14219, -6598, True), ("स्टॉप 15 / टारगेट 5", 246, 161, 85, -33712, -18438, True),
         ("स्टॉप 10 / टारगेट 5", 246, 152, 94, -22300, -10784, True), ("स्टॉप 10 / टारगेट 7", 246, 129, 117, -29516, -14991, True),
         ("3% पर चालू, 0.5% लौटे", 246, 146, 100, -12371, -6554, True),
@@ -51,6 +51,14 @@ def day_words(iso, today):
         return ("आज, " if iso == today else "") + "%d %s" % (d, months[m - 1])
     except (ValueError, IndexError):
         return "–"
+
+
+def step_words(d):
+    """B709: "1-3-6: अगला 3 लॉट" from the server's word about the lot chain."""
+    d = d if isinstance(d, dict) else {}
+    if not d.get("on"):
+        return "1-3-6 बंद, हर सौदा 1 लॉट"
+    return "1-3-6: बड़ा सौदा खुला, बाकी 1 लॉट" if d.get("busy") else "1-3-6: अगला सौदा %d लॉट" % (d.get("next") or 1)
 
 
 def first(v):
@@ -199,7 +207,7 @@ class Page:
     def paper_check(self, v):
         s, w = v.get("sum") or {}, (44, 44, 62, 52)
         rows = [self.cells([self.txt(" ", 11, self.MUTED)] + [self.txt(x, 11, self.MUTED) for x in ("सौदे", "जीत", "औसत", "खर्च")], w)]
-        o = (v.get("both") or {}).get("o") or {}
+        o = (v.get("both") or {}).get("a") or (v.get("both") or {}).get("o") or {}
         old = {"n": o.get("tn") or 0, "w": o.get("tw") or 0, "avg": round(o["tnet"] / float(o["tn"])) if o.get("tn") else None}
         f = five(v)
         names = (("सुबह वाला नियम", s.get("m") or {}, True), ("पुराना बोट", old, False)) if not f else \
@@ -232,19 +240,23 @@ class Page:
         rows = [self.cells([self.txt(" ", 11, self.MUTED)] + [self.txt(x, 11, self.MUTED) for x in ("सौदे", "जीत/हार", "आज नेट", "कुल नेट")], w)]
         lvl = (b.get("s") or {}).get("lvl") or 500
         loss = (b.get("s2") or {}).get("loss") or 1000
-        day_lines = (("₹%d पर रुकता तो" % lvl, "s", True), ("₹%d / −₹%s पर रुकना" % (lvl, format(int(loss), ",")), "s2", True), ("रोज़ पहले 2 सौदे", "f2", True), ("1-2-4 लॉट", "m4", True), ("1-3-6 लॉट", "m6", True))
-        for name, k, bold in (("पुराना बोट", "o", True),) + tuple(x for x in day_lines if b.get(x[1])) + (("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("स्टॉप 10 / टारगेट 5", "p", False), ("स्टॉप 10 / टारगेट 7", "q", False), ("3% पर चालू, 0.5% लौटे", "lk", False), ("5 मिनट पर निकलना", "x", False)) + morning:
+        day_lines = (("₹%d पर रुकता तो" % lvl, "s", True), ("₹%d / −₹%s पर रुकना" % (lvl, format(int(loss), ",")), "s2", True), ("रोज़ पहले 2 सौदे", "f2", True), ("1-2-4 लॉट", "m4", True), ("1-3-6, पहले फ़ायदे तक", "m6", True))
+        for name, k, bold in ((("पुराना बोट", "a", True), ("1 लॉट पर होता तो", "o", True)) if b.get("a") else (("पुराना बोट", "o", True),)) + tuple(x for x in day_lines if b.get(x[1])) + (("उल्टा होता तो", "r", False), ("नियम ने रोके", "b", False), ("स्टॉप 15 / टारगेट 5", "w", False), ("स्टॉप 10 / टारगेट 5", "p", False), ("स्टॉप 10 / टारगेट 7", "q", False), ("3% पर चालू, 0.5% लौटे", "lk", False), ("5 मिनट पर निकलना", "x", False)) + morning:
             d = b.get(k) or {}
-            n, tn, col = d.get("n") or 0, d.get("tn") or 0, self.WHITE if bold and k == "o" else self.GOLD   # B683: the day lines are records (gold), bold beside the bot
+            n, tn, col = d.get("n") or 0, d.get("tn") or 0, self.WHITE if bold and k == ("a" if b.get("a") else "o") else self.GOLD   # B683: the day lines are records (gold), bold beside the bot
             label = self.txt(name, 12 if bold else 11, col, bold)
             if k in ("s", "s2", "f2", "m4", "m6"):   # B683: each line's worst day under its name
                 label = self.ft.Column([label, self.txt("बुरा दिन %s" % (rs(d.get("worst")) if num(d.get("worst")) else "–"), 9, self.MUTED)], spacing=0)
+            if k == "a":   # B709 (owner 29 Dec): the bot itself, with what its next trade takes
+                label = self.ft.Column([label, self.txt(step_words(b.get("l136")), 9, self.MUTED)], spacing=0)
             if k in LATE_LINES and not n and not tn and num(v.get("at")) and v["at"] < LATE_FROM:   # a line that has not begun shows its first day, never a 0 that reads like a result
                 rows.append(self.cells([self.txt(name, 12 if bold else 11, col, bold)] + [self.txt(x, 11, self.MUTED) for x in ("–", "–", "–", LATE_TEXT)], w))
                 continue
             rows.append(self.cells([label, self.txt(n, 12, self.WHITE, bold), self.txt("%d/%d" % (d.get("w") or 0, d.get("l") or 0), 12, self.WHITE, bold),
                                     self.txt(rs(d.get("net")) if n else "–", 12, self.sgn_col(d.get("net")) if n and num(d.get("net")) else self.MUTED, bold),
                                     self.txt(rs(d.get("tnet")) if tn else "–", 12, self.sgn_col(d.get("tnet")) if tn and num(d.get("tnet")) else self.MUTED, bold)], w))
+        if b.get("a"):
+            rows.append(self.txt("पुराना बोट: 29/12 से हार पर 3, फिर 6 लॉट; जीत या तीसरी हार पर फिर 1 • 1 लॉट पर होता तो: वही सौदे, नीचे की हर लाइन भी 1 लॉट पर", 10, self.MUTED))
         rows.append(self.txt("सुनहरी लाइनें सिर्फ़ रिकॉर्ड। उल्टा: वही सौदे दूसरी तरफ़, स्टॉप 5% टारगेट 5%", 10, self.MUTED))
         if b.get("s"):   # B683 (owner 24 Dec "हाँ, डाल दो"; the other three lines: tests the owner asked for, record only)
             at, at2 = (b["s"] or {}).get("at"), (b.get("s2") or {}).get("at")
