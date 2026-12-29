@@ -296,6 +296,10 @@ class CloneV2Gateway:
         """B704: hold / end_hold / cut / resume on one side of the new hedge rule (PAPER only)."""
         return self._paper_call("POST","crypto/cmd",body={"action":"pol","coin":str(coin),"side":str(side),"what":str(what)},timeout=15)
 
+    def crypto_wk_cmd(self, coin, side, what):
+        """B707: open / cut in the weekend tool (PAPER only, its own book)."""
+        return self._paper_call("POST","crypto/cmd",body={"action":"wk","coin":str(coin),"side":str(side),"what":str(what)},timeout=15)
+
     def crypto_settings_patch(self, path, value):
         """B704: one changed setting; the server merges it into what it has (two quick saves no longer wipe each other)."""
         return self._paper_call("POST","crypto/settings-patch",body={"path":str(path),"value":value},timeout=15)

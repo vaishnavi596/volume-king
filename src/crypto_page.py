@@ -30,6 +30,17 @@ GR_FIELDS = [("stop", "स्टॉप %"), ("tgt", "टारगेट %"), ("l
 GR_WHY = {"tp": "टारगेट", "stop": "स्टॉप", "time": "5 दिन पूरे"}
 
 
+WK_COINS_P = ("BTC", "ETH", "SOL")   # B707: the weekend tool's coins (gold lost every time in the study)
+WK_SEEN = {"BTC": "33-39%", "ETH": "57-58%", "SOL": "67%"}   # study 26 Dec, target 1.5 / stop 3, 2025 / 2026
+WK_WHY = {"tp": "लक्ष्य", "stop": "स्टॉप", "sun": "रविवार रात", "hand": "हाथ से"}
+
+
+def wk_money(tgt, stop, size):
+    """B707: the server's sums (fees as in the study): win at the target, loss at the stop, % of targets needed to break even"""
+    win, loss = size * (tgt - 0.07 - 0.02) / 100, size * (stop + 0.07 + 0.08) / 100
+    return round(win, 2), round(loss, 2), round(100 * loss / (win + loss))
+
+
 def _when(t):
     return time.strftime("%d %b %H:%M", time.gmtime((t or 0) + 19800)) if t else "—"
 
@@ -434,7 +445,7 @@ class CryptoPanel:
                             [self.split_pnl(st, view), self.best_worst(st), self.box([self.t("5 तरीकों की तुलना (पीछे चलती है)", 14, c["GOLD"], True)] + rows, pad=8)])
             new = [self.box(top, pad=8), self.dash_tiles(st, view)] + self.capital_box(st) + [self.bot_rows(st, view), pnl, folds]   # B670
         elif k in ("hedge", "metal"):   # B637: one row per coin; a tap opens that coin's own bot (settings, run/stop, averaging boxes)
-            new = ([self.box(stale, pad=8)] if stale else []) + ([self.gold_box(st)] if k == "metal" else []) + [self.hedge_pnl(st)] + self.warn_box(st, view) + [coins, folds]   # B663: warnings once for all coins
+            new = ([self.box(stale, pad=8)] if stale else []) + ([self.gold_box(st)] if k == "metal" else []) + [self.hedge_pnl(st)] + self.warn_box(st, view) + [coins] + ([self.weekend_box(st)] if k == "hedge" else []) + [folds]   # B707   # B663: warnings once for all coins
         elif k == "hset":
             new = [self.box([self.t("हेज सेटिंग • बोट चलते हुए भी बदल सकते हैं", 14, c["GOLD"], True),
                                             self.t("बदलाव अगले ऑर्डर से लागू होगा। लीवरेज सिर्फ़ नई पोज़िशन पर लगेगा, खुली पोज़िशन अपना लीवरेज रखेगी।", 12, c["MUTED"])] + stale, pad=8)]
@@ -1238,6 +1249,131 @@ class CryptoPanel:
             self.snack("कुछ नहीं बदला")
             return
         self.confirm("गोल्ड नियम में %d बदलाव सहेजें? अगले सौदे से लागू। पुराना रिकॉर्ड वैसा ही रहेगा।" % len(pairs), lambda: self.page.run_task(self.patch_many, pairs, "गोल्ड नियम"))
+
+    # ---------- B707 (owner 26 Dec "हाँ, पेपर पर बनाओ"): "शनिवार-रविवार" - a hand tool on the hedge page, PAPER ONLY, its own book and total
+    def wk_chip(self, text, on, fn, col=None):
+        ft, c = self.ft, self.c
+        return ft.Container(content=self.t(text, 13, c["BG"] if on else c["WHITE"], True), bgcolor=(col or c["GOLD"]) if on else c["PANEL2"], padding=ft.padding.symmetric(horizontal=9, vertical=5),
+                            border_radius=6, border=ft.border.all(1, (col or c["GOLD"]) if on else c["BORDER"]), on_click=lambda e: fn())
+
+    def wk_pick(self, coin, sug):
+        p = self.cache.setdefault("wk_pick", {}).setdefault(coin, {})
+        return {"m": p.get("m") or sug or "L", "t": p.get("t", 1.5), "s": p.get("s", 3.0), "z": p.get("z", 100.0)}
+
+    def wk_set(self, coin, key, value):
+        self.cache.setdefault("wk_pick", {}).setdefault(coin, {})[key] = value
+        self.paint()
+        try:
+            self.control.update()
+        except Exception:
+            pass
+
+    def weekend_box(self, st):
+        ft, c = self.ft, self.c
+        w = st.get("weekend")
+        on = bool(isinstance(w, dict) and w.get("on"))
+        head = ft.Row([self.t("शनिवार-रविवार", 16, c["GOLD"], True), self.t("स्विच: " + ("चालू" if on else "बंद"), 13, c["GREEN"] if on else c["MUTED"], True)],
+                      alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+        if not isinstance(w, dict):
+            return self.box([head, self.t("सर्वर अपडेट के बाद दिखेगा", 12, c["MUTED"])], pad=8)
+        hm = lambda x: _when(x) if x else "—"
+        rows = [head, self.t("काग़ज़ी, अपनी अलग किताब • हेज बोट, Demo और रोज़ की सीमा से अलग", 11, c["MUTED"]),
+                self.t(("खिड़की खुली • रविवार 23:55 पर जो खुला है, अपने-आप बंद" if w.get("inside") else "खिड़की %s को खुलेगी (सोमवार 00:00 तक)" % hm(w.get("start"))), 13, c["WHITE"], True),
+                self.t("परख में सिर्फ़ शनिवार सुबह 09:00 पर घुसना दोनों साल टिका", 11, c["MUTED"]),
+                ft.Row([ft.ElevatedButton("बंद करें" if on else "चालू करें", bgcolor=c["RED"] if on else c["GREEN"], color=c["BG"], height=34,
+                                          on_click=lambda e, v=not on: self.ask_wk_switch(v))])]
+        if w.get("last", {}).get("text") and not w["last"].get("ok"):
+            rows.append(self.t("आख़िरी दबाव %s: %s" % (hm(w["last"].get("t")), w["last"]["text"]), 12, c["RED"]))
+        for coin in WK_COINS_P:
+            rows.append(self.wk_card(coin, (w.get("coins") or {}).get(coin) or {}, on, w))
+        hand = [p for p in w.get("pos") or [] if p.get("kind") == "hand"]
+        rows.append(self.t("खुले सौदे (%d)" % len(hand), 14, c["GOLD"], True))
+        for p in hand:
+            long_ = p.get("side") == "L"
+            pn = p.get("pnl")
+            rows.append(ft.Container(content=ft.Column([
+                ft.Row([self.t("%s %s $%g @ %s" % (p.get("coin"), "LONG" if long_ else "SHORT", p.get("size") or 0, _px(p.get("px"))), 13, c["CALL"] if long_ else c["PUT"], True),
+                        self.t("अभी %s" % _m(pn), 14, c["MUTED"] if pn is None else c["GREEN"] if pn >= 0 else c["RED"], True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True),
+                ft.Row([self.t("लक्ष्य %s • स्टॉप %s • %s से" % (_px(p.get("tgt")), _px(p.get("stop")), _when(p.get("t"))), 12, c["MUTED"]),
+                        ft.ElevatedButton("अभी काटें", bgcolor=c["RED"], color=c["BG"], height=32, on_click=lambda e, q=p: self.ask_wk_cut(q))],
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)], spacing=2), padding=6, border_radius=6, bgcolor=c["PANEL2"]))
+        if not hand:
+            rows.append(self.t("कोई खुला सौदा नहीं", 12, c["MUTED"]))
+        tot, th = w.get("tot") or {}, w.get("this") or {}
+        net = float(tot.get("net") or 0)
+        rows.append(ft.Container(content=ft.Column([
+            self.t("शनिवार-रविवार का अपना कुल (हेज बोट से अलग)", 12, c["MUTED"]),
+            self.t("इस वीकेंड %s बंद • %s खुला • अब तक %s (%s वीकेंड, %s सौदे, जीते %s)" % (_m(th.get("closed")), _m(th.get("open")), _m(net), tot.get("wks", 0), tot.get("n", 0), tot.get("win", 0)),
+                   14, c["GREEN"] if net > 0 else c["RED"] if net < 0 else c["WHITE"], True),
+            self.t("लक्ष्य %s • स्टॉप %s • रविवार रात बंद %s%s" % (tot.get("tp", 0), tot.get("stops", 0), tot.get("sun", 0), " (देर से %s)" % tot["late"] if tot.get("late") else ""), 11, c["MUTED"])],
+            spacing=1), padding=6, border_radius=6, bgcolor=c["PANEL2"]))
+        ru = w.get("rule") or {}
+        rpos = [p for p in w.get("pos") or [] if p.get("kind") == "rule"]
+        rl = [self.t("सिर्फ़ रिकॉर्ड: शनिवार 09:00, 200 घंटे की दिशा, लक्ष्य 1.5%, स्टॉप 3%, $100। कोई सौदा नहीं, बस हिसाब, ताकि 6-8 वीकेंड में पता चले।", 11, c["MUTED"])]
+        rl += [self.t("खुला: %s %s @ %s • अभी %s" % (p.get("coin"), "LONG" if p.get("side") == "L" else "SHORT", _px(p.get("px")), _m(p.get("pnl"))), 12, c["WHITE"]) for p in rpos]
+        rl += [self.t("%s %s %s → %s • %s" % (_when(x.get("t0")), x.get("coin"), "LONG" if x.get("side") == "L" else "SHORT", WK_WHY.get(x.get("why"), x.get("why")), _m(x.get("pnl"))), 12,
+                      c["GREEN"] if (x.get("pnl") or 0) > 0 else c["RED"]) for x in reversed(ru.get("recent") or [])]
+        rows.append(self.fold("wk_rule", self.t("नियम की रिकॉर्ड लाइन: %s सौदे • नेट %s • छूटे %s" % (ru.get("n", 0), _m(ru.get("net")), ru.get("miss", 0)), 13, c["GOLD"], True), rl))
+        old = [self.t("%s %s %s %s → %s • %s%s" % (_when(x.get("t0")), x.get("coin"), "LONG" if x.get("side") == "L" else "SHORT", _px(x.get("px")), WK_WHY.get(x.get("why"), x.get("why")),
+                                               _m(x.get("pnl")), " (देर से)" if x.get("late") else ""), 12, c["GREEN"] if (x.get("pnl") or 0) > 0 else c["RED"]) for x in reversed(w.get("recent") or [])]
+        rows.append(self.fold("wk_closed", self.t("बंद सौदे (%d)" % int(tot.get("n") or 0), 13, c["GOLD"], True), old or [self.t("अभी कोई बंद सौदा नहीं", 12, c["MUTED"])]))
+        if w.get("err"):
+            rows.append(self.t("गड़बड़: %s • अपने-आप फिर कोशिश" % w["err"], 11, c["GOLD"]))
+        return ft.Container(content=ft.Column(rows, spacing=4), padding=8, border_radius=8, bgcolor=c["PANEL"], border=ft.border.all(1, c["GOLD"]))
+
+    def wk_card(self, coin, v, on, w):
+        ft, c = self.ft, self.c
+        sug = v.get("sug")
+        pk = self.wk_pick(coin, sug)
+        mode, tgt, stop, size = pk["m"], pk["t"], pk["s"], pk["z"]
+        win, loss, need = wk_money(tgt, stop, size)
+        top = ft.Row([self.t(coin, 15, c["WHITE"], True), self.t(_px(v.get("px")), 14, c.get("LIVE", "#7FD1FF"), True),
+                      self.t(("200 घंटे की औसत %s: भाव %s, सुझाव %s" % (_px(v.get("ma")), "ऊपर" if sug == "L" else "नीचे", "LONG" if sug == "L" else "SHORT")) if sug else "200 घंटे की औसत अभी नहीं", 12, c["MUTED"])],
+                     spacing=8, wrap=True)
+        modes = ft.Row([self.wk_chip(lbl, mode == m, lambda m=m: self.wk_set(coin, "m", m), c["CALL"] if m == "L" else c["PUT"] if m == "S" else None) for m, lbl in (("H", "हेज"), ("L", "LONG"), ("S", "SHORT"))]
+                       + ([self.t("परख में हेज दोनों साल घाटे में", 11, c["RED"])] if mode == "H" else []), spacing=5, wrap=True)
+        nums = ft.Row([self.t("लक्ष्य", 12, c["MUTED"])] + [self.wk_chip("%g%%" % x, tgt == x, lambda x=x: self.wk_set(coin, "t", x)) for x in (1.0, 1.5)]
+                      + [self.t("स्टॉप", 12, c["MUTED"])] + [self.wk_chip("%g%%" % x, stop == x, lambda x=x: self.wk_set(coin, "s", x)) for x in (2.0, 2.5, 3.0)], spacing=5, wrap=True)
+        sizes = ft.Row([self.t("हर ऑर्डर", 12, c["MUTED"])] + [self.wk_chip("$%g" % x, size == x, lambda x=x: self.wk_set(coin, "z", x)) for x in (50.0, 100.0, 200.0, 500.0)], spacing=5, wrap=True)
+        seen = ("परख में आया %s (शनिवार 09:00, 200 घंटे की दिशा)" % WK_SEEN[coin]) if (tgt, stop) == (1.5, 3.0) and mode == sug else "इस चुनाव पर लक्ष्य कितनी बार आया, परख में नहीं देखा"
+        lines = [self.t("लक्ष्य पर %s • स्टॉप पर %s (fees कटकर)%s" % (_m(win), _m(-loss), " • दोनों तरफ़" if mode == "H" else ""), 13, c["WHITE"], True),
+                 self.t("बराबरी को लक्ष्य %d%% बार आना चाहिए • %s" % (need, seen), 11, c["MUTED"])]
+        go = ft.Row([ft.ElevatedButton("खोलें", bgcolor=c["GREEN"] if on and w.get("inside") else c["PANEL2"], color=c["BG"] if on and w.get("inside") else c["MUTED"], height=34,
+                                       on_click=lambda e: self.ask_wk_open(coin, mode, tgt, stop, size, w))], alignment=ft.MainAxisAlignment.END)
+        return ft.Container(content=ft.Column([top, modes, nums, sizes] + lines + [go], spacing=3), padding=6, border_radius=6, bgcolor=c["PANEL2"], border=ft.border.all(1, c["BORDER"]))
+
+    def ask_wk_switch(self, value):
+        self.confirm("शनिवार-रविवार का स्विच चालू करें? सिर्फ़ काग़ज़, अपनी अलग किताब, कोई असली ऑर्डर नहीं।" if value else
+                     "शनिवार-रविवार का स्विच बंद करें? खुले सौदे अपने लक्ष्य, स्टॉप या रविवार 23:55 तक चलेंगे; नया नहीं खुलेगा।",
+                     lambda: self.page.run_task(self.patch_many, [("weekend.on", bool(value))], "शनिवार-रविवार स्विच"))
+
+    def ask_wk_open(self, coin, mode, tgt, stop, size, w):
+        if not w.get("on"):
+            self.snack('पहले ऊपर "चालू करें" दबाएँ')
+            return
+        if not w.get("inside"):
+            self.snack("खिड़की %s को खुलेगी" % _when(w.get("start")))
+            return
+        win, loss, _n = wk_money(tgt, stop, size)
+        name = {"H": "हेज (LONG और SHORT दोनों)", "L": "LONG", "S": "SHORT"}[mode]
+        key = "%x" % time.time_ns()   # the same press sent twice opens once (the server keeps this key)
+        text = "%s %s $%g काग़ज़ पर खोलें?\nलक्ष्य %g%% पर %s • स्टॉप %g%% पर %s%s\nरविवार 23:55 तक न लक्ष्य न स्टॉप, तो उसी भाव पर बंद।" % (
+            coin, name, size, tgt, _m(win), stop, _m(-loss), " (हर तरफ़)" if mode == "H" else "")
+        if mode == "H":
+            text += "\nपरख में हेज जोड़ी दोनों साल घाटे में रही।"
+        self.confirm(text, lambda: self.page.run_task(self.send_wk, coin, mode, "open:%g:%g:%g:%s" % (tgt, stop, size, key)))
+
+    def ask_wk_cut(self, p):
+        self.confirm("%s %s अभी हाथ से काटें? अभी %s पक्का होगा (काग़ज़)।" % (p.get("coin"), "LONG" if p.get("side") == "L" else "SHORT", _m(p.get("pnl"))),
+                     lambda: self.page.run_task(self.send_wk, p.get("coin"), p.get("side"), "cut"))
+
+    async def send_wk(self, coin, side, what):
+        try:
+            out = await asyncio.to_thread(self.gw.crypto_wk_cmd, coin, side, what)
+            self.snack("भेजा • 10 सेकंड में दिखेगा" if out.get("ok") else "नहीं हुआ: %s" % (out.get("detail") or out.get("reason") or "—"))
+        except Exception as exc:
+            self.log_error("crypto_wk_cmd", exc)
+            self.snack("नहीं हुआ: " + type(exc).__name__)
 
     def policy_box(self, r, st):
         """B704 (owner 26 Dec "पूरे क्रिप्टो का एक ही पॉलिसी"): the new hedge rule for this coin - each side's switch (starts OFF), the

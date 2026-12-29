@@ -136,6 +136,7 @@ def clean_settings(s):
     out["coin_fb"] = {c: clean_coin_fb(cf.get(c), out["coins"].get(c, True)) for c in COINS}
     out["policy"] = clean_policy(s.get("policy"), COINS)   # B704: every switch starts OFF
     out["gold_rule"] = gr_clean(s.get("gold_rule"))   # B705
+    out["weekend"] = wk_clean(s.get("weekend"))   # B707: the main switch starts OFF
     return out
 
 
@@ -143,7 +144,7 @@ def patch_settings(saved, path, value):
     """B704: change ONE setting and keep every other one as saved on the server (two quick saves from the phone can no longer wipe each
     other). path = "policy.SOL.L.stop" or a list; only known roots may be changed. Returns the cleaned settings."""
     parts = path.split(".") if isinstance(path, str) else list(path or [])
-    if not parts or parts[0] not in ("policy", "coin_cfg", "coin_fb", "coins", "mode", "running", "main_track", "wallet_side", "fee_pct", "stop_pct", "gold_rule"):
+    if not parts or parts[0] not in ("policy", "coin_cfg", "coin_fb", "coins", "mode", "running", "main_track", "wallet_side", "fee_pct", "stop_pct", "gold_rule", "weekend"):
         raise ValueError("bad path")
     if len(parts) > 6 or any(not isinstance(p, str) or not p or len(p) > 20 for p in parts):
         raise ValueError("bad path")
@@ -203,6 +204,10 @@ def clean_cmd(body):
         if body.get("coin") not in COINS or body.get("side") not in ("L", "S") or body.get("what") not in ("hold", "end_hold", "cut", "resume"):
             raise ValueError("bad press")
         return {"action": "pol", "coin": body["coin"], "side": body["side"], "what": body["what"], "id": "%d" % int(time.time() * 1000), "at": int(time.time())}
+    if act == "wk":   # B707: the owner's press in the weekend tool (paper only)
+        if body.get("coin") not in WK_COINS:
+            raise ValueError("bad press")
+        return dict(wk_parse(body.get("side"), body.get("what")), action="wk", coin=body["coin"], side=body["side"], id="%d" % int(time.time() * 1000), at=int(time.time()))
     if act not in ("start", "stop", "close_all", "reset"):
         raise ValueError("unknown action")
     return {"action": act, "id": "%d" % int(time.time() * 1000), "at": int(time.time())}
@@ -1113,6 +1118,126 @@ def gr_view(g, closed, cfg, px, t, since, err=""):
     return out
 
 
+# ---------------------------------------------------------------- B707: "शनिवार-रविवार" (owner 26 Dec "हाँ, पेपर पर बनाओ"): a hand tool, PAPER ONLY
+# Own book (weekend-trades.jsonl, append only; weekend.json), own total and report line. It never touches the hedge book, a wallet, a daily
+# limit or the Demo, and it has no order code. The owner presses खोलें inside the window (Sat 00:00 to Mon 00:00 IST); stop and target are
+# watched here on the same prices as the paper hedge; whatever is open closes at Sun 23:55 IST (late = at the first price after, marked).
+# Beside it a record-only line does what the study's one lasting rule would do (side by the 200-hour average, Sat 09:00, target 1.5, stop 3).
+WK_COINS = ("BTC", "ETH", "SOL")   # gold lost every time in the study (it does not move at the weekend)
+WK_TGT, WK_STOP, WK_SIZE = (1.0, 1.5), (2.0, 2.5, 3.0), (10.0, 1000.0)
+WK_IN, WK_TP, WK_MK = 0.07, 0.02, 0.08   # % as in the study: entry taker 0.05 + slippage 0.02; target maker 0.02; stop / Sunday / hand cut taker 0.05 + slippage 0.03
+WK_RULE = {"tgt": 1.5, "stop": 3.0, "size": 100.0, "at": 9 * 3600, "late": 1800}   # the study's rule; opens up to 30 min after Sat 09:00, else "missed"
+WK_SHUT = 47 * 3600 + 55 * 60      # Sat 00:00 + 47 h 55 min = Sun 23:55 IST
+WK_LATE = 120                      # closed more than 2 minutes after 23:55 = late (server or prices were away)
+
+
+def wk_clean(p):
+    p = p if isinstance(p, dict) else {}
+    return {"on": bool(p.get("on", False))}   # the main switch starts OFF
+
+
+def wk_bounds(t):
+    """(Sat 00:00, Sun 23:55, Mon 00:00) IST of the weekend t is in, else of the next one"""
+    d = (int(t) + 19800) // 86400
+    wd = (d + 3) % 7   # 0 = Monday (1 Jan 1970 was a Thursday)
+    sat = d - (wd - 5) if wd >= 5 else d + (5 - wd)
+    s0 = sat * 86400 - 19800
+    return s0, s0 + WK_SHUT, s0 + 2 * 86400
+
+
+def wk_ma(h1, t, n=200):
+    """the 200-hour average of closes, finished hours only (as in the study); None while fewer are known"""
+    fin = [b[4] for b in h1 or [] if int(b[0]) + 3600 <= t]
+    return sum(fin[-n:]) / n if len(fin) >= n else None
+
+
+def wk_money(tgt, stop, size):
+    """win at the target and loss at the stop after fees ($), and how often the target must come to break even (%)"""
+    win, loss = size * (tgt - WK_IN - WK_TP) / 100, size * (stop + WK_IN + WK_MK) / 100
+    return round(win, 2), round(loss, 2), round(100 * loss / (win + loss))
+
+
+def wk_parse(side, what):
+    """the phone's press: side H/L/S + "open:<tgt>:<stop>:<size>:<key>", or side L/S/A + "cut" """
+    if what == "cut":
+        if side not in ("L", "S", "A"):
+            raise ValueError("bad press")
+        return {"what": "cut"}
+    p = str(what or "").split(":")
+    if len(p) != 5 or p[0] != "open" or side not in ("H", "L", "S"):
+        raise ValueError("bad press")
+    try:
+        tgt, stop, size = float(p[1]), float(p[2]), float(p[3])
+    except ValueError:
+        raise ValueError("bad press") from None
+    if tgt not in WK_TGT or stop not in WK_STOP or not WK_SIZE[0] <= size <= WK_SIZE[1] or not p[4].isalnum() or len(p[4]) > 24:
+        raise ValueError("bad press")
+    return {"what": "open", "tgt": tgt, "stop": stop, "size": round(size, 2), "k": p[4]}
+
+
+def wk_new(coin, side, px, t, tgt, stop, size, kind, s0):
+    k = 1 if side == "L" else -1
+    return {"id": "%s%s%s%d" % ("R" if kind == "rule" else "H", coin, side, int(t)), "coin": coin, "side": side, "kind": kind, "wk": s0, "t": int(t),
+            "px": px, "tgt": round(px * (1 + k * tgt / 100), 6), "stop": round(px * (1 - k * stop / 100), 6), "tgt_pct": tgt, "stop_pct": stop,
+            "size": size, "fund": 0.0, "best": 0.0, "worst": 0.0}
+
+
+def wk_pnl(po, px, why="mk"):
+    """net % and $ if it closed at px now (fees of that exit, funding paid so far)"""
+    k = 1 if po["side"] == "L" else -1
+    net = (px / po["px"] - 1) * 100 * k - WK_IN - (WK_TP if why == "tp" else WK_MK)
+    return net, net * po["size"] / 100 + po.get("fund", 0.0)
+
+
+def wk_check(po, px, t):
+    """None, or (exit price, why) for one price: past the stop = closed at that price in full (a jump counts whole); the target = at the target"""
+    k = 1 if po["side"] == "L" else -1
+    mv = (px / po["px"] - 1) * 100 * k
+    po["best"], po["worst"] = max(po["best"], round(mv, 3)), min(po["worst"], round(mv, 3))
+    if t >= po["wk"] + WK_SHUT:
+        return px, "sun"
+    if (px - po["stop"]) * k <= 0:
+        return px, "stop"
+    if (px - po["tgt"]) * k >= 0:
+        return po["tgt"], "tp"
+    return None
+
+
+def wk_close(po, px, t, why):
+    net, pnl = wk_pnl(po, px, why)
+    late = why == "sun" and t - (po["wk"] + WK_SHUT) > WK_LATE
+    return dict({x: po[x] for x in ("id", "coin", "side", "kind", "wk", "px", "tgt", "stop", "tgt_pct", "stop_pct", "size", "fund", "best", "worst")},
+                rec="close", t0=po["t"], t=int(t), exit=round(px, 6), why=why, late=late, net=round(net, 4), pnl=round(pnl, 4))
+
+
+WK_KEEP = ("id", "coin", "side", "kind", "wk", "t0", "px", "t", "exit", "why", "late", "net", "pnl", "size")
+
+
+def wk_rows(path):
+    """the record file read once at start (the file is the truth, never rewritten): closed trades and every id written"""
+    closed, ids = [], set()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    r = json.loads(ln)
+                    ids.add((r["rec"], r["id"]))
+                    if r["rec"] == "close":
+                        closed.append({x: r.get(x) for x in WK_KEEP})
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        pass
+    return closed, ids
+
+
+def wk_sum(rows):
+    n = len(rows)
+    return {"n": n, "win": sum(1 for r in rows if (r.get("pnl") or 0) > 0), "net": round(sum(r.get("pnl") or 0 for r in rows), 2),
+            "tp": sum(1 for r in rows if r.get("why") == "tp"), "stops": sum(1 for r in rows if r.get("why") == "stop"),
+            "sun": sum(1 for r in rows if r.get("why") == "sun"), "late": sum(1 for r in rows if r.get("late")), "wks": len({r.get("wk") for r in rows})}
+
+
 def http_json(path, params=None, timeout=15):
     url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
     req = urllib.request.Request(url, headers={"User-Agent": "botking-crypto/1", "Accept": "application/json"})
@@ -1221,6 +1346,12 @@ class Engine:
         self.gr, self.gr_since = gs.get("g") if isinstance(gs.get("g"), dict) else None, gs.get("since") or int(self.now())
         self.gr_closed, self.gr_ids = gr_rows(os.path.join(self.dir, "gold-trades.jsonl"))
         self.gr_try, self.gr_tries, self.gr_err = 0, 0, ""
+        ws = _read(os.path.join(self.dir, "weekend.json"), {}) or {}   # B707: the weekend tool's own state and record files
+        self.wk_pos = {k: v for k, v in (ws.get("pos") or {}).items() if isinstance(v, dict)}
+        self.wk_keys, self.wk_fund_at = list(ws.get("keys") or [])[-50:], ws.get("fund_at") or int(self.now())
+        self.wk_since = ws.get("since") or int(self.now())
+        self.wk_closed, self.wk_ids = wk_rows(os.path.join(self.dir, "weekend-trades.jsonl"))
+        self.wk_err, self.wk_last = "", ws.get("last") or {}
         self.sig3_last, self.sig_wait = {}, []   # B690: last 3-of-4 signal per coin; signals waiting for their 1 h / 4 h price
         if getattr(self, "votes_new", False) and st:
             self.note("1 और 4 घंटे के वोट अब से सही कैंडल पर")
@@ -1616,6 +1747,17 @@ class Engine:
     def apply_one(self, cmd):
         self.last_cmd = cmd.get("id")
         act = cmd.get("action")
+        if act == "wk":   # B707: open / cut in the weekend tool; a refusal goes back to the page
+            why = ""
+            try:
+                why = self.wk_press(cmd, self.now()) or ""
+            except ValueError as exc:
+                why = str(exc)
+            self.wk_last = {"t": int(self.now()), "ok": not why, "text": why or ("%s %s" % (cmd.get("coin"), "खुला" if cmd.get("what") == "open" else "कटा"))}
+            self.wk_save()
+            if why:
+                raise ValueError(why)
+            return
         if act == "pol":   # B704: hold / end hold / cut / resume on one side of the new rule; a refusal goes back to the page
             c, sd_ = cmd.get("coin"), cmd.get("side")
             sd = self.sides.get("%s|%s|%s" % (POLICY_TRACK, c, sd_))
@@ -1801,6 +1943,7 @@ class Engine:
               "ram": {"avail": avail, "rss": rss_mb(), "pauses": self.pauses, "gap_min": self.gap_min, "gap_trades": self.gap_trades},
               "feed_age": int(t - self.feed_ok_at) if self.feed_ok_at else None, "err": self.err, "last_err": self.last_err,
               "coins": coins, "tracks": tracks, "mine": mine, "policy": pt, "gold_rule": gr_view(self.gr, self.gr_closed, self.settings["gold_rule"], (self.tick.get("GOLD") or {}).get("px"), t, self.gr_since, self.gr_err),
+              "weekend": self.wk_view(t),
               "filter3": f3, "fb_lines": lines, "shadow": acc, "votes_ok_since": self.votes_ok_since, "pressed": self.pressed, "settings": self.settings, "events": list(self.events), "live_orders": False,
               "recent": keep_recent(self.recent, 60), "pause": self.pause_info}
         st["lines"] = report_lines(st)
@@ -1817,6 +1960,122 @@ class Engine:
                                                            "lines_since": self.lines_since, "shadow_day": self.shadow_day,
                                                            "votes_ok_since": self.votes_ok_since})
             self.last_save = t
+
+    # -- B707: the weekend tool
+    def wk_px(self, c, t):
+        tk = self.tick.get(c) or {}
+        return tk.get("px") if tk.get("px") and t - tk.get("t", 0) < 60 else None
+
+    def wk_save(self):
+        _write(os.path.join(self.dir, "weekend.json"), {"since": self.wk_since, "pos": self.wk_pos, "keys": self.wk_keys[-50:], "fund_at": self.wk_fund_at, "last": self.wk_last})
+
+    def wk_write(self, rows):
+        """record first (append only), then the state; a row already in the file is never written twice (a restart between the two)"""
+        rows = [r for r in rows if (r["rec"], r["id"]) not in self.wk_ids]
+        if rows:
+            _append_lines(os.path.join(self.dir, "weekend-trades.jsonl"), rows)
+        for r in rows:
+            self.wk_ids.add((r["rec"], r["id"]))
+            if r["rec"] == "close":
+                self.wk_closed.append({x: r.get(x) for x in WK_KEEP})
+        self.wk_save()
+
+    def wk_press(self, cmd, t):
+        c, sd = cmd["coin"], cmd["side"]
+        if cmd["what"] == "cut":   # works at any time, switch on or off
+            keys = [k for k in ("%s|L" % c, "%s|S" % c) if k in self.wk_pos and (sd == "A" or k.endswith("|" + sd))]
+            if not keys:
+                return "खुला सौदा नहीं"
+            px = self.wk_px(c, t)
+            if not px:
+                return "भाव पुराना, कुछ देर बाद दबाएँ"
+            rows = [wk_close(self.wk_pos.pop(k), px, t, "hand") for k in keys]
+            self.wk_write(rows)
+            self.note("वीकेंड %s हाथ से कटा %+.2f" % (c, sum(r["pnl"] for r in rows)))
+            return ""
+        if cmd["k"] in self.wk_keys:   # the same press twice (a double tap, a resend) opens once
+            return ""
+        if not self.settings["weekend"]["on"]:
+            return "शनिवार-रविवार का स्विच बंद है"
+        s0, shut, _m0 = wk_bounds(t)
+        if not s0 <= t < shut:
+            return "खिड़की %s को 00:00 पर खुलेगी" % datetime.fromtimestamp(s0, IST).strftime("%d-%m")
+        sides = ["L", "S"] if sd == "H" else [sd]
+        busy = [s for s in sides if "%s|%s" % (c, s) in self.wk_pos]
+        if busy:
+            return "%s %s पहले से खुला" % (c, "LONG" if busy[0] == "L" else "SHORT")
+        px = self.wk_px(c, t)
+        if not px:
+            return "भाव पुराना, कुछ देर बाद दबाएँ"
+        rows = []
+        for s in sides:
+            po = wk_new(c, s, px, t, cmd["tgt"], cmd["stop"], cmd["size"], "hand", s0)
+            po["mode"] = sd
+            self.wk_pos["%s|%s" % (c, s)] = po
+            rows.append(dict(po, rec="open", key=cmd["k"]))
+        self.wk_keys = (self.wk_keys + [cmd["k"]])[-50:]
+        self.wk_write(rows)
+        self.note("वीकेंड %s %s $%g खुला" % (c, {"H": "हेज", "L": "LONG", "S": "SHORT"}[sd], cmd["size"]))
+        return ""
+
+    def wk_step(self, t):
+        """every pass, no request of its own: funding, stop / target / Sunday 23:55 on fresh prices, and the Sat 09:00 rule line"""
+        rows, (s0, shut, _m0), keep = [], wk_bounds(t), False
+        slot = int(t // 28800)   # funding as the paper hedge: 00:00 / 08:00 / 16:00 UTC, longs pay a positive rate
+        if slot != int(self.wk_fund_at // 28800):
+            self.wk_fund_at, keep = int(t), True
+            for po in self.wk_pos.values():
+                fr = (self.tick.get(po["coin"]) or {}).get("fund")
+                if fr is not None:
+                    px = self.wk_px(po["coin"], t) or po["px"]
+                    po["fund"] = round(po["fund"] - po["size"] / po["px"] * px * fr / 100 * (1 if po["side"] == "L" else -1), 6)
+        for key, po in list(self.wk_pos.items()):
+            px = self.wk_px(po["coin"], t)
+            hit = wk_check(po, px, t) if px else None
+            if hit:
+                rows.append(wk_close(self.wk_pos.pop(key), hit[0], t, hit[1]))
+        at = s0 + WK_RULE["at"]
+        if at <= t < shut and at + WK_RULE["late"] >= self.wk_since:   # a weekend that began before this tool came in is left out
+            for c in WK_COINS:
+                rid = "R%s%d" % (c, s0)
+                if ("open", rid) in self.wk_ids or ("miss", rid) in self.wk_ids:
+                    continue
+                px, ma = self.wk_px(c, t), wk_ma(self.h1.get(c), t)
+                if t - at > WK_RULE["late"]:   # the server or the prices were away at 09:00: counted as missed, never opened late
+                    rows.append({"rec": "miss", "id": rid, "kind": "rule", "coin": c, "wk": s0, "t": int(t), "why": "late" if px else "no price"})
+                elif px and ma:
+                    po = wk_new(c, "L" if px > ma else "S", px, t, WK_RULE["tgt"], WK_RULE["stop"], WK_RULE["size"], "rule", s0)
+                    po["id"], po["ma"] = rid, round(ma, 4)
+                    self.wk_pos["R" + c] = po
+                    rows.append(dict(po, rec="open"))
+        if rows:
+            self.wk_write(rows)
+            for r in rows:
+                if r["rec"] == "close":
+                    self.note("वीकेंड %s%s %s %+.2f%s" % ("नियम " if r["kind"] == "rule" else "", r["coin"], r["why"], r["pnl"], " देर से" if r.get("late") else ""))
+        elif keep or (self.wk_pos and int(t) % 300 < 10):
+            self.wk_save()   # funding, best / worst kept now and then
+
+    def wk_view(self, t):
+        """what the phone's weekend part shows"""
+        s0, shut, m0 = wk_bounds(t)
+        coins = {}
+        for c in WK_COINS:
+            px, ma = self.wk_px(c, t), wk_ma(self.h1.get(c), t)
+            coins[c] = {"px": px, "ma": round(ma, 4) if ma else None, "sug": ("L" if px > ma else "S") if px and ma else None}
+        pos = []
+        for key, po in sorted(self.wk_pos.items()):
+            px = self.wk_px(po["coin"], t)
+            net, pnl = wk_pnl(po, px) if px else (None, None)
+            pos.append(dict({x: po.get(x) for x in ("id", "coin", "side", "kind", "mode", "t", "px", "tgt", "stop", "tgt_pct", "stop_pct", "size", "fund")},
+                            key=key, now=px, net=round(net, 3) if net is not None else None, pnl=round(pnl, 2) if pnl is not None else None))
+        hand = [r for r in self.wk_closed if r.get("kind") == "hand"]
+        rule = [r for r in self.wk_closed if r.get("kind") == "rule"]
+        open_h = [p["pnl"] for p in pos if p["kind"] == "hand" and p["pnl"] is not None]
+        return {"on": self.settings["weekend"]["on"], "inside": s0 <= t < shut, "start": s0, "shut": shut, "end": m0, "since": self.wk_since, "coins": coins,
+                "pos": pos, "tot": wk_sum(hand), "this": {"closed": round(sum(r["pnl"] or 0 for r in hand if r.get("wk") == s0), 2), "open": round(sum(open_h), 2), "n_open": len(open_h)},
+                "rule": dict(wk_sum(rule), miss=sum(1 for r, _i in self.wk_ids if r == "miss"), recent=rule[-6:]),
+                "recent": hand[-10:], "last": self.wk_last, "err": self.wk_err}
 
     def gold_step(self, t):
         """B705: once per finished 15-minute candle one small request (normally 1 candle, 400 at the very first start; after an outage the
@@ -1924,6 +2183,10 @@ class Engine:
                 self.gold_step(t)
             except Exception as exc:
                 self.gr_err = "%s %s" % (type(exc).__name__, str(exc)[:60])
+            try:   # B707: the weekend tool never stops anything else either
+                self.wk_step(t)
+            except Exception as exc:
+                self.wk_err = "%s %s" % (type(exc).__name__, str(exc)[:60])
         except Exception as exc:
             self.err += 1
             self.last_err = "%s %s" % (type(exc).__name__, str(exc)[:80])
@@ -2030,9 +2293,23 @@ def report_lines(st):
             tt.get("worst"), tt.get("tp", 0), tt.get("stops", 0), tt.get("time", 0), gr.get("miss", 0), "|गड़बड़ " + gr["err"] if gr.get("err") else ""))
         for r in (gr.get("recent") or [])[-3:]:
             out.append("CG+|%s %s %.2f > %s %.2f|%s|%+.2f%%" % (hm(r["t0"]), r["side"], r["px"], hm(r["t"]), r["exit"], r["why"], r["net"]))
+    wk = st.get("weekend") or {}
+    if wk:   # B707: the weekend tool (paper, own book)
+        tt, ru, th, hm = wk.get("tot") or {}, wk.get("rule") or {}, wk.get("this") or {}, lambda x: datetime.fromtimestamp(x, IST).strftime("%d-%m %H:%M")
+        out.append("CW|%s|%s|खुले %d|इस वीकेंड बंद %+.2f खुला %+.2f|कुल %+.2f सौदे %s जीत %s वीकेंड %s|TP %s ST %s रवि %s देर %s|नियम %+.2f सौदे %s जीत %s छूटे %s%s" % (
+            "चालू" if wk.get("on") else "बंद", "खिड़की खुली" if wk.get("inside") else "खिड़की " + hm(wk["start"]) if wk.get("start") else "-",
+            len(wk.get("pos") or []), th.get("closed") or 0, th.get("open") or 0, tt.get("net") or 0, tt.get("n", 0), tt.get("win", 0), tt.get("wks", 0),
+            tt.get("tp", 0), tt.get("stops", 0), tt.get("sun", 0), tt.get("late", 0), ru.get("net") or 0, ru.get("n", 0), ru.get("win", 0), ru.get("miss", 0),
+            "|गड़बड़ " + wk["err"] if wk.get("err") else ""))
+        for p in wk.get("pos") or []:
+            out.append("CW+|%s %s %s %s @%s TG %s ST %s अभी %s" % ("नियम" if p["kind"] == "rule" else "हाथ", p["coin"], p["side"], p["size"], _r6(p["px"]), _r6(p["tgt"]), _r6(p["stop"]), p.get("pnl")))
     if st.get("last_err"):
         out.append("CE|" + st["last_err"][:120])
     return out
+
+
+def _r6(x):
+    return ("%.6g" % x) if isinstance(x, (int, float)) else "-"
 
 
 def main():
