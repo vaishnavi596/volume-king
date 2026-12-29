@@ -64,6 +64,13 @@ auto = app.state.auto_bot   # B709: the 1-3-6 lots - the paper word, and the swi
 r0 = c.get("/clone-v2/auto/config", headers=h).json()
 save = lambda **k: c.post("/clone-v2/auto/config", headers=h, json=dict({"enabled": True, "rules": [{"name": "NIFTY", "start": "09:20", "end": "15:15"}]}, **k)).json()["lots136"]
 out["l136"] = (auto.deps["paper_only"]() is True, r0["lots136"], save(), save(lots136=False), save(), save(lots136=True), c.get("/clone-v2/auto/status", headers=h).json()["l136"]["on"])
+hold = lambda on: c.post("/clone-v2/auto/hold", headers=h, json={"on": on})   # B710: Home's stop for today; B711: the switch of the three-loss stop
+book = lambda: c.get("/clone-v2/paper/book", headers=h).json()
+b0, h1, b1 = book(), hold(True).json(), book()
+out["hold"] = (b0["bot_day"]["held"], h1["held"]["net"] is not None, b1["bot_day"]["held"] == h1["held"], hold(False).json()["held"], c.post("/clone-v2/auto/hold", json={"on": True}).status_code,
+               all("bot" in o and "step" in o and "lots" in o for o in b1["orders"]), r0["stop3"])
+save3 = c.post("/clone-v2/auto/config", headers=h, json={"enabled": True, "rules": [{"name": "NIFTY", "start": "09:20", "end": "15:15"}], "stop3": False}).json()
+out["stop3"] = (save3["stop3"], save3["lots136"])
 out["files"] = sorted(f for f in os.listdir(os.path.dirname(os.environ["BOTKING_PAPER_STATE_FILE"])) if "paper" in f)
 print("OUT" + json.dumps(out))
 sys.stdout.flush()
@@ -91,6 +98,9 @@ class Gateway(unittest.TestCase):
         self.assertIn(o["noauth"], (401, 403))
         self.assertIn("paper.json.m931.json", o["files"])
         self.assertEqual(o["l136"], [True, True, True, False, False, True, True])
+        self.assertEqual(o["hold"][:4] + o["hold"][5:], [None, True, True, None, True, True])
+        self.assertIn(o["hold"][4], (401, 403))
+        self.assertEqual(o["stop3"], [False, True])
         self.assertEqual(o["five"], [1, 1, 1, True, "रोज़ के 5"])
         self.assertEqual(o["five_hand"], ["CLOSED", 1])
         self.assertEqual(o["five_card"], [5, "wait", 0, False])

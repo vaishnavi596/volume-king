@@ -96,6 +96,7 @@ class World(unittest.TestCase):
 
 class Chain(World):
     def test_loss_3_loss_6_then_back_to_1(self):
+        self.bot.cfg["stop3"] = False   # B711 ends the day here; without it the count goes on
         self.assertEqual([self.go("NIFTY", w) for w in (True, False, False, False, True, False, True, False, False, True, True)], [1, 1, 3, 6, 1, 1, 3, 1, 3, 6, 1])
         rows = [(x["st"]["k"], x["st"]["c"], x["lots"]) for x in self.bot.state["journal"]]
         self.assertEqual(rows, [(1, None, 1), (1, "2912-1", 1), (2, "2912-1", 3), (3, "2912-1", 6), (1, None, 1), (1, "2912-2", 1), (2, "2912-2", 3), (1, "2912-3", 1), (2, "2912-3", 3), (3, "2912-3", 6), (1, None, 1)])

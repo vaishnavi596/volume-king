@@ -124,7 +124,7 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","morning/skip","crypto/state","crypto/settings","crypto/cmd","crypto/settings-patch","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys","delta-demo/keys-remove","delta-rules/state","delta-rules/cmd")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B677: Delta TESTNET demo; B693: Delta rules
+        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","auto/hold","morning/skip","crypto/state","crypto/settings","crypto/cmd","crypto/settings-patch","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys","delta-demo/keys-remove","delta-rules/state","delta-rules/cmd")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B677: Delta TESTNET demo; B693: Delta rules
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
@@ -390,6 +390,10 @@ class CloneV2Gateway:
     def auto_take(self, name, mode=None):
         """B346: one tap on the pick board - the server bot opens that row's PAPER trade with its own lots / stop / target and manages the exit."""
         return self._paper_call("POST","auto/take",body=({"name":str(name),"mode":mode} if mode in ("now","wait") else {"name":str(name)}))
+
+    def auto_hold(self, on):
+        """B710: stop the bot's new PAPER trades for today, or let it take them again."""
+        return self._paper_call("POST","auto/hold",body={"on":bool(on)})
 
     def morning_skip(self, name, on=True):
         """B667: take one name off (or back on) the ready list of the coming morning."""

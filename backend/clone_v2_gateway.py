@@ -1652,9 +1652,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         book = paper.orders(day)
         try:   # B347: every order says whether the auto-bot or the owner's hand placed it (phone shows them apart)
             _ids = set(app.state.auto_bot.taken_ids())   # B644: never waits > 2 s for the bot's lock (phone TIMEOUTs 10:49-12:09)
+            _steps = app.state.auto_bot.step_ids()   # B710: which of them the 1-3-6 rule took with 3 or 6 lots
             for _o in (book.get("orders") or []):
                 if isinstance(_o, dict):
                     _o["bot"] = _o.get("id") in _ids
+                    _o["step"] = _steps.get(_o.get("id"), 0)
+            book["bot_day"] = app.state.auto_bot.hold_view()   # B710: the stop button of Home's top card
         except Exception:
             pass
         return paper_json(book)
@@ -4299,10 +4302,15 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except Exception:
             return None
 
+    def auto_day_total():
+        """B710: the day's result counted as on Home: closed trades after costs + the running ones."""
+        return sum((o.get("net_pnl") if isinstance(o.get("net_pnl"), (int, float)) else o.get("pnl") or 0) if o.get("status") == "CLOSED" else (o.get("floating_pnl") or 0)
+                   for o in paper.orders().get("orders") or [] if o.get("status") in ("OPEN", "CLOSED"))
+
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
-                    "plan": auto_plan, "tag": auto_tag, "paper_only": auto_paper_only, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
+                    "plan": auto_plan, "tag": auto_tag, "paper_only": auto_paper_only, "day_total": auto_day_total, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "edit_levels": lambda pid, ch: paper.edit_levels(pid, ch), "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "sig_px": paper.set_sig, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
                     "fresh": auto_fresh, "want_fresh": auto_want, "px_src": auto_px_src, "delta": auto_delta,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
@@ -4323,6 +4331,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         rules: List[AutoRuleIn] = []
         carry: Optional[bool] = None
         lots136: Optional[bool] = None   # B709: 1-3-6 lots on / off; an app that does not know it changes nothing
+        stop3: Optional[bool] = None     # B711: no new trade today after a lost 1-3-6 chain
     globals()['AutoConfigIn'] = AutoConfigIn
 
     @app.get("/clone-v2/auto/config")
@@ -4334,7 +4343,20 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def auto_config_set(body: AutoConfigIn, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         try:
-            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry, body.lots136))
+            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry, body.lots136, body.stop3))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    class AutoHoldIn(BaseModel):
+        on: bool
+    globals()['AutoHoldIn'] = AutoHoldIn
+
+    @app.post("/clone-v2/auto/hold")
+    def auto_hold(body: AutoHoldIn, x_botking_key: Optional[str] = Header(default=None)):
+        """B710: no new automatic trade today / take trades again. Paper bot only; the open trades and the permanent switch are not touched."""
+        authorized(x_botking_key)
+        try:
+            return paper_json(auto.set_hold(body.on))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 

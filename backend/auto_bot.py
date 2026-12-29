@@ -277,7 +277,7 @@ DAY_LINES_FROM = "2026-12-28"   # B683: all four lines count from Monday 28 Dec
 WIDE_STOP, WIDE_MARKS = 15.0, (-7, -10, -12, -15, 5)   # B667 (owner 23 Dec 14:38 "सीधा 15% और 5%"): the wide-stop record and the levels whose first touch is kept
 FIVE_S, FIVE_FRESH_S, FIVE_NO_BID_S = 300, 5.0, 30   # B673 (owner 24 Dec 11:34 "हाँ, रिकॉर्ड में जोड़ो"): the X5 record leaves 5 minutes after the entry; a quote older than 5 s is not taken; no buyer's price for 30 s more -> the last traded price
 TEN_STOP, TEN_TARGET, TEN_MARKS = 10.0, 7.0, (-7, 5, 7)   # B674 (owner 24 Dec 11:50 "दोनों रिकॉर्ड करो"): one followed record (S10) gives two lines - stop 10 / target 7, and stop 10 / target 5 from its first +5% touch
-PLAIN_KINDS = ("I5", "RD", "RX", "S15", "X5", "S10", "L3")   # B667: records with nothing but stop, target and 15:15, followed every 3 s
+PLAIN_KINDS = ("I5", "RD", "RX", "S15", "X5", "S10", "L3", "HD")   # B667: records with nothing but stop, target and 15:15, followed every 3 s
 TWIN_KEEP = int(os.environ.get("BOTKING_TWIN_KEEP", "1200"))   # B668 (owner 23 Dec): was 400 - a busy day (53 trades by 12:37 x ~8 shadows) filled it by noon and the day's K lines lost the morning
 
 
@@ -1076,7 +1076,7 @@ class AutoBot:
         self.lock = threading.Lock()
         self._rc = {}   # B644: last good answer of each phone read (board, picks, cfg, status, ids) - used while step() holds the lock
         self._rechk = False   # B570: True while fresh_recheck() re-runs one held name (no shadow records, no tape row)
-        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True, "lots136": True}
+        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True, "lots136": True, "stop3": True}
         self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": [], "pool": {}}
         self.pool_hist = {}
         self._pool_last = 0.0
@@ -1782,7 +1782,7 @@ class AutoBot:
         finally:
             self.lock.release()
 
-    def set_config(self, enabled, max_day, max_open, rules, carry=None, lots136=None):
+    def set_config(self, enabled, max_day, max_open, rules, carry=None, lots136=None, stop3=None):
         if not isinstance(enabled, bool):
             raise ValueError("चालू/बंद सही नहीं")
         if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 200:   # B380 (owner 03 Dec 14:50): paper only - up to 200 a day so the whole day can be analysed
@@ -1797,7 +1797,10 @@ class AutoBot:
             self.cfg = {"enabled": enabled, "max_day": max_day, "max_open": max_open, "rules": cleaned,
                         "morning": dict(self.cfg.get("morning") or MORNING_DEFAULT), "pool": dict(self.cfg.get("pool") or POOL_DEFAULT),
                         "carry": (carry if isinstance(carry, bool) else self.cfg.get("carry", True)),
-                        "lots136": (lots136 if isinstance(lots136, bool) else self.cfg.get("lots136", True))}
+                        "lots136": (lots136 if isinstance(lots136, bool) else self.cfg.get("lots136", True)),
+                        "stop3": (stop3 if isinstance(stop3, bool) else self.cfg.get("stop3", True))}
+            if (self.held() or {}).get("why") == "3L" and not (self.cfg["lots136"] and self.cfg["stop3"]):
+                self._free(int(self.clock()))   # B711: the rule that stopped the day was switched off
             if self.cfg["lots136"] and not _was136:
                 self.state["l136_from"] = int(self.clock())   # B709: switched on again = a fresh count
             if self.cfg["lots136"] != _was136:
@@ -1814,7 +1817,7 @@ class AutoBot:
         try:
             out_ = {"enabled": self.cfg["enabled"], "day": self.state["day"], "trades_today": len(self.state["taken"]),
                     "max_day": self.cfg["max_day"], "max_open": self.cfg["max_open"], "names": json.loads(json.dumps(self.state["status"], default=str)),
-                    "log": list(self.state["log"]), "paper_only": True, "l136": self._step_view(self.clock())}
+                    "log": list(self.state["log"]), "paper_only": True, "l136": self._step_view(self.clock()), "hold": self.hold_view()}
             self._rc["status"] = out_
             return out_
         finally:
@@ -1828,6 +1831,17 @@ class AutoBot:
         try:
             out_ = [t.get("id") for t in self.state.get("taken", [])]
             self._rc["ids"] = out_
+            return out_
+        finally:
+            self.lock.release()
+
+    def step_ids(self):
+        """B710: {trade id: 2 or 3} of the raised 1-3-6 trades (2 = after one loss, 3 = after two) for the card's badge; the last answer while step() holds the lock."""
+        if not self.lock.acquire(timeout=READ_WAIT_S):
+            return dict(self._rc.get("steps") or {})
+        try:
+            out_ = {j["id"]: j["st"]["k"] for j in self.state.get("journal", [])[-200:] if (j.get("st") or {}).get("k", 1) > 1}
+            self._rc["steps"] = out_
             return out_
         finally:
             self.lock.release()
@@ -3720,6 +3734,10 @@ class AutoBot:
                 self._jtick(open_ids, now)
             except Exception:
                 pass
+            try:
+                self._chain_stop(now)   # B711
+            except Exception:
+                pass
             rules_now = self._active_rules()
             keep = {r["name"] for r in rules_now} | {t["name"] for t in mine_open}
             for stale in [k for k in self.state["status"] if k not in keep]:   # B332: a name that left the pool must not keep an old 'एक साथ N सौदे खुले'
@@ -3760,6 +3778,97 @@ class AutoBot:
             except Exception:
                 pass
             self._save()
+
+    # ---- B710: the owner's stop for the rest of the day ----
+    def held(self, now=None):
+        """Today's stop ({"d", "t", "net"}) or None. It is bound to the date, so it ends by itself with the day."""
+        h = self.state.get("hold")
+        return h if isinstance(h, dict) and h.get("d") == datetime.fromtimestamp(now or self.clock(), IST).date().isoformat() else None
+
+    def _stop_day(self, now, why=None, net=None):
+        """Under the lock: today's stop, by the owner's press or (why "3L") by the third loss of a 1-3-6 chain."""
+        if net is None:
+            try:   # the day's result at that moment, counted as on Home
+                net = self.deps["day_total"]() if self.deps.get("day_total") else None
+            except Exception:
+                net = None
+        net = round(float(net)) if isinstance(net, (int, float)) and not isinstance(net, bool) and net == net else None
+        day = datetime.fromtimestamp(now, IST).date().isoformat()
+        self.state["hold"] = {"d": day, "t": int(now), "net": net, **({"why": why} if why else {})}
+        self.state["holds"] = (self.state.get("holds") or [])[-199:] + [{"d": day, "t": int(now), "on": True, "net": net, **({"why": why} if why else {})}]   # which days were cut short, for the studies
+        self._log("1-3-6 में लगातार 3 हार: आज नए सौदे नहीं" if why == "3L" else "आज के लिए रोका: नए सौदे नहीं")
+        if self.deps.get("cancel_pending"):   # an order still waiting for its price would be a new trade
+            for t in self.state["taken"]:
+                if t.get("wait") and not t.get("filled") and not t.get("closed_by_bot"):
+                    try:
+                        if self.deps["cancel_pending"](t["id"], "BOT_HOLD"):
+                            t["closed_by_bot"] = True
+                    except Exception:
+                        pass
+
+    def _free(self, now):
+        """Under the lock: takes trades again. A chain that was lost before this moment never stops the day a second time; after a "3L" stop the count begins anew at 1 lot."""
+        h = self.held(now) or {}
+        self.state["hold"], self.state["hold_free"] = None, int(now)
+        if h.get("why") == "3L":
+            self.state["l136_from"] = int(now)
+        self.state["holds"] = (self.state.get("holds") or [])[-199:] + [{"d": h.get("d"), "t": int(now), "on": False}]
+        self._log("फिर चालू: नए सौदे लेगा")
+
+    def _chain_stop(self, now):
+        """B711 (owner 29 Dec 11:36 "हाँ, बनवा दो"): a whole 1-3-6 chain lost = no new trade today. The third trade counts by its step, whatever the money limit left of its
+        6 lots, and a loss is what the count itself calls one (net 0 or less after costs). Read from the journal, so a restart in between changes nothing."""
+        if self.cfg.get("stop3", True) is not True or not self._step_ok() or self.held(now):
+            return self.held(now)
+        day0 = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        since = max(day0, self.state.get("hold_free") or 0, self.state.get("l136_from") or 0)
+        if any(r["k"] >= len(STEP_LOTS) and r["t"] >= day0 and r["x"] is not None and isinstance(r["x"][1], (int, float)) and r["x"][1] <= 0 and r["x"][0] > since for r in self._step_rows(now)):
+            self._stop_day(now, "3L")
+        return self.held(now)
+
+    def set_hold(self, on):
+        """B710 (owner 29 Dec 11:08 "आदमी उसको स्टॉप कर दे कि दूसरा कोई सौदा नहीं ले"): no NEW trade of the bot's own today. Open trades keep their stop, target and
+        15:15; the switch on the Options page is not touched and stays the stronger one. Saved at once, so a restart keeps it."""
+        if not isinstance(on, bool):
+            raise ValueError("रोकें / चालू सही नहीं")
+        with self.lock:
+            now = self.clock()
+            if not self.cfg["enabled"]:
+                raise ValueError("ऑटो-बोट ऑप्शन पेज से बंद है")
+            cur = self.held(now)
+            if on != bool(cur):
+                self._stop_day(now) if on else self._free(now)
+                self._save()
+        return self.hold_view()
+
+    def hold_view(self):
+        """For Home, without the lock: is the bot on, does it still take trades at this hour, today's stop, and what it would have done after it (record only)."""
+        now = self.clock()
+        ist = datetime.fromtimestamp(now, IST)
+        h = self.held(now)
+        out = {"on": bool(self.cfg.get("enabled")), "hours": bool(not nse_day_off(ist) and ist.hour * 60 + ist.minute < 15 * 60 + 15), "held": {"t": h["t"], "net": h.get("net"), **({"why": h["why"]} if h.get("why") else {})} if h else None}
+        ws = [w for w in list(self.state.get("twins") or []) if w.get("kind") == "HD" and w.get("entry") and datetime.fromtimestamp(w["t"], IST).date() == ist.date()]
+        if ws:
+            done = [w["exit"]["pnl"] for w in ws if isinstance((w.get("exit") or {}).get("pnl"), (int, float))]
+            out["after"] = {"n": len(ws), "open": len(ws) - len(done), "net": round(sum(done))}
+        return out
+
+    def _hold_record(self, name, expiry, strike, side, plan, minute, mine_open, now):
+        """The trade the bot would have taken after the owner's stop: 1 lot, the market price, the real stop / target, Rs 50. At most what the bot itself could hold. Record only."""
+        try:
+            run = [w for w in self.state.get("twins") or [] if w.get("kind") == "HD" and w.get("exit") is None]
+            last = next((w for w in reversed(self.state.get("twins") or []) if w.get("kind") == "HD" and w.get("name") == name and w.get("exit") is not None), None)
+            ids = {m.get("id") for m in mine_open}
+            same = sum(1 for w in run if w.get("side") == side) + sum(1 for t in self.state["taken"] if t.get("id") in ids and t.get("side") == side)
+            if any(w.get("name") == name for w in run) or same >= SAME_DIR_MAX or len(run) + len(ids) >= self._max_open() or (last and now - last["exit"]["t"] < 60):
+                return
+            c = self.deps["contract"](name, expiry, strike, side)
+            wid = "hd-%s-%s-%d" % (name, side, int(now))
+            self.deps["watch_raw"]("twin:%s" % wid, c["seg"], c["sid"], 8 * 3600)
+            self._twin_add({"id": wid, "kind": "HD", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now), "qty": int(plan.get("lot_size") or c.get("lot") or 1),
+                            "seg": str(c["seg"]), "sid": str(c["sid"]), "sigp": plan.get("premium")})
+        except Exception:
+            pass
 
     # ---- B709: the owner's 1-3-6 lots ----
     def _step_ok(self):
@@ -4243,6 +4352,11 @@ class AutoBot:
                                         "pgw": 1 if (wait_px is not None and not sig_lim) else 0, "pgp": round(float(premium_ref or 0), 2), "pgx": wait_px})
             except Exception:
                 pass
+            return
+        _hold = self._chain_stop(now)   # B711: also a chain that was lost a moment ago, inside this very round
+        if _hold:   # B710: every check above has run and its records are written; only the order itself is not placed
+            st["why"] = ("1-3-6 में 3 हार पर आज रुका (%s), सौदा नहीं" if _hold.get("why") == "3L" else "आपने आज के लिए रोका (%s), सौदा नहीं") % datetime.fromtimestamp(_hold["t"], IST).strftime("%H:%M")
+            self._hold_record(name, expiry, strike, side, plan, minute, mine_open, now)
             return
         if _stp and _stp["k"] > 1:
             lots, _money = step_lots(_stp["k"], premium, plan.get("lot_size"))
@@ -4923,7 +5037,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "I5", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS", "RD", "RX", "S15", "X5", "S10", "BO", "BW", "P5", "P8", "N1", "N2"):
+    for k in ("S", "I", "I5", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS", "RD", "RX", "HD", "S15", "X5", "S10", "BO", "BW", "P5", "P8", "N1", "N2"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))
