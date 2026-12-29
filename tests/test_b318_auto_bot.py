@@ -1237,8 +1237,7 @@ class B383Ladder(unittest.TestCase):
         self.assertIsNone(ab.trade_cost_pct(40.0, 1, None))
 
     def test_pricer_levels_are_ordered_and_bounded(self):
-        import time as _t
-        now = _t.time()
+        now = ab.datetime(2026, 12, 24, 14, 0, tzinfo=ab.IST).timestamp()   # a fixed clock: with the real one this 29 Dec contract is worth 0 once it has expired
         pr = ab.make_pricer("CE", 8070.0, 8200.0, "2026-12-29", 0.30, now)
         self.assertIsNotNone(pr)
         r = ab.study_levels(self.SL, 14 * 60, 200.0, 8070.0, 0.45, pr, 1)
