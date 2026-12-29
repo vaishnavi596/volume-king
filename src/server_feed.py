@@ -153,11 +153,11 @@ class ServerAngelFeed(AngelFeed):
 
 DHAN_VERIFIED_INDEX_SYMBOLS = frozenset(("NIFTY", "BANKNIFTY", "SENSEX"))
 
-# One explicit shared equity roster plus three indices. B604 (owner 17 Dec): 51 -> 36 shares, 39 symbols.
+# One explicit shared equity roster plus three indices. B604 (owner 17 Dec): 51 -> 36 shares, 39 symbols. B712: Tata Steel is back, 37 + 3 = 40.
 # Equity snapshot and index batch have separate provider lanes; do not treat
 # these as a single market request or confuse exchange freshness with cache age.
 DHAN_VERIFIED_EQUITY_SYMBOLS = frozenset((
-    "ADANIENT", "ADANIPORTS", "APOLLOHOSP", "AXISBANK", "BAJAJ-AUTO", "BAJAJFINSV", "BAJFINANCE", "BEL", "BHARTIARTL", "BSE", "DIVISLAB", "DRREDDY", "EICHERMOT", "ETERNAL", "HCLTECH", "HDFCBANK", "HDFCLIFE", "HINDALCO", "ICICIBANK", "INDIGO", "INDUSINDBK", "INFY", "JIOFIN", "KOTAKBANK", "LT", "M&M", "MARUTI", "MAXHEALTH", "RELIANCE", "SBIN", "SHRIRAMFIN", "TATACONSUM", "TCS", "TECHM", "TITAN", "TMPV"
+    "ADANIENT", "ADANIPORTS", "APOLLOHOSP", "AXISBANK", "BAJAJ-AUTO", "BAJAJFINSV", "BAJFINANCE", "BEL", "BHARTIARTL", "BSE", "DIVISLAB", "DRREDDY", "EICHERMOT", "ETERNAL", "HCLTECH", "HDFCBANK", "HDFCLIFE", "HINDALCO", "ICICIBANK", "INDIGO", "INDUSINDBK", "INFY", "JIOFIN", "KOTAKBANK", "LT", "M&M", "MARUTI", "MAXHEALTH", "RELIANCE", "SBIN", "SHRIRAMFIN", "TATACONSUM", "TATASTEEL", "TCS", "TECHM", "TITAN", "TMPV"
 ))
 DHAN_VERIFIED_SYMBOLS = DHAN_VERIFIED_EQUITY_SYMBOLS | DHAN_VERIFIED_INDEX_SYMBOLS
 

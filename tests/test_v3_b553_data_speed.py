@@ -181,7 +181,7 @@ class Gate(unittest.TestCase):
         g = src("backend", "clone_v2_gateway.py")
         self.assertIn('px_src_seen[sym] = ("tick", time.time())', g)
         self.assertIn('px_src_seen[sym] = ("rest", time.time())', g)
-        self.assertIn('"fresh": auto_fresh, "want_fresh": auto_want, "px_src": auto_px_src', g)
+        self.assertIn('"fresh": auto_fresh, "want_fresh": auto_want, "night5": auto_night5, "px_src": auto_px_src', g)
 
 
 class Digest(unittest.TestCase):

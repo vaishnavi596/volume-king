@@ -24,6 +24,12 @@ _AS = os.environ.get("BOTKING_ACTIVE_STOCKS", "BSE").strip()
 ACTIVE_STOCKS = () if _AS.upper() == "ALL" else tuple(x.strip() for x in _AS.split(",") if x.strip())
 
 
+try:   # B712: the five names of the evening list
+    from . import night_five
+except ImportError:
+    import night_five
+
+
 def stock_ok(name):
     return name in NAMES or not ACTIVE_STOCKS or name in ACTIVE_STOCKS
 
@@ -258,9 +264,9 @@ SIG_LIMIT = os.environ.get("BOTKING_SIG_LIMIT", "0") == "1"   # B653 (owner 22 D
 SIG_OFF_RS = float(os.environ.get("BOTKING_SIG_OFF_RS", "2") or 2)   # B651: rupees under the signal premium
 SIG_WAIT_S = int(float(os.environ.get("BOTKING_SIG_WAIT_S", "600") or 600))   # B651: an unfilled order is cancelled after this long (or earlier when the money turns against it) and recorded as missed (K|MS)
 LF_FROM, LF_TO = 9 * 60 + 45, 11 * 60   # B646: LF twin entry window (IST minutes)
-DAY_KEYS = ("s", "s2", "f2", "m4", "m6")   # B683: record lines beside the old bot - stop at +500 / stop at +500 or -1,000 / the day's first 2 trades / lots 1-2-4 / lots 1-3-6
+DAY_KEYS = ("s", "s2", "f2", "m4", "m6", "n4")   # B683: record lines beside the old bot - stop at +500 / stop at +500 or -1,000 / the day's first 2 trades / lots 1-2-4 / lots 1-3-6
 LOCK_ARM, LOCK_BACK = 3.0, 0.5   # B702 (owner 26 Dec 12:24 "आप रुके नहीं, ये सबको लागू करें"): record line L3 - once the option is 3% up, out when it falls 0.5 points (of the entry) from its best; stop 7%, target 5%, 15:15 as the real trades
-DUEL_KEYS = ("a", "o", "r", "b", "w", "x", "p", "q", "lk") + DAY_KEYS   # B709: "a" = the bot's real net (its real lots), "o" = the same trades at 1 lot (the base of every record line)
+DUEL_KEYS = ("a", "o", "r", "b", "w", "x", "p", "q", "lk", "z") + DAY_KEYS   # B709: "a" = the bot's real net (its real lots), "o" = the same trades at 1 lot (the base of every record line)
 DAY_STOP_RS = float(os.environ.get("BOTKING_DAY_STOP_RS", "500") or 500)   # B683 (owner 24 Dec "हाँ, डाल दो"): "₹500 पर रुकता तो" - the level, in one place
 DAY_LOSS_RS = 1000.0       # B683: "₹500 / −₹1,000 पर रुकना" - frozen until the 1-2 Jan decision
 DAY_FIRST_N = 2            # B683: "रोज़ पहले 2 सौदे"
@@ -277,7 +283,7 @@ DAY_LINES_FROM = "2026-12-28"   # B683: all four lines count from Monday 28 Dec
 WIDE_STOP, WIDE_MARKS = 15.0, (-7, -10, -12, -15, 5)   # B667 (owner 23 Dec 14:38 "सीधा 15% और 5%"): the wide-stop record and the levels whose first touch is kept
 FIVE_S, FIVE_FRESH_S, FIVE_NO_BID_S = 300, 5.0, 30   # B673 (owner 24 Dec 11:34 "हाँ, रिकॉर्ड में जोड़ो"): the X5 record leaves 5 minutes after the entry; a quote older than 5 s is not taken; no buyer's price for 30 s more -> the last traded price
 TEN_STOP, TEN_TARGET, TEN_MARKS = 10.0, 7.0, (-7, 5, 7)   # B674 (owner 24 Dec 11:50 "दोनों रिकॉर्ड करो"): one followed record (S10) gives two lines - stop 10 / target 7, and stop 10 / target 5 from its first +5% touch
-PLAIN_KINDS = ("I5", "RD", "RX", "S15", "X5", "S10", "L3", "HD")   # B667: records with nothing but stop, target and 15:15, followed every 3 s
+PLAIN_KINDS = ("I5", "RD", "RX", "S15", "X5", "S10", "L3", "HD", "O4")   # B667: records with nothing but stop, target and 15:15, followed every 3 s
 TWIN_KEEP = int(os.environ.get("BOTKING_TWIN_KEEP", "1200"))   # B668 (owner 23 Dec): was 400 - a busy day (53 trades by 12:37 x ~8 shadows) filled it by noon and the day's K lines lost the morning
 
 
@@ -418,7 +424,7 @@ SECTORS = {
     "IT": ("TCS", "INFY", "HCLTECH", "TECHM"),
     "ऑटो": ("MARUTI", "M&M", "EICHERMOT", "TMPV", "BAJAJ-AUTO"),
     "फ़ार्मा": ("DRREDDY", "DIVISLAB", "APOLLOHOSP", "MAXHEALTH"),
-    "धातु-ऊर्जा": ("HINDALCO", "RELIANCE"),
+    "धातु-ऊर्जा": ("HINDALCO", "TATASTEEL", "RELIANCE"),
     "उपभोक्ता": ("TITAN", "ETERNAL", "TATACONSUM"),
     "इंफ्रा": ("LT", "BEL", "ADANIPORTS", "ADANIENT", "INDIGO"),
 }
@@ -1024,7 +1030,7 @@ def night_lines(doc):
     def fmt(k):
         v = r[k]
         return "%s(दायरा %.1f%%, 15मि चाल %s, अपने सौदे %d/%d %+d)" % (k, v["atr"], ("%.2f%%" % v["m15"]) if v["m15"] is not None else "—", v["w"], v["n"], v["net"])
-    out = ["रात का शोध — पूल-इंजन का रात-रूप (डेटा %s तक, 39 नाम; सुबह का पूल-स्कोर इसी से हल्का झुकता है, सौदे सीधे इससे नहीं):" % doc.get("day")]
+    out = ["रात का शोध — पूल-इंजन का रात-रूप (डेटा %s तक, 40 नाम; सुबह का पूल-स्कोर इसी से हल्का झुकता है, सौदे सीधे इससे नहीं):" % doc.get("day")]
     out.append("  जाँच-कवरेज: %d/%d नाम जाँचे • दैनिक डेटा कम/ख़राब से छूटे: %s • 15मि-चाल का मिनट-डेटा नहीं (दायरे से काम चला): %s • जाँच के पैमाने: चाल+दायरा+अपने सौदों का नतीजा (दिन के बॉक्स/फ़िल्टर-वोट रात में नहीं गिने)" % (len(r), doc.get("total", len(r)), ", ".join(doc.get("skipped") or []) or "कोई नहीं", ", ".join(doc.get("no_m15") or []) or "कोई नहीं"))
     _bt = doc.get("at") or time.time()
     out.append("  A-सूची (पूरा ध्यान): " + " • ".join(fmt(k) + (" [बाहर %s तक, सौदा नहीं]" % BENCH_UNTIL if benched(k, _bt) else "") for k in doc["A"]))
@@ -1076,7 +1082,7 @@ class AutoBot:
         self.lock = threading.Lock()
         self._rc = {}   # B644: last good answer of each phone read (board, picks, cfg, status, ids) - used while step() holds the lock
         self._rechk = False   # B570: True while fresh_recheck() re-runs one held name (no shadow records, no tape row)
-        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True, "lots136": True}
+        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True, "lots136": True, "count136": True, "night5": True}
         self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": [], "pool": {}}
         self.pool_hist = {}
         self._pool_last = 0.0
@@ -1633,15 +1639,16 @@ class AutoBot:
         try:
             pc = self._pool_cfg()
             pool = dict(self.state.get("pool") or {})
-            extras = list(pool.get("extras") or []) if pc.get("enabled") else []
+            five = self.five_names()
+            extras = [n for n in five if n not in NAMES] + [n for n in (pool.get("extras") or [] if pc.get("enabled") else []) if n not in five]   # B712
             opened = {t["name"] for t in self._open_mine()}
             status = dict(self.state.get("status") or {})
         finally:
             self.lock.release()
         ranks = pool.get("ranks") or {}
         rows = []
-        for n in list(NAMES) + extras:
-            row = {"n": n, "idx": n in NAMES, "open": n in opened, "d": 0, "pct": None, "cats": None, "px": None, "why": ""}
+        for n in list(five) + [x for x in list(NAMES) + extras if x not in five]:
+            row = {"n": n, **({"five": 1} if n in five else {}), "idx": n in NAMES, "open": n in opened, "d": 0, "pct": None, "cats": None, "px": None, "why": ""}
             try:
                 box_row, scan_row = self.deps["signals"](n)
                 bd, bp, _bn = box_confidence(box_row)
@@ -1721,6 +1728,11 @@ class AutoBot:
     def _active_rules(self):
         """Owner rules + (B322) inheritance: one saved rule drives every pool name; best-ranked first."""
         rules = list(self.cfg["rules"])
+        five = self.five_names()
+        if five and rules:   # B712: only the evening's five are traded; the old four go on as a record (rec), never as an order
+            own = {r["name"]: r for r in rules}
+            mk = lambda n: dict(own.get(n) or dict(rules[0], name=n), **({} if n in NAMES else {"lots": 1}))
+            return [mk(n) for n in five] + [dict(mk(n), rec=True) for n in night_five.OLD4 if n not in five]
         pc = self._pool_cfg()
         if not pc.get("enabled") or not rules:
             return [r for r in rules if stock_ok(r["name"])]   # B649
@@ -1734,6 +1746,89 @@ class AutoBot:
                 out.append(dict(base, name=n, lots=1))
             out.sort(key=lambda r: -ranks.get(r["name"], 100.0 if r["name"] in NAMES else 0.0))
         return [r for r in out if stock_ok(r["name"])]   # B649
+
+    # ---- B712: the evening's five names ----
+    def night_step(self, now):
+        """Today's names, read before the open and then kept for the whole day (state["n5"]), whatever happens to the file. Called every cycle, under the lock."""
+        day, minute = datetime.fromtimestamp(now, IST).date().isoformat(), datetime.fromtimestamp(now, IST).hour * 60 + datetime.fromtimestamp(now, IST).minute
+        cur = self.state.get("n5")
+        if isinstance(cur, dict) and cur.get("d") == day and cur.get("fz"):
+            return cur
+        get = self.deps.get("night5")
+        try:
+            doc = get() if get else None
+        except Exception:
+            doc = None
+        names, why = night_five.names_for(doc, day)
+        cur = {"d": day, "names": names, "why": why, "made": (doc or {}).get("made") if names else None}
+        if minute >= (9 * 60 if names else 9 * 60 + 15):
+            cur["fz"] = 1
+            if get:
+                self._log("आज के नाम: %s" % (", ".join(names) if names else "पुराने 4 (%s)" % night_five.FALL_WHY[why]))
+        self.state["n5"] = cur
+        return cur
+
+    def five_names(self):
+        """The names the bot trades today when the rule is on and the list is there, else () = the old four."""
+        cur = self.state.get("n5")
+        if not self.cfg.get("night5", True) or not isinstance(cur, dict) or cur.get("d") != datetime.fromtimestamp(self.clock(), IST).date().isoformat():
+            return ()
+        return tuple(cur.get("names") or ())
+
+    def live_names(self):
+        """Whose live data is needed: today's five, the old four, and every name with an open trade. Read without the lock."""
+        out = list(self.five_names()) + list(night_five.OLD4)
+        try:
+            op = set(self.deps["open_ids"]())
+            out += [t["name"] for t in list(self.state.get("taken") or []) if t.get("id") in op]
+        except Exception:
+            pass
+        return list(dict.fromkeys(out))
+
+    def night_view(self):
+        """For the phone, without the lock: which names the bot trades today and why, how each of them did, and the list for the next day."""
+        now = self.clock()
+        day = datetime.fromtimestamp(now, IST).date().isoformat()
+        five, cur = self.five_names(), self.state.get("n5") or {}
+        why = None if five else "off" if not self.cfg.get("night5", True) else (cur.get("why") or "none") if cur.get("d") == day else "none"
+        res = {}
+        for j in list(self.state.get("journal") or [])[-250:]:
+            if datetime.fromtimestamp(j.get("t") or 0, IST).date().isoformat() == day and not _is_tap(j):
+                r = res.setdefault(j["name"], [0, 0, 0.0])   # trades, still open, net of the closed ones with their real lots
+                r[0] += 1
+                if j.get("exit") is None:
+                    r[1] += 1
+                elif isinstance(j["exit"].get("pnl"), (int, float)):
+                    r[2] = round(r[2] + real_pnl(j["exit"]), 2)
+        names = list(five or night_five.OLD4)
+        out = {"on": bool(self.cfg.get("night5", True)), "five": bool(five), "d": day, "names": names, "why": night_five.FALL_WHY.get(why) if why else None,
+               "res": {n: res[n] for n in res}, "other": [n for n in res if n not in names]}
+        try:
+            doc = self.deps["night5"]() or {}
+            if str(doc.get("for") or "") > day:
+                out["next"] = {"for": doc["for"], "names": list(doc.get("names") or []), "why": None if doc.get("names") else night_five.FALL_WHY["empty"],
+                               "rows": {n: {k: (doc.get("rows") or {}).get(n, {}).get(k) for k in ("prem", "cost", "gap", "exp")} for n in doc.get("names") or []}}
+        except Exception:
+            pass
+        return out
+
+    def _old4_open(self, mine_open):
+        """What the old four-name bot would hold now: its record trades that still run and the real trades in its names."""
+        ids = {m.get("id"): m for m in mine_open}
+        out = [{"id": w["id"], "name": w["name"], "side": w["side"]} for w in self.state.get("twins") or [] if w.get("kind") == "O4" and w.get("exit") is None]
+        return out + [{"id": t["id"], "name": t["name"], "side": t.get("side")} for t in self.state["taken"] if t.get("id") in ids and t["name"] in night_five.OLD4]
+
+    def _old4_record(self, name, expiry, strike, side, plan, now):
+        """The trade the old four-name bot would have taken in a name that is not among today's five: 1 lot, market price, the real stop / target, Rs 50. Never an order."""
+        last = next((w for w in reversed(self.state.get("twins") or []) if w.get("kind") == "O4" and w.get("name") == name and w.get("exit") is not None), None)
+        if last and now - last["exit"]["t"] < 60:
+            return
+        c = self.deps["contract"](name, expiry, strike, side)
+        wid = "o4-%s-%s-%d" % (name, side, int(now))
+        self.deps["watch_raw"]("twin:%s" % wid, c["seg"], c["sid"], 8 * 3600)
+        self._twin_add({"id": wid, "kind": "O4", "name": name, "side": side, "real_side": side, "strike": strike, "t": int(now), "qty": int(plan.get("lot_size") or c.get("lot") or 1),
+                        "seg": str(c["seg"]), "sid": str(c["sid"]), "sigp": plan.get("premium"), **({"held": 1} if self.held(now) else {})})
+        self.state["seen"].pop(name, None)
 
     def _max_open(self):
         if self._pool_cfg().get("enabled"):   # pool mode: the app value counts from 3 up; the old 1-2 (legacy default) means POOL_MAX_OPEN
@@ -1782,7 +1877,7 @@ class AutoBot:
         finally:
             self.lock.release()
 
-    def set_config(self, enabled, max_day, max_open, rules, carry=None, lots136=None):
+    def set_config(self, enabled, max_day, max_open, rules, carry=None, lots136=None, count136=None, night5=None):
         if not isinstance(enabled, bool):
             raise ValueError("चालू/बंद सही नहीं")
         if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 200:   # B380 (owner 03 Dec 14:50): paper only - up to 200 a day so the whole day can be analysed
@@ -1793,13 +1888,18 @@ class AutoBot:
         if len({r["name"] for r in cleaned}) != len(cleaned):
             raise ValueError("हर नाम का एक ही नियम")
         with self.lock:
-            _was136 = self.cfg.get("lots136", True)
+            _was136, _wasall, _was5 = self.cfg.get("lots136", True), self.cfg.get("count136", True), self.cfg.get("night5", True)
             self.cfg = {"enabled": enabled, "max_day": max_day, "max_open": max_open, "rules": cleaned,
                         "morning": dict(self.cfg.get("morning") or MORNING_DEFAULT), "pool": dict(self.cfg.get("pool") or POOL_DEFAULT),
                         "carry": (carry if isinstance(carry, bool) else self.cfg.get("carry", True)),
-                        "lots136": (lots136 if isinstance(lots136, bool) else self.cfg.get("lots136", True))}
-            if self.cfg["lots136"] and not _was136:
-                self.state["l136_from"] = int(self.clock())   # B709: switched on again = a fresh count
+                        "lots136": (lots136 if isinstance(lots136, bool) else self.cfg.get("lots136", True)),
+                        "count136": count136 if isinstance(count136, bool) else _wasall, "night5": night5 if isinstance(night5, bool) else _was5}
+            if self.cfg["lots136"] and (not _was136 or self.cfg["count136"] != _wasall):
+                self.state["l136_from"] = int(self.clock())   # B709: switched on again (B712: or counted by the other rule) = a fresh count
+            if self.cfg["count136"] != _wasall:
+                self._log("1-3-6 की गिनती: %s, नए सिरे से" % ("हर कटी हार" if self.cfg["count136"] else "एक समय एक ही बड़ा सौदा"))
+            if self.cfg["night5"] != _was5:
+                self._log("रात के 5 नाम: %s" % ("चालू" if self.cfg["night5"] else "बंद, पुराने 4 नाम"))
             if self.cfg["lots136"] != _was136:
                 self._log("1-3-6 लॉट: %s" % ("चालू, गिनती नई" if self.cfg["lots136"] else "बंद, नए सौदे 1 लॉट"))
             self._log("नियम सहेजे: %s, %d नियम" % ("चालू" if enabled else "बंद", len(cleaned)))
@@ -2147,10 +2247,14 @@ class AutoBot:
         for k, ll in (("m4", lots), ("m6", lots6)):
             du[k] = {x[3]: (x[2] * n - DAY_LOT_COST * (n - 1) if isinstance(x[2], (int, float)) else None) for x, n in ll}
             run[k] += sum(running(x[3]) * n for x, n in ll if x[2] is None)
+        n4 = day_lots_count(tr, DAY_LOTS)   # B712: 1-2-4 the way the owner means it: every closed loss counts, a win clears, the day goes on; cost Rs 50 a trade like the bot's own
+        du["n4"] = {x[3]: ((x[2] + TRADE_COST) * n - TRADE_COST if isinstance(x[2], (int, float)) else None) for x, n in n4}
+        run["n4"] += sum(running(x[3]) * n for x, n in n4 if x[2] is None)
         du["s_at"], du["s2_at"] = (int(stop) if stop else None), (int(stop2) if stop2 else None)
         for k, rows in (("s", keep), ("s2", keep2), ("f2", tr[:DAY_FIRST_N])):
             run[k] += sum(running(x[3]) for x in rows if x[2] is None)
-        du.setdefault("from", {}).update({k: DAY_LINES_FROM for k in DAY_KEYS})
+        du.setdefault("from", {}).update({k: DAY_LINES_FROM for k in DAY_KEYS if k != "n4"})
+        du["from"].setdefault("n4", du["d"])
 
     def _duel_tick(self, now):
         """Fills in the results and publishes the two lines for the phone (read without the bot's lock)."""
@@ -2178,6 +2282,17 @@ class AutoBot:
                         elif isinstance(j.get("lp"), (int, float)):
                             run["a"] += (j["lp"] - (j.get("fill") or j["entry"])) * (j.get("qty_all") or j.get("qty") or 0) - TRADE_COST
             self._day_stop(du, run)   # B680
+            five = self.five_names()
+            if five or (du.get("from") or {}).get("z"):   # B712: "पुराने 4 नाम" = the record trades of the old names + the bot's own trades in them
+                du.setdefault("from", {}).setdefault("z", du["d"])
+                for j in self.state.get("journal") or []:
+                    if j["id"] in du["o"] and j.get("name") in night_five.OLD4:
+                        du["z"][j["id"]] = du["o"][j["id"]]
+                        if du["o"][j["id"]] is None and isinstance(j.get("lp"), (int, float)):
+                            run["z"] += (j["lp"] - (j.get("fill") or j["entry"])) * (j.get("qty") or 0) - 50.0
+                for i in [i for i in du["z"] if not str(i).startswith("o4-") and i not in du["o"]]:   # an order that never filled
+                    du["z"].pop(i)
+            self._era_tick(du, five, now)
             for w in self.state.get("twins") or []:
                 if w.get("kind") in PLAIN_KINDS and w.get("entry") and w.get("exit") is not None and not w.get("kept"):
                     w["kept"] = 1
@@ -2192,6 +2307,11 @@ class AutoBot:
                     du["b"][w["id"]] = pnl if isinstance(pnl, (int, float)) else None
                     if du["b"][w["id"]] is None:
                         run["b"] += ((w.get("lp") or w["entry"]) - w["entry"]) * (w.get("qty") or 1) - 50.0
+                elif w.get("kind") == "O4" and w.get("entry") and not w.get("held") and datetime.fromtimestamp(w["t"], IST).date().isoformat() == du["d"] and not isinstance(du["z"].get(w["id"]), (int, float)):   # B712
+                    pnl = (w.get("exit") or {}).get("pnl")
+                    du["z"][w["id"]] = pnl if isinstance(pnl, (int, float)) else None
+                    if du["z"][w["id"]] is None:
+                        run["z"] += ((w.get("lp") or w["entry"]) - w["entry"]) * (w.get("qty") or 1) - 50.0
                 elif w.get("kind") == "S15" and w.get("entry") and w.get("rid") in du["o"] and not isinstance(du["w"].get(w["rid"]), (int, float)):
                     ex = w.get("exit") or {}
                     du["w"][w["rid"]] = ex["pnl"] if isinstance(ex.get("pnl"), (int, float)) else None
@@ -2235,6 +2355,61 @@ class AutoBot:
             self.duel_pub = dict(duel_view(du, run), l136=self._step_view(now))   # B709
         except Exception:
             pass
+
+    # ---- B712: totals that never mix two rules ----
+    def _era_tick(self, du, five, now):
+        """Home's totals: every line counts from ONE day - DAY_LINES_FROM - and starts again, all together, on the day the bot's rule changes. Nothing is thrown away: du["tot"]
+        goes on as before and a finished stretch is kept in du["eras"]. A day on which the five were missing belongs to the running stretch."""
+        era = du.get("era")
+        if not isinstance(era, dict):
+            era = du["era"] = {"from": max(DAY_LINES_FROM, str(du.get("since") or "")), "m": "4o", "pre": self._before(du, DAY_LINES_FROM)}
+        if du["o"]:   # a trade of today is already counted: a change starts on the next day
+            return
+        m = ("5" if five or (self.cfg.get("night5", True) and str(era.get("m")).startswith("5")) else "4") + (
+            "-" if not self.cfg.get("lots136", True) else "a" if self.cfg.get("count136", True) else "o")
+        if m == era.get("m"):
+            return
+        got = {k: [t[0] - p[0], t[1] - p[1], round(t[2] - p[2], 2)] for k, t in du["tot"].items() for p in [era["pre"].get(k) or [0, 0, 0.0]] if t[0] - p[0] > 0}
+        if got:
+            du.setdefault("eras", []).append({"from": era["from"], "to": du["d"], "m": era["m"], "v": got})
+        du["era"] = {"from": du["d"], "m": m, "pre": {k: list(t) for k, t in du["tot"].items()}}
+
+    def _before(self, du, day):
+        """{line: [trades, won, net] before `day`} of what du["tot"] holds, worked out once from the journal and duel-days.jsonl. A line that cannot be worked out is left out."""
+        out, since = {}, str(du.get("since") or "")
+        if not since or since >= day:
+            return {k: [0, 0, 0.0] for k in DUEL_KEYS}
+        iso = lambda t: datetime.fromtimestamp(t or 0, IST).date().isoformat()
+
+        def put(k, v):
+            r = out.setdefault(k, [0, 0, 0.0])
+            r[0], r[1], r[2] = r[0] + 1, r[1] + (1 if v > 0 else 0), round(r[2] + v, 2)
+        try:
+            ids = set()   # the comparison began in the middle of its first day: only trades that have their other side beside them were in it
+            with open(os.path.join(self.deep.folder, "duel-days.jsonl"), encoding="utf-8") as fh:
+                for line in fh:
+                    r = json.loads(line)
+                    if not since <= str(r.get("d")) < day or not isinstance((r.get("x") or [None] * 4)[3], (int, float)):
+                        continue
+                    k = {"I5": "r", "RD": "b", "S15": "w", "X5": "x", "S10": "q", "L3": "lk"}.get(r.get("kind"))
+                    if k:
+                        put(k, r["x"][3])
+                    if k == "r":
+                        ids.add(r.get("rid"))
+                    if r.get("kind") == "S10":
+                        put("p", (r.get("t5") or {}).get("pnl", r["x"][3]))
+            for j in self.state.get("journal") or []:
+                v = (j.get("exit") or {}).get("pnl")
+                if j.get("id") in ids and iso(j.get("t")) < day and isinstance(v, (int, float)):
+                    put("o", v)
+                    put("a", real_pnl(j["exit"]))
+            for k in DUEL_KEYS:
+                out.setdefault(k, [0, 0, 0.0])
+        except Exception:
+            pass
+        for k in DAY_KEYS + ("z",):
+            out[k] = [0, 0, 0.0]   # these began on `day` or later
+        return {k: v if v[0] <= du["tot"].get(k, [0])[0] else [0, 0, 0.0] for k, v in out.items()}
 
     def _keep_record(self, w):
         """B667: the twin list holds 400 and a busy day fills it by noon, so each finished record of ours goes to a file of its own at once (duel-days.jsonl, nightly
@@ -2282,7 +2457,7 @@ class AutoBot:
         if not pub:
             return None
         if pub.get("d") != datetime.fromtimestamp(self.clock(), IST).date().isoformat():
-            pub = dict(pub, **{k: dict(pub[k], n=0, open=0, w=0, l=0, net=0) for k in DUEL_KEYS})
+            pub = dict(pub, **{k: dict(pub[k], n=0, open=0, w=0, l=0, net=0) for k in DUEL_KEYS if k in pub})
         return pub
 
     def _deep_quote(self, j):
@@ -2325,7 +2500,7 @@ class AutoBot:
             for k in sorted(od)[:-15]:
                 od.pop(k, None)
             dd = od.setdefault(day, {})
-            names = list(NAMES) + [n for n in ACTIVE_STOCKS if n not in NAMES]
+            names = list(dict.fromkeys(list(NAMES) + list(ACTIVE_STOCKS) + list(self.five_names())))
             for name in names:
                 spot = self.deps["spot"](name) if self.deps.get("spot") else None
                 if not (isinstance(spot, (int, float)) and spot > 0):
@@ -2804,7 +2979,8 @@ class AutoBot:
         out.append("निकास %s • %s%s • नतीजा %s" % (hm(ex["t"]), reason, (" @ %.2f" % xpx) if isinstance(xpx, (int, float)) else "",
                                                     ("%+.0f" % real_pnl(ex)) if isinstance(ex.get("pnl"), (int, float)) else "—"))
         if ex.get("all") is not None:   # B709
-            out.append("  %d लॉट, कड़ी %s का सौदा %d • 1 लॉट पर होता तो %+.0f" % (j["lots"], (j.get("st") or {}).get("c"), (j.get("st") or {}).get("k") or 1, ex["pnl"]))
+            _s = j.get("st") or {}
+            out.append("  %d लॉट, %s • 1 लॉट पर होता तो %+.0f" % (j["lots"], "लगातार %d हार के बाद" % (_s.get("n") or 0) if _s.get("all") else "कड़ी %s का सौदा %d" % (_s.get("c"), _s.get("k") or 1), ex["pnl"]))
         # why not booked at the top / why not out earlier (rule-based explanation, no guessing)
         trig = j.get("partial")
         half_px = e + (j["target"] - e) * (trig / 100.0) if trig else None
@@ -2869,7 +3045,7 @@ class AutoBot:
             return
         try:
             op = sorted({t["name"] for t in mine_open})
-            pool = [n for n in (self.state.get("pool") or {}).get("extras") or [] if n not in op] + [n for n in NAMES if n not in op]
+            pool = [n for n in dict.fromkeys(list(self.five_names()) + list((self.state.get("pool") or {}).get("extras") or []) + list(NAMES)) if n not in op]
             batch = [n for n in ((self.state.get("pool") or {}).get("next") or []) if n not in op and n not in pool]   # B442: fetched before the bot ranks it
             key = (tuple(op), tuple(pool), tuple(batch))
             if key != getattr(self, "_prio_key", None) or now - getattr(self, "_prio_at", 0) >= 60:
@@ -3457,7 +3633,7 @@ class AutoBot:
         with self.lock:
             pool = dict(self.state.get("pool") or {})
             extras = list(pool.get("extras") or []) if self._pool_cfg().get("enabled") else []
-        return list(NAMES) + [n for n in extras if stock_ok(n)]   # B649
+        return list(self.five_names()) or list(NAMES) + [n for n in extras if stock_ok(n)]   # B649; B712: today's five
 
     def _pick_row(self, name):
         row = {"n": name, "idx": name in NAMES, "st": "NO", "d": 0, "pct": None, "why": ""}
@@ -3731,6 +3907,7 @@ class AutoBot:
                 self._jtick(open_ids, now)
             except Exception:
                 pass
+            self.night_step(now)   # B712
             rules_now = self._active_rules()
             keep = {r["name"] for r in rules_now} | {t["name"] for t in mine_open}
             for stale in [k for k in self.state["status"] if k not in keep]:   # B332: a name that left the pool must not keep an old 'एक साथ N सौदे खुले'
@@ -3741,7 +3918,9 @@ class AutoBot:
                 try:
                     before = len(self.state["taken"])
                     try:
-                        self._one(rule, name, st, now, minute, mine_open)
+                        self._one(rule, name, st, now, minute, self._old4_open(mine_open) if rule.get("rec") else mine_open)
+                        if rule.get("rec") and not str(st.get("why") or "").startswith("सिर्फ़ रिकॉर्ड"):
+                            st["why"] = "सिर्फ़ रिकॉर्ड: %s" % (st.get("why") or "-")
                     finally:
                         self._post_fresh(st, now, len(self.state["taken"]) > before)   # B587 33f
                         spot_ = None
@@ -3867,6 +4046,8 @@ class AutoBot:
             return None
         day0 = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         rows = self._step_rows(now)
+        if self.cfg.get("count136", True):   # B712
+            return step_count(rows, max(day0, self.state.get("l136_from") or 0))
         p = step_state(rows, max(day0, self.state.get("l136_from") or 0))
         if p["k"] > 1 and not p.get("c"):
             p["c"] = "%s-%d" % (datetime.fromtimestamp(now, IST).strftime("%d%m"), 1 + len({r["c"] for r in rows if r["c"]}))
@@ -3876,7 +4057,7 @@ class AutoBot:
         """For the phone and the report: is it on, and what the next trade takes. Never raises."""
         try:
             p = self._step_plan(now)
-            return {"on": p is not None, "next": STEP_LOTS[p["k"] - 1] if p else 1, "busy": bool((p or {}).get("busy"))}
+            return {"on": p is not None, "next": STEP_LOTS[p["k"] - 1] if p else 1, "busy": bool((p or {}).get("busy")), **({"all": 1, "lost": p["n"]} if p and p.get("all") else {})}
         except Exception:
             return {"on": False, "next": 1, "busy": False}
 
@@ -4157,11 +4338,12 @@ class AutoBot:
             self._fstat("entry_block", name)
             return
         _open_ids = {m.get("id") for m in mine_open}
-        _same = sum(1 for tk in self.state["taken"] if tk.get("id") in _open_ids and tk.get("side") == side)
+        _same = sum(1 for m in mine_open if m.get("side") == side) if rule.get("rec") else sum(1 for tk in self.state["taken"] if tk.get("id") in _open_ids and tk.get("side") == side)
         if _same >= (TREND_DIR_MAX if _tday else SAME_DIR_MAX):   # B538: a trend day allows TREND_DIR_MAX in its direction   # B410 (owner 4 Dec): 4-5 trades in one direction at the same minute are really one big bet - at most SAME_DIR_MAX open (or waiting) per direction
             st["why"] = "एक ही दिशा (%s) के %d सौदे पहले से खुले — और नहीं%s" % ("तेज़ी" if side == "CE" else "मंदी", _same, " (रुझान-दिन)" if _tday else "")
             self._fstat("dir_block", name)
-            self._dir_record(name, expiry, strike, side, gside, plan, minute, now)   # B667: written down only
+            if not rule.get("rec"):
+                self._dir_record(name, expiry, strike, side, gside, plan, minute, now)   # B667: written down only
             return
         _fv0 = self._fav_fresh(self._flow({"name": name, "side": gside}, now), now)   # B585 (owner 15 Dec): FAVOUR only on fresh futures   # B403 (owner 4 Dec): before buying, the money must not be against the trade; strongly with it -> no waiting
         if _fv0 is not None and _fv0["state"] == "ADVERSE":
@@ -4295,7 +4477,9 @@ class AutoBot:
                     _ps_now = {"score": _ps.get("score"), "label": _ps.get("label")}
             except Exception:
                 pass
-        _stp = self._step_plan(now) if simple and PLAIN_EXITS else None   # B709: 1-3-6 lots; the premium gate below still judges the trade at 1 lot
+        if rule.get("rec"):
+            lots = 1
+        _stp = self._step_plan(now) if simple and PLAIN_EXITS and not rule.get("rec") else None   # B709: 1-3-6 lots; the premium gate below still judges the trade at 1 lot
         if _stp:
             lots = 1
         _gate = self._entry_gate(premium_ref if sig_lim else (wait_px if wait_px is not None else premium), plan.get("lot_size"), lots, minute) if B484 else None   # B651: the floor is checked on the signal's (market) premium
@@ -4317,6 +4501,13 @@ class AutoBot:
             except Exception:
                 pass
             return
+        if rule.get("rec"):   # B712: not one of today's five - written down, never ordered
+            st["why"] = "सिर्फ़ रिकॉर्ड (आज के 5 में नहीं)"
+            try:
+                self._old4_record(name, expiry, strike, side, plan, now)
+            except Exception:
+                pass
+            return
         _hold = self.held(now)
         if _hold:   # B710: every check above has run and its records are written; only the order itself is not placed
             st["why"] = "आपने आज के लिए रोका (%s), सौदा नहीं" % datetime.fromtimestamp(_hold["t"], IST).strftime("%H:%M")
@@ -4328,7 +4519,7 @@ class AutoBot:
             if lots < STEP_LOTS[_stp["k"] - 1]:
                 _stp["want"] = STEP_LOTS[_stp["k"] - 1]
                 notes.append("₹%d की सीमा: %d की जगह %d लॉट" % (STEP_CAP, _stp["want"], lots))
-            notes.append("1-3-6 कड़ी %s: सौदा %d, %d लॉट, ₹%d" % (_stp["c"], _stp["k"], lots, _money))
+            notes.append("1-3-6: लगातार %d हार, इसलिए %d लॉट, ₹%d" % (_stp["n"], lots, _money) if _stp.get("all") else "1-3-6 कड़ी %s: सौदा %d, %d लॉट, ₹%d" % (_stp["c"], _stp["k"], lots, _money))
         partial = None if (simple and PLAIN_EXITS) else (50.0 if lots >= 2 else None)   # B652: no half booking in the plain mode
         if partial is None:                   # one lot cannot be split: take the near profit as the target
             target = min(target, round(premium * 1.15, 2))
@@ -4820,6 +5011,16 @@ def step_state(rows, since):
     return {"k": 2, "c": None, "from": min(lost, key=lambda r: (r["x"][0], r["t"]))["id"]}
 
 
+def step_count(rows, since):
+    """B712 (owner 29 Dec 12:15 "136 वाला गलत तरीके से लगा था", his rule of 09:49), pure: EVERY closed trade of the bot moves the count, in the order they closed after `since`:
+    a loss adds one, a win clears it, the third loss in a row clears it too. The next trade takes 1 / 3 / 6 lots at 0 / 1 / 2, also while another raised trade is open.
+    An order that never filled is no trade."""
+    n = 0
+    for r in sorted((r for r in rows if r["x"] is not None and isinstance(r["x"][1], (int, float)) and r["x"][0] > since), key=lambda r: (r["x"][0], r["t"])):
+        n = 0 if r["x"][1] > 0 else (n + 1) % len(STEP_LOTS)
+    return {"k": n + 1, "c": None, "n": n, "all": 1}
+
+
 def step_lots(k, premium, lot_size):
     """B709, pure: (lots, rupees) of a raised trade - 3 or 6 lots, cut down to what fits in STEP_CAP."""
     one = float(premium) * int(lot_size or 1)
@@ -4836,12 +5037,24 @@ def step_line(js):
     up = [j for j in own if ((j.get("st") or {}).get("k") or 1) > 1]
     if not any(j.get("st") for j in own):
         return []
+    out = []
+    if any((j.get("st") or {}).get("all") for j in own):   # B712: a line of its own, the old one is only for trades counted by the old rule
+        new = [j for j in own if (j.get("st") or {}).get("all")]
+        dn = [j for j in new if j in done]
+        k = lambda n: [j for j in new if j["st"]["k"] == n]
+        out = ["L136A|हर हार गिनी|असल %+d|1लॉट %+d|3लॉट n%d w%d|6लॉट n%d w%d|खुला %d|सीमा से कटे %d" % (
+            sum(real_pnl(j["exit"]) for j in dn), sum(j["exit"]["pnl"] for j in dn), len(k(2)), sum(1 for j in k(2) if j in dn and j["exit"]["pnl"] > 0),
+            len(k(3)), sum(1 for j in k(3) if j in dn and j["exit"]["pnl"] > 0), sum(1 for j in new if j["st"]["k"] > 1 and j.get("exit") is None), sum(1 for j in new if j["st"].get("want")))]
+        own = [j for j in own if j.get("st") and not j["st"].get("all")]
+        if not own:
+            return out
+        done, up = [j for j in done if j in own], [j for j in up if j in own]
     end = {}
     for j in up:
         if j in done:
             e = end.setdefault(j["st"].get("c"), {})
             e[j["st"]["k"]] = real_pnl(j["exit"]) > 0
-    return ["L136|असल %+d|1लॉट %+d|3लॉट n%d w%d|6लॉट n%d w%d|कड़ी जीती %d, तीनों हार %d|खुला %d|सीमा से कटे %d" % (
+    return out + ["L136|असल %+d|1लॉट %+d|3लॉट n%d w%d|6लॉट n%d w%d|कड़ी जीती %d, तीनों हार %d|खुला %d|सीमा से कटे %d" % (
         sum(real_pnl(j["exit"]) for j in done), sum(j["exit"]["pnl"] for j in done),
         sum(1 for j in up if j["st"]["k"] == 2), sum(1 for e in end.values() if e.get(2)), sum(1 for j in up if j["st"]["k"] == 3), sum(1 for e in end.values() if e.get(3)),
         sum(1 for e in end.values() if e.get(2) or e.get(3)), sum(1 for e in end.values() if e.get(3) is False), sum(1 for j in up if j.get("exit") is None), sum(1 for j in up if j["st"].get("want")))]
@@ -4964,6 +5177,14 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
         ex = w.get("exit") or {}
         if w.get("entry") and isinstance(ex.get("pnl"), (int, float)):
             acc.setdefault(w.get("kind") or "?", []).append((ex["pnl"], 100.0 * ex["pnl"] / (w["entry"] * (w.get("qty") or 1))))
+    try:   # B712: today's names, and the old four as a record
+        _n5 = (ast or {}).get("n5") or {}
+        if _n5:
+            _o4 = [w for w in twins or [] if isinstance(w, dict) and w.get("kind") == "O4" and w.get("t", 0) >= (day_start or 0) and w.get("entry")]
+            _v = [w["exit"]["pnl"] for w in _o4 if isinstance((w.get("exit") or {}).get("pnl"), (int, float))]
+            out.append("N5|%s|%s|पुराने नाम सिर्फ़ रिकॉर्ड n%d %+d" % (str(_n5.get("d"))[5:], " ".join(_n5.get("names") or []) or "पुराने 4 (%s)" % _n5.get("why"), len(_o4), sum(_v)))
+    except Exception:
+        pass
     try:   # B654: data capture for the weekly stop/target study - trades with an in-trade path, with the 60-minute after-exit path, and the day ranges
         _jt = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0)]
         _pp = [j for j in _jt if isinstance(j.get("post2"), dict) and j["post2"].get("path")]
@@ -5001,7 +5222,7 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     _ks = kind_stats(twins, journal, day_start)
     if "AS" in _ks:
         out.append("K|AS|n%d|w%d|%+d|real" % tuple(_ks["AS"]))
-    for k in ("S", "I", "I5", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS", "RD", "RX", "HD", "S15", "X5", "S10", "BO", "BW", "P5", "P8", "N1", "N2"):
+    for k in ("S", "I", "I5", "CS", "CI", "TR", "WV", "PB", "AP", "VS", "LF", "LI", "SB", "PG", "MS", "RD", "RX", "HD", "O4", "S15", "X5", "S10", "BO", "BW", "P5", "P8", "N1", "N2"):
         v = acc.get(k)
         if v:
             out.append("K|%s|n%d|w%d|%+d|%+.1f%%" % (k, len(v), sum(1 for x in v if x[0] > 0), sum(x[0] for x in v), sum(x[1] for x in v) / len(v)))
@@ -5265,6 +5486,15 @@ def day_lots_pick(trades, seq=None):
         out.append((x, seq[min(streak, len(seq) - 1)]))
     return out
 
+
+def day_lots_count(trades, seq=None):
+    """B712: the lots of every trade of a day when each closed loss moves the count (step_count): 1, after a loss the 2nd, after two the 3rd; a win or the third loss puts it back.
+    -> [(trade, lots)], every trade of the day."""
+    seq = seq or DAY_LOTS
+    rows = [{"t": x[0], "x": None if x[1] is None else (x[1], x[2])} for x in trades]
+    return [(x, seq[step_count([r for r in rows if r["x"] is not None and r["x"][0] <= x[0]], 0)["k"] - 1]) for x in sorted(trades, key=lambda r: r[0])]
+
+
 def duel_view(du, run=None):
     """B667: {"since", "d", "a": the bot with its real lots, "o": the same trades at 1 lot, "r": every trade the other way round, "b": what the direction rule stopped, "w": stop 15% / target 5%, "x": sold after 5 minutes, "p" / "q": stop 10% with target 5% / 7%} - each {"n", "open", "w", "l", "net"} of the day (running trades at their price now)
     and {"tn", "tw", "tnet"} since the first day, today included."""
@@ -5280,11 +5510,17 @@ def duel_view(du, run=None):
                   "tn": t[0] + len(v), "tw": t[1] + sum(1 for x in v if x > 0), "tnet": round(t[2] + sum(v))}
         if (du.get("from") or {}).get(k):
             out[k]["from"] = du["from"][k]
+        e = du.get("era")
+        if isinstance(e, dict):   # B712: the same line since the bot's rule last changed, closed trades only (Home shows this one, the full total stays beside it)
+            p = (e.get("pre") or {}).get(k) or [0, 0, 0.0]
+            out.setdefault("era", {"from": e.get("from"), "m": e.get("m")})[k] = {"n": len(v), "net": round(sum(v)), "tn": out[k]["tn"] - p[0], "tw": out[k]["tw"] - p[1], "tnet": round(t[2] + sum(v) - p[2])}
     for k in DAY_KEYS:   # B683: worst day so far (today's running net included) and the frozen levels
         w = (du.get("worst") or {}).get(k)
         if out[k]["n"]:
             w = out[k]["net"] if w is None else min(w, out[k]["net"])
         out[k]["worst"] = round(w) if isinstance(w, (int, float)) else None
+    if du.get("eras"):
+        out["eras"] = du["eras"][-40:]
     out["s"].update(at=du.get("s_at"), lvl=DAY_STOP_RS)
     out["s2"].update(at=du.get("s2_at"), lvl=DAY_STOP_RS, loss=DAY_LOSS_RS)
     return out

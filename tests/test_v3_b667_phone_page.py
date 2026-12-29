@@ -47,6 +47,13 @@ def page():
     return mpg.Page(FT(), ui)
 
 
+def whole(v, today, act):
+    """B712: what was one long Home is now the Reports page's records and a short Home; both together, with Home's lines opened."""
+    act = dict(act, opened=lambda k: True, flip=lambda k: None)
+    p = page()
+    return " | ".join(x.text() for x in (p.records(v, today, act), p.home(v, today, act), p.watch_line(v, act)))
+
+
 def pick(n, s, **k):
     d = {"n": n, "s": s, "x": 3.8, "mv": 0.9, "st": "open", "in": 41.0, "px": 47.6, "stop": 30.75, "net": 1930, "low": -620, "money": 12300, "lot": 300, "pct": 15.7, "id": "a", "miss": None,
          "h": {"k": 1, "in": 19.5, "px": 23.4, "net": 710, "low": -290, "money": 32000}}
@@ -69,12 +76,12 @@ class Phone(unittest.TestCase):
     def home(self, **k):
         self.asked = []
         act = {"go_watch": None, "ask_skip": lambda *a: self.asked.append(a), "ask_close": lambda *a: self.asked.append(a)}
-        return page().home(dict(V, **k), "2026-12-24", act).text()
+        return whole(dict(V, **k), "2026-12-24", act)
 
     def test_home_after_0931(self):
         t = self.home()
-        for s in ("NIFTY ▼0.2%", "BANKNIFTY ▲0.1%", "SENSEX –", "आज के चुने नाम: 1", "+₹1,930 (+16%)", "₹41.0 → ₹47.6", "स्टॉप -25%", "टारगेट नहीं, 15:14 पर बंद", "सुबह वॉल्यूम 3.8 गुना",
-                  "सिर्फ़ रिकॉर्ड: ख़रीद-बिक्री का फ़र्क़ बड़ा", "बाकी 34 शेयर: वॉल्यूम 3 गुना से कम, सौदा नहीं", "पेपर जाँच का हाल", "4 / 60", "वॉचलिस्ट: 3 इंडेक्स + 36 शेयर"):
+        for s in ("NIFTY ▼0.2%", "BANKNIFTY ▲0.1%", "आज के चुने नाम: 1", "+₹1,930 (+16%)", "₹41.0 → ₹47.6", "स्टॉप -25%", "टारगेट नहीं, 15:14 पर बंद", "सुबह वॉल्यूम 3.8 गुना",
+                  "सिर्फ़ रिकॉर्ड: ख़रीद-बिक्री का फ़र्क़ बड़ा", "बाकी 34 शेयर: वॉल्यूम 3 गुना से कम, सौदा नहीं", "पेपर जाँच का हाल", "4 / 60", "वॉचलिस्ट ›"):
             self.assertIn(s, t)
 
     def test_both_bots_side_by_side(self):
@@ -133,7 +140,10 @@ class RealFlet(unittest.TestCase):
                 c.before_update() if hasattr(c, "before_update") else None
                 for x in c._get_children() or []:
                     walk(x)
-            walk(mpg.Page(ft, ui).home(dict(V, **k), "2026-12-24", act))
+            p, v = mpg.Page(ft, ui), dict(V, **k)
+            walk(p.records(v, "2026-12-24", act))
+            walk(p.watch_line(v, act))
+            walk(p.home(v, "2026-12-24", dict(act, opened=lambda k: True, n5={"five": True, "names": ["NIFTY", "BAJAJ-AUTO"], "res": {"NIFTY": [2, 1, 90.0]}, "next": {"for": "2026-12-28", "names": ["TCS"]}})))
 
 
 if __name__ == "__main__":

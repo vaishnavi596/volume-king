@@ -1,8 +1,9 @@
 import ast, pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NEW6 = {"BSE", "ETERNAL", "JIOFIN", "INDIGO", "MAXHEALTH", "TATACONSUM"}
+# B712 (owner 29 Dec 12:15): Tata Steel is back, so 20 names stay out
 GONE = {"ASIANPAINT", "BPCL", "BRITANNIA", "CIPLA", "COALINDIA", "GRASIM", "HEROMOTOCO", "HINDUNILVR", "ITC", "JSWSTEEL", "NESTLEIND",
-        "NTPC", "ONGC", "POWERGRID", "SBILIFE", "SUNPHARMA", "TATASTEEL", "TMCV", "TRENT", "ULTRACEMCO", "WIPRO"}
+        "NTPC", "ONGC", "POWERGRID", "SBILIFE", "SUNPHARMA", "TMCV", "TRENT", "ULTRACEMCO", "WIPRO"}
 
 
 def _assign(path, name):
@@ -12,9 +13,9 @@ def _assign(path, name):
     raise AssertionError(name)
 
 
-def test_runner_roster_is_36():
+def test_runner_roster_is_37():
     r = ast.literal_eval(_assign("backend/clone_signal_runner.py", "STOCK_ROSTER"))
-    assert len(r) == 36 == len(set(r)) and NEW6 <= set(r) and not (GONE & set(r))
+    assert len(r) == 37 == len(set(r)) and NEW6 | {"TATASTEEL"} <= set(r) and not (GONE & set(r))
 
 
 def test_phone_roster_matches_server():
@@ -30,15 +31,16 @@ def test_sectors_only_roster_names():
     assert names <= r and NEW6 <= names
 
 
-def test_report_counts_39_and_phone_migrates():
-    assert 'b.get("count") == 39' in (ROOT / "backend/server_report.py").read_text(encoding="utf-8")
+def test_report_counts_40_and_phone_migrates():
+    assert 'b.get("count") == 40' in (ROOT / "backend/server_report.py").read_text(encoding="utf-8")
     m = (ROOT / "src/main.py").read_text(encoding="utf-8")
     assert 'prefs.get("roster_b604")' in m and '"TMCV","TRENT"' in m
+    assert m.index('prefs["roster_b604"]=1') < m.index('prefs.get("roster_b712")')   # an old phone drops it with the 21 and gets it back at once
 
 
 class RemovedNamesGone(unittest.TestCase):
     GONE = {"ASIANPAINT", "BPCL", "BRITANNIA", "CIPLA", "COALINDIA", "GRASIM", "HEROMOTOCO", "HINDUNILVR", "ITC", "JSWSTEEL", "NESTLEIND",
-            "NTPC", "ONGC", "POWERGRID", "SBILIFE", "SUNPHARMA", "TATASTEEL", "TMCV", "TRENT", "ULTRACEMCO", "WIPRO"}
+            "NTPC", "ONGC", "POWERGRID", "SBILIFE", "SUNPHARMA", "TMCV", "TRENT", "ULTRACEMCO", "WIPRO"}
 
     def test_active_lists_hold_no_removed_name(self):
         src = (ROOT / "backend" / "clone_signal_runner.py").read_text(encoding="utf-8")

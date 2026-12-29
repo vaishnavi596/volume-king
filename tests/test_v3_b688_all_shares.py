@@ -192,7 +192,7 @@ class AllShares(unittest.TestCase):
         self.assertGreater(len(self.trades()), 20)                        # many names looked at, not only the first ones
         b = self.m.five.block()
         v = dict(P.V, five=b)
-        t = P.page().home(v, MON, {"go_watch": None, "ask_skip": None, "ask_close": None}).text()
+        t = P.whole(v, MON, {"go_watch": None, "ask_skip": None, "ask_close": None})
         self.assertIn("आज 5 की जगह %d सौदे" % len(self.m.got()), t)
         self.assertIn("BSE नहीं लिया, अगला नाम देखा: ख़रीद-बिक्री का फ़र्क़ बड़ा", t)
         self.assertIn("नाम भी नहीं लिए", t)
@@ -234,14 +234,14 @@ class AllShares(unittest.TestCase):
         self.m.now = ts(FRI, 21, 0)
         v = self.m.bot.view()
         v = dict(P.V, five=v["five"], ready=v["ready"], at=v["at"])
-        t = P.page().home(v, FRI, {"go_watch": None, "ask_skip": None, "ask_close": None}).text()
+        t = P.whole(v, FRI, {"go_watch": None, "ask_skip": None, "ask_close": None})
         for s in ("सभी 36 शेयरों में से 5", "इनमें से चुनाव", "बाकी 31 शेयर, ये भी चुने जा सकते हैं", "1 लॉट ₹40,000 तक", "पहले 1% तक, 2 मिनट में न मिले तो 2% तक, नहीं तो अगला नाम",
                   "शाम के निशान, सिर्फ़ 3 गुना वाले नियम के लिए"):
             self.assertIn(s, t)
         for s in ("क्यों बाहर रहे", "ऑप्शन ठीक"):
             self.assertNotIn(s, t)
         old = dict(v, five={k: x for k, x in v["five"].items() if k != "all"})      # a server before B688: the page stays as it was
-        t = P.page().home(old, FRI, {"go_watch": None, "ask_skip": None, "ask_close": None}).text()
+        t = P.whole(old, FRI, {"go_watch": None, "ask_skip": None, "ask_close": None})
         self.assertIn("क्यों बाहर रहे", t)
         self.assertNotIn("सभी 36", t)
 

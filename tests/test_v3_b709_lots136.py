@@ -58,7 +58,7 @@ class World(unittest.TestCase):
                 "contract": lambda n, e, k, s: {"seg": n, "sid": s, "lot": LOT}, "px_raw": lambda seg, sid: px[seg], "watch_raw": lambda *a: None, "close": book.close,
                 "result": lambda i: (info(i) or {}).get("pnl"), "tag": book.set_tag, "paper_only": self.paper_only}
         self.bot = ab.AutoBot(os.path.join(self.dir, "a.json"), deps, clock=lambda: self.t[0])
-        self.bot.cfg["pool"] = {"enabled": False}
+        self.bot.cfg["pool"], self.bot.cfg["count136"], self.bot.cfg["night5"] = {"enabled": False}, False, False   # B712: these are the tests of the old count (one raised trade at a time), still there behind its switch
         if not self.bot.cfg["rules"]:
             self.bot.set_config(True, 200, 10, [{"name": n, "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "15:15"} for n in self.px])
 

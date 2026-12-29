@@ -42,7 +42,8 @@ class BseExpiry(unittest.TestCase):
 
     def test_earlier_days_other_shares_and_the_chain_call_stay_as_they_were(self):
         self.assertEqual(strikes_on(date(2026, 12, 24), "BSE", KEYS)[0], "2026-12-29")
-        self.assertEqual(strikes_on(date(2026, 12, 28), "TCS", KEYS)[0], "2026-12-29")
+        self.assertEqual(strikes_on(date(2026, 12, 28), "TCS", KEYS)[0], "2027-01-25")   # B712: every share like BSE, any of them can be among the five
+        self.assertEqual(strikes_on(date(2026, 12, 24), "TCS", KEYS)[0], "2026-12-29")
         self.assertEqual(strikes_on(date(2026, 12, 28), "BSE", KEYS, nearest=True)[0], "2026-12-29")
         self.assertEqual(strikes_on(date(2026, 12, 28), "BSE", KEYS, bse=False)[0], "2026-12-29")
 

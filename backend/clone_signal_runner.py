@@ -71,7 +71,8 @@ NEWS_ON = os.environ.get("BOTKING_NEWS", "0") == "1"   # B542 (owner 12 Dec): ne
 # B260: the roster shares (same list as the phone); their F and N leans are rotated through a few per cycle.
 # B604 (owner 17 Dec): 51 -> 36: the top 30 by option turnover/range/trade result + the 6 current NIFTY 50 members that were missing
 # (BSE, ETERNAL, JIOFIN, INDIGO, MAXHEALTH, TATACONSUM). 21 names dropped (no chain, thin options, or poor results). 3 indices + 36 = 39.
-STOCK_ROSTER = ('ADANIENT', 'ADANIPORTS', 'APOLLOHOSP', 'AXISBANK', 'BAJAJ-AUTO', 'BAJAJFINSV', 'BAJFINANCE', 'BEL', 'BHARTIARTL', 'BSE', 'DIVISLAB', 'DRREDDY', 'EICHERMOT', 'ETERNAL', 'HCLTECH', 'HDFCBANK', 'HDFCLIFE', 'HINDALCO', 'ICICIBANK', 'INDIGO', 'INDUSINDBK', 'INFY', 'JIOFIN', 'KOTAKBANK', 'LT', 'M&M', 'MARUTI', 'MAXHEALTH', 'RELIANCE', 'SBIN', 'SHRIRAMFIN', 'TATACONSUM', 'TCS', 'TECHM', 'TITAN', 'TMPV')
+# B712 (owner 29 Dec 12:15 "टाटा स्टील भी हो सकता है"): TATASTEEL is back, 37 shares; 3 indices + 37 = 40.
+STOCK_ROSTER = ('ADANIENT', 'ADANIPORTS', 'APOLLOHOSP', 'AXISBANK', 'BAJAJ-AUTO', 'BAJAJFINSV', 'BAJFINANCE', 'BEL', 'BHARTIARTL', 'BSE', 'DIVISLAB', 'DRREDDY', 'EICHERMOT', 'ETERNAL', 'HCLTECH', 'HDFCBANK', 'HDFCLIFE', 'HINDALCO', 'ICICIBANK', 'INDIGO', 'INDUSINDBK', 'INFY', 'JIOFIN', 'KOTAKBANK', 'LT', 'M&M', 'MARUTI', 'MAXHEALTH', 'RELIANCE', 'SBIN', 'SHRIRAMFIN', 'TATACONSUM', 'TATASTEEL', 'TCS', 'TECHM', 'TITAN', 'TMPV')
 _CS = os.environ.get("BOTKING_ACTIVE_STOCKS", "BSE").strip()
 CHAIN_STOCKS = () if _CS.upper() == "ALL" else tuple(x.strip() for x in _CS.split(",") if x.strip())   # B649: shares that still get option chains ("ALL" = every roster share)
 STOCK_STATE = {"fut": {}, "news": {}, "cursor": 0}
@@ -83,7 +84,7 @@ NEWS_NAMES = {   # B295: Google News needs the company name, not the exchange ti
     "RELIANCE": "Reliance Industries",
     "SBIN": "State Bank of India", "SHRIRAMFIN": "Shriram Finance", "TCS": "Tata Consultancy Services", "TECHM": "Tech Mahindra", "TITAN": "Titan Company",
     "TMPV": "Tata Motors passenger vehicles", "BSE": "BSE Limited", "ETERNAL": "Eternal Zomato", "JIOFIN": "Jio Financial Services", "INDIGO": "IndiGo InterGlobe Aviation",
-    "MAXHEALTH": "Max Healthcare", "TATACONSUM": "Tata Consumer Products"}
+    "MAXHEALTH": "Max Healthcare", "TATACONSUM": "Tata Consumer Products", "TATASTEEL": "Tata Steel"}
 STOCK_FILE = Path(os.environ.get("BOTKING_STOCK_STATE", str(OUT_FILE.parent / "stock-state.json")))
 
 
@@ -136,6 +137,10 @@ try:
     import morning_pick   # B667: the evening list of the 09:31 version
 except ImportError:
     morning_pick = None
+try:
+    import night_five   # B712: the evening list of five names for the main bot
+except ImportError:
+    night_five = None
 try:   # B297: history bank (daily snapshots + full-day 1m candles); the runner keeps working without it
     import history_bank as _history_bank
     HISTORY = _history_bank.HistoryBank(os.environ.get("BOTKING_HISTORY_DIR", str(OUT_FILE.parent)))
@@ -1778,6 +1783,22 @@ PACE_FILE = OUT_FILE.parent / "chain-pace.json"
 PREV_OI_PATH = OUT_FILE.parent / "prev-oi.json"
 PREV_CHECK_FILE = OUT_FILE.parent / "prev-oi-check.json"
 SLOW_NAMES = tuple(x for x in STOCK_ROSTER if x not in CHAIN_STOCKS) if CHAIN_STOCKS else ()
+BASE_CHAIN = CHAIN_STOCKS
+ACTIVE_SEEN = {"at": 0.0}
+
+
+def active_refresh(now):
+    """B712: the shares whose chains are read in market hours follow the gateway's word for the day (BSE and the shares among the evening's five). Without a word for today,
+    or with an unreadable one, it is the owner's fixed list. More names never means more calls: each only waits longer (ChainPace)."""
+    global CHAIN_STOCKS, SLOW_NAMES
+    if not BASE_CHAIN or night_five is None or now - ACTIVE_SEEN["at"] < 20:
+        return
+    ACTIVE_SEEN["at"] = now
+    got = night_five.active_shares(str(OUT_FILE.parent), datetime.fromtimestamp(now, IST).date().isoformat(), BASE_CHAIN, STOCK_ROSTER)
+    if got != tuple(CHAIN_STOCKS):
+        CHAIN_STOCKS = got
+        SLOW_NAMES = tuple(x for x in STOCK_ROSTER if x not in got)
+        print("LIVE_NAMES", " ".join(got), flush=True)
 SLOW_PASS_GAP_S = 12.0
 SLOW_PASS_TRIES = 3
 
@@ -2003,6 +2024,7 @@ def oi_loop(key):
         if _w:
             time.sleep(min(_w, 30))
             continue
+        active_refresh(now)   # B712
         if PACE_ON:   # B662: the 4 fast names evenly paced in market hours; the 35 slow shares once, only while the market is closed
             try:
                 if fast_chain_time(now):
@@ -2292,6 +2314,11 @@ def morning_ready_loop(key):
     while True:
         try:
             job.turn(time.time())
+            now = time.time()
+            if night_five is not None:   # B712: right after it, tomorrow's five names for the main bot
+                doc = night_five.evening(str(OUT_FILE.parent), now, job.days_for(now), list(SYMBOLS) + list(STOCK_ROSTER), morning_pick.read_json(str(OUT_FILE.parent / morning_pick.READY_FILE)))
+                if doc:
+                    print("NIGHT_FIVE for %s data %s | %s | measured %d fit %d of %d" % (doc["for"], doc["data"], " ".join(doc["names"]) or doc["why"], doc["n"][1], doc["n"][2], doc["n"][0]), flush=True)
         except Exception as exc:
             print("MORNING_LIST failed:", type(exc).__name__, exc, flush=True)
         time.sleep(60)

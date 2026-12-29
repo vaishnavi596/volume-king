@@ -111,7 +111,7 @@ class FastLane(RunnerCase):
         self.assertIn('PACE_ON = bool(CHAIN_STOCKS) and os.environ.get("BOTKING_CHAIN_PACE", "1") != "0"', src)
         self.assertIn("SLOW_NAMES = tuple(x for x in STOCK_ROSTER if x not in CHAIN_STOCKS) if CHAIN_STOCKS else ()", src)
         self.assertEqual(sorted(set(rn.oi_names())), ["BANKNIFTY", "BSE", "NIFTY", "SENSEX"])
-        self.assertEqual(len(rn.SLOW_NAMES), 35)
+        self.assertEqual(len(rn.SLOW_NAMES), 36)
         self.assertNotIn("BSE", rn.SLOW_NAMES)
 
     def test_a_whole_session_only_the_four_evenly_and_never_above_the_proven_pace(self):
@@ -203,12 +203,12 @@ class SlowPass(RunnerCase):
     def test_first_morning_catches_up_all_names_before_the_open(self):
         """23 Dec: nothing was saved on the evening of the 22nd; 08:15 reads every name once, 12 s apart, long before 09:10."""
         self.clock.t = ist(2026, 12, 23, 8, 15)
-        self.assertEqual(self.run_pass(), 39)
+        self.assertEqual(self.run_pass(), 40)
         self.assertLess(self.clock.t, ist(2026, 12, 23, 8, 35))
         gaps = [b[0] - a[0] for a, b in zip(self.calls, self.calls[1:])]
         self.assertGreaterEqual(min(gaps), 12.0)
         have = mf.prev_oi_read(self.d / "prev-oi.json", "2026-12-23")
-        self.assertEqual(len(have), 39)
+        self.assertEqual(len(have), 40)
         self.assertEqual(have["SBIN"]["oi"]["100"], [1000.0, 1050.0])
         self.assertEqual(rn.BOX_STATE["chains"]["SBIN"]["t"], int(ist(2026, 12, 22, 15, 45)))   # the phone shows it as the last close, not as 08:15
         self.assertNotIn("NIFTY", rn.BOX_STATE["chains"])

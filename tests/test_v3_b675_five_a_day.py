@@ -180,13 +180,13 @@ class Five(unittest.TestCase):
     def test_the_phone_shows_the_servers_own_block(self):
         self.go()
         v = dict(P.V, five=self.m.five.block())
-        t = P.page().home(v, D1, {"go_watch": None, "ask_skip": None, "ask_close": None}).text()
-        for s in ("आज के 5 नाम", "N10", "N06", "दिशा: CALL 5, PUT 0", "वॉल्यूम ज़्यादा था पर नहीं लिए: N11 (कैंडल अधूरी)", "3 गुना वाला नियम, अलग हिसाब: आज 1 सौदे", "आज के चुने नाम: 1", "BSE",
+        t = P.whole(v, D1, {"go_watch": None, "ask_skip": None, "ask_close": None})
+        for s in ("09:31 वाले 5 शेयर", "N10", "N06", "दिशा: CALL 5, PUT 0", "वॉल्यूम ज़्यादा था पर नहीं लिए: N11 (कैंडल अधूरी)", "3 गुना वाला नियम, अलग हिसाब: आज 1 सौदे", "आज के चुने नाम: 1", "BSE",
                   "रोज़ के 5 (09:31)", "3 गुना वाला (09:31)", "रोज़ के 5 की पहली जाँच 60 सौदों पर", "सबसे ज़्यादा, रोज़ पक्के 5", "नहीं तो अगला नाम", "पुराना बोट"):
             self.assertIn(s, t)
         self.assertNotIn("सुबह 09:31 | ", t)
         self.m.five.s["day"] = {}
-        t = P.page().home(dict(v, five=self.m.five.block()), D1, {"go_watch": None, "ask_skip": None, "ask_close": None}).text()
+        t = P.whole(dict(v, five=self.m.five.block()), D1, {"go_watch": None, "ask_skip": None, "ask_close": None})
         self.assertIn("सुबह 09:31 पर चुने जाएँगे, रोज़ पक्के 5", t)
 
 

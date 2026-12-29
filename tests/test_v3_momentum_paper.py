@@ -404,7 +404,7 @@ class Card(unittest.TestCase):
     def test_home(self):
         home = MAIN[MAIN.index('return [update_bar(),desk_host("conn",conn_strip)'):][:700]
         self.assertLess(home.index('desk_positions_card()'), home.index('desk_host("momentum",momentum_card)'))
-        self.assertLess(home.index('desk_host("momentum",momentum_card)'), home.index('desk_host("morning",morning_home)'))   # beside the paper bots and the hedge record
+        self.assertLess(home.index('desk_host("morning",morning_home)'), home.index('desk_host("momentum",momentum_card)'))   # B712: the approved picture has it as line 5, under the bot's account
         self.assertEqual(MAIN.count('desk_host("momentum",momentum_card)'), 1)
         self.assertIn('if opened else []))', MAIN)   # a shut card builds none of the 20
 

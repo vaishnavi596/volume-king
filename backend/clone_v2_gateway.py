@@ -1601,9 +1601,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     try:
         from .server_paper_positions import LIVE_ORDERS_ENABLED, PaperBooks, PaperEngine, scenarios as paper_scenarios
         from . import morning_pick as mpick
+        from . import night_five as nfive   # B712
     except ImportError:
         from server_paper_positions import LIVE_ORDERS_ENABLED, PaperBooks, PaperEngine, scenarios as paper_scenarios
         import morning_pick as mpick
+        import night_five as nfive
     paper = PaperEngine(os.environ.get("BOTKING_PAPER_STATE_FILE"))
     # B667 (owner 23 Dec 12:59 "हाँ, जोड़ दो"): the 09:31 version trades in a paper book of its own, beside the old four-name bot. Two books, so an open
     # trade, a limit or a loss of one never stops the other, and the two results never mix. Hand trades and board taps are in the first book as always.
@@ -1697,6 +1699,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         payload = _sc.build(paper.orders(), time.time(), paper.price_age(), _bot_ids)
         try:   # B327: the live pool board rides along with the cards the phone already fetches (no new route, no new poller)
             payload["board"] = app.state.auto_bot.board()
+        except Exception:
+            pass
+        try:   # B712: today's five names (or why the old four), each one's day, and tomorrow's list
+            payload["night5"] = app.state.auto_bot.night_view()
         except Exception:
             pass
         try:   # B346: the 11-name pick board (display); the one-tap trade is POST /clone-v2/auto/take
@@ -2771,8 +2777,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     # B662 (owner 23 Dec "4 + 35 का हिसाब अलग अलग रहे"): fast = the names the bot trades (live O every 5 s, +-10 strikes, REST chains);
     # slow = every other share of the table (live O once a minute from its own connection, thread and file, no REST chain in market hours).
     _AST = os.environ.get("BOTKING_ACTIVE_STOCKS", "BSE").strip()
-    ACTIVE_STOCKS = tuple(x.strip() for x in _AST.split(",") if x.strip()) if _AST.upper() != "ALL" else ()
-    FAST_NAMES = ("NIFTY", "BANKNIFTY", "SENSEX") + ACTIVE_STOCKS
+    ACTIVE_STOCKS = [x.strip() for x in _AST.split(",") if x.strip()] if _AST.upper() != "ALL" else []
+    FAST_NAMES = ["NIFTY", "BANKNIFTY", "SENSEX"] + ACTIVE_STOCKS   # B712: both lists follow the day's five names (fast_follow changes them in place)
+    BASE_STOCKS = tuple(ACTIVE_STOCKS)
+    leg_win = {"names": {}, "plan": {}, "key": None, "obj": None}   # B712: the options the names would be bought in tomorrow, where that is not the nearest month
     SLOW_ON = _AST.upper() != "ALL" and os.environ.get("BOTKING_WS_OPT35", "1") != "0"
     slow_win = {"names": {}, "es": {}, "es_day": None, "at": 0.0, "roster": [], "roster_at": 0.0}
     slow_st = {"names": 0, "ok": 0, "at": None, "why": {}, "off": None}
@@ -2837,7 +2845,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return list(dict.fromkeys((str(a), str(b)) for a, b in out))
 
         def _ws_opt35_wants():   # B662
-            return list(dict.fromkeys((str(a), str(b)) for w in list(slow_win["names"].values()) for _k, ce, pe in w[2] for a, b in (ce, pe)))
+            return list(dict.fromkeys((str(a), str(b)) for w in list(slow_win["names"].values()) + list(leg_win["names"].values()) for _k, ce, pe in w[2] for a, b in (ce, pe)))
 
         if os.environ.get("BOTKING_PAPER_POLL") == "1" and market_feed_factory is None:
             ws_feed["obj"] = dhan_ws.LiveFeed(_ws_creds, _ws_wants, off_file=os.path.join(
@@ -3470,7 +3478,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     out[n] = e
                     oa[n] = leg_age(o, pairs, now)[1]   # B662
                     surge_rec["obj"].add(n, now, e.get("vol"), e.get("spr"), day=day)
-                    if m9["bot"] is not None and n in ACTIVE_STOCKS and now % 60 < 6:   # B667: the usual buy / sell gap of the day
+                    if m9["bot"] is not None and n in ACTIVE_STOCKS and now % 60 < 6 and gap_expiry(n, exp):   # B667: the usual buy / sell gap of the day
                         m9["bot"].note_spread(n, e.get("spr"), now)
             mflow.write_live_oi(os.path.join(base, mflow.LIVE_OI_FILE), out, now)
             live_oi_st.update(names=len(opt_win["names"]), ok=len(out), surges=surge_rec["obj"].n, at=int(now), why=why, oa=oa)
@@ -3613,13 +3621,71 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 continue
             e.update(exp=exp, t=int(now - newest), oa=mid)
             out[n] = e
-            if m9["bot"] is not None:   # B667
+            if m9["bot"] is not None and gap_expiry(n, exp):   # B667
                 m9["bot"].note_spread(n, e.get("spr"), now)
         for c in codes.values():
             why[c] = why.get(c, 0) + 1
         mflow.write_live_oi(path, out, now, extra={"why": codes})
         slow_st.update(ok=len(out), names=len(roster), at=int(now), why=why)
         return len(out)
+
+    # ---- B712: the five names of the day ----
+    def fast_follow(now):
+        """The shares with fast live data today: the owner's (BSE) and the shares among today's five. Changed in place - every reader sees it at the next look - and written
+        down for the runner, which reads the option chains."""
+        if _AST.upper() == "ALL":
+            return
+        want = list(BASE_STOCKS) + [n for n in app.state.auto_bot.live_names() if n not in ATM_INDEXES and n not in BASE_STOCKS and n in option_known]
+        if want != list(ACTIVE_STOCKS):
+            ACTIVE_STOCKS[:] = want
+            FAST_NAMES[:] = ["NIFTY", "BANKNIFTY", "SENSEX"] + want
+            slow_win["roster_at"] = 0.0
+        day = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        nfive.write_active(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), day, ["NIFTY", "BANKNIFTY", "SENSEX"] + want, now)
+
+    def gap_expiry(name, exp):
+        """Is this the option the 09:31 version buys tomorrow? In a month's last days it is the next month's, and the gap of the old one says nothing about it."""
+        m = (leg_win["plan"].get(name) or {}).get("morn")
+        return not m or str(m) == str(exp)
+
+    def legs_tick(now):
+        """Every minute of the session: each name's option of TOMORROW - where that is not the nearest month, three strikes of it join the slow connection - and one look at gap,
+        premium and turnover every five minutes. Uses only the live feed, never a Dhan call."""
+        base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
+        d = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
+        day = d.date().isoformat()
+        names = ["NIFTY", "BANKNIFTY", "SENSEX"] + sorted(set(slow_roster(now)) | set(ACTIVE_STOCKS))
+        if leg_win["key"] != (day, names):
+            nxt = next((x for x in (d + timedelta(days=k) for k in range(1, 12)) if m9_trading_day(x.timestamp())), d + timedelta(days=1))
+            option_contract("NIFTY", "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
+            leg_win.update(key=(day, names), plan=nfive.plan(contract_cache["data"], names, day, nxt.date().isoformat(), mpick.ROLL_DAYS))
+        if leg_win["obj"] is None:
+            leg_win["obj"] = nfive.Legs(base)
+        f, new = ws_feed["obj"], {}
+        for n, p in leg_win["plan"].items():
+            try:
+                k = option_known.get(n)
+                r = f.row(str(k[0]), str(k[1])) if f is not None and k else None
+                spot = r.get("ltp") if r and now - r.get("t", 0) <= 300 else None
+                if spot is None:
+                    new.update({x: w for x, w in leg_win["names"].items() if x[0] == n})
+                    continue
+                for e in {p["near"], p["buy"], p["morn"]}:
+                    w = mflow.atm_window_pairs(p["ks"][e], spot, lambda s_, side, _n=n, _e=e: option_contract(_n, _e, s_, side), half=1)
+                    if not w:
+                        continue
+                    if e != p["near"]:
+                        new[(n, e)] = (e, w[0], w[1])
+                    elif n not in slow_win["names"] and n not in opt_win["names"]:
+                        continue
+                    c = option_contract(n, e, w[0], "CE") or {}
+                    if leg_win["obj"].note(n, e, w[0], [(s_, m9_row(*ce), m9_row(*pe)) for s_, ce, pe in w[1]], c.get("lot"), now) and e == p["morn"] != p["near"] and m9["bot"] is not None and n not in ATM_INDEXES:
+                        m9["bot"].note_spread(n, leg_win["obj"].rows[n][e]["g"][-1], now)
+            except Exception:
+                continue
+        leg_win["names"] = new
+        if now - leg_win["obj"].saved >= 290:
+            leg_win["obj"].save(now, leg_win["plan"])
 
     def mem_avail_mb():
         try:
@@ -3662,9 +3728,13 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 now = time.time()
                 _i = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
                 hm = _i.hour * 60 + _i.minute
+                if now - slow_win.get("follow", 0) >= 60:   # B712
+                    slow_win["follow"] = now
+                    fast_follow(now)
                 if _i.weekday() >= 5 or not (9 * 60 + 5 <= hm < 15 * 60 + 31):
                     if slow_win["names"] and hm >= 15 * 60 + 31:
                         slow_win["names"] = {}   # the day is over: subscriptions and windows are dropped
+                        leg_win["names"] = {}
                     continue
                 if slow_guard(now, mem_avail_mb()):
                     slow_st["ok"] = 0
@@ -3673,6 +3743,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                     slow_win["at"] = now
                     slow_window_refresh(now)
                     if regular_session_now():
+                        try:   # B712
+                            legs_tick(now)
+                        except Exception as exc:
+                            slow_st["legs_err"] = type(exc).__name__
                         slow_oi_write(now)
                 slow_st["err"] = None
             except Exception as exc:
@@ -4056,7 +4130,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return names
 
     IDX_NEXT_EXP = os.environ.get("BOTKING_IDX_NEXT_EXP", "1") != "0"   # B568: BOTKING_IDX_NEXT_EXP=0 goes back to the nearest expiry
-    BSE_NEXT_EXP = os.environ.get("BOTKING_BSE_NEXT_EXP", "1") != "0"   # B679 (scan of 24 Dec): the BSE share option follows the same last-two-days rule; =0 keeps its nearest expiry
+    BSE_NEXT_EXP = os.environ.get("BOTKING_BSE_NEXT_EXP", "1") != "0"   # B679 (scan of 24 Dec): the BSE share option follows the same last-two-days rule; B712: so does every share, since any share can be among the five; =0 keeps their nearest expiry
 
     def auto_strikes(name, nearest=False):
         option_contract(name, "2000-01-01", 0.0, "CE")   # loads the contract file into the cache
@@ -4073,7 +4147,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return None
         exps = sorted(by_expiry)
         expiry = exps[0]
-        if not nearest and IDX_NEXT_EXP and (name in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY") or (BSE_NEXT_EXP and name == "BSE")) and len(exps) > 1 \
+        if not nearest and IDX_NEXT_EXP and (name in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY") or BSE_NEXT_EXP) and len(exps) > 1 \
                 and (date.fromisoformat(expiry) - date.fromisoformat(today)).days <= 1:
             expiry = exps[1]   # B568 (owner 14 Dec item 13): index options with 0-1 day left won 44% (16 trades) vs 59% - take the next expiry
         return expiry, sorted(by_expiry[expiry])
@@ -4302,12 +4376,16 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except Exception:
             return None
 
+    def auto_night5():
+        """B712: the evening's list of five names, read again only when the file changes."""
+        return advice_file("BOTKING_NIGHT5_FILE", os.path.join(os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private"), nfive.LIST_FILE))
+
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
                     "plan": auto_plan, "tag": auto_tag, "paper_only": auto_paper_only, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "edit_levels": lambda pid, ch: paper.edit_levels(pid, ch), "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "sig_px": paper.set_sig, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
-                    "fresh": auto_fresh, "want_fresh": auto_want, "px_src": auto_px_src, "delta": auto_delta,
+                    "fresh": auto_fresh, "want_fresh": auto_want, "night5": auto_night5, "px_src": auto_px_src, "delta": auto_delta,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
 
     class AutoRuleIn(BaseModel):
@@ -4326,6 +4404,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         rules: List[AutoRuleIn] = []
         carry: Optional[bool] = None
         lots136: Optional[bool] = None   # B709: 1-3-6 lots on / off; an app that does not know it changes nothing
+        count136: Optional[bool] = None   # B712: every closed loss counts (True) or one raised trade at a time, as until B711
+        night5: Optional[bool] = None   # B712: trade only the evening's five names
     globals()['AutoConfigIn'] = AutoConfigIn
 
     @app.get("/clone-v2/auto/config")
@@ -4337,7 +4417,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def auto_config_set(body: AutoConfigIn, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         try:
-            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry, body.lots136))
+            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry, body.lots136, body.count136, body.night5))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 

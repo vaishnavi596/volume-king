@@ -202,6 +202,33 @@ def new_alerts(seen, events, advice_changes):
     return out[-5:]
 
 
+def own_alerts(events, changes, orders):
+    """B712 (owner 29 Dec, "सूचनाएँ" showed a closed trade's advice three times and the bot's trades): only what the owner's OWN hand trades need. An event stays when its trade
+    is a hand trade; an advice only while that trade is still open. An old server that marks nothing: everything stays."""
+    known = {o.get("id"): o for o in orders or [] if isinstance(o, dict)}
+    if not any("bot" in o for o in known.values()):
+        return list(events or []), list(changes or [])
+    mine = lambda i: i in known and not known[i].get("bot")
+    return [e for e in events or [] if mine(e.get("id"))], [c for c in changes or [] if mine(c.get("id")) and known[c["id"]].get("status") == "OPEN"]
+
+
+def add_alerts(old, new, hm, keep=20):
+    """The kept alerts with their time in front; the same words are not written a second time, only their time moves on."""
+    out = list(old or [])
+    for text, color in new or []:
+        out = [m for m in out if m[0].split(" • ", 1)[-1] != text] + [("%s • %s" % (hm, text), color)]
+    return out[-keep:]
+
+
+def live_alerts(msgs, orders):
+    """What the card shows: an advice goes away once no hand trade of that name is open any more; the note that a trade closed stays."""
+    known = [o for o in orders or [] if isinstance(o, dict)]
+    if not any("bot" in o for o in known):
+        return list(msgs or [])
+    live = ["सलाह • %s: " % o.get("symbol") for o in known if o.get("status") == "OPEN" and not o.get("bot")]
+    return [m for m in msgs or [] if "सलाह • " not in m[0] or any(x in m[0] for x in live)]
+
+
 def dashboard_split(orders):
     """B303: split the order book into the three dashboard captions.
     1) totals (closed net + floating), 2) closed/cancelled deals, 3) live (holding) and waiting deals."""

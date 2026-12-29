@@ -337,7 +337,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     _sw = [x for x in (b.get("sweep_s") or []) if isinstance(x, (int, float))]
     if _sw:
         lines.append("कैंडल-सर्वे: आख़िरी %.0f s • पिछले %d में सबसे लंबा %.0f s • 60 s से ऊपर %d" % (_sw[-1], len(_sw), max(_sw), sum(1 for x in _sw if x > 60)))
-    check("boxes_complete", b.get("count") == 39 and all(len(miss.get(k, [])) <= 12 for k in ("TCM" if (market_open and _m437 < 14 * 60 + 30) else "TC")),  # B437: M (30/60 min) is empty by design after 14:30
+    check("boxes_complete", b.get("count") == 40 and all(len(miss.get(k, [])) <= 12 for k in ("TCM" if (market_open and _m437 < 14 * 60 + 30) else "TC")),  # B437: M (30/60 min) is empty by design after 14:30
           "T/C/M missing=%s" % {k: len(miss.get(k, [])) for k in "TCM"})
     if b.get("oi_stats"):
         lines.append("ऑप्शन चेन कॉल: %s" % b["oi_stats"])

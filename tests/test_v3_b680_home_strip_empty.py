@@ -22,6 +22,7 @@ class C:
 
 class FT:
     padding = types.SimpleNamespace(symmetric=lambda **k: k)
+    CrossAxisAlignment = types.SimpleNamespace(CENTER="center")
     TextOverflow = types.SimpleNamespace(ELLIPSIS="ellipsis")
     Row = Column = Container = C
 
@@ -41,7 +42,7 @@ def texts(x, out):
 def strip(hb, cache=None, last=None):
     ran = []
     ns = {"ft": FT, "txt": C, "doctor_status_text": lambda: ("6 सावधानी", "G"), "doctor_cache": cache if cache is not None else {}, "prefs": {"doctor_last": last},
-          "doctor_sum": ds, "paper_hb_cache": hb, "GOLD": "gold", "GREEN": "green", "RED": "red", "MUTED": "muted", "PANEL2": "p", "desk_host": lambda n, f: f(),
+          "doctor_sum": ds, "paper_hb_cache": hb, "GOLD": "gold", "GREEN": "green", "RED": "red", "MUTED": "muted", "WHITE": "white", "PANEL2": "p", "morning_ui": lambda: types.SimpleNamespace(no=lambda n: C(str(n))), "desk_host": lambda n, f: f(),
           "desk_hosts_refresh": lambda *a: ran.append("draw"), "doctor_scan": None, "page": types.SimpleNamespace(run_task=lambda f: ran.append("scan"))}
     exec(BODY, ns)
     box = ns["doctor_home_strip"]()
@@ -53,7 +54,7 @@ class Strip(unittest.TestCase):
         for arm in (None, {}, [], "x", 5, {"cap": None}, {"home": None, "cap": ""}, {"got": True}, {"home": 7}, {"cap": 7}, {"line": "x"}):
             for age in (None, {}, [], "x", {"line": None}, {"feed": None, "line": "भाव 3 से."}):
                 self.assertTrue(strip({"arm": arm, "data_age": age})[1])
-        self.assertEqual(strip({})[1][0], "डॉक्टर: 6 सावधानी")
+        self.assertEqual(strip({})[1][:3], ["7", "डॉक्टर • ARM • डेटा", "6 सावधानी"])   # B712: one line
         self.assertTrue(strip({}, {"result": {}, "home_open": True})[1])
         for n in (None, [], [None], [["warn", "x"]], [["warn", None, None]], "abc"):
             self.assertTrue(strip({}, {"home_open": True}, {"at": "17:00", "n": n})[1])
@@ -61,6 +62,10 @@ class Strip(unittest.TestCase):
     def test_arm_line_is_one_line_and_quiet_unless_there_is_news(self):
         long = "ARM: कोशिश चालू • आख़िरी 24 Dec 23:58 • आज 480 बार • Oracle ने रुकने को कहा"
         _, words, ctl, _ = strip({"arm": {"cap": long, "home": ""}})
+        self.assertIn("डॉक्टर • ARM चालू • डेटा", words)   # B712: the state stays in sight, the whole line on a tap
+        self.assertNotIn(long, words)
+        self.assertIn("डॉक्टर • ARM रुकी • डेटा", strip({"arm": {"cap": "ARM: बाज़ार में रुकी • 15:30 से फिर"}})[1])
+        _, words, ctl, _ = strip({"arm": {"cap": long, "home": ""}}, {"home_open": True})
         t = next(x for x in ctl if x.a[0] == long)
         self.assertEqual((t.a[1:], t.max_lines, t.overflow), ((10, "muted"), 1, "ellipsis"))
         _, words, ctl, _ = strip({"arm": {"cap": "a", "home": "ARM मशीन मिल गई", "got": True}})
@@ -68,7 +73,7 @@ class Strip(unittest.TestCase):
         self.assertEqual(next(x for x in ctl if "मिल गई" in x.a[0]).a[2], "green")
 
     def test_old_server_without_the_field_shows_no_line(self):
-        self.assertFalse([w for w in strip({"arm": {"home": "", "line": "x"}})[1] if "ARM" in w])
+        self.assertFalse([w for w in strip({"arm": {"home": "", "line": "x"}}, {"home_open": True})[1] if "ARM" in w and "डॉक्टर" not in w])
 
     def test_tap_opens_the_names_and_checks_again(self):
         cache = {}
