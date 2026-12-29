@@ -153,12 +153,13 @@ def last_session(now, trading_day):
     return None
 
 
-def closed_change(bars, ltp, day):
-    """B714: the change % of session `day` once it is over, from the daily closes. The feed's own "previous close" can't be used then: a feed opened after the close (every
-    evening update restarts it) is given that day's close as the previous one, and Home said 0.0% on a day of -0.46%. None when the day before is not in the bars."""
+def closed_change(bars, ltp, day, before=None):
+    """B714: the change % of session `day` once it is over, from the daily closes. Dhan's quote gives no change for an index after the close, and Home said 0.0% on a
+    day of -0.46%. `ltp` (the last traded price, up to 0.2% off the official close) stands in until the day's own bar is there. None when the day before is not in the bars
+    (`before` = the session before `day`: a file that ends earlier would give the change of several days)."""
     bars = [b for b in bars or [] if b and len(b) >= 5 and num(b[4]) and b[4] > 0]
     old = [b for b in bars if day_of(b[0]) < day]
-    if not old or (datetime.strptime(day, "%Y-%m-%d") - datetime.strptime(day_of(old[-1][0]), "%Y-%m-%d")).days > 6:   # a daily file that is days behind
+    if not old or (before and day_of(old[-1][0]) < before) or (datetime.strptime(day, "%Y-%m-%d") - datetime.strptime(day_of(old[-1][0]), "%Y-%m-%d")).days > 6:   # a daily file that is days behind
         return None
     end = next((b[4] for b in reversed(bars) if day_of(b[0]) == day), ltp)
     return round(100.0 * (end / old[-1][4] - 1.0), 2) if num(end) and end > 0 else None

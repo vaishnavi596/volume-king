@@ -4504,14 +4504,17 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         now = time.time()
         if r and r.get("ltp") and r.get("pc") and now - r.get("t", 0) <= 86400 and regular_session_now():   # B714: only while the session runs
             return round(100.0 * (r["ltp"] / r["pc"] - 1.0), 2)
-        if not regular_session_now():
+        if not regular_session_now():   # B715: never the table's own "chg" now - Dhan's quote answers 0 for an index after the close (29 Dec 22:23: 25223.45, 0.0%)
             try:
                 bars = (advice_file("BOTKING_DAILY_FILE", "/home/opc/botking-clone-v2-private/daily-latest.json").get("bars") or {}).get(name)
-                c = mpick.closed_change(bars, (r or {}).get("ltp"), mpick.last_session(now, m9_trading_day))
+                px = (r or {}).get("ltp")
+                if not px:   # the feed runs 09:00-15:35 only: after an evening restart it has no row, the price table still has the last price
+                    px = ((advice_file("BOTKING_QUOTES_FILE", "/home/opc/botking-clone-v2-private/quotes-latest.json").get("rows") or {}).get(name) or {}).get("ltp")
+                day = mpick.last_session(now, m9_trading_day)
+                before = mpick.last_session(datetime.strptime(day, "%Y-%m-%d").replace(hour=8, tzinfo=timezone(timedelta(hours=5, minutes=30))).timestamp(), m9_trading_day)
+                return mpick.closed_change(bars, px, day, before)
             except Exception:
-                c = None
-            if c is not None:
-                return c
+                return None
         try:
             return round(float(advice_file("BOTKING_QUOTES_FILE", "/home/opc/botking-clone-v2-private/quotes-latest.json")["rows"][name]["chg"]), 2)
         except (KeyError, TypeError, ValueError):

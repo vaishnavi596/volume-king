@@ -44,9 +44,14 @@ def review_row(row):
     hold = _num(row.get("hold_min"))
     reason = {"STOP_LOSS": "स्टॉप-लॉस लगा", "TARGET": "टारगेट मिला", "MANUAL": "आपने हाथ से बंद किया"}.get(row.get("reason"), "सौदा बंद हुआ")
     why = []
-    head = ("मुनाफ़ा ₹%s" if won else "नुकसान ₹%s") % format(abs(pnl), ",.0f")
+    net = _num(row.get("net"))   # B715: the money shown is after costs, as in the order list; which signal was right still goes by the price move itself
+    shown = pnl if net is None else net
+    eaten = won and shown <= 0
+    head = ("मुनाफ़ा ₹%s" if shown > 0 else "नुकसान ₹%s") % format(abs(shown), ",.0f")
     why.append("%s • %s%s" % (head, reason, (" • %d मिनट में" % round(hold)) if hold is not None else ""))
-    if won:
+    if eaten:
+        why.append("क्यों: भाव सही दिशा में गया, पर ख़र्च (₹%s) उस मुनाफ़े से बड़ा था।" % format(pnl - shown, ",.0f"))
+    elif won:
         if row.get("reason") == "TARGET":
             why.append("कैसे: भाव सीधे टारगेट तक गया — दिशा सही थी।")
         elif row.get("reason") == "MANUAL":
@@ -77,10 +82,10 @@ def review_row(row):
     right = (yes if won else no)
     wrong = (no if won else yes)
     if right:
-        why.append("सही रहे: " + ", ".join(right[:8]))
+        why.append("सही रहे: " + ", ".join(right))
     if wrong:
-        why.append("ग़लत रहे: " + ", ".join(wrong[:8]))
-    return {"id": row.get("id"), "symbol": row.get("symbol"), "won": won, "pnl": pnl, "why": why, "right": right, "wrong": wrong,
+        why.append("ग़लत रहे: " + ", ".join(wrong))
+    return {"id": row.get("id"), "symbol": row.get("symbol"), "won": won, "pnl": shown, "why": why, "right": right, "wrong": wrong,
             "agree_pct": pct, "closed_at": row.get("closed_at")}
 
 

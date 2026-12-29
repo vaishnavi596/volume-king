@@ -12823,7 +12823,7 @@ console.log('BOT KING Lightweight Charts ready');
         for rv in (r.get("reviews") or [])[:20]:
             lines=[str(x) for x in (rv.get("why") or [])]
             col=[txt(str(rv.get("symbol",""))+" • "+(lines[0] if lines else ""),12,GOLD,True)]+[txt(x,11,WHITE,False) for x in lines[1:]]
-            _has_rw=any(x.startswith(("सही संकेत","ग़लत संकेत")) for x in lines)   # B622f: the server's own lines already carry them (shown twice)
+            _has_rw=any(x.startswith(("सही संकेत","ग़लत संकेत","सही रहे","ग़लत रहे")) for x in lines)   # B622f: the server's own lines already carry them (shown twice)
             if rv.get("right") and not _has_rw:col.append(txt("सही संकेत: "+", ".join(map(str,rv["right"])),11,WHITE,False))
             if rv.get("wrong") and not _has_rw:col.append(txt("ग़लत संकेत: "+", ".join(map(str,rv["wrong"])),11,WHITE,False))
             rows.append(ft.Column(col,spacing=1,tight=True))

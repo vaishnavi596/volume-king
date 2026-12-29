@@ -8,6 +8,7 @@ from types import SimpleNamespace as NS
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "backend"), str(ROOT / "tests")]
+import dhan_ws  # noqa: E402
 import momentum_card as mc  # noqa: E402
 import morning_pick as mp  # noqa: E402
 
@@ -15,7 +16,7 @@ GW = (ROOT / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
 ts = lambda d, h=0, m=0: datetime(2026, 12, d, h, m, tzinfo=mp.IST).timestamp()   # noqa: E731
 OFF = {25, 26, 27}
 open_day = lambda t: datetime.fromtimestamp(t, mp.IST).day not in OFF   # noqa: E731
-BARS = [[ts(d), c, c, c, c, 0] for d, c in ((23, 25100.0), (24, 25280.4), (28, 25391.65), (29, 25274.85))]
+BARS = [[ts(d), c, c, c, c, 0] for d, c in ((23, 25100.0), (24, 25280.4), (28, 25390.65), (29, 25274.85))]
 
 
 class Change(unittest.TestCase):
@@ -32,9 +33,9 @@ class Change(unittest.TestCase):
             self.assertIsNone(mp.closed_change(bars, ltp, "2026-12-29"))
         self.assertIsNone(mp.closed_change([[ts(15), 1, 1, 1, 100.0, 0]], 101.0, "2026-12-29"))   # a file that is two weeks behind
 
-    def gateway(self, now, session, row, bars, chg=None):
+    def gateway(self, now, session, row, bars, chg=None, last=None):
         body = textwrap.dedent(GW[GW.index("    def m9_index(name):"):GW.index("    def m9_want(seg, sid):")])
-        files = {"BOTKING_DAILY_FILE": {"bars": {"NIFTY": bars}}, "BOTKING_QUOTES_FILE": {"rows": {"NIFTY": {"chg": chg}}}}
+        files = {"BOTKING_DAILY_FILE": {"bars": {"NIFTY": bars}}, "BOTKING_QUOTES_FILE": {"rows": {"NIFTY": dict({"chg": chg}, **({} if last is None else {"ltp": last}))}}}
         import datetime as dt
         env = dict(known={"NIFTY": ("IDX_I", 13)}, ws_feed={"obj": NS(row=lambda s, i: row)}, time=NS(time=lambda: now), regular_session_now=lambda: session, mpick=mp,
                    advice_file=lambda n, d, gz=False: files[n], known_trading_holiday=lambda d: d.day in OFF, datetime=dt.datetime, timezone=dt.timezone, timedelta=dt.timedelta)
@@ -42,11 +43,17 @@ class Change(unittest.TestCase):
         return env["m9_index"]("NIFTY")
 
     def test_the_gateway_as_on_that_evening(self):
-        late = {"ltp": 25274.85, "pc": 25274.85, "t": ts(29, 20, 25)}                     # the feed was opened after the close
-        self.assertEqual(self.gateway(ts(29, 21, 25), False, late, BARS), -0.46)
-        self.assertEqual(self.gateway(ts(29, 11), True, dict(late, ltp=25300.0, pc=25391.65, t=ts(29, 11)), BARS), -0.36)   # in the session: the feed's own, as before
-        self.assertEqual(self.gateway(ts(29, 21, 25), False, late, [], chg=-0.45), -0.45)  # no daily file: the server's price table
-        self.assertIsNone(self.gateway(ts(29, 21, 25), False, late, []))                   # nothing sure: a dash, never 0.0%
+        """The stored values of 29 Dec 2026: last traded 25223.45 (candle bank 15:30; the phone at 22:23 showed it from the server's price table, with 0.0%), official
+        closes 25274.85 and 25390.65 (Dhan's daily bars, already read at 16:26 by the share card)."""
+        self.assertFalse(dhan_ws.market_hours(ts(29, 20, 25)))                               # the server restarted then: no live feed any more, so no row
+        self.assertEqual(self.gateway(ts(29, 22, 23), False, None, BARS, chg=0.0, last=25223.45), -0.46)
+        self.assertEqual(self.gateway(ts(29, 22, 23), False, None, BARS[:-1], chg=0.0, last=25223.45), -0.66)   # the day's own bar not there yet: the last traded price
+        day = {"ltp": 25223.45, "pc": 25390.65, "t": ts(29, 15, 34)}                         # no restart: the day's row is still there
+        self.assertEqual(self.gateway(ts(29, 18), False, day, BARS[:-1], chg=0.0), -0.66)
+        self.assertEqual(self.gateway(ts(29, 11), True, dict(day, ltp=25300.0, t=ts(29, 11)), BARS), -0.36)     # in the session: the feed's own, as before
+        self.assertEqual(self.gateway(ts(29, 11), True, None, BARS, chg=-0.36, last=25300.0), -0.36)            # in the session without a tick: the price table, as before
+        for bars in ([], BARS[:1], BARS[:2]):                                                    # nothing sure: a dash, never the table's 0.0%
+            self.assertIsNone(self.gateway(ts(29, 22, 23), False, None, bars, chg=0.0, last=25223.45))
 
 
 class Shares(unittest.TestCase):
