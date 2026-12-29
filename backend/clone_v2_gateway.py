@@ -4501,8 +4501,17 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         k = known.get(name)
         f = ws_feed.get("obj")
         r = f.row(str(k[0]), str(k[1])) if k and f is not None else None
-        if r and r.get("ltp") and r.get("pc") and time.time() - r.get("t", 0) <= 86400:
+        now = time.time()
+        if r and r.get("ltp") and r.get("pc") and now - r.get("t", 0) <= 86400 and regular_session_now():   # B714: only while the session runs
             return round(100.0 * (r["ltp"] / r["pc"] - 1.0), 2)
+        if not regular_session_now():
+            try:
+                bars = (advice_file("BOTKING_DAILY_FILE", "/home/opc/botking-clone-v2-private/daily-latest.json").get("bars") or {}).get(name)
+                c = mpick.closed_change(bars, (r or {}).get("ltp"), mpick.last_session(now, m9_trading_day))
+            except Exception:
+                c = None
+            if c is not None:
+                return c
         try:
             return round(float(advice_file("BOTKING_QUOTES_FILE", "/home/opc/botking-clone-v2-private/quotes-latest.json")["rows"][name]["chg"]), 2)
         except (KeyError, TypeError, ValueError):
