@@ -7049,6 +7049,7 @@ def app_main(page:ft.Page):
     # ---- B318: paper AUTO-BOT rule card (server does the trading; the phone only sets rules and shows status) ----
     ab_on=ft.Switch(label="ऑटो-बोट चालू (सिर्फ़ पेपर)",value=False)
     ab_136=ft.Switch(label="1-3-6 लॉट (हार पर 3, फिर 6)",value=True,visible=False)   # B709: shown once the server says it knows the chain
+    ab_s3=ft.Switch(label="लगातार 3 हार पर उस दिन रुकें (1-3-6 के साथ)",value=True,visible=False)   # B711
     ab_name=ft.Dropdown(label="नाम",value="NIFTY",dense=True,expand=5,options=[ft.dropdown.Option(x) for x in ("NIFTY","BANKNIFTY","SENSEX")])
     ab_box=ft.TextField(label="5 बॉक्स ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
     ab_flt=ft.TextField(label="फ़िल्टर ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
@@ -7095,6 +7096,9 @@ def app_main(page:ft.Page):
             if isinstance(res.get("lots136"),bool):
                 ab_136.visible=True
                 if not ab_dirty[0]:ab_136.value=res["lots136"]
+            if isinstance(res.get("stop3"),bool):
+                ab_s3.visible=True
+                if not ab_dirty[0]:ab_s3.value=res["stop3"]
             ab_rules.clear();ab_rules.update({r["name"]:r for r in res.get("rules",[])})
             ab_fill(ab_name.value)
             ab_msg.value="सर्वर पर अभी यही लागू है"
@@ -7110,7 +7114,7 @@ def app_main(page:ft.Page):
     def ab_name_changed(e):
         ab_dirty[0]=False;ab_fill(ab_name.value,True);page.update()
     ab_name.on_change=ab_name_changed
-    for _f in (ab_box,ab_flt,ab_lots,ab_start,ab_end,ab_136):_f.on_change=ab_mark_dirty
+    for _f in (ab_box,ab_flt,ab_lots,ab_start,ab_end,ab_136,ab_s3):_f.on_change=ab_mark_dirty
     async def ab_save(e=None):
         try:
             rule={"name":ab_name.value,"min_box":float(ab_box.value),"min_filter":float(ab_flt.value),"lots":int(float(ab_lots.value)),"start":ab_start.value.strip(),"end":ab_end.value.strip()}
@@ -7119,6 +7123,7 @@ def app_main(page:ft.Page):
         ab_rules[rule["name"]]=rule
         cfg={"enabled":bool(ab_on.value),"max_day":int(ab_day.value),"max_open":int(ab_open.value),"rules":list(ab_rules.values())}
         if ab_136.visible:cfg["lots136"]=bool(ab_136.value)
+        if ab_s3.visible:cfg["stop3"]=bool(ab_s3.value)
         res=await asyncio.to_thread(clone_v2_gateway.auto_config,cfg)
         if "rules" in res:
             ab_dirty[0]=False
@@ -7138,7 +7143,7 @@ def app_main(page:ft.Page):
         return section("ऑटो-बोट • पेपर • सर्वर",ft.Column([
             note("कब लेता है: बॉक्स (T C M F O) और फ़िल्टर के वोट वज़न से जुड़ते हैं, एक तरफ़ 60%+ और दिशा 3 मिनट टिके • 09:30 के बाद • भाव दिन के छोर (आख़िरी 10%) पर हो तो नहीं • लगातार 2 हार पर आधे लॉट"),   # B663: the text still described the rules before 21-22 Dec (3 of 4 groups, half booking, trailing)
             note("कब निकलता है: स्टॉप 7%, टारगेट 5%, बीच में निकास नहीं • औसत नहीं • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
-            ab_on,ab_136,ft.Row([ab_name,ab_box,ab_flt],spacing=6),ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
+            ab_on,ab_136,ab_s3,ft.Row([ab_name,ab_box,ab_flt],spacing=6),ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
             note("बॉक्स और फ़िल्टर के % अब सिर्फ़ पुराने तरीके की तुलना में लगते हैं, सौदा 60% वोट से तय होता है"),
             ft.Row([ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(ab_save,ev),bgcolor=GOLD,color=BG),
                     ft.OutlinedButton("स्थिति ताज़ा करें",on_click=lambda ev:page.run_task(ab_load,ev))],spacing=8,wrap=True),ab_msg,ab_status],spacing=4))

@@ -80,9 +80,13 @@ class Hold(W.World):
         self.want = set()
         return len(self.book.positions) - k
 
+    def hold(self, total):
+        self.bot.deps["day_total"] = lambda: total
+        return self.bot.set_hold(True)
+
     def test_stops_new_trades_only(self):
         p = self.open("NIFTY")
-        v = self.bot.set_hold(True, 5240.4)
+        v = self.hold(5240.4)
         self.assertEqual((v["on"], v["held"]), (True, {"t": int(self.t[0]), "net": 5240}))
         self.assertEqual(self.tries(), 0)
         self.assertIn("आपने आज के लिए रोका", self.bot.state["status"]["BANKNIFTY"]["why"])
@@ -100,7 +104,7 @@ class Hold(W.World):
         self.assertEqual(p["status"], "CLOSED")
 
     def test_restart_keeps_it_and_the_next_day_frees_it(self):
-        self.bot.set_hold(True, 100)
+        self.hold(100)
         self.start()
         self.assertEqual(self.tries(), 0)
         self.t[0] = T.ts(10, 0, WED)
@@ -128,9 +132,9 @@ class Hold(W.World):
             self.assertRaises(ValueError, self.bot.set_hold, bad)
 
     def test_second_press_keeps_the_first_time(self):
-        self.bot.set_hold(True, 100)
+        self.hold(100)
         self.t[0] += 60
-        self.assertEqual(self.bot.set_hold(True, 900)["held"]["net"], 100)
+        self.assertEqual(self.hold(900)["held"]["net"], 100)
         self.assertEqual(len(self.bot.state["holds"]), 1)
 
     def test_a_waiting_order_is_dropped(self):
