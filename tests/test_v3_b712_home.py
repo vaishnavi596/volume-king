@@ -109,6 +109,46 @@ class Wiring(unittest.TestCase):
         self.assertIn('if _sw.visible:cfg[_k]=bool(_sw.value)', SRC)
         self.assertIn("ab_on,ab_n5,ab_136,ab_c136,", SRC)
 
+    def test_a_changed_switch_stays_until_it_is_saved(self):
+        """Pages audit of 29 Dec: some fields of this card sprang back within seconds when "सेव करें" was not pressed. The rule switches must not: run with the card's own code."""
+        import asyncio
+        import textwrap
+        import time
+        from types import SimpleNamespace as NS
+        rule = {"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "15:15"}
+        srv = {"ok": True, "enabled": True, "max_day": 200, "max_open": 5, "lots136": True, "count136": True, "night5": True, "rules": [rule, dict(rule, name="SENSEX")]}
+        sent = []
+
+        def config(cfg=None):
+            if cfg is not None:
+                sent.append(cfg)
+                srv.update({k: v for k, v in cfg.items() if k != "rules"})
+            return dict(srv)
+        ctl = lambda *a, **k: NS(**dict({"value": a[0] if a else None, "visible": True, "expand": None, "controls": []}, **k))
+        ft = NS(Switch=ctl, Dropdown=ctl, TextField=ctl, Text=ctl, Column=ctl, Container=ctl, dropdown=NS(Option=lambda x: x), KeyboardType=NS(NUMBER=1), TextOverflow=NS(ELLIPSIS=1))
+        env = dict(ft=ft, asyncio=asyncio, time=time, MUTED="m", NAME_COL="n", GREEN="g", RED="r", GOLD="o", WHITE="w", note=lambda *a: a, txt=lambda *a: NS(), log_error=lambda *a: self.fail(a),
+                   page=NS(update=lambda: None, run_task=lambda *a: None), clone_v2_gateway=NS(auto_config=config, auto_status=lambda: {"ok": True, "names": {}}))
+        exec(textwrap.dedent(SRC[SRC.index("    ab_on=ft.Switch("):SRC.index("    ab_last=[0.0]")]), env)
+        load, save = lambda: asyncio.run(env["ab_load"]()), lambda: asyncio.run(env["ab_save"]())
+        load()
+        sw = [env[k] for k in ("ab_136", "ab_c136", "ab_n5")]
+        self.assertTrue(all(s.visible and s.value for s in sw))
+        for s in sw:
+            s.value = False
+            s.on_change(None)
+            load()
+            env["ab_name"].value = "SENSEX"
+            env["ab_name"].on_change(None)   # another name's fields come in, the switch stays
+            load()
+            self.assertFalse(s.value)
+            self.assertIn("अभी लागू नहीं", env["ab_msg"].value)
+        self.assertEqual(sent, [])
+        save()
+        self.assertEqual([sent[-1][k] for k in ("lots136", "count136", "night5")], [False] * 3)
+        srv["night5"] = True   # changed somewhere else after the save: the card follows the server again
+        load()
+        self.assertEqual([s.value for s in sw], [False, False, True])
+
     def test_only_hand_trades_need_an_act(self):
         self.assertIn('it.get("level")=="act" and it.get("id") in _hand', SRC)
 

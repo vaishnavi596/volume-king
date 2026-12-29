@@ -7064,6 +7064,11 @@ def app_main(page:ft.Page):
     ab_dirty=[False]   # B438: the 20-second server refresh overwrote the fields while the owner was typing (time never changed)
     def ab_mark_dirty(e=None):
         ab_dirty[0]=True
+    ab_sw=[False]   # B712: a rule switch that is changed but not saved stays as the owner left it - neither the 20-second refresh nor another name's fields put it back
+    def ab_mark_switch(e=None):
+        ab_sw[0]=True;ab_msg.value="बदला, पर अभी लागू नहीं • \"सेव करें\" दबाएँ"
+        try:page.update()
+        except Exception as exc:log_error("auto_bot_paint",exc)
     ab_day=ft.Dropdown(label="दिन में सौदे",value="4",dense=True,expand=True,options=[ft.dropdown.Option(str(i)) for i in (1,2,3,4,6,8,10,15,20,25,30,50,100,150,200)])   # B380: up to 200 (paper only)
     ab_open=ft.Dropdown(label="एक साथ",value="5",dense=True,expand=True,options=[ft.dropdown.Option(str(i)) for i in (1,2,3,4,5,6,8,10)])
     for _f in (ab_name,ab_box,ab_flt,ab_lots,ab_start,ab_end,ab_day,ab_open):_f._bk_expand=_f.expand
@@ -7100,14 +7105,14 @@ def app_main(page:ft.Page):
             ab_on.value=bool(res.get("enabled"));ab_day.value=str(res.get("max_day",4));ab_open.value=str(res.get("max_open",2))
             if isinstance(res.get("lots136"),bool):
                 ab_136.visible=True
-                if not ab_dirty[0]:ab_136.value=res["lots136"]
+                if not ab_sw[0]:ab_136.value=res["lots136"]
             for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5")):
                 if isinstance(res.get(_k),bool):
                     _sw.visible=True
-                    if not ab_dirty[0]:_sw.value=res[_k]
+                    if not ab_sw[0]:_sw.value=res[_k]
             ab_rules.clear();ab_rules.update({r["name"]:r for r in res.get("rules",[])})
             ab_fill(ab_name.value)
-            ab_msg.value="सर्वर पर अभी यही लागू है"
+            if not ab_sw[0]:ab_msg.value="सर्वर पर अभी यही लागू है"
         else:ab_msg.value="नियम नहीं मिले ("+str(res.get("reason"))+")"
         ab_paint_status(await asyncio.to_thread(clone_v2_gateway.auto_status))
         try:page.update()
@@ -7120,7 +7125,8 @@ def app_main(page:ft.Page):
     def ab_name_changed(e):
         ab_dirty[0]=False;ab_fill(ab_name.value,True);page.update()
     ab_name.on_change=ab_name_changed
-    for _f in (ab_box,ab_flt,ab_lots,ab_start,ab_end,ab_136,ab_c136,ab_n5):_f.on_change=ab_mark_dirty
+    for _f in (ab_box,ab_flt,ab_lots,ab_start,ab_end):_f.on_change=ab_mark_dirty
+    for _f in (ab_136,ab_c136,ab_n5):_f.on_change=ab_mark_switch
     async def ab_save(e=None):
         try:
             rule={"name":ab_name.value,"min_box":float(ab_box.value),"min_filter":float(ab_flt.value),"lots":int(float(ab_lots.value)),"start":ab_start.value.strip(),"end":ab_end.value.strip()}
@@ -7133,7 +7139,7 @@ def app_main(page:ft.Page):
             if _sw.visible:cfg[_k]=bool(_sw.value)
         res=await asyncio.to_thread(clone_v2_gateway.auto_config,cfg)
         if "rules" in res:
-            ab_dirty[0]=False
+            ab_dirty[0]=ab_sw[0]=False
             for _r in res.get("rules") or []:
                 if isinstance(_r,dict) and _r.get("name"):ab_rules[_r["name"]]=_r
             ab_fill(ab_name.value,True)   # show what the server actually saved (e.g. 15-50 -> 15:15)
