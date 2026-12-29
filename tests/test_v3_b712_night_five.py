@@ -256,6 +256,7 @@ class Count(B.World):
         self.bot.cfg["count136"] = True
 
     def test_every_closed_loss_counts(self):
+        self.bot.cfg["stop3"] = False   # B711 ends the day at the third loss; without it the count goes on
         self.assertEqual([self.go("NIFTY", w) for w in (True, False, False, False, True, False, True, False, False, True, True)], [1, 1, 3, 6, 1, 1, 3, 1, 3, 6, 1])
         a, b, c = self.open("NIFTY"), self.open("BANKNIFTY"), self.open("SENSEX")
         self.end(a, False)
@@ -340,7 +341,7 @@ class Wiring(unittest.TestCase):
     G = (ROOT / "backend/clone_v2_gateway.py").read_text(encoding="utf-8")
 
     def test_gateway(self):
-        for s in ('"night5": auto_night5', "body.lots136, body.count136, body.night5", 'payload["night5"] = app.state.auto_bot.night_view()', "list(leg_win[\"names\"].values())",
+        for s in ('"night5": auto_night5', "body.lots136, body.count136, body.night5, body.stop3", 'payload["night5"] = app.state.auto_bot.night_view()', "list(leg_win[\"names\"].values())",
                   "ACTIVE_STOCKS[:] = want", "nfive.write_active("):
             self.assertIn(s, self.G)
         loop = self.G[self.G.index("    def slow_oi_loop():"):self.G.index("    def ws_preopen_check(")]

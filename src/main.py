@@ -7082,6 +7082,7 @@ def app_main(page:ft.Page):
     ab_136=ft.Switch(label="1-3-6 लॉट (हार पर 3, फिर 6)",value=True,visible=False)   # B709: shown once the server says it knows the chain
     ab_c136=ft.Switch(label="1-3-6: हर कटी हार गिनें",value=True,visible=False)   # B712: off = one raised trade at a time, as until 29 Dec
     ab_n5=ft.Switch(label="सिर्फ़ रात को चुने 5 नामों में सौदे",value=True,visible=False)   # B712: off = the old four names
+    ab_s3=ft.Switch(label="लगातार 3 हार पर उस दिन रुकें (1-3-6 के साथ)",value=True,visible=False)   # B711
     ab_name=ft.Dropdown(label="नाम",value="NIFTY",dense=True,expand=5,options=[ft.dropdown.Option(x) for x in ("NIFTY","BANKNIFTY","SENSEX")])
     ab_box=ft.TextField(label="5 बॉक्स ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
     ab_flt=ft.TextField(label="फ़िल्टर ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
@@ -7133,7 +7134,7 @@ def app_main(page:ft.Page):
             if isinstance(res.get("lots136"),bool):
                 ab_136.visible=True
                 if not ab_sw[0]:ab_136.value=res["lots136"]
-            for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5")):
+            for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3")):
                 if isinstance(res.get(_k),bool):
                     _sw.visible=True
                     if not ab_sw[0]:_sw.value=res[_k]
@@ -7153,7 +7154,7 @@ def app_main(page:ft.Page):
         ab_dirty[0]=False;ab_fill(ab_name.value,True);page.update()
     ab_name.on_change=ab_name_changed
     for _f in (ab_box,ab_flt,ab_lots,ab_start,ab_end):_f.on_change=ab_mark_dirty
-    for _f in (ab_on,ab_day,ab_open,ab_136,ab_c136,ab_n5):_f.on_change=ab_mark_switch
+    for _f in (ab_on,ab_day,ab_open,ab_136,ab_c136,ab_n5,ab_s3):_f.on_change=ab_mark_switch
     async def ab_save(e=None):
         try:
             rule={"name":ab_name.value,"min_box":float(ab_box.value),"min_filter":float(ab_flt.value),"lots":int(float(ab_lots.value)),"start":ab_start.value.strip(),"end":ab_end.value.strip()}
@@ -7162,7 +7163,7 @@ def app_main(page:ft.Page):
         ab_rules[rule["name"]]=rule
         cfg={"enabled":bool(ab_on.value),"max_day":int(ab_day.value),"max_open":int(ab_open.value),"rules":list(ab_rules.values())}
         if ab_136.visible:cfg["lots136"]=bool(ab_136.value)
-        for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5")):
+        for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3")):
             if _sw.visible:cfg[_k]=bool(_sw.value)
         res=await asyncio.to_thread(clone_v2_gateway.auto_config,cfg)
         if "rules" in res:
@@ -7183,7 +7184,7 @@ def app_main(page:ft.Page):
         return section("ऑटो-बोट • पेपर • सर्वर",ft.Column([
             note("कब लेता है: बॉक्स (T C M F O) और फ़िल्टर के वोट वज़न से जुड़ते हैं, एक तरफ़ 60%+ और दिशा 3 मिनट टिके • 09:30 के बाद • भाव दिन के छोर (आख़िरी 10%) पर हो तो नहीं • 1-3-6 चालू हो तो हार पर 3, फिर 6 लॉट"),   # B663: the text still described the rules before 21-22 Dec (3 of 4 groups, half booking, trailing)
             note("कब निकलता है: स्टॉप 7%, टारगेट 5%, बीच में निकास नहीं • औसत नहीं • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
-            ab_on,ab_n5,ab_136,ab_c136,ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
+            ab_on,ab_n5,ab_136,ab_c136,ab_s3,ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
             note("यही नियम सब नामों पर • एक दिशा में 2 सौदे (रुझान के दिन 4), \"एक साथ\" 1 या 2 चुनें तो 5 माना जाता है"),   # B713: the name list and the two % boxes are gone from the card (one rule drives every name since B322, the % only fed the old comparison); their saved values still travel with Save
             ft.Row([ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(ab_save,ev),bgcolor=GOLD,color=BG),
                     ft.OutlinedButton("स्थिति ताज़ा करें",on_click=lambda ev:page.run_task(ab_load,ev))],spacing=8,wrap=True),ab_msg,ab_status],spacing=4))

@@ -1082,7 +1082,7 @@ class AutoBot:
         self.lock = threading.Lock()
         self._rc = {}   # B644: last good answer of each phone read (board, picks, cfg, status, ids) - used while step() holds the lock
         self._rechk = False   # B570: True while fresh_recheck() re-runs one held name (no shadow records, no tape row)
-        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True, "lots136": True, "count136": True, "night5": True}
+        self.cfg = {"enabled": False, "max_day": 4, "max_open": 2, "rules": [], "morning": dict(MORNING_DEFAULT), "pool": dict(POOL_DEFAULT), "carry": True, "lots136": True, "count136": True, "night5": True, "stop3": True}
         self.state = {"day": "", "taken": [], "log": [], "seen": {}, "last_trade": {}, "status": {}, "flips": {}, "journal": [], "pool": {}}
         self.pool_hist = {}
         self._pool_last = 0.0
@@ -1877,7 +1877,7 @@ class AutoBot:
         finally:
             self.lock.release()
 
-    def set_config(self, enabled, max_day, max_open, rules, carry=None, lots136=None, count136=None, night5=None):
+    def set_config(self, enabled, max_day, max_open, rules, carry=None, lots136=None, count136=None, night5=None, stop3=None):
         if not isinstance(enabled, bool):
             raise ValueError("चालू/बंद सही नहीं")
         if isinstance(max_day, bool) or not isinstance(max_day, int) or not 1 <= max_day <= 200:   # B380 (owner 03 Dec 14:50): paper only - up to 200 a day so the whole day can be analysed
@@ -1888,12 +1888,17 @@ class AutoBot:
         if len({r["name"] for r in cleaned}) != len(cleaned):
             raise ValueError("हर नाम का एक ही नियम")
         with self.lock:
-            _was136, _wasall, _was5 = self.cfg.get("lots136", True), self.cfg.get("count136", True), self.cfg.get("night5", True)
+            _was136, _wasall, _was5, _was3 = self.cfg.get("lots136", True), self.cfg.get("count136", True), self.cfg.get("night5", True), self.cfg.get("stop3", True)
             self.cfg = {"enabled": enabled, "max_day": max_day, "max_open": max_open, "rules": cleaned,
                         "morning": dict(self.cfg.get("morning") or MORNING_DEFAULT), "pool": dict(self.cfg.get("pool") or POOL_DEFAULT),
                         "carry": (carry if isinstance(carry, bool) else self.cfg.get("carry", True)),
                         "lots136": (lots136 if isinstance(lots136, bool) else self.cfg.get("lots136", True)),
-                        "count136": count136 if isinstance(count136, bool) else _wasall, "night5": night5 if isinstance(night5, bool) else _was5}
+                        "count136": count136 if isinstance(count136, bool) else _wasall, "night5": night5 if isinstance(night5, bool) else _was5,
+                        "stop3": (stop3 if isinstance(stop3, bool) else self.cfg.get("stop3", True))}
+            if (self.held() or {}).get("why") == "3L" and not (self.cfg["lots136"] and self.cfg["stop3"]):
+                self._free(int(self.clock()))   # B711: the rule that stopped the day was switched off
+            if self.cfg["stop3"] and not _was3:
+                self.state["hold_free"] = int(self.clock())   # B711: switched on again = only losses from here on can stop the day
             if self.cfg["lots136"] and (not _was136 or self.cfg["count136"] != _wasall):
                 self.state["l136_from"] = int(self.clock())   # B709: switched on again (B712: or counted by the other rule) = a fresh count
             if self.cfg["count136"] != _wasall:
@@ -3908,6 +3913,10 @@ class AutoBot:
             except Exception:
                 pass
             self.night_step(now)   # B712
+            try:
+                self._chain_stop(now)   # B711
+            except Exception:
+                pass
             rules_now = self._active_rules()
             keep = {r["name"] for r in rules_now} | {t["name"] for t in mine_open}
             for stale in [k for k in self.state["status"] if k not in keep]:   # B332: a name that left the pool must not keep an old 'एक साथ N सौदे खुले'
@@ -3957,7 +3966,53 @@ class AutoBot:
         h = self.state.get("hold")
         return h if isinstance(h, dict) and h.get("d") == datetime.fromtimestamp(now or self.clock(), IST).date().isoformat() else None
 
-    def set_hold(self, on, net=None):
+    def _stop_day(self, now, why=None, net=None):
+        """Under the lock: today's stop, by the owner's press or (why "3L") by the third loss of a 1-3-6 chain."""
+        if net is None:
+            try:   # the day's result at that moment, counted as on Home
+                net = self.deps["day_total"]() if self.deps.get("day_total") else None
+            except Exception:
+                net = None
+        net = round(float(net)) if isinstance(net, (int, float)) and not isinstance(net, bool) and net == net else None
+        day = datetime.fromtimestamp(now, IST).date().isoformat()
+        self.state["hold"] = {"d": day, "t": int(now), "net": net, **({"why": why} if why else {})}
+        self.state["holds"] = (self.state.get("holds") or [])[-199:] + [{"d": day, "t": int(now), "on": True, "net": net, **({"why": why} if why else {})}]   # which days were cut short, for the studies
+        self._log("1-3-6 में लगातार 3 हार: आज नए सौदे नहीं" if why == "3L" else "आज के लिए रोका: नए सौदे नहीं")
+        if self.deps.get("cancel_pending"):   # an order still waiting for its price would be a new trade
+            for t in self.state["taken"]:
+                if t.get("wait") and not t.get("filled") and not t.get("closed_by_bot"):
+                    try:
+                        if self.deps["cancel_pending"](t["id"], "BOT_HOLD"):
+                            t["closed_by_bot"] = True
+                    except Exception:
+                        pass
+
+    def _free(self, now):
+        """Under the lock: takes trades again. A chain that was lost before this moment never stops the day a second time; after a "3L" stop the count begins anew at 1 lot."""
+        h = self.held(now) or {}
+        self.state["hold"], self.state["hold_free"] = None, int(now)
+        if h.get("why") == "3L":
+            self.state["l136_from"] = int(now)
+        self.state["holds"] = (self.state.get("holds") or [])[-199:] + [{"d": h.get("d"), "t": int(now), "on": False}]
+        self._log("फिर चालू: नए सौदे लेगा")
+
+    def _chain_stop(self, now):
+        """B711 (owner 29 Dec 11:36 "हाँ, बनवा दो", 21:23 "बाकी भी सुधार लगा दें"): three losses in a row = no new trade today. A loss is what the count itself calls one (net 0 or
+        less after costs), and with B712's rule every closed trade is counted, whatever its lots; with the older rule it is the lost third trade of a chain.
+        Read from the journal, so a restart in between changes nothing. A third loss from before "फिर चालू करें" never stops the day again."""
+        if self.cfg.get("stop3", True) is not True or not self._step_ok() or self.held(now):
+            return self.held(now)
+        day0 = datetime.fromtimestamp(now, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        since, free, rows = max(day0, self.state.get("l136_from") or 0), self.state.get("hold_free") or 0, self._step_rows(now)
+        if self.cfg.get("count136", True):
+            lost = step_thirds(rows, since)
+        else:
+            lost = [r["x"][0] for r in rows if r["k"] >= len(STEP_LOTS) and r["t"] >= day0 and r["x"] is not None and isinstance(r["x"][1], (int, float)) and r["x"][1] <= 0 and r["x"][0] > since]
+        if any(x > free for x in lost):
+            self._stop_day(now, "3L")
+        return self.held(now)
+
+    def set_hold(self, on):
         """B710 (owner 29 Dec 11:08 "आदमी उसको स्टॉप कर दे कि दूसरा कोई सौदा नहीं ले"): no NEW trade of the bot's own today. Open trades keep their stop, target and
         15:15; the switch on the Options page is not touched and stays the stronger one. Saved at once, so a restart keeps it."""
         if not isinstance(on, bool):
@@ -3968,19 +4023,7 @@ class AutoBot:
                 raise ValueError("ऑटो-बोट ऑप्शन पेज से बंद है")
             cur = self.held(now)
             if on != bool(cur):
-                net = round(float(net)) if isinstance(net, (int, float)) and not isinstance(net, bool) and net == net else None
-                day = datetime.fromtimestamp(now, IST).date().isoformat()
-                self.state["hold"] = {"d": day, "t": int(now), "net": net} if on else None
-                self.state["holds"] = (self.state.get("holds") or [])[-199:] + [{"d": day, "t": int(now), "on": on, "net": net}]   # which days were cut short, for the studies
-                self._log("आज के लिए रोका: नए सौदे नहीं" if on else "फिर चालू: नए सौदे लेगा")
-                if on and self.deps.get("cancel_pending"):   # an order still waiting for its price would be a new trade
-                    for t in self.state["taken"]:
-                        if t.get("wait") and not t.get("filled") and not t.get("closed_by_bot"):
-                            try:
-                                if self.deps["cancel_pending"](t["id"], "BOT_HOLD"):
-                                    t["closed_by_bot"] = True
-                            except Exception:
-                                pass
+                self._stop_day(now) if on else self._free(now)
                 self._save()
         return self.hold_view()
 
@@ -3989,7 +4032,7 @@ class AutoBot:
         now = self.clock()
         ist = datetime.fromtimestamp(now, IST)
         h = self.held(now)
-        out = {"on": bool(self.cfg.get("enabled")), "hours": bool(not nse_day_off(ist) and ist.hour * 60 + ist.minute < 15 * 60 + 15), "held": {"t": h["t"], "net": h.get("net")} if h else None}
+        out = {"on": bool(self.cfg.get("enabled")), "hours": bool(not nse_day_off(ist) and ist.hour * 60 + ist.minute < 15 * 60 + 15), "held": {"t": h["t"], "net": h.get("net"), **({"why": h["why"]} if h.get("why") else {})} if h else None}
         ws = [w for w in list(self.state.get("twins") or []) if w.get("kind") == "HD" and w.get("entry") and datetime.fromtimestamp(w["t"], IST).date() == ist.date()]
         if ws:
             done = [w["exit"]["pnl"] for w in ws if isinstance((w.get("exit") or {}).get("pnl"), (int, float))]
@@ -4508,9 +4551,9 @@ class AutoBot:
             except Exception:
                 pass
             return
-        _hold = self.held(now)
+        _hold = self._chain_stop(now)   # B711: also a chain that was lost a moment ago, inside this very round
         if _hold:   # B710: every check above has run and its records are written; only the order itself is not placed
-            st["why"] = "आपने आज के लिए रोका (%s), सौदा नहीं" % datetime.fromtimestamp(_hold["t"], IST).strftime("%H:%M")
+            st["why"] = ("1-3-6 में 3 हार पर आज रुका (%s), सौदा नहीं" if _hold.get("why") == "3L" else "आपने आज के लिए रोका (%s), सौदा नहीं") % datetime.fromtimestamp(_hold["t"], IST).strftime("%H:%M")
             self._hold_record(name, expiry, strike, side, plan, minute, mine_open, now)
             return
         if _stp and _stp["k"] > 1:
@@ -5016,9 +5059,24 @@ def step_count(rows, since):
     a loss adds one, a win clears it, the third loss in a row clears it too. The next trade takes 1 / 3 / 6 lots at 0 / 1 / 2, also while another raised trade is open.
     An order that never filled is no trade."""
     n = 0
-    for r in sorted((r for r in rows if r["x"] is not None and isinstance(r["x"][1], (int, float)) and r["x"][0] > since), key=lambda r: (r["x"][0], r["t"])):
+    for r in _count_order(rows, since):
         n = 0 if r["x"][1] > 0 else (n + 1) % len(STEP_LOTS)
     return {"k": n + 1, "c": None, "n": n, "all": 1}
+
+
+def _count_order(rows, since):
+    return sorted((r for r in rows if r["x"] is not None and isinstance(r["x"][1], (int, float)) and r["x"][0] > since), key=lambda r: (r["x"][0], r["t"]))
+
+
+def step_thirds(rows, since):
+    """B711, pure: when each third loss in a row closed, by the very count of step_count."""
+    n, out = 0, []
+    for r in _count_order(rows, since):
+        n = 0 if r["x"][1] > 0 else n + 1
+        if n == len(STEP_LOTS):
+            out.append(r["x"][0])
+            n = 0
+    return out
 
 
 def step_lots(k, premium, lot_size):

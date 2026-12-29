@@ -105,7 +105,7 @@ class Wiring(unittest.TestCase):
         for k in ("ab_c136", "ab_n5"):
             i = SRC.index("    %s=ft.Switch(" % k)
             self.assertIn("visible=False", SRC[i:i + 160])
-        self.assertIn('for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5")):\n                if isinstance(res.get(_k),bool):\n                    _sw.visible=True', SRC)
+        self.assertIn('for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3")):\n                if isinstance(res.get(_k),bool):\n                    _sw.visible=True', SRC)
         self.assertIn('if _sw.visible:cfg[_k]=bool(_sw.value)', SRC)
         self.assertIn("ab_on,ab_n5,ab_136,ab_c136,", SRC)
 
@@ -116,7 +116,7 @@ class Wiring(unittest.TestCase):
         import time
         from types import SimpleNamespace as NS
         rule = {"name": "NIFTY", "min_box": 70, "min_filter": 70, "lots": 1, "start": "09:20", "end": "15:15"}
-        srv = {"ok": True, "enabled": True, "max_day": 200, "max_open": 5, "lots136": True, "count136": True, "night5": True, "rules": [rule, dict(rule, name="SENSEX")]}
+        srv = {"ok": True, "enabled": True, "max_day": 200, "max_open": 5, "lots136": True, "count136": True, "night5": True, "stop3": True, "rules": [rule, dict(rule, name="SENSEX")]}
         sent = []
 
         def config(cfg=None):
@@ -131,7 +131,7 @@ class Wiring(unittest.TestCase):
         exec(textwrap.dedent(SRC[SRC.index("    ab_on=ft.Switch("):SRC.index("    ab_last=[0.0]")]), env)
         load, save = lambda: asyncio.run(env["ab_load"]()), lambda: asyncio.run(env["ab_save"]())
         load()
-        sw = [env[k] for k in ("ab_136", "ab_c136", "ab_n5")]
+        sw = [env[k] for k in ("ab_136", "ab_c136", "ab_n5", "ab_s3")]
         self.assertTrue(all(s.visible and s.value for s in sw))
         for s in sw:
             s.value = False
@@ -144,10 +144,10 @@ class Wiring(unittest.TestCase):
             self.assertIn("अभी लागू नहीं", env["ab_msg"].value)
         self.assertEqual(sent, [])
         save()
-        self.assertEqual([sent[-1][k] for k in ("lots136", "count136", "night5")], [False] * 3)
+        self.assertEqual([sent[-1][k] for k in ("lots136", "count136", "night5", "stop3")], [False] * 4)
         srv["night5"] = True   # changed somewhere else after the save: the card follows the server again
         load()
-        self.assertEqual([s.value for s in sw], [False, False, True])
+        self.assertEqual([s.value for s in sw], [False, False, True, False])
 
     def test_only_hand_trades_need_an_act(self):
         self.assertIn('it.get("level")=="act" and it.get("id") in _hand', SRC)

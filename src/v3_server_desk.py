@@ -109,7 +109,7 @@ def bot_day_lines(d):
     from datetime import datetime, timedelta, timezone
     at = datetime.fromtimestamp(h["t"], timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M")
     net = h.get("net")
-    text = "आज के लिए रुका • %s पर%s" % (at, " %s₹%s" % ("+" if net >= 0 else "-", format(abs(net), ",.0f")) if isinstance(net, (int, float)) else "")
+    text = "%s • %s पर%s" % ("लगातार 3 हार पर रुका" if h.get("why") == "3L" else "आज के लिए रुका", at, " %s₹%s" % ("+" if net >= 0 else "-", format(abs(net), ",.0f")) if isinstance(net, (int, float)) else "")
     a = d.get("after") or {}
     small = "रोकने के बाद लेता तो: %d सौदे, %s₹%s%s (सिर्फ़ रिकॉर्ड)" % (a["n"], "+" if a["net"] >= 0 else "-", format(abs(a["net"]), ",.0f"), " • %d चल रहे" % a["open"] if a.get("open") else "") if a.get("n") else ""
     return text, True, "फिर चालू करें" if d.get("hours") else None, " • ".join(x for x in ("रोज़ के 5 और खुले सौदे चलते रहेंगे" if d.get("hours") else "", small) if x)
