@@ -1313,7 +1313,7 @@ class CryptoPanel:
         rl += [self.t("खुला: %s %s @ %s • अभी %s" % (p.get("coin"), "LONG" if p.get("side") == "L" else "SHORT", _px(p.get("px")), _m(p.get("pnl"))), 12, c["WHITE"]) for p in rpos]
         rl += [self.t("%s %s %s → %s • %s" % (_when(x.get("t0")), x.get("coin"), "LONG" if x.get("side") == "L" else "SHORT", WK_WHY.get(x.get("why"), x.get("why")), _m(x.get("pnl"))), 12,
                       c["GREEN"] if (x.get("pnl") or 0) > 0 else c["RED"]) for x in reversed(ru.get("recent") or [])]
-        rows.append(self.fold("wk_rule", self.t("नियम की रिकॉर्ड लाइन: %s सौदे • नेट %s • छूटे %s" % (ru.get("n", 0), _m(ru.get("net")), ru.get("miss", 0)), 13, c["GOLD"], True), rl))
+        rows.append(self.fold("wk_rule", self.t("नियम की रिकॉर्ड लाइन: खुले %d • बंद %s • नेट %s • छूटे %s" % (len(rpos), ru.get("n", 0), _m(ru.get("net")), ru.get("miss", 0)), 13, c["GOLD"], True), rl))
         old = [self.t("%s %s %s %s → %s • %s%s" % (_when(x.get("t0")), x.get("coin"), "LONG" if x.get("side") == "L" else "SHORT", _px(x.get("px")), WK_WHY.get(x.get("why"), x.get("why")),
                                                _m(x.get("pnl")), " (देर से)" if x.get("late") else ""), 12, c["GREEN"] if (x.get("pnl") or 0) > 0 else c["RED"]) for x in reversed(w.get("recent") or [])]
         rows.append(self.fold("wk_closed", self.t("बंद सौदे (%d)" % int(tot.get("n") or 0), 13, c["GOLD"], True), old or [self.t("अभी कोई बंद सौदा नहीं", 12, c["MUTED"])]))
