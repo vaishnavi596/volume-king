@@ -1,6 +1,7 @@
 """Dhan option-chain adapter is read-only and validates inputs before network access."""
+import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 from backend.dhan_feed import DhanFeed, DhanFeedError, DhanRateLimitError
 
 
@@ -12,10 +13,13 @@ class OptionChainAdapterTests(unittest.TestCase):
         with patch("backend.dhan_feed.time.monotonic", return_value=1000.0):
             with patch.object(DhanFeed, "_option_next_allowed", 0.0):
                 with patch.object(DhanFeed, "_post", return_value={"data": {}}) as post, patch("backend.dhan_feed.time.sleep") as slp:
+                    waits = []
+                    slp.side_effect = lambda *a: waits.append((threading.get_ident(), call(*a)))
                     self.feed.option_chain("IDX_I", 13, "2099-12-31")
                     # B553: the next slot (3 s away) is reserved and waited for instead of a local refusal
                     DhanFeed("client", "token").option_chain("IDX_I", 13, "2099-12-31")
-                    self.assertEqual(slp.call_count, 1); self.assertAlmostEqual(slp.call_args[0][0], 3.5, places=6)   # B596: 3.0 -> 3.3; B603: 3.5
+                    mine = [c.args[0] for t, c in waits if t == threading.get_ident()]   # B713: time.sleep is one for the whole process: a background thread left by an earlier test was counted here
+                    self.assertEqual(len(mine), 1); self.assertAlmostEqual(mine[0], 3.5, places=6)   # B596: 3.0 -> 3.3; B603: 3.5
                     # a slot more than 3.5 s away is still refused at once (shared across instances)
                     with self.assertRaises(DhanRateLimitError):
                         DhanFeed("client", "token").option_chain("IDX_I", 13, "2099-12-31")
