@@ -306,6 +306,7 @@ jobs:
     needs: clone-full-regression
     if: github.ref == 'refs/heads/pilot/v1-pure-original-clone-phone-20261120'
     runs-on: ubuntu-22.04
+    timeout-minutes: 25
     permissions:
       contents: write
     steps:
@@ -313,8 +314,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/ci-green" -f sha="$GITHUB_SHA" -F force=true \
-            || gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/ci-green" -f sha="$GITHUB_SHA"
+          # B716: GitHub refused this one call 17 times on 29 Dec (403) and took it at another try. At most 8 tries, 90 s apart; the job itself
+          # still starts only after every test part is green. A later try never moves the mark back behind a newer commit.
+          for i in 1 2 3 4 5 6 7 8; do
+            if [ "$i" -gt 1 ]; then
+              sleep 90
+              TIP="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" || continue
+              [ "$TIP" = "$GITHUB_SHA" ] || { echo "stopped: a newer commit is on the branch"; exit 1; }
+            fi
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/ci-green" -f sha="$GITHUB_SHA" -F force=true && exit 0
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/ci-green" -f sha="$GITHUB_SHA" && exit 0
+            echo "try $i of 8 refused"
+          done
+          exit 1
 
   # B326: only when the whole gate above is green, publish this commit's src/*.py as release "ota-latest"
   # (manifest.json + bundle.zip) for the in-app code updater. Not an APK.
