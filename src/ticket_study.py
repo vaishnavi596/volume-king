@@ -44,7 +44,7 @@ def hint_lines(study, symbol, entry, sl, tg, delta, limit=None):
     sw = swings_of(study, symbol)
     d, e = _n(delta), _n(entry)
     if not sw:
-        for k in out:
+        for k in ("tg",):   # B713: said once on the ticket, was under three fields
             out[k].append({"text": "25 दिन के स्विंग के आँकड़े अभी जमा हो रहे हैं", "tone": "muted"})
         return out
     if not d or d <= 0 or not e or e <= 0:

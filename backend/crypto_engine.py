@@ -695,6 +695,7 @@ def pol_view(sd, pol, px, t):
                  days_hold=round((t - sd["hold_at"]) / 86400, 1) if sd.get("hold_at") else None)
         lq = liq_price(sd, lev=pol["lev"])
         v["liq"] = round(lq, 6) if lq else None
+        v["margin"], v["lev"] = round(side_margin(sd, pol["lev"]), 2), pol["lev"]   # B713: the capital account counts this trade too
     if px:
         v["full_need"], _n = pol_full_need(pol, first or px, side)
         v["full_need"] = round(v["full_need"], 2)

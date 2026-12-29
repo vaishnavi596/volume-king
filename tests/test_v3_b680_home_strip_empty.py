@@ -24,7 +24,8 @@ class FT:
     padding = types.SimpleNamespace(symmetric=lambda **k: k)
     CrossAxisAlignment = types.SimpleNamespace(CENTER="center")
     TextOverflow = types.SimpleNamespace(ELLIPSIS="ellipsis")
-    Row = Column = Container = C
+    Row = Column = Container = TextButton = ButtonStyle = C
+    VisualDensity = types.SimpleNamespace(COMPACT=1)
 
 
 def texts(x, out):

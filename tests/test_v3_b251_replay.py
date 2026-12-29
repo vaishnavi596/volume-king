@@ -54,7 +54,7 @@ class OptionsPageLayout(unittest.TestCase):
         self.assertNotIn("option_paper_action('SELL')", body)
         self.assertNotIn("Strategy Selector", body)   # B315: Options = chain -> ticket -> open orders only
         self.assertTrue(body.rstrip().endswith("return content"))
-        self.assertTrue(body.index('content.append(wrap_delta_section("options_ticket",ticket_card,None))') < body.rindex("server_paper_section(False)"))   # B315: ticket sits right under the chain (B340: order-mode branch is the last one)
+        self.assertTrue(body.index('content.append(wrap_delta_section("options_ticket",ticket_card,None))') < body.rindex("mine_open_host()"))   # B315: ticket sits right under the chain (B340: order-mode branch is the last one)
         self.assertIn("def set_opt_mode", body); self.assertIn("auto_bot_card()", body)   # B340: one page, two modes
         self.assertTrue(body.index("auto_bot_card()") < body.index('content.append(wrap_delta_section("options_ticket",ticket_card,None))'))   # auto branch returns before the order branch
         self.assertTrue(body.index('wrap_delta_section("options_chain"') < body.index('content.append(wrap_delta_section("options_ticket",ticket_card,None))'))

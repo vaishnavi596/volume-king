@@ -23,7 +23,7 @@ class WatchlistPartialSnapshotTests(unittest.TestCase):
         self.assertIn("Dhan LTP loaded: {received}/{total_symbols} valid prices",watch)
         self.assertNotIn("Dhan LTP loaded: {count}",watch)
         self.assertIn("exchange timestamp unverified",watch)
-        self.assertIn("session_caption()",watch)
+        self.assertIn("भाव सर्वर से आते हैं",watch)   # B713
         self.assertIn("Dhan quote refresh interrupted in background",watch)
         self.assertIn("if not app_active[0]:",watch)
         self.assertIn("Dhan batch failed:",watch)

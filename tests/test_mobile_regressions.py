@@ -275,9 +275,9 @@ class MobileRegressionTests(unittest.TestCase):
         source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text()
         self.assertIn("if len(watch_groups[target_list])>=MAX_WATCHLIST_EQUITIES:", source)
         self.assertIn("elif len(watch_groups[target_list])>=MAX_WATCHLIST_EQUITIES:", source)
-        self.assertIn("70-share Watchlist limit reached across all lists. Remove a symbol first.", source)
+        self.assertIn("सारी सूचियों में 70 शेयर की सीमा पूरी है। पहले कोई नाम हटाएँ।", source)
         self.assertIn("sym not in all_watch_symbols() and len(all_watch_symbols())>=MAX_WATCHLIST_EQUITIES",source)
-        self.assertIn("70-share Watchlist limit reached across all lists. Remove an equity first.",source)
+        self.assertIn("सारी सूचियों में 70 शेयर की सीमा पूरी है। पहले कोई नाम हटाएँ।",source)
 
     def test_chart_drawing_guides_do_not_claim_touch_support(self):
         source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text()
@@ -690,7 +690,7 @@ class MobileRegressionTests(unittest.TestCase):
         texts=[c.value for root in v["body"].controls for c in walk(root) if isinstance(c,ft.Text)]
         self.assertFalse(any("{value}" in text for text in texts))
         v["conf"].value=80;v["conf"].on_change(event(v["conf"]))
-        self.assertIn("80%",v["conf"]._bk_help_label.value)
+        self.assertFalse(any("सिग्नल फ़िल्टर" in str(text) for text in texts))   # B713: the old phone scanner's filter moved no bot trade: off the page
         before=v["preference_writer"].revision
         for i in range(20):v["remember_scroll"](type("Scroll",(),{"pixels":i*10})())
         self.assertEqual(v["preference_writer"].revision,before)

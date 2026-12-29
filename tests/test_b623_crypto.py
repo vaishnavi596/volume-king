@@ -869,7 +869,7 @@ class B670CapitalTests(unittest.TestCase):
             return " | ".join(x for x in texts if x)
         p.paint()
         j = page_text()
-        for w in ("पूँजी का हिसाब", "अभी लगी", "सारे सौदे 10/10 औसत तक जाएँ तो लगेगी", "उतनी अलग रखने के बाद ख़ाली", "लीवरेज बदलें तो?",
+        for w in ("पूँजी का हिसाब", "अभी लगी", "हर सौदे के सारे औसत लगें तो लगेगी", "उतनी अलग रखने के बाद ख़ाली", "लीवरेज बदलें तो?",
                   "15x से 10x करें", "▸ BTC हेज", "▸ ऑटो बोट • सारे कॉइन", "पक्का "):
             self.assertIn(w, j)
         self.assertNotIn("जुड़ा 1/10", j)   # closed coin: only its one total line outside

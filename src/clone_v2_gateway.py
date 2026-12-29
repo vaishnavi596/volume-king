@@ -762,6 +762,16 @@ def observed_quote_fields(prices, symbol):
             "timestamp_origin": "DHAN_QUOTE_LAST_TRADE_TIME" if stamp is not None else None}
 
 
+def server_row_stamp(row):
+    """B713: the trade time the server's price file carries for this name, in the shape of observed_quote_fields. Without it the phone's
+    "never older over newer" rule kept the price of the login for the whole session."""
+    stamp = row.get("ts") if isinstance(row, dict) else None
+    if type(stamp) not in (int, float) or not math.isfinite(stamp) or not 946684800 <= stamp <= time.time() + 86400:
+        return {}
+    stamp = min(stamp, time.time())   # a phone clock that runs late must not freeze the price again
+    return {"quote_timestamp": stamp, "freshness": "unverified", "live_verified": False, "timestamp_origin": "DHAN_QUOTE_LAST_TRADE_TIME"}
+
+
 class ServerOnlyError(FeedError):
     """B310: the phone must not call Dhan (through the gateway) while the server's own tables are fresh; the server owns that lane."""
 
@@ -896,7 +906,7 @@ class CloneDhanReadOnly:
                     if type(p) not in (int, float) or isinstance(p, bool) or not math.isfinite(p) or p <= 0:
                         out = None
                         break
-                    out[n] = {"symbol": n, "price": float(p), "source": "Dhan"}
+                    out[n] = {"symbol": n, "price": float(p), "source": "Dhan", **server_row_stamp(r)}   # B713
                 if out:
                     return out
         except Exception:

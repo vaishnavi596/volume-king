@@ -246,6 +246,7 @@ HI.update({'Segment': 'सेगमेंट', 'Cash': 'कैश शेयर',
 _EN_SORTED=sorted(EN_STATUS.items(),key=lambda x:-len(x[0]))
 _PREFIX_SORTED=sorted(PREFIX.items(),key=lambda x:-len(x[0]))
 _TR_CACHE={}
+_EN_WORDS=("बंद करें","जानकारी","जुड़ा है","जुड़ा नहीं है")
 
 def translate(text,language):
     text=str(text)
@@ -260,7 +261,11 @@ def translate(text,language):
 def _translate_uncached(text,language):
     if language!="हिंदी":
         result=text
-        for old,new in _EN_SORTED:result=result.replace(old,new)
+        for old,new in _EN_SORTED:
+            # B713: these four everyday words stood inside the app's own Hindi lines ("पूरी जानकारी" became "पूरी Information"); they change only in the help window's own texts
+            if old in _EN_WORDS and result!=old and " • Broker: " not in result:continue
+            if old in ("बंद करें","जानकारी"):continue
+            result=result.replace(old,new)
         return result
     if text in HI:return HI[text]
     if text.startswith("ⓘ "):return "ⓘ "+translate(text[2:],language)

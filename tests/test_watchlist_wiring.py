@@ -51,8 +51,8 @@ class WatchlistWiringTests(unittest.TestCase):
         self.assertIn("owner=watch_symbol_owner(sym)",validate)
         self.assertIn("owner!=target_list",validate)
         self.assertIn("watch_symbol_owner(sym) is not None",add)
-        self.assertIn("Remove it there before adding",validate)
-        self.assertIn("Remove it there before adding",add)
+        self.assertIn("में पहले से है। पहले वहाँ से हटाएँ।",validate)
+        self.assertIn("में पहले से है। पहले वहाँ से हटाएँ।",add)
 
     def test_remove_is_list_scoped_and_persisted(self):
         remove = ast.get_source_segment(self.source, self.functions["remove_stock"])

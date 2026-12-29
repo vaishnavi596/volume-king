@@ -3,7 +3,7 @@
 Pure; no network. The phone used to rebuild the same table name by name from Dhan history (paced 1.5 s each, "1/51, 5/51...").
 Server rows are tagged from_server and historical/unverified on the phone, so every existing freshness guard still treats them as
 completed-candle evidence, never as a live-verified signal."""
-MIN_ROWS = 40
+MIN_ROWS = 30   # B713: was 40 while the roster is 39-40 names (B604), so one missing name switched the whole table off
 MAX_AGE_OPEN = 600          # seconds; a server table older than this while the market is open is not used
 MAX_AGE_CLOSED = 4 * 86400  # after the close the last table stays valid over a weekend
 

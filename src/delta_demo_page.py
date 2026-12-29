@@ -404,11 +404,20 @@ class DemoPanel:
         import delta_rules_page
         return delta_rules_page.KEY_NAMES[s]
 
+    @staticmethod
+    def rule_now(d):
+        """B713: the rule this side stands on: the running trade's own, else the next trade's. Returns (new rule?, its numbers, money it needs)"""
+        p = d.get("pol") if isinstance(d.get("pol"), dict) else {}
+        new = bool(p) and (p.get("rule") == "new" if d.get("open") else bool(p.get("on")))
+        return new, p, float((p.get("need") if new else d.get("need")) or 0)
+
     def money_box(self, st):
         ft, c = self.ft, self.c
         sides = st.get("sides") or {}
         tot = sum(float((sides.get(s) or {}).get("bal", {}).get("total") or 0) for s in ("L", "S") if (sides.get(s) or {}).get("bal"))
-        need = float(st.get("need_total") or 0)
+        on_ = [(sides.get(s) or {}) for s in ("L", "S") if (sides.get(s) or {}).get("open") or ((sides.get(s) or {}).get("cf") or {}).get("on", True)]
+        need = sum(self.rule_now(d)[2] for d in on_) if on_ else float(st.get("need_total") or 0)   # B713: the running trade's own rule, not the next one's
+        new = any(self.rule_now(d)[0] for d in on_)
         spare = tot - need
         ceil = float((st.get("settings") or {}).get("ceiling") or 0)
 
@@ -417,11 +426,12 @@ class DemoPanel:
                                 bgcolor=c["PANEL2"], border_radius=8, padding=6, expand=True)
         cfs = [((st.get("settings") or {}).get("sides") or {}).get(s) or {} for s in ("L", "S")]
         keys = {(int(cf.get("lev", 0)), int(cf.get("range", 0)), int(cf.get("max_avg", 0))) for cf in cfs}
-        worst = WORST_NEED.get(next(iter(keys))) if len(keys) == 1 else None
+        worst = WORST_NEED.get(next(iter(keys))) if len(keys) == 1 and not new else None
         if worst and cfs[0]:   # the test ran the Anmol sizes ($15 start, $11 average); smaller sizes need that much less
             worst = worst * ladder_cap(cfs[0]) / ladder_cap(dict(cfs[0], base=15, avg=11))
         rows = [ft.Row([tile("खाते में (Delta)", "$%.0f" % tot, _r(tot)), tile("औसत भरने को चाहिए", "$%.0f" % need, _r(need))], spacing=6),
                 self.t(("बुरे दौर के लिए (2 साल की परख, दोनों तरफ़): करीब $%.0f (%s)" % (worst, _r(worst))) if worst else
+                       "बुरे दौर का पैसा: नए नियम की 2 साल की परख हो चुकी, ज़रूरत और स्टॉप का घाटा हर तरफ़ के कार्ड में" if new else
                        "बुरे दौर का पैसा: इस सेटिंग की परख नहीं हुई", 12, c["GOLD"]),
                 self.t(("ख़ाली बचा %s (%s)" % (_m(spare), _r(spare))) if spare >= 0 else ("कमी %s (%s) • पैसा डालें, तब तक नया सौदा नहीं" % (_m(spare), _r(spare))), 14,
                        c["GREEN"] if spare >= 0 else c["RED"], True),
@@ -463,15 +473,19 @@ class DemoPanel:
         col = c["CALL"] if s == "L" else c["PUT"]
         g = lambda x: c["GREEN"] if (x or 0) >= 0 else c["RED"]
         bal = d.get("bal") or {}
+        new, pl, need = self.rule_now(d)
+        spare = float(bal.get("total") or 0) - need if bal else None
+        head = "नया नियम • %sx • स्टॉप %s%% • %s औसत" % (pl.get("lev", "—"), _n0(pl.get("stop_pct")), pl.get("max", "—")) if new else \
+            "%sx • रेंज %s%% • %s औसत" % (cf.get("lev", "—"), cf.get("range", "—"), cf.get("max_avg", "—"))
         rows = [ft.Row([ft.Container(content=self.t(name, 12, c["BG"], True), bgcolor=col, border_radius=12, padding=ft.padding.symmetric(horizontal=7, vertical=3)),
-                        self.t("%sx • रेंज %s%% • %s औसत" % (cf.get("lev", "—"), cf.get("range", "—"), cf.get("max_avg", "—")), 14, None, True),
+                        self.t(head, 14, None, True),
                         self.t("पक्का", 11, c["MUTED"]), self.t(_m(d.get("pnl")), 15, g(d.get("pnl")), True),
                         self.t("अभी खुला", 11, c["MUTED"]), self.t(_m(d.get("open_net", d.get("upnl"))) if d.get("open") else "—", 15,
                                                                 g(d.get("open_net", d.get("upnl"))) if d.get("open") else c["MUTED"], True)],
                        spacing=5, wrap=True),
-                self.t("खाते में $%.0f • चाहिए $%.0f • %s" % (float(bal.get("total") or 0), float(d.get("need") or 0),
-                                                         ("ख़ाली " + _m(d.get("spare"))) if (d.get("spare") or 0) >= 0 else ("कमी " + _m(d.get("spare")))), 12,
-                       c["MUTED"] if (d.get("spare") or 0) >= 0 else c["RED"])]
+                self.t("खाते में $%.0f • चाहिए $%.0f • %s" % (float(bal.get("total") or 0), need,
+                                                         ("ख़ाली " + _m(spare)) if (spare or 0) >= 0 else ("कमी " + _m(spare))), 12,
+                       c["MUTED"] if (spare or 0) >= 0 else c["RED"])]
         if d.get("open"):
             lp = d.get("liq_pct")
             rows.append(self.t("औसत %s/%s • भाव %s • TP %s • स्टॉप %s" % (d.get("n", 0), d.get("max", 0), _p(d.get("avg")), _p(d.get("tp")), _p(d.get("stop"))),
@@ -572,7 +586,9 @@ class DemoPanel:
         if not st.get("started_at"):
             return self.t("paper से तुलना: Demo चालू होने के बाद, उसी समय से, उन्हीं सेटिंग पर", 12, c["MUTED"])
         since = time.strftime("%d %b %H:%M", time.localtime(st["started_at"]))
-        return self.t("paper से तुलना (%s से, वही सेटिंग): Demo %s • paper %s • फ़र्क़ %s (फ़ीस, फिसलन, testnet भाव)" % (since, _m(demo), _m(paper), _m(demo - paper)), 12, c["WHITE"])
+        new = [n for s, n in (("L", "LONG"), ("S", "SHORT")) if self.rule_now(sd(s))[0] or ((sd(s).get("pol") or {}).get("cycles"))]
+        words = ("Demo %s नए नियम पर, paper पुराने पर, इसलिए बराबरी की तुलना नहीं" % " और ".join(new)) if new else "वही सेटिंग"   # B713
+        return self.t("paper से तुलना (%s से, %s): Demo %s • paper %s • फ़र्क़ %s (फ़ीस, फिसलन, testnet भाव)" % (since, words, _m(demo), _m(paper), _m(demo - paper)), 12, c["WHITE"])
 
     def p5_line(self, st):
         """B677: record-only paper line 5x / 30 % / 10 averages, both sides (fees, spread, funding counted)"""
@@ -628,6 +644,9 @@ class DemoPanel:
                             [ft.Row([self.btn("बदलाव लगाओ", self.ask_apply), self.btn("वापस पहले जैसा", self.reset_draft)], spacing=6)]))
         if "demo_fold_settings" not in self.cache and "demo_set_open" in self.cache:
             self.cache["demo_fold_settings"] = bool(self.cache.get("demo_set_open"))
+        new = [n for x, n in (("L", "LONG"), ("S", "SHORT")) if ((((st.get("sides") or {}).get(x) or {}).get("pol") or {}).get("on"))]
+        if new and out:   # B713
+            out.insert(0, self.t("%s में नया नियम चालू है: वहाँ का अगला सौदा यह लीवरेज, रेंज और औसत नहीं पढ़ता • नीचे की घाटा-सीमाएँ सब पर लागू" % " और ".join(new), 12, c["GOLD"]))
         return [self.fold("settings", "सेटिंग: लीवरेज, रेंज, औसत, सीमाएँ", out)]
 
     def plan_rows(self, st, s, cf):

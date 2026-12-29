@@ -71,7 +71,7 @@ class UiPaperTests(unittest.TestCase):
             for child in root._get_children():yield from controls(child)
         for i in range(4):
             v['select'](i);items=[x for root in v['body'].controls for x in controls(root)]
-            self.assertEqual(any(x is v['source'] for x in items),i==2)
+            self.assertFalse(any(x is v['source'] for x in items))   # B713: one choice only (Dhan), so the list is off the page
             self.assertFalse(any(getattr(x,'text',None)=='Save changes' for x in items))
     def test_autosave_retains_previous_valid_risk(self):
         page,v=start(dict(scanner_live=False));field=v['paper_risk_pct']

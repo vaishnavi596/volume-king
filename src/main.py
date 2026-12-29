@@ -369,7 +369,7 @@ def app_main(page:ft.Page):
     from login_bootstrap import LoginBootstrapState
     login_bootstrap=LoginBootstrapState()
     angel_feed=V3DisabledLegacyBroker()  # V3: no legacy broker requests, even from old callbacks
-    from clone_v2_gateway import CloneV2Gateway, CloneDhanReadOnly, ServerOnlyError
+    from clone_v2_gateway import CloneV2Gateway, CloneDhanReadOnly, ServerOnlyError, server_row_stamp
     clone_v2_gateway=CloneV2Gateway()  # Independent B2 SSK, never the original V1 connection.
     dhan_feed=CloneDhanReadOnly(clone_v2_gateway)  # B3 Dhan read-only data, clone routes only.
     renewal_health_cache={}
@@ -418,8 +418,22 @@ def app_main(page:ft.Page):
         for n in ("NIFTY","BANKNIFTY","SENSEX"):
             r=rows.get(n)
             if not isinstance(r,dict) or type(r.get("ltp")) not in (int,float) or isinstance(r.get("ltp"),bool) or not math.isfinite(r["ltp"]) or r["ltp"]<=0:return None
-            out[n]={"symbol":n,"price":float(r["ltp"]),"source":"Dhan"}
+            out[n]={"symbol":n,"price":float(r["ltp"]),"source":"Dhan",**server_row_stamp(r)}   # B713: with the server's trade time, else the login price is never replaced
         return out
+    def server_prices_store(table):
+        """B713: every new server price goes into the phone's price store at once (it was read once a minute for the index, so the price over the
+        chain stood still up to 60 s in the colour of a live one). Only names the store already holds from Dhan; no network."""
+        from clone_smart_refresh_priority import accept_newer_dhan_quote
+        at=table.get("at") if isinstance(table,dict) else None
+        if type(at) not in (int,float) or not table.get("market_open") or not 0<=time.time()-at<=20:return 0
+        n=0
+        for sym,r in (table.get("rows") or {}).items():
+            old=quotes.get(sym)
+            if not isinstance(r,dict) or not isinstance(old,dict) or old.get("source")!="Dhan" or old.get("price")==r.get("ltp"):continue
+            new=dict(old,price=r.get("ltp"),fetched_at=time.time(),**server_row_stamp(r))
+            if new.get("quote_timestamp") and accept_newer_dhan_quote(old,dict(new,symbol=sym)):
+                quotes[sym]=new;n+=1
+        return n
     area_stamps={"scan_done":None,"top5":None,"wl_progress":None}
     clone_v2_connect_busy=[False]
     broker_retry=[0.0]
@@ -3443,23 +3457,23 @@ def app_main(page:ft.Page):
                     if q.get("price") is None:raise ValueError("No market price")
                     quotes[sym]=q
             except Exception:
-                feedback.value="Symbol not verified in Oracle Registry. Check NSE ticker / Dhan connection."
+                feedback.value=sym+" सर्वर की सूची में नहीं है। सर्वर सिर्फ़ अपने %d शेयर और 3 इंडेक्स देखता है, नाम उन्हीं में से जुड़ेगा।"%len(watch_symbols)
                 page.update()
                 return
         if sym not in watch_groups[target_list]:
             # A symbol cannot be saved in two lists: one owner across all five.
             owner=watch_symbol_owner(sym)
             if owner is not None and owner!=target_list:
-                feedback.value=sym+" already saved in List "+str(owner+1)+". Remove it there before adding."
+                feedback.value=sym+" सूची "+str(owner+1)+" में पहले से है। पहले वहाँ से हटाएँ।"
                 page.update()
                 return
             if sym not in all_watch_symbols() and len(all_watch_symbols())>=MAX_WATCHLIST_EQUITIES:
-                feedback.value="70-share Watchlist limit reached across all lists. Remove an equity first."
+                feedback.value="सारी सूचियों में 70 शेयर की सीमा पूरी है। पहले कोई नाम हटाएँ।"
                 page.update()
                 return
             if len(watch_groups[target_list])>=MAX_WATCHLIST_EQUITIES:
                 if active_watch[0]==target_list:
-                    feedback.value="70-share Watchlist limit reached across all lists. Remove a symbol first."
+                    feedback.value="सारी सूचियों में 70 शेयर की सीमा पूरी है। पहले कोई नाम हटाएँ।"
                     page.update()
                 return
             watch_groups[target_list].append(sym)
@@ -3481,15 +3495,15 @@ def app_main(page:ft.Page):
         sym=(add_symbol.value or "").strip().upper().removesuffix(".NS")
         target_list=active_watch[0]
         if not sym or len(sym)>25 or not all(c.isalnum() or c in "-&." for c in sym):
-            feedback.value="Enter a valid NSE ticker (letters, numbers, -, &, .)."
+            feedback.value="NSE का सही नाम लिखें (अक्षर, अंक, -, &)।"
         elif sym in watch_groups[target_list]:
-            feedback.value="Already in this list."
+            feedback.value="यह नाम इसी सूची में पहले से है।"
         elif watch_symbol_owner(sym) is not None:
-            feedback.value=sym+" already saved in List "+str(watch_symbol_owner(sym)+1)+". Remove it there before adding."
+            feedback.value=sym+" सूची "+str(watch_symbol_owner(sym)+1)+" में पहले से है। पहले वहाँ से हटाएँ।"
         elif sym not in all_watch_symbols() and len(all_watch_symbols())>=MAX_WATCHLIST_EQUITIES:
-            feedback.value="70-share Watchlist limit reached across all lists. Remove an equity first."
+            feedback.value="सारी सूचियों में 70 शेयर की सीमा पूरी है। पहले कोई नाम हटाएँ।"
         elif len(watch_groups[target_list])>=MAX_WATCHLIST_EQUITIES:
-            feedback.value="70-share Watchlist limit reached across all lists. Remove a symbol first."
+            feedback.value="सारी सूचियों में 70 शेयर की सीमा पूरी है। पहले कोई नाम हटाएँ।"
         else:
             feedback.value="Saving known NSE symbol..." if sym in watch_symbols else "Checking market symbol..."
             page.run_task(validate_and_add,sym,target_list)
@@ -3739,7 +3753,9 @@ def app_main(page:ft.Page):
                 have+=1
                 parts.append(("▲%d  "%round(b_),CALL) if b_>s_ else ("▼%d  "%round(s_),PUT) if s_>b_ else ("50/50  ",MUTED))
             else:parts.append(("—  ",MUTED))
-        return ft.Row([ft.Container(content=ctxt(parts,12,True),expand=True),txt("%d/4 बॉक्स"%have,11,MUTED)],spacing=4)
+        v_=row.get("V") or {}
+        said=v_.get("d") not in (1,-1) and undecided_text(sym,v_.get("p")).endswith("डेटा")   # B713: "3/4 डेटा" already stands on this card
+        return ft.Row([ft.Container(content=ctxt(parts,12,True),expand=True),*([] if said else [txt("%d/4 बॉक्स"%have,11,MUTED)])],spacing=4)
     board_full=set()   # B671: board names whose detail is open
     def board_flip(sym):
         (board_full.discard if sym in board_full else board_full.add)(sym)
@@ -4086,7 +4102,7 @@ def app_main(page:ft.Page):
                                  if received<total_symbols else None)
             if dhan_feed.connected:
                 connection_status.value=(f"Dhan connected • {received}/{total_symbols} LTP • "
-                                         + session_caption())
+                                         + "भाव सर्वर से आते हैं • असली ऑर्डर बंद")
                 connection_status.color=GOLD if dhan_batch_issue[0] else GREEN
             # Snapshot age is the Oracle collection age, not an exchange timestamp.
             snapshot_ages=[item.get("snapshot_age_seconds") for item in batch.values()
@@ -5593,11 +5609,12 @@ def app_main(page:ft.Page):
             log_error("ticket_avg",exc)
         try:   # B318: bottom line = profit at target and the worst case (every average filled, then SL); the rest sits under "▸ विवरण"
             _rw=locals().get("_rows") or []
-            _pf=_rw[-1].get("profit") if _rw else None
+            _pf=_rw[0].get("profit") if _rw else None   # B713: the first buy going straight to the target; the big number assumed both averages had filled (3 lots)
+            _pfa=_rw[-1].get("profit") if len(_rw)>1 else None
             _ls=_rw[-1].get("loss") if _rw else None
             if _pf is None and r.get("valid"):_pf=r.get("profit")
             if _ls is None and r.get("valid"):_ls=r.get("loss")
-            tk_stat_profit.value="टारगेट पर मुनाफ़ा "+("+₹"+format(_pf,",.0f") if _pf else "—")
+            tk_stat_profit.value="टारगेट पर मुनाफ़ा "+("+₹"+format(_pf,",.0f") if _pf else "—")+(" (औसत लगे तो +₹"+format(_pfa,",.0f")+")" if _pf and _pfa else "")
             tk_stat_loss.value="सबसे बुरा नुकसान "+("−₹"+format(_ls,",.0f") if _ls else "—")
         except Exception as exc:
             log_error("ticket_stats",exc)
@@ -5896,7 +5913,7 @@ def app_main(page:ft.Page):
                   tk_note.value=("✅ BUY हो गया • सर्वर पेपर BUY खुला • "+str(pos.get("symbol"))+" • entry ₹"+format(pos.get("entry",0),",.2f")
                                  +" (सर्वर का लाइव भाव) • फ़ोन बंद हो तब भी SL/टारगेट चलेंगे • असली ऑर्डर नहीं")
                 tk_note.value=str(tk_note.value)+" • ⏱ टैप से सर्वर-जवाब तक %.1f सेकंड"%_dt
-                await paper_server_refresh()
+                await mine_now()   # B713: the new trade's card at once, not 20-30 s later
             else:
                 _why=v3_server_ctl.paper_refusal(res)
                 tk_note.value="नहीं खुला: "+_why+" • ⏱ %.1f सेकंड"%_dt
@@ -6050,23 +6067,28 @@ def app_main(page:ft.Page):
             option_feed_status[0]="सर्वर से जुड़ा नहीं • Settings में जोड़ें; जुड़ते ही चेन अपने-आप आएगी"   # B636 Hindi
             if current[0]==1:request_view_refresh(1)
             return
-        try:srv_fresh=bool(server_table_fresh())
-        except NameError:srv_fresh=False
+        try:srv_fresh=bool(server_table_fresh() or dhan_feed.server_only())   # B713: the phone's own lane is shut all through the market hours (B617), also when the scanner table is not there yet
+        except (NameError,TypeError):srv_fresh=False
         if srv_fresh and clone_v2_gateway.connected and option_expiry_choice.value!="Nearest":
             # B312: the server holds only the nearest expiry; Next/Manual would hit the closed phone lane in a tight retry loop (page freeze).
             option_expiry_choice.value="Nearest";expiry.read_only=True;prefs["option_expiry_choice"]="Nearest";save()
             option_expiry_note.value="सर्वर सिर्फ़ नज़दीकी एक्सपायरी की चेन देता है • Nearest पर लौटा दिया"
+            try:page.open(ft.SnackBar(content=ft.Text("दिन में सर्वर सिर्फ़ नज़दीकी एक्सपायरी की चेन रखता है, इसलिए वही खुली है")))   # B713: the note above is replaced by the chain's own date a second later
+            except Exception:pass
         if option_expiry_choice.value=="Nearest" and clone_v2_gateway.connected and app_active[0]:
             option_feed_busy[0]=True
             try:applied=await server_chain_apply()
             finally:option_feed_busy[0]=False
             if applied:return
-            try:srv_only=bool(server_table_fresh())
-            except NameError:srv_only=False
+            try:srv_only=bool(server_table_fresh() or dhan_feed.server_only())   # B713
+            except (NameError,TypeError):srv_only=False
             if srv_only:   # B312: the phone has no Dhan lane now -> wait for the server's chain, never show a raw ServerOnlyError
-                option_feed_status[0]="सर्वर "+str(chain_symbol.value)+" की चेन ला रहा है • हर 12 सेकंड में दोबारा देखेगा • फ़ोन Dhan को नहीं छूता"
+                _five=(((desk_cache.get("cards") or {}).get("night5") or {}).get("names") or []) if isinstance((desk_cache.get("cards") or {}).get("night5"),dict) else []
+                _five=[(x.get("name") if isinstance(x,dict) else x) for x in _five]
+                _none=chain_symbol.value not in ("NIFTY","BANKNIFTY","SENSEX","BSE",*_five)   # B713: "it will come by itself" was not true for the other shares
+                option_feed_status[0]="%s की चेन सर्वर दिन में नहीं रखता • दिन में सिर्फ़ NIFTY, BANKNIFTY, SENSEX, BSE और रात को चुने नामों की चेन आती है"%chain_symbol.value if _none else "सर्वर "+str(chain_symbol.value)+" की चेन ला रहा है • हर 12 सेकंड में दोबारा देखेगा • फ़ोन Dhan को नहीं छूता"
                 async def server_chain_retry():
-                    await asyncio.sleep(12)   # no page rebuild here: a heavy Options page repainted every few seconds is the freeze suspect
+                    await asyncio.sleep(60 if _none else 12)   # no page rebuild here: a heavy Options page repainted every few seconds is the freeze suspect
                     if current[0]==1 and app_active[0] and not option_feed_busy[0]:await refresh_selected_options()
                 page.run_task(server_chain_retry)
                 return
@@ -6624,7 +6646,7 @@ def app_main(page:ft.Page):
             return ft.Column([
                 note("इस नाम/एक्सपायरी के Dhan स्ट्राइक नहीं मिले • संकेत: रुकें"),
                 note("भाव का स्रोत: Dhan • "+str(chain_symbol.value)+" • भाव कितना ताज़ा है, अलग से देखें • CE/PE भाव Dhan की चेन से ही"),
-                note("इस नाम और एक्सपायरी की चेन अभी नहीं आई • अपने-आप आएगी • खाली स्ट्राइक का मतलब शून्य नहीं"),
+                note("इस नाम की चेन दिन में नहीं आती • खाली स्ट्राइक का मतलब शून्य नहीं" if "दिन में नहीं रखता" in str(option_feed_status[0]) else "इस नाम और एक्सपायरी की चेन अभी नहीं आई • अपने-आप आएगी • खाली स्ट्राइक का मतलब शून्य नहीं"),
                 note(option_feed_status[0]),
                 note("ATM के आसपास: "+{
                     "underlying_spot_unavailable":"इस नाम का भाव नहीं मिला",
@@ -6674,6 +6696,12 @@ def app_main(page:ft.Page):
         select(1)
     opt_chart_req={}
     option_status_line=ft.Text("",size=11,color=MUTED)
+    ab_strip=txt("",11,MUTED,True)
+    def ab_strip_set():
+        """B713: one line kept for good: it went on saying "on" after the bot was switched off, until the page was opened again"""
+        sm=ab_summary[0]
+        ab_strip.value=("ऑटो: %s • आज %s/%s सौदे"%("चालू" if sm[0] else "बंद",sm[1],sm[2])) if sm else "ऑटो: स्थिति आ रही है…"
+        ab_strip.color=NAME_COL if sm and sm[0] else MUTED
     def options():
         # B315: only buying lives here: chain -> ticket (right under the chain) -> open orders. Chart, OI/PCR/Flow, Max Pain, strategy: Scanner page.
         # B340 (owner 02 Dec 22:17): ONE page, two modes. The switch only changes what is shown: it saves no rule and places no order.
@@ -6689,12 +6717,11 @@ def app_main(page:ft.Page):
             return ft.Container(content=ft.Text(label,size=12,weight=ft.FontWeight.BOLD,color=BG if on else WHITE,text_align=ft.TextAlign.CENTER),
                                 expand=True,bgcolor=GOLD if on else PANEL2,border_radius=8,padding=ft.padding.symmetric(vertical=4),alignment=ft.alignment.center,on_click=set_opt_mode(v))   # B620: was 13 / 7
         ab_refresh_due()
-        _sm=ab_summary[0]
-        strip_txt=("ऑटो: %s • आज %s/%s सौदे"%("चालू" if _sm[0] else "बंद",_sm[1],_sm[2])) if _sm else "ऑटो: स्थिति आ रही है…"
+        ab_strip_set()
         head_rows=[ft.Row([mode_btn("ऑर्डर","order"),mode_btn("ऑटो","auto")],spacing=6),
-                   ft.Container(content=txt(strip_txt,11,NAME_COL if (_sm and _sm[0]) else MUTED,True),on_click=set_opt_mode("auto"),padding=ft.padding.symmetric(vertical=2))]
+                   ft.Container(content=ab_strip,on_click=set_opt_mode("auto"),padding=ft.padding.symmetric(vertical=2))]
         if mode_now=="auto":
-            content=head_rows+[auto_bot_card(),server_paper_section(False)]   # B601: the market board lives on Home only
+            content=head_rows+[auto_bot_card(),mine_open_host()]   # B601: the market board lives on Home only
             content.extend(desk_options_tiles())
             return content
         option_status_line.value=str(option_feed_status[0])
@@ -6703,7 +6730,7 @@ def app_main(page:ft.Page):
         content.append(wrap_delta_section("options_chain",lambda:section('ऑप्शन चेन', ft.Column([option_chain_preview(), txt('CE/PE भाव या स्ट्राइक पर टैप → ठीक नीचे ऑर्डर टिकट भर जाएगा',10,MUTED),
                        txt('चुना: '+str(option_strike.value or '—')+' '+str(option_side.value)+((' • भाव ₹'+tk['prem']) if tk['prem'] else ''),13,GOLD,True)],spacing=4)),None))   # B601: repainted in place on chain polls
         content.append(wrap_delta_section("options_ticket",ticket_card,None))
-        content.append(server_paper_section(False))
+        content.append(mine_open_host())
         content.extend(desk_options_tiles())
         return content
     # One Paper/Live selector on the shared Trading Center; the Live option
@@ -7028,7 +7055,7 @@ def app_main(page:ft.Page):
         except Exception as exc:log_error("pin_sessions_paint",exc)
     # ---- B298: paper-only limits saved on the server (daily loss, 15:15 square-off) ----
     pset_loss=ft.TextField(label="रोज़ का घाटा ₹",suffix_text="0 = सीमा नहीं",dense=True,keyboard_type=ft.KeyboardType.NUMBER,width=230)   # B620 (owner 18 Dec): the long label wrapped over the line above it
-    pset_sq=ft.Switch(label="3:15 पर सारे पेपर ट्रेड अपने-आप बंद",value=False)
+    pset_sq=ft.Switch(label="3:15 पर हाथ वाले पेपर ट्रेड भी बंद",value=False)
     pset_msg=ft.Text("",size=13,color=MUTED)
     async def pset_load(e=None):
         res=await asyncio.to_thread(clone_v2_gateway.paper_settings)
@@ -7048,7 +7075,7 @@ def app_main(page:ft.Page):
     def paper_settings_card():
         page.run_task(pset_load)
         return section("पेपर सीमा • सर्वर",ft.Column([
-            note("सिर्फ़ पेपर ट्रेड पर लागू • लाइव ऑर्डर हमेशा बंद • घाटा सीमा पार होते ही नए पेपर ट्रेड रुक जाते हैं"),
+            note("सिर्फ़ पेपर ट्रेड पर लागू • घाटा सीमा पार होते ही नए पेपर ट्रेड रुक जाते हैं • बोट के सौदे 3:15 पर अपने नियम से कटते हैं, यह स्विच सिर्फ़ हाथ वाले सौदों का है"),
             pset_loss,ft.Row([ft.Container(content=pset_sq,expand=True),ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(pset_save,ev),bgcolor=GOLD,color=BG,height=30)],spacing=4),pset_msg],spacing=3))   # B620: switch and Save on one line
     # ---- B318: paper AUTO-BOT rule card (server does the trading; the phone only sets rules and shows status) ----
     ab_on=ft.Switch(label="ऑटो-बोट चालू (सिर्फ़ पेपर)",value=False)
@@ -7059,7 +7086,7 @@ def app_main(page:ft.Page):
     ab_box=ft.TextField(label="5 बॉक्स ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
     ab_flt=ft.TextField(label="फ़िल्टर ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
     ab_lots=ft.TextField(label="लॉट",value="1",dense=True,expand=3,keyboard_type=ft.KeyboardType.NUMBER)
-    ab_start=ft.TextField(label="शुरू HH:MM",value="09:20",dense=True,expand=5)
+    ab_start=ft.TextField(label="शुरू (09:30 से पहले नहीं)",value="09:20",dense=True,expand=5)
     ab_end=ft.TextField(label="अंत समय",hint_text="HH:MM ≤15:15",value="14:30",dense=True,expand=5)
     ab_dirty=[False]   # B438: the 20-second server refresh overwrote the fields while the owner was typing (time never changed)
     def ab_mark_dirty(e=None):
@@ -7083,7 +7110,7 @@ def app_main(page:ft.Page):
         if not st.get("ok",True) and not st.get("names"):
             ab_status.controls.append(note("स्थिति नहीं मिली"));return
         ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"बंद" if not st.get("enabled") else "आज के लिए रुका" if (st.get("hold") or {}).get("held") else "चालू"),12,NAME_COL,True))
-        ab_summary[0]=(bool(st.get("enabled")),st.get("trades_today",0),st.get("max_day","?"))
+        ab_summary[0]=(bool(st.get("enabled")),st.get("trades_today",0),st.get("max_day","?"));ab_strip_set()
         for nm,v in (st.get("names") or {}).items():
             ab_status.controls.append(txt("%s: बॉक्स %s%% • फ़िल्टर %s%% • वर्ग %s/4 • %s"%(nm,v.get("box","—"),v.get("filter","—"),v.get("cats","—"),v.get("why","")),11,MUTED))
         _lg=[str(x) for x in (st.get("log") or [])[-6:]]
@@ -7102,7 +7129,7 @@ def app_main(page:ft.Page):
     async def ab_load(e=None):
         res=await asyncio.to_thread(clone_v2_gateway.auto_config)
         if res.get("ok",True) and "rules" in res:
-            ab_on.value=bool(res.get("enabled"));ab_day.value=str(res.get("max_day",4));ab_open.value=str(res.get("max_open",2))
+            if not ab_sw[0]:ab_on.value=bool(res.get("enabled"));ab_day.value=str(res.get("max_day",4));ab_open.value=str(res.get("max_open",2))   # B713: the on/off switch too - it went back by itself within 20 s
             if isinstance(res.get("lots136"),bool):
                 ab_136.visible=True
                 if not ab_sw[0]:ab_136.value=res["lots136"]
@@ -7126,7 +7153,7 @@ def app_main(page:ft.Page):
         ab_dirty[0]=False;ab_fill(ab_name.value,True);page.update()
     ab_name.on_change=ab_name_changed
     for _f in (ab_box,ab_flt,ab_lots,ab_start,ab_end):_f.on_change=ab_mark_dirty
-    for _f in (ab_136,ab_c136,ab_n5):_f.on_change=ab_mark_switch
+    for _f in (ab_on,ab_day,ab_open,ab_136,ab_c136,ab_n5):_f.on_change=ab_mark_switch
     async def ab_save(e=None):
         try:
             rule={"name":ab_name.value,"min_box":float(ab_box.value),"min_filter":float(ab_flt.value),"lots":int(float(ab_lots.value)),"start":ab_start.value.strip(),"end":ab_end.value.strip()}
@@ -7154,10 +7181,10 @@ def app_main(page:ft.Page):
     def auto_bot_card():
         ab_refresh_due()
         return section("ऑटो-बोट • पेपर • सर्वर",ft.Column([
-            note("कब लेता है: बॉक्स (T C M F O) और फ़िल्टर के वोट वज़न से जुड़ते हैं, एक तरफ़ 60%+ और दिशा 3 मिनट टिके • 09:30 के बाद • भाव दिन के छोर (आख़िरी 10%) पर हो तो नहीं • लगातार 2 हार पर आधे लॉट"),   # B663: the text still described the rules before 21-22 Dec (3 of 4 groups, half booking, trailing)
+            note("कब लेता है: बॉक्स (T C M F O) और फ़िल्टर के वोट वज़न से जुड़ते हैं, एक तरफ़ 60%+ और दिशा 3 मिनट टिके • 09:30 के बाद • भाव दिन के छोर (आख़िरी 10%) पर हो तो नहीं • 1-3-6 चालू हो तो हार पर 3, फिर 6 लॉट"),   # B663: the text still described the rules before 21-22 Dec (3 of 4 groups, half booking, trailing)
             note("कब निकलता है: स्टॉप 7%, टारगेट 5%, बीच में निकास नहीं • औसत नहीं • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
-            ab_on,ab_n5,ab_136,ab_c136,ft.Row([ab_name,ab_box,ab_flt],spacing=6),ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
-            note("बॉक्स और फ़िल्टर के % अब सिर्फ़ पुराने तरीके की तुलना में लगते हैं, सौदा 60% वोट से तय होता है"),
+            ab_on,ab_n5,ab_136,ab_c136,ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
+            note("यही नियम सब नामों पर • एक दिशा में 2 सौदे (रुझान के दिन 4), \"एक साथ\" 1 या 2 चुनें तो 5 माना जाता है"),   # B713: the name list and the two % boxes are gone from the card (one rule drives every name since B322, the % only fed the old comparison); their saved values still travel with Save
             ft.Row([ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(ab_save,ev),bgcolor=GOLD,color=BG),
                     ft.OutlinedButton("स्थिति ताज़ा करें",on_click=lambda ev:page.run_task(ab_load,ev))],spacing=8,wrap=True),ab_msg,ab_status],spacing=4))
     def device_control_section():
@@ -8118,7 +8145,7 @@ def app_main(page:ft.Page):
     def import_backup(e=None):
         nonlocal market_status
         try:
-            if not restore_confirm.value:raise ValueError("Tick confirmation before restoring settings")
+            if not restore_confirm.value:raise ValueError("पहले ऊपर का चौकोर टिक करें")
             if bot_position.get("side"):raise ValueError("Exit the current PAPER position before restoring")
             if len(backup_text.value or "")>250000:raise ValueError("Backup is too large")
             payload=json.loads(backup_text.value)
@@ -8172,13 +8199,13 @@ def app_main(page:ft.Page):
             connection_status.value=market_status
             provider_generation[0]+=1;five_engine_snapshots.clear();contextual_five_engine.clear();scan_generation[0]+=1
             quotes.clear();candles.clear();fusion_cache.clear();mark_ranking_historical();scan_result.controls.clear()
-            restore_confirm.value=False;save();backup_status.value="Settings restored; Auto Scan/protection OFF. Imported positions were not opened. Daily limits retained."
+            restore_confirm.value=False;save();backup_status.value="सेटिंग वापस आ गई। कोई सौदा नहीं खोला गया।"
             select(current[0])
         except (ValueError,TypeError,KeyError,OverflowError) as exc:backup_status.value="Restore blocked: "+str(exc)
         page.update()
     backup_text=ft.TextField(label="Backup JSON • copy/export or paste to restore",multiline=True,min_lines=3,max_lines=8)
-    backup_status=txt("Backup excludes API credentials. Store it privately outside the app.",12,MUTED)
-    restore_confirm=ft.Checkbox(label="Replace normal settings from this backup; automatic actions stay OFF",value=False)
+    backup_status=txt("बैकअप में कोई चाबी या पिन नहीं होता। इसे ऐप के बाहर अपने पास रखें।",12,MUTED)
+    restore_confirm=ft.Checkbox(label="इस बैकअप से सेटिंग बदलें (अपने-आप वाले काम बंद रहेंगे)",value=False)
     def display_setting_time(value):
         try:
             stamp=datetime.fromisoformat(str(value))
@@ -9829,13 +9856,13 @@ def app_main(page:ft.Page):
                 content.insert(0,section('सर्वर से जुड़ें • मोबाइल + पिन',ft.Column([ft.Row([pin_mobile, pin_code], spacing=6, wrap=True),
                     ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG),connection_status,
                     note('नए इंस्टॉल में बस यही दो चीज़ें • पिन सर्वर पर पहले से बना है • जुड़ते ही सर्वर से सब डेटा आएगा')],spacing=6)))
-            adv.append(section('ब्रोकर और डेटा स्रोत', ft.Column([broker, broker_info, source, credential_column] + ([] if _pin_top else [ft.Row([pin_mobile, pin_code], spacing=6, wrap=True)]) + [ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, server_trust, ft.ExpansionTile(title=note('पुराने टूल (SSK से जुड़ना, Dhan ब्राउज़र, जाँच)'), initially_expanded=False, dense=True, controls=[ft.Row([ft.OutlinedButton('Dhan लॉगिन (ब्राउज़र)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('SSK से जुड़ें', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('सर्वर से अलग हों', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Dhan भाव जाँचें (सिर्फ़ जाँच)', on_click=check_clone_v2_market)], wrap=True), note('क्रम: Dhan लॉगिन → SSK → भाव जाँच • आम तौर पर इनकी ज़रूरत नहीं, सर्वर खुद जुड़ा रहता है • असली ऑर्डर बंद')])] + ([] if _pin_top else [connection_status]) + [])))
+            # B713: the two pick lists with one choice (Dhan) and the tick box that did nothing are gone from the page; the controls themselves stay for the code that reads them
+            adv.append(section('ब्रोकर और डेटा स्रोत', ft.Column([broker_info] + ([] if _pin_top else [ft.Row([pin_mobile, pin_code], spacing=6, wrap=True)]) + [ft.Row([ft.ElevatedButton('मोबाइल + पिन से जुड़ें', on_click=lambda ev:page.run_task(pin_login_run), bgcolor=GOLD, color=BG), ft.OutlinedButton('पिन बनाएँ/बदलें (SSK चाहिए)', on_click=lambda ev:page.run_task(pin_create_run))], spacing=6, wrap=True), note('पहली बार: नीचे SSK + मोबाइल + नया 6 अंक का पिन → "पिन बनाएँ"। उसके बाद नए इंस्टॉल में सिर्फ़ मोबाइल + पिन।'), api_url, server_access, ssk_remember, ft.ExpansionTile(title=note('पुराने टूल (SSK से जुड़ना, Dhan ब्राउज़र, जाँच)'), initially_expanded=False, dense=True, controls=[ft.Row([ft.OutlinedButton('Dhan लॉगिन (ब्राउज़र)', on_click=open_clone_dhan_browser_login), ft.ElevatedButton('SSK से जुड़ें', on_click=check_clone_v2_gateway, bgcolor=GOLD, color=BG), ft.OutlinedButton('सर्वर से अलग हों', on_click=disconnect_clone_v2_gateway), ft.OutlinedButton('Dhan भाव जाँचें (सिर्फ़ जाँच)', on_click=check_clone_v2_market)], wrap=True), note('क्रम: Dhan लॉगिन → SSK → भाव जाँच • आम तौर पर इनकी ज़रूरत नहीं, सर्वर खुद जुड़ा रहता है • असली ऑर्डर बंद')])] + ([] if _pin_top else [connection_status]) + [])))
             adv.append(device_control_section())
             content.append(paper_settings_card())
         adv.extend([
             section("बैकअप / वापसी",ft.Column([backup_text,ft.Row([ft.OutlinedButton("बैकअप बनाएँ",on_click=export_backup),ft.OutlinedButton("बैकअप कॉपी करें",on_click=copy_backup)],wrap=True),restore_confirm,ft.OutlinedButton("सामान्य सेटिंग वापस लाएँ",on_click=import_backup),backup_status],spacing=6)),
-            section("सिग्नल फ़िल्टर",ft.Column([note("कम से कम कितने वोट एक दिशा में • यह जीत की संभावना नहीं"),conf])),
-            note("अलर्ट: Home की 🔔 घंटी सर्वर के सिग्नल-बदलाव दिखाती है • पुश नोटिफ़िकेशन अभी नहीं • बैकटेस्ट का काम पिछले दिनों का replay (Doctor में) करता है"),
+            note("अलर्ट: Home की 🔔 घंटी सर्वर के सिग्नल-बदलाव दिखाती है • पुश नोटिफ़िकेशन अभी नहीं"),
 
             note("असली ब्रोकर ऑर्डर बंद • सिर्फ़ पेपर")
         ])
@@ -12593,12 +12620,31 @@ console.log('BOT KING Lightweight Charts ready');
         return ft.ExpansionTile(title=txt(title+" • दबाकर खोलें",12,GOLD,True),initially_expanded=bool(desk_cache.get("closed_open")),
                                 tile_padding=ft.padding.all(0),controls_padding=ft.padding.all(0),controls=controls,on_change=keep,
                                 collapsed_text_color=GOLD,text_color=GOLD)
+    def mine_open_host():
+        """B713: your own open trades sit in a host that the 3 s / 10 s lanes repaint. They were built once with the page: a trade bought there
+        did not show up, its P&L line stood still and a closed one stayed with its buttons until the page was built again."""
+        return desk_host("mine_open",lambda:server_paper_section(False))
+    async def mine_now():
+        """B713: after your own buy, close or edit: order book and trade details read again, then the card repaints"""
+        try:desk_cache["book"]=await desk_keep("paper_book") or desk_cache.get("book")
+        except asyncio.CancelledError:raise
+        except Exception as exc:log_error("mine_now",exc)
+        await paper_server_refresh()
+        desk_hosts_refresh("mine_open","orders","positions","open_live_*")
+    mine_sync_at=[0.0]
+    async def mine_sync():
+        """B713: the card needs stop / target / levels from the paper state; read it when the order book knows another set of open trades."""
+        book={o.get("id") for o in ((desk_cache.get("book") or {}).get("orders") or []) if o.get("status")=="OPEN" and not o.get("bot")}
+        have={x.get("id") for x in (paper_hb_cache.get("positions") or []) if x.get("status")=="OPEN"}
+        if (book-have or manual_open_ids()-book) and time.monotonic()-mine_sync_at[0]>5:
+            mine_sync_at[0]=time.monotonic();await paper_server_refresh()
     def manual_open_ids():
         """B663: ids of open hand-placed trades (an old server that sends no bot mark: every open trade counts, so none loses its edit button)."""
         orders=(desk_cache.get("book") or {}).get("orders") or []
         flagged=any("bot" in x for x in orders)
         bots={x.get("id") for x in orders if x.get("bot")}
-        return {x.get("id") for x in (paper_hb_cache.get("positions") or []) if x.get("status")=="OPEN" and not (flagged and x.get("id") in bots)}
+        known={x.get("id") for x in orders}
+        return {x.get("id") for x in (paper_hb_cache.get("positions") or []) if x.get("status")=="OPEN" and not (flagged and (x.get("id") in bots or x.get("id") not in known))}   # B713: a trade the book does not know yet may be the bot's
     def server_cards_view(only=None):
         """B304: paint the blocks the SERVER built (title/lines/whitelisted buttons). None when absent or old -> the local layout below is used."""
         c=desk_cache.get("cards")
@@ -12639,12 +12685,7 @@ console.log('BOT KING Lightweight Charts ready');
             def run(e):
                 desk_cache["period"]=value;desk_cache["report"]=None;request_desk_refresh(True)
             return run
-        def pick_mode(value):
-            def run(e):
-                desk_cache["mode"]=value;desk_cache["report"]=None;request_desk_refresh(True)
-            return run
-        bar=ft.Row([ft.TextButton(label,on_click=pick_period(v),style=ft.ButtonStyle(color=GOLD if period==v else MUTED)) for label,v in (("आज","day"),("हफ़्ता","week"),("महीना","month"))]
-                   +[ft.TextButton(label,on_click=pick_mode(v),style=ft.ButtonStyle(color=GOLD if desk_cache["mode"]==v else MUTED)) for label,v in (("सब",None),("पेपर","PAPER"),("लाइव","LIVE"))],spacing=0,wrap=True)
+        bar=ft.Row([ft.TextButton(label,on_click=pick_period(v),style=ft.ButtonStyle(color=GOLD if period==v else MUTED)) for label,v in (("रोज़ का","day"),("हफ़्ता","week"),("महीना","month"))],spacing=0,wrap=True)   # B713: this row shows the last 6 days, not today; the all / paper / live row went (real orders are off, all three were the same)
         orders=book.get("orders") or []
         sp=desk.dashboard_split(orders)
         # B303 caption 1: total profit/loss at the top
@@ -12663,7 +12704,7 @@ console.log('BOT KING Lightweight Charts ready');
             cap3.append(ft.Row([ft.Container(desk_trade_row(o,True),expand=True),end_btn(o,"बंद करें")],spacing=4))
         for o in sp["waiting"]:
             cap3.append(ft.Row([ft.Container(desk_trade_row(o),expand=True),end_btn(o,"रद्द करें")],spacing=4))
-        if len(cap3)==1:cap3.append(note("अभी कोई सौदा चल नहीं रहा, कोई प्रतीक्षा में नहीं"))
+        if len(cap3)==1 and not sp["live"]:cap3.append(note("अभी कोई सौदा चल नहीं रहा, कोई प्रतीक्षा में नहीं"))
         _srv=server_cards_view(("pnl",) if orders else None)
         body=_age+((_srv+cap2+cap3) if (_srv and orders) else _srv if _srv else head+cap2+cap3)+[note("पिछले दिन/हफ़्ता/महीना की रिपोर्ट"),bar]
         if rep.get("days"):
@@ -13058,15 +13099,21 @@ console.log('BOT KING Lightweight Charts ready');
             if not arm.get("home"):arm_t.max_lines=1;arm_t.overflow=ft.TextOverflow.ELLIPSIS
             arm_rows=[arm_t] if arm_s and (_op or arm.get("home")) else []
             # B678 (owner 24 Dec): a tap opens each error / warning by name, so none can hide behind a number
-            name_rows=[txt(("❌ " if lv=="error" else "⚠ ")+wh+(" • "+wy if wy else ""),11,RED if lv=="error" else GOLD) for lv,wh,wy in _nm] if _op else []
+            name_rows=[txt(("❌ " if lv=="error" else "⚠ ")+wh+(" • "+wy if wy else ""),11,RED if lv=="error" else GOLD) for lv,wh,wy in _nm] if _op and not doctor_cache.get("full_open") else []
             if _op:name_rows.insert(0,txt("डॉक्टर: "+text+(" • "+at if at else " • अपने-आप जाँच"),11,MUTED))
             def tapped(e):
                 doctor_cache["home_open"]=not doctor_cache.get("home_open")
                 desk_hosts_refresh("doctor_strip")
                 if doctor_cache["home_open"]:page.run_task(doctor_scan)
             body=ft.Column([row]+name_rows+arm_rows+([ft.Container(content=feed_t if da.get("feed") else age_t)] if _has and (_op or da.get("feed") or da.get("warn")) else []),spacing=1)   # B622e: no fixed height   # B622 (owner 19 Dec): no empty band when there is no data-age line   # B620: one fixed slot - a feed warning takes the data-age line's place
-            return ft.Container(content=body,
+            strip_=ft.Container(content=body,
                 bgcolor=PANEL2,padding=ft.padding.symmetric(horizontal=8,vertical=3),border_radius=8,on_click=tapped)   # B606: tap = check now (the Settings doctor card is gone)
+            if not _op:return strip_
+            def full(e):
+                doctor_cache["full_open"]=not doctor_cache.get("full_open");desk_hosts_refresh("doctor_strip")
+            # B713: the full card (what to do, "सुधारें", the server doctor's log, copy) could not be reached from anywhere since the reports page lost its button
+            return ft.Column([strip_,ft.TextButton("पूरा कार्ड बंद करें ▴" if doctor_cache.get("full_open") else "पूरा कार्ड: क्या करें और सुधारें ▾",on_click=full,style=ft.ButtonStyle(color=GOLD,padding=2,visual_density=ft.VisualDensity.COMPACT))]
+                +([doctor_card_host()] if doctor_cache.get("full_open") else []),spacing=1)
         return desk_host("doctor_strip",build)
     def doctor_fix_run(fix):
         def run(e):
@@ -13194,7 +13241,7 @@ console.log('BOT KING Lightweight Charts ready');
         f2=ft.TextField(label="जोखिम %",tooltip="हर ट्रेड पर पूँजी का कितना % जोखिम",value=format(rp,"g"),dense=True,expand=2,keyboard_type=ft.KeyboardType.NUMBER,color=WHITE,border_color=BORDER,on_change=capital_changed("paper_risk_pct"))
         return section("पूँजी और जोखिम • PAPER",ft.Column([
             ft.Row([f1,f2],spacing=6),   # B620 (owner 18 Dec): both fields on one line
-            note("हर दिन पूँजी इसी रकम से शुरू (कल का नुकसान आगे नहीं) • कभी भी बदल सकते हैं • लाइव पूँजी जुड़ी नहीं, असली ऑर्डर बंद")],spacing=3))
+            note("हाथ के टिकट और होम के % के लिए; ऑटो-बोट इसे नहीं पढ़ता • हर दिन पूँजी इसी रकम से शुरू (कल का नुकसान आगे नहीं) • कभी भी बदल सकते हैं • लाइव पूँजी जुड़ी नहीं, असली ऑर्डर बंद")],spacing=3))
     def capital_summary():
         cap,rp=capital_values()
         orders=(desk_cache.get("book") or {}).get("orders") or []
@@ -13667,7 +13714,7 @@ console.log('BOT KING Lightweight Charts ready');
                 if _fc and desk_cache.get("from_disk"):
                     desk_cache["from_disk"]=None   # B607: fresh data is in, the saved copy's label goes
                     desk_cache["book"]=await desk_keep("paper_book") or desk_cache.get("book")
-                    if not desk_cache.get("typing"):desk_hosts_refresh("disk_age","orders","positions","open_live_*")
+                    if not desk_cache.get("typing"):desk_hosts_refresh("disk_age","orders","positions","open_live_*","mine_open")
                 if not desk_cache.get("typing"):desk_hosts_refresh("board*","morning","mstrip","picks")   # B327: the board paints as soon as its own data is in
                 if time.time()-desk_cache.get("mhist_at",0)>300:   # B492: nightly per-share move history for the watchlist card (changes once a day); fetched early and the page repainted when it first arrives
                     _had=isinstance(desk_cache.get("mhist"),dict)
@@ -13679,6 +13726,7 @@ console.log('BOT KING Lightweight Charts ready');
                 desk_cache["scanner"]=await desk_keep("server_scanner") or desk_cache.get("scanner")
                 desk_cache["advice"]=await desk_keep("paper_advice") or desk_cache.get("advice")
                 desk_cache["book"]=await desk_keep("paper_book") or desk_cache.get("book")
+                await mine_sync()   # B713
                 if time.time()-desk_cache.get("study_at",0)>300:   # B305: nightly move study for the ticket hints (changes once a day)
                     desk_cache["study"]=await desk_keep("paper_study") or desk_cache.get("study");desk_cache["study_at"]=time.time()
                 if time.time()-desk_cache.get("review_at",0)>60:   # B312: सौदा-जाँच
@@ -13703,7 +13751,7 @@ console.log('BOT KING Lightweight Charts ready');
             finally:
                 desk_refresh_busy[0]=False
                 desk_cache["at"]=time.monotonic()
-            if not desk_cache.get("typing") and not desk_data_unchanged():desk_hosts_refresh("advice","orders","positions","open_live_*","oilock","f18","board*","morning","mstrip","records")   # B279 (B366: skipped when nothing changed): repaint tiles in place, never the page under the keyboard
+            if not desk_cache.get("typing") and not desk_data_unchanged():desk_hosts_refresh("advice","orders","positions","open_live_*","mine_open","oilock","f18","board*","morning","mstrip","records")   # B279 (B366: skipped when nothing changed): repaint tiles in place, never the page under the keyboard
         page.run_task(run)
     # ---- B548 (owner 12 Dec): ONE Reports page; every part is closed until tapped; one button copies everything ----
     report_boxes={}
@@ -15654,6 +15702,7 @@ console.log('BOT KING Lightweight Charts ready');
                 ts=[v.get("t") for v in (table.get("rows") or {}).values() if isinstance(v,dict) and type(v.get("t")) in (int,float)]
                 if ts:server_quotes_cache["since"]=max(ts)
                 server_quotes_cache.update(table=table,got=time.monotonic())
+                server_prices_store(table)   # B713
     async def paper_heartbeat_poll():
         # B244: read-only server paper-engine heartbeat every 60 s; no Dhan quota.
         while True:
@@ -15722,7 +15771,7 @@ console.log('BOT KING Lightweight Charts ready');
             await asyncio.sleep(10 if (server_boxes_cache.get("table") or {}).get("market_open") else 60)
             if not desk_now_ok():continue
             try:
-                if current[0] in (0,1):
+                if current[0] in (0,1,4):   # B713: 4 = Watchlist, the index board lives there since B671 and stood still
                     request_desk_refresh(True)
                 ev=await desk_fetch("paper_events",desk_cache["seen"].get("close",0))
                 _dnow=time.monotonic()   # B600: desk lane - age = gap since the last good desk read
@@ -15739,7 +15788,7 @@ console.log('BOT KING Lightweight Charts ready');
                     for text,color in alerts:
                         page.open(ft.SnackBar(content=ft.Text(text),bgcolor=PANEL2))
                     if current[0]==0:request_view_refresh(0)
-                desk_hosts_refresh("advice","positions","open_live_*")
+                desk_hosts_refresh("advice","positions","open_live_*","mine_open")
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("server_desk_poll",exc)
     async def live_orders_fast_poll():
@@ -15756,8 +15805,9 @@ console.log('BOT KING Lightweight Charts ready');
                 old_sig=(repr(desk_cache.get("book")),repr(desk_cache.get("cards")))
                 desk_cache["book"]=await desk_keep("paper_book") or desk_cache.get("book")
                 desk_cache["cards"]=await desk_keep("paper_cards") or desk_cache.get("cards")
+                if current[0]==1:await mine_sync()   # B713
                 if old_sig==(repr(desk_cache.get("book")),repr(desk_cache.get("cards"))):continue   # B312: nothing moved -> no repaint (fewer page updates, no stuck pages)
-                desk_hosts_refresh("orders","positions","open_live_*")
+                desk_hosts_refresh("orders","positions","open_live_*","mine_open")
             except asyncio.CancelledError:raise
             except Exception as exc:log_error("live_orders_fast_poll",exc)
     def server_scan_apply(table):
@@ -15898,7 +15948,7 @@ console.log('BOT KING Lightweight Charts ready');
         order_latency.append(("CLOSE",_dt,time.time(),bool(res.get("ok"))))
         srv_paper_status.value=(("Server paper position closed" if res.get("ok")
             else "Server paper not closed: "+str(res.get("detail") or res.get("reason")))+" • ⏱ %.1f सेकंड"%_dt)
-        await paper_server_refresh();request_view_refresh(current[0])
+        await mine_now();request_desk_refresh(True);request_view_refresh(current[0])   # B713: the closed trade leaves the card at once
     def paper_edit_dialog(x):
         """B255: the trade (side, qty, entry) is fixed; only protection levels are editable, and only for OPEN positions.
         B348: the advisor's new stop / target are already filled in; Save applies them, or the owner edits first."""
@@ -15924,7 +15974,7 @@ console.log('BOT KING Lightweight Charts ready');
             res=await asyncio.to_thread(lambda:clone_v2_gateway.paper_edit(x["id"],clear=clear,**fields))
             if res.get("ok"):
                 page.close(dlg);srv_paper_status.value="सौदे के SL/Target सुधारे गए"
-                await paper_server_refresh();request_view_refresh(current[0])
+                await mine_now();request_view_refresh(current[0])
             else:
                 msg.value="नहीं बदला: "+str(res.get("detail") or res.get("reason"));page.update()
         dlg=ft.AlertDialog(title=txt("सौदा सुधारें • "+x["symbol"],14,GOLD,True),
@@ -15937,7 +15987,7 @@ console.log('BOT KING Lightweight Charts ready');
         if not clone_v2_gateway.connected:
             return section("सर्वर पेपर • फ़ोन बंद होने पर भी",ft.Column([note("सर्वर से नहीं जुड़ा • Settings में जोड़ें"),note("असली ऑर्डर बंद • सिर्फ़ पेपर")],spacing=6))
         ctr=[note(("सर्वर इंजन ठीक • खुले "+str(rep.get("open_count"))+" • बंद "+str(rep.get("closed_count"))+" • बाज़ार में हर 20 सेकंड जाँच")
-                  if rep.get("reachable") else "सर्वर इंजन अभी नहीं मिला ("+str(rep.get("reason","जाँच नहीं हुई"))+")"),
+                  if rep.get("reachable") else "सर्वर इंजन की स्थिति आ रही है…" if not rep else "सर्वर इंजन अभी नहीं मिला ("+str(rep.get("reason","जाँच नहीं हुई"))+")"),
              note("असली ऑर्डर बंद • सिर्फ़ पेपर • स्टॉप-लॉस और टारगेट सर्वर जाँचता है")]
         if show_controls:
             ctr.append(srv_paper_status)

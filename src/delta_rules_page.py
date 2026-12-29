@@ -60,8 +60,12 @@ def rows(p, rs, sol):
     etot = sum(float(((e.get("sides") or {}).get(s) or {}).get("pnl") or 0) for s in ("L", "S"))
     ed = float(eday.get("L") or 0) + float(eday.get("S") or 0)
     lines.append("आज %s • पक्का कुल %s • दिन की सीमा $%s%s" % (_m(ed), _m(etot), e.get("day_limit", "—"), " • सीमा पूरी: अगली 2 औसत और नया सौदा नहीं" if e.get("day_hit") else ""))
-    lines.append("3 औसत से शुरू, आख़िरी भरे तो 2 और (9 तक), स्टॉप साथ में 2 कदम आगे • 9 पर एक स्टॉप करीब $171 (सीमा $%s)" % e.get("cap", "—"))
-    out.append(card(p, "ETH • हेज 3 + 2", bool(e.get("on")), "eth", lines, g(ed)))
+    new = [n for x, n in (("L", "LONG"), ("S", "SHORT")) if (((e.get("sides") or {}).get(x) or {}).get("pol") or {}).get("on")]   # B713: these sides no longer follow 3 + 2
+    if new:
+        lines.append("%s नए नियम पर%s: औसत, स्टॉप और घाटा नीचे लिखे हैं" % (" और ".join(new), " (चलता सौदा पुराने पर हो तो अगले से)"))
+    if len(new) < 2:
+        lines.append("3 औसत से शुरू, आख़िरी भरे तो 2 और (9 तक), स्टॉप साथ में 2 कदम आगे • 9 पर एक स्टॉप करीब $171 (सीमा $%s)" % e.get("cap", "—"))
+    out.append(card(p, "ETH • हेज" + ("" if len(new) == 2 else " 3 + 2"), bool(e.get("on")), "eth", lines, g(ed)))
     if callable(getattr(p, "pol_rows", None)):   # B704: the one hedge policy on the ETH hedge, each side's own switch and presses
         for s in ("L", "S"):
             out += p.pol_rows((e.get("sides") or {}).get(s) or {}, s, "eth_")
