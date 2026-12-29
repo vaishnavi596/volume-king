@@ -558,7 +558,7 @@ class CryptoPanel:
             if view == "filter_bot":
                 low = [str(d.get("why") or "फ़िल्टर सौदा"), ""]
             else:
-                low = [("नया नियम • " if new else "") + "औसत %s/%s" % (d.get("n", 0), d.get("max", 0)), ""]
+                low = [("नया नियम %s/%s" if new else "औसत %s/%s") % (d.get("n", 0), d.get("max", 0)), ""]
                 try:
                     low[1] = "अगला %.1f%%" % abs((float(d.get("next")) / float(r.get("px")) - 1) * 100)
                 except (TypeError, ValueError, ZeroDivisionError):

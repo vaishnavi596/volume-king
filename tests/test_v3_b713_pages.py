@@ -136,7 +136,7 @@ class Crypto(unittest.TestCase):
         p, st = self.panel("metal")
         p.paint()
         w = words(p.live)
-        self.assertIn("नया नियम • औसत 0/", w)
+        self.assertIn("नया नियम 0/", w)
         self.assertIn("खुले 1 •", w)
         self.assertNotIn("फ़िल्टर सही %", w)   # the dashboard only
         self.assertNotIn("5x, रेंज 30%, TP 1%", w)
