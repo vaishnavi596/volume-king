@@ -30,9 +30,9 @@ def test_no_white_on_home_cards():
 
 
 def test_home_board_uses_the_watchlist_badge():   # B665 (owner 23 Dec): one badge and one box line for both pages, so they cannot drift apart
-    assert "side_pill(d,pct,tag)" in seg("def pool_board_view(b):", "def market_board_card():")
+    assert "side_pill(d,pct,tag" in seg("def pool_board_view(b):", "def market_board_card():")
     assert "return side_pill(" in seg("def server_badge(", "def server_bar(")
     pill = seg("def side_pill(", "def server_badge(")
     assert '"▲ तेज़ी "' in pill and '"▼ मंदी "' in pill and "none_text" in pill
-    assert MAIN.count('"▲ तेज़ी " if up else "▼ मंदी "') == 1
+    assert MAIN.count('"▲ तेज़ी " if up else "▼ मंदी "') == 2
     assert "pool_box_view" not in MAIN

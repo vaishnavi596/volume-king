@@ -140,6 +140,13 @@ def decide(votes, weights):
     return d, round(share, 1), len(have), round(up, 2), round(dn, 2)
 
 
+def tell(votes, weights, d):
+    """B720, for the eye only: {"c": votes that carried weight, "n": votes with a side, "x": votes against d, "k": names of the counted ones}. decide() never reads it."""
+    said = [k for k in INPUTS if (votes or {}).get(k) in (1, -1)]
+    used = [k for k in said if ((weights or {}).get(k) or {}).get("CE" if votes[k] > 0 else "PE", 0) > 0]
+    return {"c": len(used), "n": len(said), "x": sum(1 for k in said if votes[k] == -d) if d else 0, "k": [LABELS.get(k, k) for k in used]}
+
+
 BAL_MIN_SIDE = 2   # B706 (owner 28 Dec): a side with fewer weighted inputs than this = lopsided weights
 
 

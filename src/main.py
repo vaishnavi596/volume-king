@@ -57,6 +57,7 @@ import v3_morning_page   # B667
 import v3_tree_patch
 from v3_freeze_watch import FreezeBook
 import v3_link_words
+import v3_vote_words   # B720
 import v3_page_nav
 import v3_server_candles
 import v3_capital
@@ -3657,10 +3658,14 @@ def app_main(page:ft.Page):
         v=srv_box_row(sym).get("V") or {}
         n_,need_=v.get("n"),v.get("need")
         return "• %d/%d डेटा"%(n_,need_) if type(n_) is int and type(need_) is int and n_<need_ else "• वोट नहीं"
-    def side_pill(d,pct,none_text="• वोट नहीं"):
+    def side_pill(d,pct,none_text="• वोट नहीं",vn=None):
         """B665: the one direction badge of the watchlist cards and the Home pool board: ▲ तेज़ी 76% teal, ▼ मंदी 80% violet, anything undecided plain."""
         up=d==1;dn=d==-1
-        return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी ")+str(int(round(pct or 0)))+"%" if (up or dn) else none_text,size=11,
+        vn=v3_vote_words.good(vn)   # B720: the bot's own vote says how many votes were counted; under half of them, or more against than for = an outline, not a full badge
+        if vn and (up or dn) and v3_vote_words.thin(vn):
+            return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी ")[:-1]+v3_vote_words.short(vn),size=11,color=CALL if up else PUT,weight=ft.FontWeight.BOLD,no_wrap=True),
+                                border=ft.border.all(1,CALL if up else PUT),border_radius=8,padding=ft.padding.symmetric(horizontal=6,vertical=1))
+        return ft.Container(content=ft.Text(("▲ तेज़ी " if up else "▼ मंदी ")+(v3_vote_words.short(vn).strip() if vn else str(int(round(pct or 0)))+"%") if (up or dn) else none_text,size=11,
                             color=BG if (up or dn) else MUTED,weight=ft.FontWeight.BOLD,no_wrap=True),
                             bgcolor=CALL if up else PUT if dn else BORDER,border_radius=8,padding=ft.padding.symmetric(horizontal=7,vertical=2))   # B663: call side teal, put side violet, undecided plain
     def server_badge(sym,tf="5m"):
@@ -12283,7 +12288,7 @@ console.log('BOT KING Lightweight Charts ready');
             line=ft.Row([mark,ft.Container(content=ft.Text(str(r["n"])[:12],size=min(16,text_size(12)),color=NAME_COL,weight=ft.FontWeight.BOLD,no_wrap=True),width=96),   # B663: one name colour; the pill on the right says the side
                          ft.Container(content=live_px("pool|"+str(r["n"]),px,board_live,12),expand=True),
                          txt("" if r.get("tl") in (None,"-") else str(r["tl"]),10,(CALL if r.get("tl")=="चढ़ता" else PUT if r.get("tl")=="गिरता" else MUTED)),   # B617 fix 15: day trend label; B665: x/4 (filter groups) left, the box line has its own count
-                         side_pill(d,pct,tag)],   # B665 (owner 23 Dec "वॉचलिस्ट के हिसाब से"): the watchlist card's badge
+                         side_pill(d,pct,tag,r.get("vn"))],   # B665 (owner 23 Dec "वॉचलिस्ट के हिसाब से"): the watchlist card's badge
                         spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER)
             why=str(r.get("why") or "")
             if why.startswith("समय-सीमा के बाहर"):why=""   # said once in the header instead of on every row
@@ -12297,7 +12302,8 @@ console.log('BOT KING Lightweight Charts ready');
                 g=max(2,min(98,int(round(bl))))
                 strip=[ft.Row([ft.Container(expand=g,height=3,bgcolor=CALL,border_radius=3),ft.Container(expand=100-g,height=3,bgcolor=PUT,border_radius=3)],spacing=1)]
             strip=strip+[watch_box_line(r["n"])]   # B665: the watchlist card's own box line - the stronger side of each box + how many are filled
-            col=[line]+strip+([txt(why,10,MUTED)] if why else [])
+            told=v3_vote_words.line(r.get("vn"),d)   # B720
+            col=[line]+strip+([txt(told,10,NAME_COL)] if told else [])+([txt(why,10,MUTED)] if why else [])
             if b.get("details") and not r.get("idx"):col=col+board_details(r["n"])   # B671
             rows.append(ft.Container(content=ft.Column(col,spacing=0),padding=ft.padding.symmetric(vertical=1),on_click=lambda e,v=r["n"]:open_stock(v)))
             if r.get("idx") and r is b["rows"][min(2,len(b["rows"])-1)] and len(b["rows"])>3:

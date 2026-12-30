@@ -1317,6 +1317,7 @@ class AutoBot:
                           "cat": st.get("cats") if fresh else None, "bx": st.get("bx") if fresh else None,
                           **({"nx": st.get("pfc")} if code == "refresh" and st.get("pfc") else {}),
                           **({"wv": st.get("wv"), "of": st.get("of") or ""} if fresh and st.get("wv") is not None else {}),
+                          **({"wo": 1} if fresh and st.get("wv") is not None and st.get("wv_at") != st.get("at") else {}),   # B720: "wv" of this row is from an earlier look
                           **({"tn": 1} if st.get("tgn") == int(now) else {}),
                           **({"ew": str(st.get("why") or "").split(":", 1)[-1].strip()[:24]} if code in ("error", "refused") else {})})   # B588 33d: the old NIFTY trend rule would have blocked this pass
         del self.tape[:-TAPE_KEEP]
@@ -1679,9 +1680,12 @@ class AutoBot:
                     _ftxt = ("बराबर (%d ऊपर, %d नीचे)" % (_fn // 2, _fn // 2) if not fd and _fn >= MIN_VOTES else   # B684: 2-2 is a tie, not "too few votes"
                              "%s%d%%%s" % (arrow(fd), round(fp), "" if fd else " (बराबर)" if fp else " (सिर्फ़ %d वोट, चाहिए %d)" % (_fn, MIN_VOTES)))   # B370: say WHY the filter side is empty
                     row["why"] = "बॉक्स %s%d%% • फ़िल्टर %s" % (arrow(bd), round(bp), _ftxt)
-                if wv_engine.on(now) and isinstance(last.get("wv"), (int, float)) and isinstance(last.get("at"), (int, float)) and now - last["at"] < 600:
+                if wv_engine.on(now) and isinstance(last.get("wv"), (int, float)) and isinstance(last.get("at"), (int, float)) and now - last["at"] < 600 and last.get("wv_at") == last["at"]:
+                    # B720: only the vote of the bot's newest look - with the boxes and the filter on opposite sides it weighs nothing, and an earlier vote stood here as today's (30 Dec 13:21, BANKNIFTY)
                     # B617 (owner 18 Dec, fix 15): from 21 Dec the board shows the weighted score (share of the leading side) and the name's day trend
                     row["d"], row["pct"], row["tl"] = int(last.get("wvd") or 0), round(last["wv"]), last.get("tl") or "-"
+                    if isinstance(last.get("wvn"), dict):
+                        row["vn"] = dict(last["wvn"])
                     if not row["d"]:
                         row["why"] = "स्कोर %d%% (चाहिए %g)" % (round(last["wv"]), wv_engine.WV_SHARE)
             except Exception:
@@ -2043,6 +2047,7 @@ class AutoBot:
         _w = self._wv_weights(now)
         d, share, nin, up, dn = wv_engine.decide(votes, _w)
         st["wv"], st["wvd"], st["tl"] = share, d, wv_engine.trend_label(sx)
+        st["wvn"], st["wv_at"] = wv_engine.tell(votes, _w, d), int(now)   # B720: how many votes the percent stands on, and when it was reckoned (display and record only)
         try:   # B706 (owner 28 Dec "ओके"): paper only - what equal weights would have done while one side has almost no weighted input
             if wv_engine.lopsided(_w) and _alt_on_now(now) and not self._rechk:
                 self._shadow_balanced(name, now, minute, scan_row, d, wv_engine.decide(votes, wv_engine.balanced())[0])
@@ -4791,6 +4796,8 @@ class AutoBot:
             if _wvon:   # B617: the weighted score of this trade, the trend label and which old filters would have blocked it
                 _jj = self._jfind(pos["id"]) or {}
                 _jj["wv"], _jj["tl"], _jj["of"] = st.get("wv"), st.get("tl"), st.get("of") or ""
+                if isinstance(st.get("wvn"), dict):
+                    _jj["wvn"] = [st["wvn"].get("c"), st["wvn"].get("n")]   # B720
             if _rr:   # B658: a re-entry the old dir_recent rule would have blocked
                 (self._jfind(pos["id"]) or {})["rr"] = 1
             if in_morning:
@@ -5492,7 +5499,7 @@ def wv_report_lines(journal, tape, day_start, tape_path=None, now=None):
     js = [j for j in journal or [] if isinstance(j, dict) and j.get("t", 0) >= (day_start or 0) and j.get("wv") is not None]
     done = [j for j in js if isinstance((j.get("exit") or {}).get("pnl"), (int, float))]
     if js:
-        out.append("WV|सौदे|" + " ".join("%s:%.0f%s" % (j.get("name"), j["wv"], ("%+d" % j["exit"]["pnl"]) if j in done else "") for j in js[:12]))
+        out.append("WV|सौदे|" + " ".join("%s:%.0f%s%s" % (j.get("name"), j["wv"], ("%+d" % j["exit"]["pnl"]) if j in done else "", "(%s/%s)" % tuple(j["wvn"]) if j.get("wvn") else "") for j in js[:12]))
         fs = [j for j in done if j.get("of")]
         out.append("FS|पुराने फ़िल्टर रोकते %d/%d सौदे|₹%+d|बाकी ₹%+d|%s|(देर का असर नहीं मापा)" % (
             len(fs), len(done), sum(j["exit"]["pnl"] for j in fs), sum(j["exit"]["pnl"] for j in done if not j.get("of")),
