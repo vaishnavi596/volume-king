@@ -111,7 +111,7 @@ def next_text(snap):
         return ""
 
 
-def summary(ft, c, txt, snap, opened, tap):
+def summary(ft, c, txt, snap, opened, tap, no=None):
     """The part that is always on Home: money put in, value, profit or loss beside NIFTY, best 3 and worst 3. A tap opens or shuts the full list."""
     have = ready(snap)
     snap = snap if have else {"reason": (snap or {}).get("reason")}
@@ -127,7 +127,7 @@ def summary(ft, c, txt, snap, opened, tap):
             ft.Row([ft.Container(content=txt(r["s"], 12, c["WHITE"], True), expand=True), txt(pct(r["g"]), 12, c[tone(r["g"])], True)], spacing=2) for r in part], spacing=0),
             border=ft.border.all(1, c["BORDER"]), border_radius=8, padding=ft.padding.symmetric(horizontal=6, vertical=2), expand=True)
     when = "भाव: %s शाम" % evening(snap.get("at")) if held else ""
-    out = [ft.Row([ft.Container(content=txt("शेयर रखो • पेपर", 15, c["ORANGE"], True), expand=True), txt(when, 10, c["MUTED"])], spacing=4)]
+    out = [ft.Row(([no] if no else []) + [ft.Container(content=txt("शेयर रखो • पेपर", 15, c["ORANGE"], True), expand=True), txt(when, 10, c["MUTED"])], spacing=4)]
     if held:
         cap, v, nif = snap.get("cap") or 0, snap.get("v") or 0, snap.get("nifty")
         out.append(ft.Row([cell("लगाए", inr(cap), "%d शेयर" % len(rows)), cell("अब कीमत", inr(v), "नकद " + inr(snap.get("cash"))),

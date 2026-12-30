@@ -12522,7 +12522,7 @@ console.log('BOT KING Lightweight Charts ready');
             def tap(e):   # the 20 shares are built only while the card is open, so a shut card costs Home little
                 f=prefs.setdefault("fold_open",{});f["home_mom20"]=not f.get("home_mom20");save();desk_hosts_refresh("momentum")
             colours={"WHITE":WHITE,"MUTED":MUTED,"GREEN":GREEN,"RED":RED,"GOLD":GOLD,"ORANGE":ORANGE,"PANEL2":PANEL2,"BORDER":BORDER}
-            return card(mc.summary(ft,colours,txt,snap,opened,tap),*(mc.build(ft,colours,txt,snap,remembered_fold) if opened else []))
+            return card(mc.summary(ft,colours,txt,snap,opened,tap,no=morning_ui().no(5) if morning_on() else None),*(mc.build(ft,colours,txt,snap,remembered_fold) if opened else []))
         except Exception as exc:
             log_error("momentum_card",exc);return note("शेयर रखो कार्ड नहीं बना: "+type(exc).__name__)
     def shadow_card():
@@ -13390,7 +13390,10 @@ console.log('BOT KING Lightweight Charts ready');
             out=[txt(big_,22,DESK_COLORS.get(col_,GOLD),True),
                  ctxt([("कटे (खर्च काटकर) %+.0f"%_rz,sgn_col(_rz)),(" • ",MUTED),("चल रहे %+.0f"%_fl,sgn_col(_fl)),(" • ",MUTED),
                        ("जीते %d"%(sp_.get("wins") or 0),GREEN),(" • ",MUTED),("हारे %d"%(sp_.get("losses") or 0),RED)],12,True)]
-            if not opens:out.extend(bot_hold_row())   # B710: with open trades the row stands under the four numbers instead
+            if not opens:
+                _pk=desk.day_peak(book,ist_today())   # B719 (owner 30 Dec 10:46): money in use and the day's peak stand here on a day without a trade and after the last one is closed too
+                out.append(ft.Row([pos_tile("अभी लगी","₹0",NAME_COL),pos_tile("आज की पीक","—" if _pk is None else "₹"+format(_pk,",.0f"),NAME_COL)],spacing=4))
+                out.extend(bot_hold_row())   # B710: with open trades the row stands under the four numbers instead
             try:   # B320: bullish (CE) vs bearish (PE) trades, counted apart, so the weaker side shows within a few days
                 import re as _re
                 _tally={"CE":[0,0,0.0],"PE":[0,0,0.0]}
@@ -13433,7 +13436,7 @@ console.log('BOT KING Lightweight Charts ready');
         _man=[x for x in opens if _flagged and not x.get("bot")];_bot=[x for x in opens if x.get("bot")]
         _unk=[x for x in opens if not _flagged]
         _mi,_mf=_grp(_man);_bi,_bf=_grp(_bot);_ui,_uf=_grp(_unk)
-        _pk=((book.get("capital") or {}).get("day_peak"))
+        _pk=desk.day_peak(book,ist_today())   # B719: never another day's
         _tot=_mi+_bi+_ui;_capv=capital_values()[0] or 0
         rows.insert(0,ft.Row([pos_tile("आज",("+" if pnl>=0 else "-")+"₹"+format(abs(pnl),",.0f"),sgn_col(pnl) if pnl else MUTED),   # B663: four numbers in one row; a tap on them opens the full lines
                               pos_tile("लगी","₹"+format(_tot,",.0f"),NAME_COL),
@@ -13854,7 +13857,7 @@ console.log('BOT KING Lightweight Charts ready');
                     parts.append("\n".join("SH|"+str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "SH|आज का नमूना नहीं")
                 text="\n".join(parts)
                 page.set_clipboard(text)
-                prefs["report_copied_at"]=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%H:%M");save()   # B601: Home shows the last copy time
+                prefs["report_copied_at"]=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%Y-%m-%d %H:%M");save()   # B601: Home shows the last copy time
                 page.open(ft.SnackBar(content=ft.Text("कॉपी हो गई, पर "+_old_rep.lstrip("⚠ ").replace("|"," • ") if _old_rep else "पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))));return
             parts=["BOT KING V3 • पूरी रिपोर्ट • "+stamp+" • ऐप "+str(APP_VERSION)]   # an older server without the coded report: the old word report
             parts.append("== हिसाब ==\n"+("\n".join(desk_period_lines()) or "—"))
@@ -13875,13 +13878,14 @@ console.log('BOT KING Lightweight Charts ready');
             parts.append("== शैडो जाँच ==\n"+("\n".join(str(x) for x in ((desk_cache.get("shadow") or {}).get("lines") or [])) or "आज का कोई नमूना नहीं (बाज़ार बंद / संकेत नहीं)"))
             text="\n\n".join(parts)
             page.set_clipboard(text)
+            prefs["report_copied_at"]=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%Y-%m-%d %H:%M");save()   # B719: the word report is a copy too
             page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))))
         except Exception as exc:
             log_error("copy_full_report",exc)
             page.open(ft.SnackBar(content=ft.Text("रिपोर्ट कॉपी नहीं हो पाई: "+type(exc).__name__)))
     def report_button_row():
         # B601 (owner 16 Dec): the ONE report button lives on Home; the copy time shows under it
-        at=str(prefs.get("report_copied_at") or "")
+        at=desk.copy_stamp(prefs.get("report_copied_at"),ist_today())   # B719: another day's copy says its date
         # B620 (owner 18 Dec): both buttons on one line; the caption line also carries the gold "पिछला डेटा" note (no separate empty slot)
         return ft.Column([ft.Row([ft.Container(content=ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,height=32,
                     style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),padding=4),on_click=lambda e:page.run_task(copy_full_report)),expand=62),

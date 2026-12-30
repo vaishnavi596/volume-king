@@ -84,6 +84,39 @@ def five(v):
     return f if isinstance(f, dict) else None
 
 
+def money_used(picks):
+    """B719 (owner 30 Dec 10:46 "आज की पीक पूंजी ... दिख नहीं रहा है"): (rupees in the open trades now, the most at one time today, when). Real paper trades only:
+    not a name that was not bought, not the record-only second trade. Worked out from what the server already sends for each trade."""
+    ev = []
+    for t in picks or []:
+        if not t.get("id") or t.get("two") or t.get("st") not in ("open", "out") or not num(t.get("t0")):
+            continue
+        m = t.get("money") if num(t.get("money")) else t["in"] * t["lot"] if num(t.get("in")) and num(t.get("lot")) else None
+        if m is None:
+            continue
+        ev.append((t["t0"], 1, m))
+        if t["st"] == "out" and num(t.get("t1")):
+            ev.append((t["t1"], 0, -m))   # at the same second a sale counts before a purchase
+    now = peak = 0
+    at = None
+    for t_, _k, m in sorted(ev):
+        now += m
+        if now > peak:
+            peak, at = now, t_
+    return max(0, now), peak, at
+
+
+def money_line(picks):
+    now, peak, at = money_used(picks)
+    return "लगी %s • आज की पीक %s%s" % (rs(now, False), rs(peak, False), " (%s)" % clock(at) if at else "")
+
+
+def clock(t):
+    """Epoch seconds -> "09:33" in India, whatever the phone's zone."""
+    m = int(t + 19800) // 60 % 1440
+    return "%02d:%02d" % (m // 60, m % 60)
+
+
 def rest_line(v):
     """The one line under the chosen names: what happened to the others."""
     picks = first(v)
@@ -188,7 +221,7 @@ class Page:
             a, b = "आज सौदा नहीं", "आज के लिए तैयार सूची नहीं बनी थी" if st == "noready" else "09:31 पर लाइव डेटा पूरा नहीं था"
         else:
             a, b = "दिशा: CALL %d, PUT %d" % (sp[0], sp[1]), "हर नाम में दिन का एक सौदा, सुनहरा वॉल्यूम = %g गुना से ऊपर" % big
-        rows = [self.txt(a, 12, self.WHITE, True), self.txt(b, 11, self.MUTED)]
+        rows = [self.txt(a, 12, self.WHITE, True), self.txt(money_line(f.get("picks")), 12, self.NAME, True), self.txt(b, 11, self.MUTED)]   # B719
         miss = f.get("miss") or []
         if st in ("picked", "done") and not wait and len(real) < of:
             rows.append(self.txt("आज %d की जगह %d सौदे: बाकी शेयरों का ऑप्शन ख़रीदने लायक नहीं मिला" % (of, len(real)), 11, self.GOLD, True))

@@ -250,6 +250,29 @@ def dashboard_split(orders):
             "wins": wins, "losses": sum(1 for o in closed if _net(o) < 0)}
 
 
+MONTHS = ("जन", "फ़र", "मार्च", "अप्रै", "मई", "जून", "जुल", "अग", "सितं", "अक्टू", "नवं", "दिसं")
+
+
+def copy_stamp(kept, today):
+    """B719: when the report was last copied. "2026-12-29 13:47" -> "13:47" on that day, "29 दिसं 13:47" after it (yesterday's time stood there as if it were today's)."""
+    kept = str(kept or "")
+    d, _, t = kept.partition(" ")
+    if not t or d == today:
+        return t or kept
+    try:
+        return "%d %s %s" % (int(d[8:10]), MONTHS[int(d[5:7]) - 1], t)
+    except (ValueError, IndexError):
+        return t
+
+
+def day_peak(book, today):
+    """B719: the most money in open trades at one time today, from the server's order book. None when it did not say, or when the kept book is another day's."""
+    v = ((book or {}).get("capital") or {}).get("day_peak")
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or ((book or {}).get("day") or today) != today:
+        return None
+    return v
+
+
 def pnl_head(sp):
     """(big total text, colour, detail line) for dashboard caption 1."""
     t = sp.get("total") or 0
