@@ -1957,6 +1957,13 @@ class AutoBot:
         finally:
             self.lock.release()
 
+    def tap_ids(self):
+        """B724: the trades the owner's own tap on the board opened (rule 1's "हाथ" part); a plain read, no lock, never raises."""
+        try:
+            return [j["id"] for j in list(self.state.get("journal") or [])[-200:] if _is_tap(j)]
+        except Exception:
+            return []
+
     # ---- B320: trade journal (for the after-market review: path, peak, trough, every decision and why it did / did not act) ----
     def _jfind(self, pid):
         for j in reversed(self.state.setdefault("journal", [])):

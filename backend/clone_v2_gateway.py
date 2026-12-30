@@ -1603,11 +1603,13 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         from . import morning_pick as mpick
         from . import night_five as nfive   # B712
         from . import one_way_day as oneway   # B721
+        from . import rules_book as rbook   # B724
     except ImportError:
         from server_paper_positions import LIVE_ORDERS_ENABLED, PaperBooks, PaperEngine, scenarios as paper_scenarios
         import morning_pick as mpick
         import night_five as nfive
         import one_way_day as oneway
+        import rules_book as rbook
     paper = PaperEngine(os.environ.get("BOTKING_PAPER_STATE_FILE"))
     # B667 (owner 23 Dec 12:59 "हाँ, जोड़ दो"): the 09:31 version trades in a paper book of its own, beside the old four-name bot. Two books, so an open
     # trade, a limit or a loss of one never stops the other, and the two results never mix. Hand trades and board taps are in the first book as always.
@@ -1699,7 +1701,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             _bot_ids = app.state.auto_bot.taken_ids()   # B644
         except Exception:
             _bot_ids = []
-        payload = _sc.build(paper.orders(), time.time(), paper.price_age(), _bot_ids)
+        _od = paper.orders()
+        payload = _sc.build(_od, time.time(), paper.price_age(), _bot_ids)
         try:   # B327: the live pool board rides along with the cards the phone already fetches (no new route, no new poller)
             payload["board"] = app.state.auto_bot.board()
         except Exception:
@@ -1722,7 +1725,52 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 payload["morning"] = m9["bot"].view()
         except Exception:
             pass
+        try:   # B724: every rule with its fixed number, today, total and what is open - one count for Home, the report and the crypto page
+            payload["rules"] = rules_payload(_bot_ids, _od)
+        except Exception:
+            pass
         return paper_json(payload)
+
+    _rules_svc = {"at": 0.0, "rows": None}
+    RULES_SVC_S = 10.0   # the services' files (hold, crypto, Demo) are read again at most this often; only the finished rows stay in memory, never a parsed file
+
+    def rules_payload(ids=None, orders=None, full=False):
+        """B724: rules_book.collect with what this process already holds; the crypto / Demo services and the shares-held book come from their own state files. Read only."""
+        now, au = time.time(), app.state.auto_bot
+        base, inp = m9_base(), {}
+        if full or _rules_svc["rows"] is None or not 0 <= now - _rules_svc["at"] < RULES_SVC_S:
+            src = {"hold": mpick.read_json(os.path.join(base, "momentum-paper.json")), "crypto": mpick.read_json(os.path.join(base, "crypto", "state.json")),
+                   "demo": mpick.read_json(os.path.join(base, "delta-demo", "state.json")), "delta": mpick.read_json(os.path.join(base, "delta-rules", "state.json"))}
+            _rules_svc.update(at=now, rows=rbook.service_rows(src, now))
+            if full:
+                inp.update(src)
+        inp["svc"] = _rules_svc["rows"]
+        nv = au.night_view()
+        inp["main"] = {"on": au.cfg.get("enabled"), "ids": au.taken_ids() if ids is None else ids, "taps": au.tap_ids(), "orders": (orders or paper.orders())["orders"], "duel": au.state.get("duel"), "held": au.held(),
+                       "l136": (au.duel() or {}).get("l136") or au._step_view(now), "names": nv.get("names"), "old4": not nv.get("five"), "why": nv.get("why"), "next": {k: (nv.get("next") or {}).get(k) for k in ("for", "names", "why")} if nv.get("next") else None,
+                       "sw": {k: bool(au.cfg.get(k, True)) for k in ("lots136", "count136", "night5")}}
+        for key, slot in (("strict", "strict"), ("five", "five"), ("m931", "bot"), ("oneway", "ow")):
+            inp[key] = m9[slot].s if m9[slot] is not None else None
+        out = rbook.collect(inp, now, full)
+        for r in out["rows"]:   # a line that this server does not run at all is not "on"
+            if r["k"] in ("strict", "five", "m931", "oneway") and inp.get(r["k"]) is None:
+                r.update(on=False, off_srv=1)
+        if full:   # the report and Home's "सिर्फ़ रिकॉर्ड" list
+            try:
+                from . import auto_bot as _ab
+            except ImportError:
+                import auto_bot as _ab
+            day0 = datetime.fromtimestamp(now, rbook.IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            js, du = [j for j in list(au.state.get("journal") or []) if (j.get("t") or 0) >= day0], au.state.get("duel")
+            out["recs"] = rbook.records(inp, now, _ab.duel_view(dict(du, tot=dict(du["tot"]))) if isinstance(du, dict) and du.get("tot") else None,
+                                        _ab.kind_stats(list(au.state.get("twins") or []), js, day0), " ".join(_ab.loss_c_lines(js)))
+        return out
+
+    @app.get("/clone-v2/rules")
+    def rules_all(x_botking_key: Optional[str] = Header(default=None)):
+        """B724: the same list as in the cards, whole: today's closed trades and every record-only line (asked only when the owner opens that list)."""
+        authorized(x_botking_key)
+        return paper_json(dict(rules_payload(full=True), ok=True))
 
     class MorningSkipIn(BaseModel):
         name: str
@@ -3084,6 +3132,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
 
     _rep_jobs = {}
 
+    def _rules_try(orders):
+        try:
+            return rules_payload(orders=orders, full=True)
+        except Exception as exc:   # the rest of the report still comes; its COV line then names every rule as missing
+            return {"rows": [], "tot": [], "recs": [], "err": type(exc).__name__}
+
     @app.get("/clone-v2/server-report")
     def server_report(kind: str = "health", fresh: int = 0, x_botking_key: Optional[str] = Header(default=None)):
         """B276: a plain-text server report (versions, ages, counts, token hours, paper engine, auto checks) for the phone's copy button."""
@@ -3093,7 +3147,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         except ImportError:
             import server_report as srep
         _light = kind == "checks"   # B603 (owner 17 Dec): the phone Doctor's 5-minute check asks "checks" = the last health build up to 10 min old
-        kind = kind if kind in ("health", "market", "orders", "code") else "health"   # B582: "code" = the one-button coded report
+        kind = kind if kind in ("health", "market", "orders", "code", "brief") else "health"   # B582: "code" = the one-button coded report
         # B495 (owner 10 Dec): in market hours the report took >20 s and the proxy answered 504. Now the report is built in a background thread;
         # this call waits at most 14 s for it, and a still-running build answers "pending" (the phone asks again). A report < 60 s old is reused.
         job = _rep_jobs.setdefault(kind, {"running": False, "out": None, "at": 0.0})
@@ -3117,10 +3171,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             def _work(job=job, kind=kind):
                 try:
                     base = os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
-                    orders = paper.orders() if kind in ("orders", "market", "code") else None
-                    rep = paper.report(5) if kind in ("orders", "market", "code") else None
+                    orders = paper.orders() if kind in ("orders", "market", "code", "brief") else None
+                    rep = paper.report(5) if kind in ("orders", "market", "code", "brief") else None
                     job["out"] = srep.build_isolated(base, time.time(), regular_session_now(), paper.heartbeat(), orders, rep, kind,
-                                                     memory=(brain.summary() if brain is not None else None), guard=guard_report_lines(base))
+                                                     memory=(brain.summary() if brain is not None else None), guard=guard_report_lines(base),
+                                                     **({"rules": _rules_try(orders)} if kind == "brief" else {}))
                     job["at"] = time.time()
                 except Exception as exc:   # noqa: BLE001
                     job["out"] = {"text": "रिपोर्ट बनाने में गड़बड़: %s" % type(exc).__name__, "checks": [], "kind": kind, "at": int(time.time())}

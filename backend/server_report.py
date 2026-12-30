@@ -126,9 +126,10 @@ SERVICE_STALE_S = 300
 SERVICE_STATES = (("crypto_fresh", "crypto", "क्रिप्टो सेवा"), ("demo_fresh", "delta-demo", "Demo SOL सेवा"), ("rules_fresh", "delta-rules", "Demo ETH / BTC / सोना सेवा"))
 
 
-def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health", memory=None, guard=None):
+def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None, kind="health", memory=None, guard=None, rules=None):
     base = Path(base)
-    code = kind == "code"   # B582 (owner 15 Dec): the one-button coded report = the health build, cut to its coded lines (+ server, day totals, open orders)
+    brief = kind == "brief"   # B724: the one report in short codes; made from the coded report's lines and the rules list the gateway sends along
+    code = brief or kind == "code"   # B582 (owner 15 Dec): the one-button coded report = the health build, cut to its coded lines (+ server, day totals, open orders)
     if code:
         kind = "health"
     lines, checks = [], []
@@ -143,7 +144,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
     def check(name, ok, detail=""):
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
-    _rp_record(base, now, "code" if code else kind)   # B595: count report builds + free RAM while building
+    _rp_record(base, now, "brief" if brief else "code" if code else kind)   # B595: count report builds + free RAM while building
     lines.append("BOT KING सर्वर रिपोर्ट (%s) • %s IST • बाज़ार %s" % (kind, _hm(now), "खुला" if market_open else "बंद"))
     st = _upd = _json(base / "autoupdate-status.json") or {}
     lines.append("अपडेट: %s • sha %s • लगा %s • जाँच %s" % (st.get("result", "?"), str(st.get("sha", "?"))[:7], st.get("applied_at", "?"), st.get("at", "?")))
@@ -728,6 +729,13 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         pass
     bad =[c for c in checks if not c["ok"]]
     lines.append("जाँच: %d में से %d ठीक%s" % (len(checks), len(checks) - len(bad), (" • ध्यान दें: " + ", ".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else " • सब ठीक"))
+    if brief:
+        try:
+            from . import brief_report as _br
+        except ImportError:
+            import brief_report as _br
+        return {"text": "\n".join(safe_line(l) for l in _br.text(now, market_open, code_text(base, now, market_open, _upd, _dg, _bk2, checks, report, orders, lines, keys=False), rules, checks,
+                                                                 list((((_st.get("state") or {}).get("night") or {}).get("A")) or [])).split("\n")), "checks": checks, "kind": "brief", "at": int(now)}
     if code:
         return {"text": code_text(base, now, market_open, _upd, _dg, _bk2, checks, report, orders, lines), "checks": checks, "kind": "code", "at": int(now)}
     return {"text": "\n".join(lines), "checks": checks, "kind": kind, "at": int(now)}
@@ -1021,7 +1029,8 @@ def _m9_lines(base, now):
             gap = [p["spread_cost"] for p in rows if mp.num(p.get("spread_cost"))]
             out.append("M9R|%s-किताब आज n%d w%d नेट %+d|भाव-फ़र्क़ का खर्च औसत %s (%d नापे)" % (
                 name, len(net), sum(1 for v in net if v > 0), round(sum(net)), ("₹%d" % round(sum(gap) / len(gap))) if gap else "-", len(gap)))
-        du = (_json(rt / "paper_state.json.auto.json") or {}).get("duel")
+        _as = _json(rt / "paper_state.json.auto.json") or {}
+        du = (_as.get("state") or {}).get("duel") or _as.get("duel")   # B724: it lives inside "state"; read from the top it was never found, so M9D never came
         if isinstance(du, dict):
             cell = []
             for name, k in ((("असल", "a"), ("सीधा1लॉट", "o")) if "a" in (du.get("tot") or {}) else (("सीधा", "o"),)) + (("उल्टा5/5", "r"), ("नियम-रोका", "b"), ("स्टॉप15/5", "w"), ("5मिनट", "x"), ("स्टॉप10/5", "p"), ("स्टॉप10/7", "q"), ("ताला3/0.5", "lk")):
@@ -1477,7 +1486,7 @@ def _keys_once(base, now, key_lines):
     return ["कुंजी|v%s|नई (कोड बदले)" % h] + list(key_lines)
 
 
-def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines):
+def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines, keys=True):
     """B582 (owner 15 Dec): ONE coded report for the one copy button - BK1 day lines, BK2, server state, day totals, open orders,
     server-doctor log and checks. The long word tables (slowness table, night study, app state ...) stay in the Reports tab folds."""
     st = st or {}
@@ -1549,6 +1558,8 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
     out.append("CK|%d/%d%s" % (len(checks) - len(bad), len(checks), ("|" + ",".join("%s(%s)" % (c["name"], c["detail"]) for c in bad)) if bad else ""))
     _keys = [l for l in out if l.startswith("कुंजी:")] + ([dg["key"]] if dg.get("key") else []) + [CODE_KEY]
     out = [l for l in out if not l.startswith("कुंजी:")]
+    if not keys:   # B724: the short report has its own one-line key, and must not mark the long one's as already shown
+        return "\n".join(safe_line(l) for l in out)
     try:
         out.extend(_keys_once(base, now, _keys))
     except Exception:
