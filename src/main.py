@@ -57,6 +57,7 @@ import v3_morning_page   # B667
 import v3_tree_patch
 from v3_freeze_watch import FreezeBook
 import v3_link_words
+import v3_page_nav
 import v3_server_candles
 import v3_capital
 import v3_inline_advice as inadv
@@ -14236,12 +14237,20 @@ console.log('BOT KING Lightweight Charts ready');
     strip_dots=ft.Text("",size=12,color=MUTED,no_wrap=True)
     def nav_step(d):
         try:
-            k=NAV_ORDER.index(current[0]) if current[0] in NAV_ORDER else 0
-            navigate_to(NAV_ORDER[(k+d)%len(NAV_ORDER)])
+            navigate_to(v3_page_nav.step(NAV_ORDER,current[0],d))
         except Exception as exc:log_error("nav_step",exc)
     def strip_paint(i):
         strip_name.value=names[i] if 0<=i<len(names) else ""
         strip_dots.value=" ".join("●" if j==i else "○" for j in NAV_ORDER)
+        only_home=v3_page_nav.linked(NAV_ORDER,i)   # B718: a page opened by a link has one way, back to Home
+        strip_dots.visible=strip_left.visible=strip_right.visible=not only_home
+        strip_home.visible=strip_gap.visible=only_home
+        try:v3_page_nav.back_sync(page,i,lambda:ft.View(route=v3_page_nav.UNDER,controls=[],bgcolor=BG,padding=0))
+        except Exception as exc:log_error("back_sync",exc)
+    def phone_back(e=None):
+        """B718: the phone's back button on any page but Home = Home; on Home the app closes as before (Android does that itself)."""
+        if current[0]!=v3_page_nav.HOME:navigate_to(v3_page_nav.HOME)
+    page.on_view_pop=phone_back
     def page_menu(e=None):
         def go(j):
             page.close(sheet);navigate_to(j)
@@ -14256,9 +14265,14 @@ console.log('BOT KING Lightweight Charts ready');
         dx=swipe_x[0];swipe_x[0]=0.0
         if v<-250 or dx<-90:nav_step(1)
         elif v>250 or dx>90:nav_step(-1)
-    page_strip=ft.Container(content=ft.Row([ft.IconButton(icon=ft.Icons.CHEVRON_LEFT,icon_color=GOLD,icon_size=20,on_click=lambda e:nav_step(-1),style=ft.ButtonStyle(padding=0)),
-                                            ft.Container(content=ft.Column([strip_name,strip_dots],spacing=0,horizontal_alignment=ft.CrossAxisAlignment.CENTER),expand=True,on_click=page_menu),
-                                            ft.IconButton(icon=ft.Icons.CHEVRON_RIGHT,icon_color=GOLD,icon_size=20,on_click=lambda e:nav_step(1),style=ft.ButtonStyle(padding=0))],spacing=0),
+    strip_left=ft.IconButton(icon=ft.Icons.CHEVRON_LEFT,icon_color=GOLD,icon_size=20,on_click=lambda e:nav_step(-1),style=ft.ButtonStyle(padding=0))
+    strip_right=ft.IconButton(icon=ft.Icons.CHEVRON_RIGHT,icon_color=GOLD,icon_size=20,on_click=lambda e:nav_step(1),style=ft.ButtonStyle(padding=0))
+    strip_home=ft.Container(content=ft.Row([ft.Icon(ft.Icons.CHEVRON_LEFT,color=BG,size=18),ft.Text("होम",size=14,color=BG,weight=ft.FontWeight.BOLD,no_wrap=True)],spacing=0,alignment=ft.MainAxisAlignment.CENTER,vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                            width=74,height=30,bgcolor=GOLD,border_radius=8,margin=ft.margin.only(left=4),on_click=lambda e:navigate_to(v3_page_nav.HOME),visible=False)   # B718
+    strip_gap=ft.Container(width=78,visible=False)   # as wide as the button, so the page's name stays in the middle
+    page_strip=ft.Container(content=ft.Row([strip_left,strip_home,
+                                            ft.Container(content=ft.Column([strip_name,strip_dots],spacing=0,horizontal_alignment=ft.CrossAxisAlignment.CENTER,alignment=ft.MainAxisAlignment.CENTER),expand=True,on_click=page_menu),
+                                            strip_right,strip_gap],spacing=0,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                             bgcolor=PANEL,padding=ft.padding.symmetric(horizontal=2,vertical=0),border=ft.border.only(bottom=ft.border.BorderSide(1,BORDER)),
                             height=40,left=0,right=0,top=HEADER_H)
     navbar_box=ft.Container(content=navbar,bgcolor=PANEL,padding=ft.padding.symmetric(vertical=3),border=ft.border.only(top=ft.border.BorderSide(1,BORDER)),visible=False)   # B634: hidden, kept for the old nav code
