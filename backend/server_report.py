@@ -494,7 +494,7 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
         vid = _json(base / "vix-id.json") or {}
         lines.append("VIX आईडी (scrip master): %s" % (vid.get("id") if vid.get("id") else vid.get("note", "अभी तय नहीं (रनर master पढ़ेगा)")))
         vx = _json(base / "vix-latest.json") or {}
-        lines.append("India VIX: %s" % (("%s (बदलाव %s%%) • %s सेकंड पुराना" % (vx.get("ltp"), vx.get("chg"), int(now - vx["at"]))) if vx.get("at") else "डेटा नहीं (Dhan आईडी/सत्र जाँचें)"))
+        lines.append("India VIX: %s" % (("%s (बदलाव %s%%) • %s सेकंड पुराना" % (vx.get("ltp"), (vx.get("chg") if vx.get("chg") is not None else "-"), int(now - vx["at"]))) if vx.get("at") else "डेटा नहीं (Dhan आईडी/सत्र जाँचें)"))
     except Exception as exc:
         lines.append("फ़िल्टर-लैब: पढ़ नहीं सके (%s)" % type(exc).__name__)
 
