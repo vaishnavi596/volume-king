@@ -67,7 +67,7 @@ class SmallThings(unittest.TestCase):
         self.assertEqual([desk.copy_stamp(x, "2026-12-30") for x in (None, "", "13:47", "खराब 13:47")], ["", "", "13:47", "13:47"])
 
     def test_the_open_share_card_keeps_its_number(self):
-        self.assertIn("no=morning_ui().no(5) if morning_on() else None", MAIN)
+        self.assertIn("no=morning_ui().no(6 if one_way_on() else 5) if morning_on() else None", MAIN)
 
 
 class Home(unittest.TestCase):

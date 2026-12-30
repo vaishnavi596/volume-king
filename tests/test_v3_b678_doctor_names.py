@@ -60,7 +60,7 @@ class HomeStrip(unittest.TestCase):
         ft = NS(Container=box, Row=box, Column=box, TextButton=box, ButtonStyle=box, VisualDensity=NS(COMPACT=0), TextOverflow=NS(ELLIPSIS=1), padding=NS(symmetric=lambda **k: 0), CrossAxisAlignment=NS(CENTER=0))
         env = dict(txt=txt, ft=ft, doctor_status_text=lambda: ("⚠ 1 सावधानी", "g"), doctor_cache=cache, prefs=prefs, paper_hb_cache={}, doctor_sum=s,
                    doctor_scan="SCAN", page=NS(run_task=ran.append), desk_hosts_refresh=lambda *k: ran.append(k), desk_host=lambda n, b: b,
-                   GOLD="g", RED="r", GREEN="n", MUTED="m", PANEL2="p", WHITE="w", morning_ui=lambda: NS(no=lambda n: NS()))
+                   GOLD="g", RED="r", GREEN="n", MUTED="m", PANEL2="p", WHITE="w", morning_ui=lambda: NS(no=lambda n: NS()), one_way_on=lambda: False)
         exec(textwrap.dedent(body), env)
         build = env["doctor_home_strip"]()
         return build, texts, ran

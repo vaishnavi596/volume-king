@@ -58,6 +58,7 @@ import v3_tree_patch
 from v3_freeze_watch import FreezeBook
 import v3_link_words
 import v3_vote_words   # B720
+import v3_one_way   # B721
 import v3_page_nav
 import v3_server_candles
 import v3_capital
@@ -3353,7 +3354,7 @@ def app_main(page:ft.Page):
         repair_board_signature[0]=None
         # B601 (owner 16 Dec): one Home for everyone - top strip, the one report button, trades, doctor, alerts, market board, pick board
         # B712 (owner 29 Dec "तीनों बनाओ", picture home-clean-wireframe): 1 today's account, 2 today's names, 3 the bot's account, 4-7 one line each; the other records are on the Reports page
-        return [update_bar(),desk_host("conn",conn_strip),report_button_row(),desk_positions_card(),desk_host("alerts",desk_alert_card),desk_host("morning",morning_home),desk_host("momentum",momentum_card),
+        return [update_bar(),desk_host("conn",conn_strip),report_button_row(),desk_positions_card(),desk_host("alerts",desk_alert_card),desk_host("morning",morning_home),desk_host("oneway",one_way_card),desk_host("momentum",momentum_card),
                 desk_host("mstrip",market_line),doctor_home_strip(),market_board_card(),desk_host("picks",picks_card)]
     search=ft.TextField(label="खोजें",hint_text="नाम लिखें, जैसे RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2,dense=True,content_padding=ft.padding.symmetric(horizontal=8,vertical=6))   # B620: smaller
     search._bk_expand=True
@@ -7090,6 +7091,7 @@ def app_main(page:ft.Page):
     ab_c136=ft.Switch(label="1-3-6: हर कटी हार गिनें",value=True,visible=False)   # B712: off = one raised trade at a time, as until 29 Dec
     ab_n5=ft.Switch(label="सिर्फ़ रात को चुने 5 नामों में सौदे",value=True,visible=False)   # B712: off = the old four names
     ab_s3=ft.Switch(label="लगातार 3 हार पर उस दिन रुकें (1-3-6 के साथ)",value=True,visible=False)   # B711
+    ab_ow=ft.Switch(label="एक तरफ़ा दिन (NIFTY, अलग पेपर, मुख्य बोट से अलग)",value=True,visible=False)   # B721
     ab_name=ft.Dropdown(label="नाम",value="NIFTY",dense=True,expand=5,options=[ft.dropdown.Option(x) for x in ("NIFTY","BANKNIFTY","SENSEX")])
     ab_box=ft.TextField(label="5 बॉक्स ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
     ab_flt=ft.TextField(label="फ़िल्टर ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
@@ -7141,7 +7143,7 @@ def app_main(page:ft.Page):
             if isinstance(res.get("lots136"),bool):
                 ab_136.visible=True
                 if not ab_sw[0]:ab_136.value=res["lots136"]
-            for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3")):
+            for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway")):
                 if isinstance(res.get(_k),bool):
                     _sw.visible=True
                     if not ab_sw[0]:_sw.value=res[_k]
@@ -7161,7 +7163,7 @@ def app_main(page:ft.Page):
         ab_dirty[0]=False;ab_fill(ab_name.value,True);page.update()
     ab_name.on_change=ab_name_changed
     for _f in (ab_box,ab_flt,ab_lots,ab_start,ab_end):_f.on_change=ab_mark_dirty
-    for _f in (ab_on,ab_day,ab_open,ab_136,ab_c136,ab_n5,ab_s3):_f.on_change=ab_mark_switch
+    for _f in (ab_on,ab_day,ab_open,ab_136,ab_c136,ab_n5,ab_s3,ab_ow):_f.on_change=ab_mark_switch
     async def ab_save(e=None):
         try:
             rule={"name":ab_name.value,"min_box":float(ab_box.value),"min_filter":float(ab_flt.value),"lots":int(float(ab_lots.value)),"start":ab_start.value.strip(),"end":ab_end.value.strip()}
@@ -7170,7 +7172,7 @@ def app_main(page:ft.Page):
         ab_rules[rule["name"]]=rule
         cfg={"enabled":bool(ab_on.value),"max_day":int(ab_day.value),"max_open":int(ab_open.value),"rules":list(ab_rules.values())}
         if ab_136.visible:cfg["lots136"]=bool(ab_136.value)
-        for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3")):
+        for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway")):
             if _sw.visible:cfg[_k]=bool(_sw.value)
         res=await asyncio.to_thread(clone_v2_gateway.auto_config,cfg)
         if "rules" in res:
@@ -7191,7 +7193,7 @@ def app_main(page:ft.Page):
         return section("ऑटो-बोट • पेपर • सर्वर",ft.Column([
             note("कब लेता है: बॉक्स (T C M F O) और फ़िल्टर के वोट वज़न से जुड़ते हैं, एक तरफ़ 60%+ और दिशा 3 मिनट टिके • 09:30 के बाद • भाव दिन के छोर (आख़िरी 10%) पर हो तो नहीं • 1-3-6 चालू हो तो हार पर 3, फिर 6 लॉट"),   # B663: the text still described the rules before 21-22 Dec (3 of 4 groups, half booking, trailing)
             note("कब निकलता है: स्टॉप 7%, टारगेट 5%, बीच में निकास नहीं • औसत नहीं • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
-            ab_on,ab_n5,ab_136,ab_c136,ab_s3,ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
+            ab_on,ab_n5,ab_136,ab_c136,ab_s3,ab_ow,ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
             note("यही नियम सब नामों पर • एक दिशा में 2 सौदे (रुझान के दिन 4), \"एक साथ\" 1 या 2 चुनें तो 5 माना जाता है"),   # B713: the name list and the two % boxes are gone from the card (one rule drives every name since B322, the % only fed the old comparison); their saved values still travel with Save
             ft.Row([ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(ab_save,ev),bgcolor=GOLD,color=BG),
                     ft.OutlinedButton("स्थिति ताज़ा करें",on_click=lambda ev:page.run_task(ab_load,ev))],spacing=8,wrap=True),ab_msg,ab_status],spacing=4))
@@ -12187,7 +12189,7 @@ console.log('BOT KING Lightweight Charts ready');
     def market_line():
         v=v3_morning_page.data(desk_cache.get("cards"))
         if not v:return ft.Container()
-        try:return morning_ui().watch_line(v,{"go_watch":lambda e:navigate_to(4)})
+        try:return morning_ui().watch_line(v,{"go_watch":lambda e:navigate_to(4),"no":7 if one_way_on() else 6})
         except Exception as exc:
             log_error("market_line",exc);return ft.Container()
     def bot_records():
@@ -12207,6 +12209,14 @@ console.log('BOT KING Lightweight Charts ready');
             return card(morning_ui().home(v,ist_today(),{"n5":n5 if isinstance(n5,dict) else None,"go_report":lambda e:navigate_to(6),"ask_close":morning_ask_close,"opened":home_open,"flip":lambda k:home_flip(k,"morning")}))
         except Exception as exc:
             log_error("morning_home",exc);return card(txt("सुबह वाला हिस्सा नहीं बन सका: "+type(exc).__name__,11,RED))
+    def one_way_on():return v3_one_way.data(desk_cache.get("cards")) is not None
+    def one_way_card():
+        """B721: the separate paper line, on its own card; nothing on an older server."""
+        d=v3_one_way.data(desk_cache.get("cards"))
+        if not d:return ft.Container()
+        try:return card(v3_one_way.Card(morning_ui(),home_open("oneway"),lambda:home_flip("oneway","oneway")).build(d))
+        except Exception as exc:
+            log_error("one_way_card",exc);return card(txt("एक तरफ़ा दिन वाला हिस्सा नहीं बना: "+type(exc).__name__,11,RED))
     def watch_index_board():
         """B667: the 3 indices and BSE live at the top of the Watchlist while Home shows the morning's names."""
         def build():
@@ -12524,11 +12534,11 @@ console.log('BOT KING Lightweight Charts ready');
             opened=bool((prefs.get("fold_open") or {}).get("home_mom20")) and mc.ready(snap)
             if morning_on() and mc.ready(snap) and snap.get("start") and not opened:   # B712: one line on Home; a tap opens the whole card
                 gain=(snap.get("v") or 0)-(snap.get("cap") or 0)
-                return morning_ui().line(5,"शेयर रखो • "+mc.inr(snap.get("v")),mc.signed(gain),sgn_col(gain),lambda e:home_flip("mom20","momentum"),False)
+                return morning_ui().line(6 if one_way_on() else 5,"शेयर रखो • "+mc.inr(snap.get("v")),mc.signed(gain),sgn_col(gain),lambda e:home_flip("mom20","momentum"),False)
             def tap(e):   # the 20 shares are built only while the card is open, so a shut card costs Home little
                 f=prefs.setdefault("fold_open",{});f["home_mom20"]=not f.get("home_mom20");save();desk_hosts_refresh("momentum")
             colours={"WHITE":WHITE,"MUTED":MUTED,"GREEN":GREEN,"RED":RED,"GOLD":GOLD,"ORANGE":ORANGE,"PANEL2":PANEL2,"BORDER":BORDER}
-            return card(mc.summary(ft,colours,txt,snap,opened,tap,no=morning_ui().no(5) if morning_on() else None),*(mc.build(ft,colours,txt,snap,remembered_fold) if opened else []))
+            return card(mc.summary(ft,colours,txt,snap,opened,tap,no=morning_ui().no(6 if one_way_on() else 5) if morning_on() else None),*(mc.build(ft,colours,txt,snap,remembered_fold) if opened else []))
         except Exception as exc:
             log_error("momentum_card",exc);return note("शेयर रखो कार्ड नहीं बना: "+type(exc).__name__)
     def shadow_card():
@@ -12774,7 +12784,7 @@ console.log('BOT KING Lightweight Charts ready');
         try:
             import json as _js
             _cd=desk_cache.get("cards") if isinstance(desk_cache.get("cards"),dict) else {}
-            sig=hash(_js.dumps({"book":desk_cache.get("book"),"advice":desk_cache.get("advice"),"cl":_cd.get("cards"),"pk":_cd.get("picks"),"bd":_cd.get("board"),"m9":_cd.get("morning"),"n5":_cd.get("night5"),
+            sig=hash(_js.dumps({"book":desk_cache.get("book"),"advice":desk_cache.get("advice"),"cl":_cd.get("cards"),"pk":_cd.get("picks"),"bd":_cd.get("board"),"m9":_cd.get("morning"),"n5":_cd.get("night5"),"ow":_cd.get("oneway"),
                                 "oilock":desk_cache.get("oilock"),"f18":desk_cache.get("f18"),"shadow":desk_cache.get("shadow")},default=str,sort_keys=True))
         except Exception:return False
         same=(sig==desk_paint_sig["sig"] and time.monotonic()-desk_paint_sig["at"]<45)
@@ -13092,7 +13102,7 @@ console.log('BOT KING Lightweight Charts ready');
             # B712: Doctor, ARM and data age are one line (the picture); the details open on a tap, and only a real fault keeps a line of its own under it
             _arm=paper_hb_cache.get("arm");_arm=_arm if isinstance(_arm,dict) else {};_cap=str(_arm.get("cap") or "")
             arm_w="ARM मिली" if _arm.get("got") else "ARM गड़बड़" if _arm.get("home") else "ARM रुकी" if "रुकी" in _cap else "ARM चालू" if "चालू" in _cap else "ARM"   # always visible (owner 24 Dec), the whole line on a tap
-            row=ft.Container(content=ft.Row([morning_ui().no(7),ft.Container(content=txt("डॉक्टर • "+arm_w+" • डेटा",12,WHITE,True),expand=True),txt(text,12,color,True),txt(" ▴" if _op else " ▾",12,GOLD,True)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
+            row=ft.Container(content=ft.Row([morning_ui().no(8 if one_way_on() else 7),ft.Container(content=txt("डॉक्टर • "+arm_w+" • डेटा",12,WHITE,True),expand=True),txt(text,12,color,True),txt(" ▴" if _op else " ▾",12,GOLD,True)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
             # B619 (owner 18 Dec): the temporary ARM line (B552) is gone; the data-age and feed lines always keep their own fixed slot,
             # so Home never moves when they come or go
             da=paper_hb_cache.get("data_age");da=da if isinstance(da,dict) else {}
@@ -13720,14 +13730,14 @@ console.log('BOT KING Lightweight Charts ready');
                 _fc=await desk_keep("paper_cards")
                 _oc=desk_cache.get("cards")
                 if isinstance(_fc,dict) and isinstance(_oc,dict):   # B644: a reply without the board/picks (bot busy) keeps the last ones
-                    for _k in ("board","picks","morning","night5"):
+                    for _k in ("board","picks","morning","night5","oneway"):
                         if not isinstance(_fc.get(_k),dict) and isinstance(_oc.get(_k),dict):_fc[_k]=_oc[_k]
                 desk_cache["cards"]=_fc or desk_cache.get("cards")   # B304: server-built dashboard blocks + B327 pool board: fetched FIRST so Home fills before the slower tables
                 if _fc and desk_cache.get("from_disk"):
                     desk_cache["from_disk"]=None   # B607: fresh data is in, the saved copy's label goes
                     desk_cache["book"]=await desk_keep("paper_book") or desk_cache.get("book")
                     if not desk_cache.get("typing"):desk_hosts_refresh("disk_age","orders","positions","open_live_*","mine_open")
-                if not desk_cache.get("typing"):desk_hosts_refresh("board*","morning","mstrip","picks")   # B327: the board paints as soon as its own data is in
+                if not desk_cache.get("typing"):desk_hosts_refresh("board*","morning","oneway","mstrip","picks")   # B327: the board paints as soon as its own data is in
                 if time.time()-desk_cache.get("mhist_at",0)>300:   # B492: nightly per-share move history for the watchlist card (changes once a day); fetched early and the page repainted when it first arrives
                     _had=isinstance(desk_cache.get("mhist"),dict)
                     desk_cache["mhist"]=await desk_keep("server_movehist") or desk_cache.get("mhist");desk_cache["mhist_at"]=time.time()

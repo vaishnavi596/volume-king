@@ -1602,17 +1602,19 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         from .server_paper_positions import LIVE_ORDERS_ENABLED, PaperBooks, PaperEngine, scenarios as paper_scenarios
         from . import morning_pick as mpick
         from . import night_five as nfive   # B712
+        from . import one_way_day as oneway   # B721
     except ImportError:
         from server_paper_positions import LIVE_ORDERS_ENABLED, PaperBooks, PaperEngine, scenarios as paper_scenarios
         import morning_pick as mpick
         import night_five as nfive
+        import one_way_day as oneway
     paper = PaperEngine(os.environ.get("BOTKING_PAPER_STATE_FILE"))
     # B667 (owner 23 Dec 12:59 "हाँ, जोड़ दो"): the 09:31 version trades in a paper book of its own, beside the old four-name bot. Two books, so an open
     # trade, a limit or a loss of one never stops the other, and the two results never mix. Hand trades and board taps are in the first book as always.
     paper_m9 = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".m931.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)
     paper_five = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".top5.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)   # B675: the five shares of every day, a third book for the same reason
     books = PaperBooks(paper, paper_m9, paper_five)
-    m9 = {"bot": None, "five": None}
+    m9 = {"bot": None, "five": None, "ow": None}
 
     def m9_base():
         return os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
@@ -1707,6 +1709,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             pass
         try:   # B346: the 11-name pick board (display); the one-tap trade is POST /clone-v2/auto/take
             payload["picks"] = app.state.auto_bot.picks_payload()
+        except Exception:
+            pass
+        try:   # B721: the separate paper line "एक तरफ़ा दिन"
+            if m9["ow"] is not None:
+                payload["oneway"] = m9["ow"].view()
         except Exception:
             pass
         try:   # B667: the 09:31 version's page (chosen names, tomorrow's list, hedge record, paper check)
@@ -4412,18 +4419,25 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         count136: Optional[bool] = None   # B712: every closed loss counts (True) or one raised trade at a time, as until B711
         night5: Optional[bool] = None   # B712: trade only the evening's five names
         stop3: Optional[bool] = None     # B711: no new trade today after a lost 1-3-6 chain
+        oneway: Optional[bool] = None    # B721: the separate paper line; it is not the main bot's setting and never reaches it
     globals()['AutoConfigIn'] = AutoConfigIn
+
+    def with_oneway(cfg):
+        return dict(cfg, oneway=m9["ow"].s["on"]) if m9["ow"] is not None else cfg
 
     @app.get("/clone-v2/auto/config")
     def auto_config_get(x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
-        return paper_json(auto.get_config())
+        return paper_json(with_oneway(auto.get_config()))
 
     @app.post("/clone-v2/auto/config")
     def auto_config_set(body: AutoConfigIn, x_botking_key: Optional[str] = Header(default=None)):
         authorized(x_botking_key)
         try:
-            return paper_json(auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry, body.lots136, body.count136, body.night5, body.stop3))
+            got = auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry, body.lots136, body.count136, body.night5, body.stop3)
+            if m9["ow"] is not None and body.oneway is not None:
+                m9["ow"].set_on(body.oneway)
+            return paper_json(with_oneway(got))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 
@@ -4537,10 +4551,35 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         if os.environ.get("BOTKING_TOP5", "1") != "0":   # B675 (owner 24 Dec): the five shares with the most volume, every day; BOTKING_TOP5=0 switches it off
             m9["five"] = mpick.FiveBot(m9_base(), dict(_m9_deps, **m9_book(paper_five, "रोज़ के 5")), m9["bot"])
 
+    _ow_ch = {"mt": None, "by": {}}
+
+    def ow_chain(name):
+        """NIFTY's strikes of the expiries of the next 16 days, from the contract file the gateway has open anyway."""
+        option_contract(name, "2000-01-01", 0.0, "CE")
+        key, now = (contract_cache["mtime"], mpick.day_of(time.time())), time.time()
+        if _ow_ch["mt"] != key:
+            by = mpick.contracts_of(contract_cache["data"], [name]).get(name) or {}
+            _ow_ch.update(mt=key, by={e: sorted(ks) for e, ks in by.items() if key[1] <= e <= mpick.day_of(now + 16 * 86400)})
+        return _ow_ch["by"]
+
+    def ow_bars():
+        return (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(oneway.NAME)
+
+    def ow_regime(now):
+        try:
+            from . import auto_bot as _ab
+        except ImportError:
+            import auto_bot as _ab
+        return _ab.day_regime(ow_bars(), now)
+
+    if os.environ.get("BOTKING_PAPER_POLL") == "1" and os.environ.get("BOTKING_ONEWAY", "1") != "0":   # B721 (owner 30 Dec 13:20): BOTKING_ONEWAY=0 takes the whole line out
+        m9["ow"] = oneway.OneWayBot(m9_base(), {"stock": m9_stock, "bars": ow_bars, "chain": ow_chain, "contract": option_contract, "quote": m9_row, "want": m9_want,
+                                                "trading_day": m9_trading_day, "regime": ow_regime})
+
     def m9_loop():
         while True:
             time.sleep(1)
-            for b in (m9["bot"], m9["five"]):   # B675: the five a day read the morning's numbers right after the 3-times version has measured them
+            for b in (m9["bot"], m9["five"], m9["ow"]):   # B675: the five a day read the morning's numbers right after the 3-times version has measured them
                 try:
                     if b is not None:
                         b.step()
@@ -4615,7 +4654,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
         # B422: the OI-at-9:20 test is switched off - every run answered "Dhan token expired or data access not entitled" (rollingoption) and fed nothing to the bot
         threading.Thread(target=auto_loop, name="auto-bot", daemon=True).start()
-        if m9["bot"] is not None:
+        if m9["bot"] is not None or m9["ow"] is not None:
             threading.Thread(target=m9_loop, name="morning-0931", daemon=True).start()   # B667
         threading.Thread(target=auto_fast_loop, name="auto-fast", daemon=True).start()
     app.state.paper_engine = paper
@@ -4623,6 +4662,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     app.state.morning_bot = m9["bot"]
     app.state.paper_m9, app.state.books = paper_m9, books
     app.state.five_bot, app.state.paper_five = m9["five"], paper_five   # B675
+    app.state.oneway = m9["ow"]   # B721
     app.state.brain_memory = brain
     app.state.paper_poll_once = paper_poll_once
     app.state.paper_fast_once = paper_fast_once

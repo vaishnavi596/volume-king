@@ -117,6 +117,15 @@ def clock(t):
     return "%02d:%02d" % (m // 60, m % 60)
 
 
+def clock_i(i):
+    """The minute after bar i of the day (0 = 09:15), "10:16" for the bar that ended then."""
+    return "%02d:%02d" % divmod(9 * 60 + 16 + i, 60) if type(i) is int else "–"
+
+
+def strike(k):
+    return "%g" % k if num(k) else "–"
+
+
 def rest_line(v):
     """The one line under the chosen names: what happened to the others."""
     picks = first(v)
@@ -523,12 +532,12 @@ class Page:
         return ft.Column(out, spacing=5)
 
     def watch_line(self, v, act):
-        """6: the market in one line; a tap opens the Watchlist."""
+        """6 (7 with the one-way card): the market in one line; a tap opens the Watchlist."""
         parts = [("बाज़ार  ", self.WHITE)]
         for n, p in (v.get("idx") or [])[:2]:
             parts += [(n + " ", self.NAME), (("▲%.1f%%" % p if p >= 0 else "▼%.1f%%" % -p) if num(p) else "–", self.sgn_col(p) if num(p) else self.MUTED), ("  ", self.MUTED)]
         ft = self.ft
-        return ft.Container(content=ft.Row([self.no(6), ft.Container(content=self.ctxt(parts, 12, True), expand=True), self.txt("वॉचलिस्ट ›", 12, self.GOLD, True)], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        return ft.Container(content=ft.Row([self.no(act.get("no") or 6), ft.Container(content=self.ctxt(parts, 12, True), expand=True), self.txt("वॉचलिस्ट ›", 12, self.GOLD, True)], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                             bgcolor=self.PANEL2, padding=ft.padding.symmetric(horizontal=8, vertical=6), border_radius=8, border=ft.border.all(1, self.BORDER), on_click=act["go_watch"])
 
     def records(self, v, today, act):

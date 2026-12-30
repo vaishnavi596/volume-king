@@ -160,7 +160,7 @@ def day_regime(bars, now):
     out["range_pct"] = round((hi - lo) / first * 100.0, 2)
     out["move_pct"] = round((rows[-1][4] - first) / first * 100.0, 2)   # B522: signed NIFTY move since the open (trend-day shadow)
     pivot = ext = rows[0][4]
-    direction, swings = 0, []
+    direction, swings, sides = 0, [], []      # B721: sides = the way each swing went, for the record only
     for b in rows[1:]:
         c = b[4]
         if direction == 0:
@@ -172,15 +172,18 @@ def day_regime(bars, now):
                 ext = c
             elif (ext - c) / ext * 100.0 >= REG_ZZ_PCT:
                 swings.append(abs(ext - pivot) / pivot * 100.0)
+                sides.append(1)
                 pivot, ext, direction = ext, c, -1
         else:
             if c < ext:
                 ext = c
             elif (c - ext) / ext * 100.0 >= REG_ZZ_PCT:
                 swings.append(abs(pivot - ext) / pivot * 100.0)
+                sides.append(-1)
                 pivot, ext, direction = ext, c, 1
     if direction:
         swings.append(abs(ext - pivot) / pivot * 100.0)      # the leg still running
+        sides.append(direction)
     mx = max(swings) if swings else 0.0
     out.update(max_swing=round(mx, 2), n_big=sum(1 for s in swings if s >= REG_BIG_PCT), swings=[round(s, 2) for s in swings][-8:])
     level = 2 if (mx >= REG_SAFE_SWING_PCT or out["range_pct"] >= REG_SAFE_RANGE_PCT) else (1 if (mx >= REG_CAUTION_SWING_PCT or out["n_big"] >= 2) else 0)
@@ -188,6 +191,7 @@ def day_regime(bars, now):
     if level == 2 and len(tail) >= REG_CALM_BARS and (max(b[2] for b in tail) - min(b[3] for b in tail)) / tail[-1][4] * 100.0 < REG_CALM_PCT:
         level, out["calm"] = 1, True
     out["level"] = level
+    out["dir"] = sides[swings.index(mx)] if swings else 0    # B721 (record only): the side of the day's biggest swing, +1 up / -1 down
     return out
 
 
@@ -1317,6 +1321,7 @@ class AutoBot:
                           "cat": st.get("cats") if fresh else None, "bx": st.get("bx") if fresh else None,
                           **({"nx": st.get("pfc")} if code == "refresh" and st.get("pfc") else {}),
                           **({"wv": st.get("wv"), "of": st.get("of") or ""} if fresh and st.get("wv") is not None else {}),
+                          **({"rd": ((getattr(self, "_reg_cache", None) or (0, {}))[1] or {}).get("dir")} if code == "regime" else {}),   # B721: the big-move block's direction, record only
                           **({"wo": 1} if fresh and st.get("wv") is not None and st.get("wv_at") != st.get("at") else {}),   # B720: "wv" of this row is from an earlier look
                           **({"tn": 1} if st.get("tgn") == int(now) else {}),
                           **({"ew": str(st.get("why") or "").split(":", 1)[-1].strip()[:24]} if code in ("error", "refused") else {})})   # B588 33d: the old NIFTY trend rule would have blocked this pass
@@ -5301,11 +5306,13 @@ def compact_lines(journal, twins, tape, day_start, ast=None):
     for code, rs in _rk[:8]:   # B595 (owner 16 Dec): top 8, the rest in one line
         judged = right = 0
         for r in rs:
-            d, o = r.get("bd") or r.get("fd"), r.get("o15")
+            d, o = r.get("bd") or r.get("fd") or r.get("rd"), r.get("o15")   # B721: the big-move block stops before the boxes are read, so its own direction is judged
             if d and o is not None and abs(o) >= 0.03:
                 judged += 1
                 right += 1 if (o > 0) == (d > 0) else 0
-        out.append("R|%s|%d|%s" % (code[:12], len(rs), ("%d%%/%d" % (round(100.0 * right / judged), judged)) if judged else "-"))
+        _rd = [r["rd"] for r in rs if r.get("rd")]
+        out.append("R|%s|%d|%s" % (code[:12], len(rs), ("%d%%/%d" % (round(100.0 * right / judged), judged)) if judged else "-")
+                   + ("|चाल ऊपर%d नीचे%d" % (_rd.count(1), _rd.count(-1)) if _rd else ""))
     if len(_rk) > 8:
         out.append("R|बाकी|%d कोड|%d|%s" % (len(_rk) - 8, sum(len(v) for _, v in _rk[8:]), ",".join("%s:%d" % (c[:9], len(v)) for c, v in _rk[8:14])))
     _nx = {}

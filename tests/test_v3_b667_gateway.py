@@ -16,7 +16,8 @@ _real, _start = time.time, time.time()
 time.time = lambda: 1798426800 + _real() - _start
 sys.path[:0] = [os.path.join(sys.argv[1], "backend"), os.path.join(sys.argv[1], "src")]
 base = os.environ["BOTKING_PRIVATE_DIR"]
-con = {"BSE|2026-12-29|%d|%s" % (2400 + 100 * i, s): ["NSE_FNO", 100 + i * 2 + (s == "PE"), 375] for i in range(5) for s in ("CE", "PE")}
+con = {"NIFTY|%s|25400|%s" % (e, s): ["NSE_FNO", 900 + k, 65] for k, e in enumerate(("2026-12-29", "2027-01-05", "2027-03-30")) for s in ("CE", "PE")}   # B721
+con.update({"BSE|2026-12-29|%d|%s" % (2400 + 100 * i, s): ["NSE_FNO", 100 + i * 2 + (s == "PE"), 375] for i in range(5) for s in ("CE", "PE")})
 json.dump({"stocks": 2, "contracts": con}, open(os.environ["BOTKING_OPTION_CONTRACTS"], "w"))
 rows = {"BSE": {"ok": True, "why": [], "v16": 1000, "rng": 3.0}, "INFY": {"ok": False, "why": ["costly"], "v16": 1000}}
 json.dump({"v": 1, "for": "2030-01-02", "data": "2030-01-01", "made": 1, "rows": rows, "top": ["BSE"], "n": [2, 2, 1], "whole": True}, open(os.path.join(base, "morning-ready.json"), "w"))
@@ -71,6 +72,12 @@ out["hold"] = (b0["bot_day"]["held"], h1["held"]["net"] is not None, b1["bot_day
                all("bot" in o and "step" in o and "lots" in o for o in b1["orders"]), r0["stop3"])
 save3 = c.post("/clone-v2/auto/config", headers=h, json={"enabled": True, "rules": [{"name": "NIFTY", "start": "09:20", "end": "15:15"}], "stop3": False}).json()
 out["stop3"] = (save3["stop3"], save3["lots136"])
+ow = app.state.oneway   # B721: the separate paper line - its own switch over the same route, its block with the cards, NIFTY's near expiries only
+cfg = lambda **k: c.post("/clone-v2/auto/config", headers=h, json=dict({"enabled": True, "rules": [{"name": "NIFTY", "start": "09:20", "end": "15:15"}]}, **k)).json()
+n0 = json.dumps(auto.get_config(), sort_keys=True)
+out["oneway"] = (r0["oneway"], cfg()["oneway"], cfg(oneway=False)["oneway"], ow.s["on"], cfg()["oneway"], cfg(oneway=True)["oneway"], "oneway" in auto.get_config(), json.dumps(auto.get_config(), sort_keys=True) == n0)
+ow.step()
+out["oneway_card"] = (c.get("/clone-v2/paper/cards", headers=h).json()["oneway"]["v"], ow.deps["chain"]("NIFTY"), ow.deps["regime"](time.time())["level"], ow.err)
 out["files"] = sorted(f for f in os.listdir(os.path.dirname(os.environ["BOTKING_PAPER_STATE_FILE"])) if "paper" in f)
 print("OUT" + json.dumps(out))
 sys.stdout.flush()
@@ -105,6 +112,8 @@ class Gateway(unittest.TestCase):
         self.assertEqual(o["five_hand"], ["CLOSED", 1])
         self.assertEqual(o["five_card"], [5, "wait", 0, False])
         self.assertIn("paper.json.top5.json", o["files"])
+        self.assertEqual(o["oneway"], [True, True, False, False, False, True, False, True])
+        self.assertEqual(o["oneway_card"], [1, {"2026-12-29": [25400.0], "2027-01-05": [25400.0]}, 0, None])
 
 
 if __name__ == "__main__":
