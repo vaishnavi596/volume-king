@@ -129,9 +129,12 @@ class OnePanel(CryptoPanel):
             self.paint()
             if demo:
                 self.demo.paint()
-            self.control.update()
         except Exception as exc:
             self.log_error("crypto_one", exc)
+        try:
+            self.control.update()
+        except Exception:   # not on the screen (yet)
+            pass
 
     def set_live(self, new):
         if self.fresh:
