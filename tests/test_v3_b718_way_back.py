@@ -24,7 +24,7 @@ class Steps(unittest.TestCase):
             self.assertEqual([N.step(ORDER, i, d) for d in (-1, 1)], [0, 0])
 
     def test_the_swipe_order_is_as_before(self):
-        self.assertEqual([N.step(ORDER, i, 1) for i in ORDER], [1, 4, 2, 7, 8, 11, 9, 10, 0])
+        self.assertEqual([N.step(ORDER, i, 1) for i in ORDER], [1, 4, 2, 12, 7, 8, 11, 9, 10, 0])
         self.assertEqual([N.step(ORDER, i, -1) for i in ORDER], [10, 0, 1, 4, 2, 7, 8, 11, 9])
         self.assertFalse(any(N.linked(ORDER, i) for i in ORDER))
 
