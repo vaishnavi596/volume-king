@@ -40,6 +40,8 @@ LOT_MIN = _env("BOTKING_M931_LOT_MIN", 5000)
 LOT_MAX = _env("BOTKING_M931_LOT_MAX", 25000)
 FIVE_LOT_MAX = _env("BOTKING_TOP5_LOT_MAX", 40000)      # B688 (owner 24 Dec 23:14 "हाँ, बनाकर भेज दो"): the five a day buy a lot up to this (the 3-times rule keeps LOT_MAX)
 FIVE_GAP_LAST = _env("BOTKING_TOP5_GAP_LAST", 2.0)      # ... and at the end of the two-minute wait take a gap up to this; before that SPREAD_MAX
+STRICT_PREM = _env("BOTKING_STRICT_PREM", 80)           # B723 (owner 30 Dec "ज़रूरी नहीं कि हम लोग 5 ही शेयर रखें ... जैसा मार्केट हो"): the option of a 09:31 share costs at least this (rupees a piece)
+EQUAL_RS = 15000.0                                      # ... and the record "the same money in every trade": each result reckoned as if this much had gone in
 HARD_OUT = ("day", "bars", "vol", "contract")           # only these evening marks keep a share out of the five: no clean data, or no option at all
 CALC = 2                                                # how the evening list reckons a lot; a list made with an older reckoning is made again before its day opens
 ROLL_DAYS = int(_env("BOTKING_M931_ROLL_DAYS", 3))  # this many calendar days or fewer to expiry: the next month's option
@@ -57,6 +59,7 @@ READY_FILE, VOL_FILE, SPREAD_FILE, STATE_FILE, DAYS_FILE, CARD_FILE = (
 WHY = {"day": "आज का भाव नहीं आया", "bars": "कैंडल अधूरी", "vol": "वॉल्यूम का इतिहास कम", "contract": "ऑप्शन की सूची में नहीं", "costly": "लॉट महँगा", "cheap": "लॉट बहुत सस्ता",
        "spread": "ख़रीद-बिक्री का फ़र्क़ बड़ा", "skip": "आपने हटाया", "side": "एक तरफ़ 3 पहले से", "max": "5 पहले से", "noquote": "ऑप्शन का भाव नहीं मिला",
        "engine": "पेपर इंजन ने मना किया", "paused": "पहली जाँच में रुका", "ready": "तैयार सूची से बाहर",
+       "prem": "ऑप्शन ₹%g से सस्ता" % STRICT_PREM,
        "second": "स्टॉप के बाद दूसरा, सिर्फ़ रिकॉर्ड", "flat": "भाव खुलने वाले भाव पर ही"}
 
 
@@ -486,14 +489,22 @@ def choose(rows, ready, skip=(), paused=False):
     return out
 
 
+def equal_money(t):
+    """The net result of a trade had EQUAL_RS gone into it instead of one lot (a part of a lot counts: this is only a record)."""
+    if not (num(t.get("net")) and num(t.get("in")) and t["in"] > 0 and t.get("lot")):
+        return None
+    return round((t["net"] + 2 * FEE) / (t["in"] * t["lot"]) * EQUAL_RS - 2 * FEE)
+
+
 class MorningBot:
     """deps (functions): stock(name) -> {"ltp","vol","open","t"} | chain(name) -> {expiry: [strikes]} | contract(name, exp, strike, side) -> {"seg","sid","lot"}
     | quote(seg, sid) -> {"bid","ask","ltp","t"} | want(seg, sid) | alive(now) -> bool | trading_day(now) -> bool | open(...) -> position
     | position(id) -> position or None | close(id, price, reason) | index(name) -> % move or None | vix() | old(since) -> stats of the recorded old bot."""
 
     state_file, days_file, day_keys = STATE_FILE, DAYS_FILE, ("d", "at", "st", "rows", "snap", "trades")
-    five = None                                     # FiveBot, when it runs beside this one
+    five = strict = None                            # FiveBot / StrictBot, when they run beside this one
     lot_max, gap_last = LOT_MAX, SPREAD_MAX         # B688: the most one lot may cost; the widest gap taken at the end of the wait
+    prem_min = 0                                    # B723: the least the option itself may cost (StrictBot alone has one)
 
     def __init__(self, base, deps, clock=time.time):
         self.base, self.deps, self.clock = base, deps, clock
@@ -708,7 +719,9 @@ class MorningBot:
         if not t.get("miss"):
             late = last or bool(t.get("late"))      # B688: a name that takes a free place after the wait gets the wider limit at once
             wide = gap > (self.gap_last if late else SPREAD_MAX)
-            if cost > self.lot_max:
+            if q["ask"] < self.prem_min:
+                t["miss"] = "prem"
+            elif cost > self.lot_max:
                 if wide and not last and self.gap_last > SPREAD_MAX:
                     return                          # a far-off seller's price says nothing about the lot yet
                 t["miss"] = "costly"
@@ -946,6 +959,8 @@ class MorningBot:
                    "card": [len(card), round(sum(v[0] for v in card) / len(card), 2), round(sum(v[1] for v in card) / len(card), 2)] if card else None}
             if self.five is not None:
                 pub["five"] = self.five.block()
+            if self.strict is not None:
+                pub["strict"] = self.strict.block()
             return json.loads(json.dumps(pub))
         finally:
             self.lock.release()
@@ -961,12 +976,12 @@ class FiveBot(MorningBot):
     All five may be on one side; the split is kept. Paper book, state and result are its own, so the 3-times version counts exactly as before - a share both
     of them take is bought once in each book. The numbers of the morning are the 3-times version's own: one measurement for both."""
     state_file, days_file, day_keys = "top5-state.json", "top5-days.jsonl", ("d", "at", "st", "rank", "left", "trades")
-    lot_max, gap_last = FIVE_LOT_MAX, FIVE_GAP_LAST
+    lot_max, gap_last, slot = FIVE_LOT_MAX, FIVE_GAP_LAST, "five"
 
     def __init__(self, base, deps, main, clock=time.time):
         MorningBot.__init__(self, base, deps, clock)
         self.main = main
-        main.five = self
+        setattr(main, self.slot, self)
 
     def load_ready(self):
         return self.main.load_ready()
@@ -1053,6 +1068,63 @@ class FiveBot(MorningBot):
             self.lock.release()
 
 
+class StrictBot(FiveBot):
+    """B723 (owner 30 Dec 16:51 "ज़रूरी नहीं कि हम लोग 5 ही शेयर रखें, 3 भी रख सकते हैं, 2 भी ... जैसा मार्केट हो"): the 09:31 shares, as many as the market gives - 0 to
+    FIVE. PAPER ONLY. A share is taken only when its first 16 minutes' volume is above VOL_X times its own average AND its option costs STRICT_PREM or more; most
+    volume first; a day without one is a day without a trade. Lot and gap limits, the 25% stop and the 15:14 close are FiveBot's.
+    FiveBot itself goes on untouched beside it, as the record of the old way (always five), in its own book and count. This class has its own book, state and day
+    file. The hedge pair and "the same money in every trade" are written down with every trade, record only. Nothing here reaches the main bot: that one trades the
+    evening's five names (night_five) from the first paper book and never reads this module's picks."""
+    state_file, days_file, day_keys = "strict-state.json", "strict-days.jsonl", ("d", "at", "st", "rank", "left", "top", "trades")
+    slot, prem_min = "strict", STRICT_PREM
+
+    def _rank(self, rows, r, day):
+        ok, left = FiveBot._rank(self, rows, r, day)
+        return [x for x in ok if x[1] > VOL_X], [x for x in left if x[1] > VOL_X]
+
+    def _before(self, now, m, day, r):
+        FiveBot._before(self, now, m, day, r)
+        if day["st"] in ("picked", "none") and "top" not in day:       # the busiest share of the morning, so that a day without a trade says how near it was
+            ok = FiveBot._rank(self, self.main.s["day"].get("rows") or {}, r, day["d"])[0]
+            day["top"] = ok[0][:2] if ok else None
+            self.save(now)
+
+    def _run(self, t, now, m, old):
+        MorningBot._run(self, t, now, m, old)
+        if t["st"] == "out" and t.get("id") and "eq" not in t:
+            t["eq"] = self.s["closed"][-1]["eq"] = equal_money(t)
+            self.save(now)
+
+    def _show(self, t):
+        return dict(MorningBot._show(self, t), eq=equal_money(t))
+
+    def totals(self):
+        return dict(MorningBot.totals(self), eq=self._stat([(x["d"], equal_money(x)) for x in self.s["closed"] if x.get("real")]))
+
+    def over(self, day):
+        """[[name, volume times, None when bought or why not, price of its option]] - every share of today above VOL_X times, most volume first."""
+        t = {x["n"]: x for x in day.get("trades") or [] if not x.get("two") and x.get("d") == day.get("d")}
+        out = [[n, x, WHY.get(w, w), None] for n, x, w in day.get("left") or []]
+        for n, x, _mv, _px in day.get("rank") or []:
+            v = t.get(n)
+            out.append([n, x, None if v and v.get("id") else "ऑप्शन के भाव का इंतज़ार" if v and v["st"] == "try" else WHY.get((v or {}).get("miss") or "max", "?"), (v or {}).get("in")])
+        return sorted(out, key=lambda x: (-x[1], x[0]))
+
+    def block(self):
+        out = FiveBot.block(self)
+        if out is None or not self.lock.acquire(timeout=1.0):
+            return None
+        try:
+            day = self.s["day"] if self.s["day"].get("d") == day_of(self.clock()) else {}
+            out.update(vol_x=VOL_X, prem=self.prem_min, eq_rs=EQUAL_RS, over=self.over(day), top=day.get("top"))
+            old, since = self.main.five, self.s.get("since")
+            if old is not None and since:                              # the old way over the same days, for a fair comparison
+                out["old"] = self._stat([(x["d"], x["net"]) for x in list(old.s["closed"]) if x.get("real") and x["d"] >= since])
+            return out
+        finally:
+            self.lock.release()
+
+
 # ---------------- coded report lines (server_report) ----------------
 def report_lines(base, now):
     """M9 = the 09:31 version: mode and list, M9T = one line per trade or record of the last day, M9S = totals since the start."""
@@ -1099,4 +1171,27 @@ def five_lines(base):
     out.append("M5S|%s से|कुल %s|3 गुना से ऊपर %s|नीचे %s|CALL %s|PUT %s|हेज जोड़ी %s बनाम %s" % (
         str(s.get("since") or "-")[5:], one([x["net"] for x in c]), one([x["net"] for x in c if (x.get("x") or 0) > VOL_X]), one([x["net"] for x in c if (x.get("x") or 0) <= VOL_X]),
         one([x["net"] for x in c if x["s"] == "CE"]), one([x["net"] for x in c if x["s"] == "PE"]), one([x["net"] for x in c if num(x.get("h"))]), one([x["h"] for x in c if num(x.get("h"))])))
+    return out
+
+
+def strict_lines(base):
+    """B723: K5 = the 09:31 shares that pass both conditions: today, K5T = one line per trade, K5S = totals beside the hedge pair, equal money and the old way (M5) over the same days."""
+    s = read_json(os.path.join(base, StrictBot.state_file))
+    if not s:
+        return ["K5|09:31 दोनों शर्त वाले: अभी शुरू नहीं"]
+    day, c = s.get("day") or {}, [x for x in s.get("closed") or [] if x.get("real")]
+    t = day.get("trades") or []
+    real, top = [x for x in t if x.get("id")], day.get("top")
+    one = lambda v: "n%d w%d %+d" % (len(v), sum(1 for x in v if x > 0), round(sum(v))) if v else "n0"
+    no = ["%s x%s:%s%s" % (x["n"], x.get("x"), x.get("miss"), " ₹%s" % x["in"] if num(x.get("in")) else "") for x in t if x["st"] == "miss" and not x.get("two")] + ["%s x%s:%s" % tuple(x) for x in day.get("left") or []]
+    out = ["K5|09:31 दोनों शर्त (x>%g, ऑप्शन ₹%g+)|आज %s %s @%s|सौदे %d|%g गुना से ऊपर %d|नहीं लिए %s|सबसे ऊपर %s" % (
+        VOL_X, STRICT_PREM, str(day.get("d") or "-")[5:], day.get("st") or "-", ist(day["at"]).strftime("%H:%M") if day.get("at") else "-", len(real), VOL_X, len(day.get("rank") or []) + len(day.get("left") or []),
+        ",".join(no[:8]) or "-", "%s x%s" % tuple(top) if top else "-")]
+    for x in real:
+        h = x.get("h") or {}
+        out.append("K5T|%s %s %s|x%s चाल %s%%|%s -> %s %s|फ़र्क़ %s%%|नेट %s निचला %s|हेज %s|बराबर पैसा %s" % (
+            x["n"], x["s"], "%g" % x["k"], x.get("x"), x.get("mv"), x.get("in"), x.get("out", x.get("px", "-")), x.get("why") or x["st"], x.get("gap0", "-"), x.get("net", "-"), x.get("low", "-"), h.get("net", h.get("no") or "-"), equal_money(x)))
+    old = [x["net"] for x in read_json(os.path.join(base, FiveBot.state_file)).get("closed") or [] if x.get("real") and s.get("since") and x["d"] >= s["since"]]
+    out.append("K5S|%s से|कुल %s|हेज जोड़ी %s बनाम %s|बराबर ₹%d %s|उन्हीं दिनों पुराना तरीका %s" % (
+        str(s.get("since") or "-")[5:], one([x["net"] for x in c]), one([x["net"] for x in c if num(x.get("h"))]), one([x["h"] for x in c if num(x.get("h"))]), EQUAL_RS, one([equal_money(x) for x in c]), one(old)))
     return out

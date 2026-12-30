@@ -61,6 +61,14 @@ p5.last_price["BSE 2700 PE 29Dec26"] = 66.0
 out["five_hand"] = (c.post("/clone-v2/paper/close", headers=h, json={"id": a["id"]}).json()["position"]["status"], len(m9.open_positions()))
 five.step(); v = c.get("/clone-v2/paper/cards", headers=h).json()["morning"]["five"]
 out["five_card"] = (v["of"], v["st"], v["today"]["n"], v["check"]["paused"])
+st, p6 = app.state.strict_bot, app.state.paper_strict   # B723: the 09:31 shares that pass both conditions - a book of its own, closed by hand over the same route
+s0 = (len(p5.positions), len(m9.positions))
+x = st.deps["open"]("BSE", "2026-12-29", 2700.0, "PE", st.deps["contract"]("BSE", "2026-12-29", 2700.0, "PE"), 100.0, 75.0, [99.6, 100.0])
+p6.last_price["BSE 2700 PE 29Dec26"] = 110.0
+got = c.post("/clone-v2/paper/close", headers=h, json={"id": x["id"]}).json()["position"]["status"]
+st.step(); v = c.get("/clone-v2/paper/cards", headers=h).json()["morning"]["strict"]
+out["strict"] = (p6.quote_fn is p5.quote_fn, st.main is app.state.morning_bot and st.main.five is five, x["tag"] if "tag" in x else next(z for z in p6.positions if z["id"] == x["id"])["tag"], got, (len(p5.positions), len(m9.positions)) == s0,
+                 v["st"], v["prem"], v["over"], v["today"]["n"])
 auto = app.state.auto_bot   # B709: the 1-3-6 lots - the paper word, and the switch over the phone's own route
 r0 = c.get("/clone-v2/auto/config", headers=h).json()
 save = lambda **k: c.post("/clone-v2/auto/config", headers=h, json=dict({"enabled": True, "rules": [{"name": "NIFTY", "start": "09:20", "end": "15:15"}]}, **k)).json()["lots136"]
@@ -112,6 +120,8 @@ class Gateway(unittest.TestCase):
         self.assertEqual(o["five_hand"], ["CLOSED", 1])
         self.assertEqual(o["five_card"], [5, "wait", 0, False])
         self.assertIn("paper.json.top5.json", o["files"])
+        self.assertEqual(o["strict"], [True, True, "09:31", "CLOSED", True, "wait", 80.0, [], 0])
+        self.assertIn("paper.json.strict.json", o["files"])
         self.assertEqual(o["oneway"], [True, True, False, False, False, True, False, True])
         self.assertEqual(o["oneway_card"], [1, {"2026-12-29": [25400.0], "2027-01-05": [25400.0]}, 0, None])
 

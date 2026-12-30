@@ -1613,8 +1613,9 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     # trade, a limit or a loss of one never stops the other, and the two results never mix. Hand trades and board taps are in the first book as always.
     paper_m9 = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".m931.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)
     paper_five = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".top5.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)   # B675: the five shares of every day, a third book for the same reason
-    books = PaperBooks(paper, paper_m9, paper_five)
-    m9 = {"bot": None, "five": None, "ow": None}
+    paper_strict = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".strict.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)   # B723: the 09:31 shares that pass both conditions
+    books = PaperBooks(paper, paper_m9, paper_five, paper_strict)
+    m9 = {"bot": None, "five": None, "strict": None, "ow": None}
 
     def m9_base():
         return os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
@@ -4541,7 +4542,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def m9_want(seg, sid):
         bank_want[(str(seg), str(sid))] = time.time() + 600
 
-    paper.quote_fn = paper_m9.quote_fn = paper_five.quote_fn = m9_row
+    paper.quote_fn = paper_m9.quote_fn = paper_five.quote_fn = paper_strict.quote_fn = m9_row
     auto.deps["quote_raw"] = m9_row   # B673: bid / ask / last / time of one contract, for the record that is sold after 5 minutes
     if os.environ.get("BOTKING_PAPER_POLL") == "1" and os.environ.get("BOTKING_M931", "1") != "0":
         _m9_deps = {"stock": m9_stock, "chain": m9_chain, "contract": option_contract, "quote": m9_row, "want": m9_want,
@@ -4550,6 +4551,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         m9["bot"] = mpick.MorningBot(m9_base(), dict(_m9_deps, **m9_book(paper_m9, "सुबह 09:31")))
         if os.environ.get("BOTKING_TOP5", "1") != "0":   # B675 (owner 24 Dec): the five shares with the most volume, every day; BOTKING_TOP5=0 switches it off
             m9["five"] = mpick.FiveBot(m9_base(), dict(_m9_deps, **m9_book(paper_five, "रोज़ के 5")), m9["bot"])
+        if os.environ.get("BOTKING_STRICT", "1") != "0":   # B723 (owner 30 Dec): 0 to 5 shares, volume above 3 times and the option Rs 80 or more; the five a day stay beside it as a record; BOTKING_STRICT=0 = as before
+            m9["strict"] = mpick.StrictBot(m9_base(), dict(_m9_deps, **m9_book(paper_strict, "09:31")), m9["bot"])
 
     _ow_ch = {"mt": None, "by": {}}
 
@@ -4579,7 +4582,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     def m9_loop():
         while True:
             time.sleep(1)
-            for b in (m9["bot"], m9["five"], m9["ow"]):   # B675: the five a day read the morning's numbers right after the 3-times version has measured them
+            for b in (m9["bot"], m9["five"], m9["strict"], m9["ow"]):   # B675: the five a day read the morning's numbers right after the 3-times version has measured them
                 try:
                     if b is not None:
                         b.step()
@@ -4662,6 +4665,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     app.state.morning_bot = m9["bot"]
     app.state.paper_m9, app.state.books = paper_m9, books
     app.state.five_bot, app.state.paper_five = m9["five"], paper_five   # B675
+    app.state.strict_bot, app.state.paper_strict = m9["strict"], paper_strict   # B723
     app.state.oneway = m9["ow"]   # B721
     app.state.brain_memory = brain
     app.state.paper_poll_once = paper_poll_once
