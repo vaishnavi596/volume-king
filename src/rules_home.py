@@ -71,7 +71,7 @@ def sig(v, part, opened, more=None):
 
 
 class Rules:
-    """p: v3_morning_page.Page (texts and colours). act: opened(key), flip(key), go(page), bodies {rule key: function -> controls}."""
+    """p: v3_morning_page.Page (texts and colours). act: opened(key), flip(key), go(rule key), pages {rule key: ...}, bodies {rule key: function -> controls}."""
 
     def __init__(self, p, act):
         self.p, self.ft, self.a = p, p.ft, act
@@ -142,7 +142,7 @@ class Rules:
     def rule(self, r, now):
         """One rule: a tap opens its own part under it (shares) or its page (crypto, Demo)."""
         ft, body = self.ft, (self.a.get("bodies") or {}).get(r["k"])
-        go = (self.a.get("pages") or {}).get(r["k"])
+        go = r["k"] if r["k"] in (self.a.get("pages") or {}) else None
         op = bool(body and self.a["opened"]("rule%d" % r["no"]))
         tap = (lambda e, k=r["no"]: self.a["flip"]("rule%d" % k)) if body else (lambda e, t=go: self.a["go"](t)) if go is not None else None
         out = [self.head(r, "" if not tap else "›" if go is not None else "▴" if op else "▾", tap)] + self.under(r, now)

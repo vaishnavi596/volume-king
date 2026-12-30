@@ -436,19 +436,7 @@ class CryptoPanel:
             if r["coin"] == opened:
                 crows.append(self.coin_detail(r, view, st))
         coins = self.box(crows, pad=8)
-        tr = st.get("tracks") or {}
-        rows = []
-        twin = bool(tr.get("safe30_stop")) and tr.get("safe30_stop") == tr.get("safe30_nostop")   # B713: the stop was never hit: one line, not two
-        for k in TRACK_NAMES:
-            if twin and k == "safe30_nostop":
-                continue
-            v = tr.get(k) or {}
-            col = c["GREEN"] if (v.get("net") or 0) >= 0 else c["RED"]
-            rows.append(ft.Column([ft.Row([self.t(("★ " if k == main else "") + (TRACK_NAMES[k] if not (twin and k == "safe30_stop") else "30% सुरक्षित • स्टॉप हो या न हो"), 13, c["GOLD"] if k == main else c["WHITE"], True),
-                                           self.t("नेट %s" % _m(v.get("net")), 14, col, True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                                   self.t("खुले %s • TP %s • स्टॉप %s • liq %s • फ़ीस $%s • funding %s • गिरावट %s" % (
-                                       v.get("open", 0), v.get("tp", 0), v.get("stops", 0), v.get("liq", 0), _f(v.get("fees")), _m(v.get("fund")), _m(v.get("maxdd"))), 12, c["MUTED"])],
-                                  spacing=1))
+        tr, rows = st.get("tracks") or {}, self.track_rows(st, main)
         tracks = self.fold("tracks", self.t("%d ट्रैक की तुलना" % len(TRACK_NAMES), 14, c["GOLD"], True), [self.box(rows, pad=8)])
         mt = {r.get("coin"): (r.get("mine") or {}).get("track") for r in st.get("coins") or []}
         if self.kind == "dash":   # B638: dashboard - both bots, each line says which
@@ -499,6 +487,24 @@ class CryptoPanel:
         if not self.settings_built and st.get("settings"):
             self.settings_host.content = self.settings_fold(st["settings"])
             self.settings_built = True
+
+    def track_rows(self, st, main):
+        """The compared methods, one row each (B727: its own function, the one crypto page shows it too)."""
+        ft, c = self.ft, self.c
+        tr = st.get("tracks") or {}
+        rows = []
+        twin = bool(tr.get("safe30_stop")) and tr.get("safe30_stop") == tr.get("safe30_nostop")   # B713: the stop was never hit: one line, not two
+        for k in TRACK_NAMES:
+            if twin and k == "safe30_nostop":
+                continue
+            v = tr.get(k) or {}
+            col = c["GREEN"] if (v.get("net") or 0) >= 0 else c["RED"]
+            rows.append(ft.Column([ft.Row([self.t(("★ " if k == main else "") + (TRACK_NAMES[k] if not (twin and k == "safe30_stop") else "30% सुरक्षित • स्टॉप हो या न हो"), 13, c["GOLD"] if k == main else c["WHITE"], True),
+                                           self.t("नेट %s" % _m(v.get("net")), 14, col, True)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                                   self.t("खुले %s • TP %s • स्टॉप %s • liq %s • फ़ीस $%s • funding %s • गिरावट %s" % (
+                                       v.get("open", 0), v.get("tp", 0), v.get("stops", 0), v.get("liq", 0), _f(v.get("fees")), _m(v.get("fund")), _m(v.get("maxdd"))), 12, c["MUTED"])],
+                                  spacing=1))
+        return rows
 
     def price_age(self, st):
         """Seconds since the server last got a price: the engine's own feed age + how old the state file was when the phone read it."""
@@ -641,12 +647,12 @@ class CryptoPanel:
                                                                 b.get("lev", "—"), "" if b.get("on", True) else " रुका"), 12, c["MUTED"]))
         return out + self.warn_lines(r, view, self.sides_of(r, view))[1]
 
-    def coin_detail(self, r, view, st):
+    def coin_detail(self, r, view, st, boxes=True):   # B727: boxes=False = without the settings and the new rule's box
         ft, c = self.ft, self.c
         pa = r.get("px_age")
         if pa is not None:
             pa = int(pa) + max(0, int(st.get("age") or 0))
-        out = ([self.coin_bot_box(r, view, st)] if view in ("mine", "filter_bot") else []) + ([self.policy_box(r, st)] if view == "mine" else []) + [ft.Row([self.t("%s  %s" % (r["coin"], _px(r.get("px"))), 16, c["WHITE"], True),
+        out = ([self.coin_bot_box(r, view, st)] if boxes and view in ("mine", "filter_bot") else []) + ([self.policy_box(r, st)] if boxes and view == "mine" else []) + [ft.Row([self.t("%s  %s" % (r["coin"], _px(r.get("px"))), 16, c["WHITE"], True),
                        self.t("भाव %s पुराना" % ("%ss" % pa if pa is not None else "—"), 13, c["GREEN"] if pa is not None and pa <= 20 else c["RED"], True)],
                       wrap=True, spacing=10),
                *self.coin_facts(r, view, st),

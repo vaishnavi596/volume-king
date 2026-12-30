@@ -3321,7 +3321,7 @@ def app_main(page:ft.Page):
     # (page 7, Delta public data, PAPER ONLY, src/crypto_page.py, reads only the server's crypto service); NSE Home is back as it was.
     crypto_gen=[0];crypto_cache={}
     live_panel={}   # B685: the crypto / Demo panel now on screen, so a stopped 5-s loop can be started again
-    CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter",10:"demo",11:"metal"}   # B637 (owner 20 Dec): 3 crypto pages - dashboard | hedge | auto bot. B634 (owner 20 Dec "हाँ, ढाँचा बनाओ"): crypto split into five swipe pages
+    CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter",10:"demo",11:"metal",12:"one"}   # B637 (owner 20 Dec): 3 crypto pages - dashboard | hedge | auto bot. B634 (owner 20 Dec "हाँ, ढाँचा बनाओ"): crypto split into five swipe pages
     def crypto_section(kind="dash",pid=7):
         try:
             import crypto_page
@@ -3332,6 +3332,18 @@ def app_main(page:ft.Page):
             return panel.start()
         except Exception as exc:
             log_error("crypto_section",exc)
+            return note("क्रिप्टो पेज नहीं खुला: "+type(exc).__name__)
+    def crypto_one_section(pid=12):
+        """B727 (owner 30 Dec 20:23): the one crypto page, beside the old ones."""
+        try:
+            import crypto_one
+            crypto_gen[0]+=1;gen=crypto_gen[0]
+            panel=crypto_one.OnePanel(ft,page,clone_v2_gateway,{"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER,"LIVE":LIVE,"STALE":STALE,"CALL":CALL,"PUT":PUT,"SCALE":TEXT_SCALES.get(prefs.get("text_scale","M"),0)},
+                                      lambda:current[0]==pid and crypto_gen[0]==gen,log_error,crypto_cache,demo_cache,hold=screen_hold)
+            live_panel.clear();live_panel.update(panel=panel,pid=pid)
+            return panel.start()
+        except Exception as exc:
+            log_error("crypto_one_section",exc)
             return note("क्रिप्टो पेज नहीं खुला: "+type(exc).__name__)
     demo_cache={}   # B687 (owner 24 Dec 22:19 "फिर से खोलता हूँ तो API की वाला पेज ऑटोमेटिक खुला ही रहता है"): open parts live only while the app runs - every part starts closed on a fresh start
     if prefs.pop("demo_folds",None) is not None:save()   # B687: the open state B685 kept over a restart is dropped once
@@ -12241,8 +12253,11 @@ console.log('BOT KING Lightweight Charts ready');
             return v3_one_way.Card(m_,True,lambda:rule_flip("rule3")).build(d,head=False) if d else note("सर्वर से अभी नहीं आया")
         bodies={"strict":old(lambda:m_.stricts(v,morning_ask_close,old=False) if v3_morning_page.strict(v) else note("यह नियम सर्वर पर नहीं चल रहा")),"oneway":one,"hold":rule_hold_body,
                 "five":old(lambda:m_.fives(v,None,False) if v3_morning_page.five(v) else note("यह नियम सर्वर पर नहीं चल रहा")),"m931":old(lambda:m_.chosen(v,morning_ask_close))}
-        pages_={"c_hedge":8,"c_auto":9,"weekend":8,"g_hedge":11,"g_auto":11,"s_hedge":11,"s_auto":11,"d_sol":10,"d_eth":10,"d_btc":10,"d_gold":10}
-        return rules_home.Rules(m_,{"halt":rules_halt_ask,"opened":home_open,"flip":rule_flip,"go":navigate_to,"bodies":bodies,"pages":pages_})
+        pages_={"c_hedge":None,"c_auto":None,"weekend":None,"g_hedge":"GOLD","g_auto":"GOLD","s_hedge":"SILVER","s_auto":"SILVER","d_sol":"SOL","d_eth":"ETH","d_btc":"BTC","d_gold":"GOLD"}   # B727: the coin on the one crypto page
+        def go_crypto(key):
+            crypto_cache["one_coin"],crypto_cache["one_open"]=pages_[key],["weekend"] if key=="weekend" else ["demo"] if key[:2]=="d_" else []
+            navigate_to(12)
+        return rules_home.Rules(m_,{"halt":rules_halt_ask,"opened":home_open,"flip":rule_flip,"go":go_crypto,"bodies":bodies,"pages":pages_})
     def rules_halt_ask(on):
         """B726: asks once, then stops (or lets go on) every new paper trade."""
         async def send():
@@ -14043,6 +14058,7 @@ console.log('BOT KING Lightweight Charts ready');
         pages.append(lambda k=_kind,p=_pid:[crypto_section(k,p)]);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append(_name)
     pages.append(lambda:[demo_section(10)]);icons.append(ft.Icons.SCIENCE);names.append("Demo हेज")   # B677: page 10 = SOL hedge on the Delta testnet
     pages.append(lambda:[crypto_section("metal",11)]);icons.append(ft.Icons.DIAMOND);names.append("सोना-चाँदी")   # B681 (owner 24 Dec "हाँ, दोनों कर दो"): page 11 = gold and silver
+    pages.append(lambda:[crypto_one_section(12)]);icons.append(ft.Icons.CURRENCY_BITCOIN);names.append("क्रिप्टो सब")   # B727: page 12 = everything of crypto on one page
     page_switch_at=[0.0]   # B618 fix 1: monotonic time of the last page switch / rebuild
     def remember_scroll(e):
         if time.monotonic()-page_switch_at[0]<0.6:return   # B618 fix 1: the swap itself fires a scroll to 0 - it must not overwrite the page's saved place
@@ -14052,7 +14068,7 @@ console.log('BOT KING Lightweight Charts ready');
     body=ft.Column(expand=True,scroll=ft.ScrollMode.AUTO,horizontal_alignment=ft.CrossAxisAlignment.STRETCH,spacing=3,on_scroll=remember_scroll,on_scroll_interval=250)   # B601: cards 5 apart
     navbar=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,spacing=0,expand=True)
     current=[int(prefs.get("last_page",0)) if str(prefs.get("last_page",0)).isdigit() and 0<=int(prefs.get("last_page",0))<len(pages) else 0]
-    if current[0] not in (0,1,2,4,7,8,9,10,11):current[0]=0   # B685: Demo (10) and gold/silver (11) reopen after a restart too   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
+    if current[0] not in (0,1,2,4,7,8,9,10,11,12):current[0]=0   # B685: Demo (10) and gold/silver (11) reopen after a restart too   # B441/B601: Scanner, Chart and the old Reports page never open by themselves after a restart
     async def restore_scroll(i):
         await asyncio.sleep(.05)
         if current[0]==i:
@@ -14110,7 +14126,7 @@ console.log('BOT KING Lightweight Charts ready');
             drain_navigation()
     nav_items=[]
     navbar_buttons={}
-    NAV_ORDER=(0,1,4,2,7,8,11,9,10)   # B681: + the gold and silver page right after the hedge page. B677: + the Demo page (SOL hedge, Delta testnet). B637: 4 share pages + 3 crypto pages. B634: swipe order (the bottom bar is hidden); B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
+    NAV_ORDER=(0,1,4,2,12,7,8,11,9,10)   # B681: + the gold and silver page right after the hedge page. B677: + the Demo page (SOL hedge, Delta testnet). B637: 4 share pages + 3 crypto pages. B634: swipe order (the bottom bar is hidden); B624: + क्रिप्टो as the 5th tab; B601 (owner 16 Dec): होम | ऑप्शन | वॉचलिस्ट | सेटिंग्स. Reports tab gone (one copy button on Home), Scanner/Chart pages stay off the bar
     for j in range(len(pages)):
         icon=ft.Icon(icons[j],color=MUTED,size=19)
         label=ft.Text(names[j],size=13,color=MUTED,max_lines=1,no_wrap=True,overflow=ft.TextOverflow.ELLIPSIS,text_align=ft.TextAlign.CENTER)

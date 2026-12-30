@@ -14,10 +14,11 @@ def _m(x, nd=2):
     return ("+" if v > 0 else "") + ("%.*f$" % (nd, v))
 
 
-def rows(p, rs, sol):
-    """p = the DemoPanel (its helpers and colours), rs = the rules service's state, sol = the SOL Demo's state"""
+def rows(p, rs, sol, only=None):
+    """p = the DemoPanel (its helpers and colours), rs = the rules service's state, sol = the SOL Demo's state.
+    only (B727) = one part for the one crypto page: "eth", "btc", "gold" or "table"; None = the whole Demo page as before"""
     ft, c = p.ft, p.c
-    out = [p.t("Demo: हर कॉइन पर एक नियम", 16, c["WHITE"], True),
+    out = [] if only else [p.t("Demo: हर कॉइन पर एक नियम", 16, c["WHITE"], True),
            p.t("हर नियम का पैसा, बटन और दिन की सीमा अलग • सीमा सिर्फ़ नए सौदे रोकती है, खुले सौदे का स्टॉप Delta पर रहता है", 11, c["MUTED"])]
     if not rs.get("ok"):
         why = rs.get("reason") or "डेटा आ रहा है"
@@ -36,7 +37,9 @@ def rows(p, rs, sol):
     sol_tot = sum(float((sides.get(s) or {}).get("pnl") or 0) for s in ("L", "S"))
     sday = (sol or {}).get("day") or {}
     sol_day = float(sday.get("L") or 0) + float(sday.get("S") or 0)
-    out.append(card(p, "SOL • हेज (अभी वाला)", bool((sol or {}).get("demo_on")), None,
+    part = lambda k: only in (None, k)   # noqa: E731
+    if part("sol"):
+        out.append(card(p, "SOL • हेज (अभी वाला)", bool((sol or {}).get("demo_on")), None,
                     ["आज %s • पक्का कुल %s • दिन की सीमा $%s" % (_m(sol_day), _m(sol_tot), ((sol or {}).get("settings") or {}).get("day_loss", "—")),
                      "सीमा पूरी होने पर भी पहले से Delta पर लगे औसत भर सकते हैं; स्टॉप वहीं रहता है"], g(sol_day)))
     # 2. ETH 3 + 2
@@ -65,8 +68,9 @@ def rows(p, rs, sol):
         lines.append("%s नए नियम पर%s: औसत, स्टॉप और घाटा नीचे लिखे हैं" % (" और ".join(new), " (चलता सौदा पुराने पर हो तो अगले से)"))
     if len(new) < 2:
         lines.append("3 औसत से शुरू, आख़िरी भरे तो 2 और (9 तक), स्टॉप साथ में 2 कदम आगे • 9 पर एक स्टॉप करीब $171 (सीमा $%s)" % e.get("cap", "—"))
-    out.append(card(p, "ETH • हेज" + ("" if len(new) == 2 else " 3 + 2"), bool(e.get("on")), "eth", lines, g(ed)))
-    if callable(getattr(p, "pol_rows", None)):   # B704: the one hedge policy on the ETH hedge, each side's own switch and presses
+    if part("eth"):
+        out.append(card(p, "ETH • हेज" + ("" if len(new) == 2 else " 3 + 2"), bool(e.get("on")), "eth", lines, g(ed)))
+    if part("eth") and callable(getattr(p, "pol_rows", None)):   # B704: the one hedge policy on the ETH hedge, each side's own switch and presses
         for s in ("L", "S"):
             out += p.pol_rows((e.get("sides") or {}).get(s) or {}, s, "eth_")
     # 3. BTC 4-hour trend
@@ -80,7 +84,8 @@ def rows(p, rs, sol):
         lines.append(b["note"])
     lines.append("आज %s • पक्का कुल %s (%s सौदे) • सीमा $%s • पूँजी $%s • एक lot $%s" % (_m((b.get("day") or {}).get("pnl")), _m(b.get("pnl")), b.get("trades", 0),
                                                                                  b.get("day_limit", "—"), b.get("stake", "—"), b.get("lot_usd") or "—"))
-    out.append(card(p, "BTC • 4 घंटे की चाल", bool(b.get("on")), "btc", lines, g((b.get("day") or {}).get("pnl")), close="btc" if po else None))
+    if part("btc"):
+        out.append(card(p, "BTC • 4 घंटे की चाल", bool(b.get("on")), "btc", lines, g((b.get("day") or {}).get("pnl")), close="btc" if po else None))
     # 4. gold 2x line
     o = rs.get("gold") or {}
     po = o.get("pos")
@@ -96,10 +101,12 @@ def rows(p, rs, sol):
             lines.append("%s: %s" % ("BTC" if k == "btc" else "सोना", rs["lev_note"][k]))
     lines.append("आज %s • पक्का कुल %s (%s सौदे) • सीमा $%s • margin $%s" % (_m((o.get("day") or {}).get("pnl")), _m(o.get("pnl")), o.get("trades", 0),
                                                                      o.get("day_limit", "—"), o.get("margin", "—")))
-    out.append(card(p, "सोना • लक्ष्य 2 गुना (3/4 वोट)", bool(o.get("on")), "gold", lines, g((o.get("day") or {}).get("pnl")), close="gold" if po else None))
+    if part("gold"):
+        out.append(card(p, "सोना • लक्ष्य 2 गुना (3/4 वोट)", bool(o.get("on")), "gold", lines, g((o.get("day") or {}).get("pnl")), close="gold" if po else None))
     if rs.get("err"):
         out.append(p.t("गड़बड़: " + " • ".join("%s %s" % kv for kv in rs["err"].items()), 11, c["RED"]))
-    out.append(p.fold("rules_table", "सब नियम × सब कॉइन (सिर्फ़ रिकॉर्ड, असली भाव)", [table(p, rs.get("table") or {})]))
+    if part("table"):
+        out.append(p.fold("rules_table", "सब नियम × सब कॉइन (सिर्फ़ रिकॉर्ड, असली भाव)", [table(p, rs.get("table") or {})]))
     return out
 
 

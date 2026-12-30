@@ -112,7 +112,7 @@ class DemoPanel:
         self.live = ft.Column(spacing=5, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.frame = ft.Container(content=self.live, border=ft.border.all(3, colors["WHITE"]), border_radius=10, padding=6)
         self.control = ft.Column([self.frame], spacing=6)
-        self.running = False
+        self.running, self.every = False, 5
         self.draft = self.cache.setdefault("demo_draft", {})
         self.key_fields = {}
         self.hold = hold or (lambda: False)   # B685: True while text is selected or the page is being scrolled - no repaint then
@@ -265,9 +265,9 @@ class DemoPanel:
                     await self.refresh()
                 except Exception as exc:   # B685: one bad round never ends the loop
                     self.log_error("demo_loop", exc)
-                for _ in range(5):
+                for n in range(60):   # B727: self.every = seconds between two looks (5 here; longer while the Demo part of the one crypto page is closed)
                     await asyncio.sleep(1)
-                    if not self.visible():
+                    if n + 1 >= self.every or not self.visible():
                         break
         finally:
             self.running = False

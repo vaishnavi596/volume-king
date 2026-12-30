@@ -9,7 +9,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 import v3_page_nav as N   # noqa: E402
 
 MAIN = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-ORDER = (0, 1, 4, 2, 7, 8, 11, 9, 10)
+ORDER = (0, 1, 4, 2, 12, 7, 8, 11, 9, 10)
 
 
 class View:

@@ -1137,7 +1137,7 @@ class B685PageKeepsGoing(B677HotfixPageStates):
 
     def test_main_wires_restart_resume_and_ota(self):
         src = open(os.path.join(ROOT, "src", "main.py"), encoding="utf-8").read()
-        self.assertIn("if current[0] not in (0,1,2,4,7,8,9,10,11):current[0]=0", src)
+        self.assertIn("if current[0] not in (0,1,2,4,7,8,9,10,11,12):current[0]=0", src)
         self.assertIn("crypto_watch(True)", src)
         self.assertIn("page.run_task(crypto_watch_loop)", src)
         self.assertIn("if current[0]==10:", src)
