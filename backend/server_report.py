@@ -1499,7 +1499,8 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
         _cs = _json(Path(base) / "crypto" / "state.json") or {}
         if _cs.get("lines"):
             _ca = int(now - (_cs.get("at") or now))
-            out.extend([(l + "|age %ss" % _ca) if l.startswith("CR|") else l for l in _cs["lines"]][:12])   # B700: 12, the error line was the 11th and never came through
+            _cl = [(l + "|age %ss" % _ca) if l.startswith("CR|") else l for l in _cs["lines"]]
+            out.extend(_cl if len(_cl) <= 30 else _cl[:29] + _cl[-1:])   # B722: 12 was too few since the gold line - the weekend line (CW) and the error line (last) never came through
         else:
             out.append("CR|क्रिप्टो सेवा की फ़ाइल नहीं (सेवा अभी शुरू नहीं हुई)")
     except Exception as exc:
