@@ -59,6 +59,7 @@ from v3_freeze_watch import FreezeBook
 import v3_link_words
 import v3_vote_words   # B720
 import v3_one_way   # B721
+import rules_home   # B725
 import v3_page_nav
 import v3_server_candles
 import v3_capital
@@ -3346,6 +3347,7 @@ def app_main(page:ft.Page):
         except Exception as exc:
             log_error("demo_section",exc)
             return note("Demo पेज नहीं खुला: "+type(exc).__name__)
+    home_rules_built=[False]   # B725: which of the two Homes is on screen
     def dashboard():
         # Keep one canonical three-slot index analysis panel. Duplicate market
         # overview, error-monitor and news cards cluttered the Home screen and
@@ -3354,6 +3356,8 @@ def app_main(page:ft.Page):
         repair_board_signature[0]=None
         # B601 (owner 16 Dec): one Home for everyone - top strip, the one report button, trades, doctor, alerts, market board, pick board
         # B712 (owner 29 Dec "तीनों बनाओ", picture home-clean-wireframe): 1 today's account, 2 today's names, 3 the bot's account, 4-7 one line each; the other records are on the Reports page
+        home_rules_built[0]=rules_on()
+        if rules_on():return rules_home_page()   # B725 (owner 30 Dec 20:11, 20:55): every rule on its own row, one sum on top; an older server keeps the page below
         return [update_bar(),desk_host("conn",conn_strip),report_button_row(),desk_positions_card(),desk_host("alerts",desk_alert_card),desk_host("morning",morning_home),desk_host("oneway",one_way_card),desk_host("momentum",momentum_card),
                 desk_host("mstrip",market_line),doctor_home_strip(),market_board_card(),desk_host("picks",picks_card)]
     search=ft.TextField(label="खोजें",hint_text="नाम लिखें, जैसे RELIANCE",expand=True,border_color=BORDER,color=WHITE,bgcolor=PANEL2,dense=True,content_padding=ft.padding.symmetric(horizontal=8,vertical=6))   # B620: smaller
@@ -9871,6 +9875,7 @@ def app_main(page:ft.Page):
             adv.append(device_control_section())
             content.append(paper_settings_card())
         adv.extend([
+            ft.Row([ft.OutlinedButton("लंबी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,on_click=lambda e:page.run_task(copy_full_report,True)),note("पुराने पूरे ब्योरे वाली, सिर्फ़ गहरी जाँच के लिए")],spacing=6,wrap=True),   # B725
             section("बैकअप / वापसी",ft.Column([backup_text,ft.Row([ft.OutlinedButton("बैकअप बनाएँ",on_click=export_backup),ft.OutlinedButton("बैकअप कॉपी करें",on_click=copy_backup)],wrap=True),restore_confirm,ft.OutlinedButton("सामान्य सेटिंग वापस लाएँ",on_click=import_backup),backup_status],spacing=6)),
             note("अलर्ट: Home की 🔔 घंटी सर्वर के सिग्नल-बदलाव दिखाती है • पुश नोटिफ़िकेशन अभी नहीं"),
 
@@ -12168,7 +12173,7 @@ console.log('BOT KING Lightweight Charts ready');
         good=isinstance(res,dict) and res.get("ok") is not False
         if good and isinstance(res.get("morning"),dict) and isinstance(desk_cache.get("cards"),dict):desk_cache["cards"]["morning"]=res["morning"]
         page.open(ft.SnackBar(content=ft.Text("हो गया" if good else "नहीं हुआ: "+str((res or {}).get("detail") or (res or {}).get("reason") or "सर्वर से जवाब नहीं")[:80])))
-        desk_hosts_refresh("morning","mstrip","records","board*","picks","positions")
+        desk_hosts_refresh("morning","mstrip","records","board*","picks","positions","r_shares")
     def morning_ask(title,text,call,*args):
         def yes(e):
             page.close(dlg);page.run_task(morning_send,call,*args)
@@ -12209,6 +12214,51 @@ console.log('BOT KING Lightweight Charts ready');
             return card(morning_ui().home(v,ist_today(),{"n5":n5 if isinstance(n5,dict) else None,"go_report":lambda e:navigate_to(6),"ask_close":morning_ask_close,"opened":home_open,"flip":lambda k:home_flip(k,"morning")}))
         except Exception as exc:
             log_error("morning_home",exc);return card(txt("सुबह वाला हिस्सा नहीं बन सका: "+type(exc).__name__,11,RED))
+    # ---- B725: Home by rules (rules_home.py draws, the server's one list decides numbers, names and figures) ----
+    def rules_data():return rules_home.data(desk_cache.get("cards"))
+    def rules_on():return rules_data() is not None
+    def rule_flip(key):
+        home_flip(key,"positions" if key=="rule1" else "r_records" if key=="recs" else "r_shares")
+        if key=="recs" and home_open("recs"):page.run_task(rules_recs_load)
+    async def rules_recs_load():
+        if desk_cache.get("recs_busy") or (desk_cache.get("recs") and time.time()-desk_cache.get("recs_at",0)<60):return
+        desk_cache["recs_busy"]=True;desk_hosts_refresh("r_records")
+        try:
+            got=await desk_keep("server_rules")
+            if isinstance(got,dict) and isinstance(got.get("recs"),list):desk_cache["recs"]=got["recs"];desk_cache["recs_at"]=time.time()
+        finally:desk_cache["recs_busy"]=False;desk_hosts_refresh("r_records")
+    def rule_hold_body():
+        import momentum_card as mc
+        snap=desk_cache.get("momentum")
+        if not mc.ready(snap):return note("शेयरों की सूची अभी नहीं आई")
+        colours={"WHITE":WHITE,"MUTED":MUTED,"GREEN":GREEN,"RED":RED,"GOLD":GOLD,"ORANGE":ORANGE,"PANEL2":PANEL2,"BORDER":BORDER}
+        return [mc.summary(ft,colours,txt,snap,True,lambda e:rule_flip("rule4"))]+list(mc.build(ft,colours,txt,snap,remembered_fold))
+    def rules_ui():
+        m_=morning_ui();v=v3_morning_page.data(desk_cache.get("cards"))
+        old=lambda f:(lambda:f() if v else note("सर्वर से अभी नहीं आया"))   # noqa: E731
+        def one():
+            d=v3_one_way.data(desk_cache.get("cards"))
+            return v3_one_way.Card(m_,True,lambda:rule_flip("rule3")).build(d,head=False) if d else note("सर्वर से अभी नहीं आया")
+        bodies={"strict":old(lambda:m_.stricts(v,morning_ask_close,old=False) if v3_morning_page.strict(v) else note("यह नियम सर्वर पर नहीं चल रहा")),"oneway":one,"hold":rule_hold_body,
+                "five":old(lambda:m_.fives(v,None,False) if v3_morning_page.five(v) else note("यह नियम सर्वर पर नहीं चल रहा")),"m931":old(lambda:m_.chosen(v,morning_ask_close))}
+        pages_={"c_hedge":8,"c_auto":9,"weekend":8,"g_hedge":11,"g_auto":11,"s_hedge":11,"s_auto":11,"d_sol":10,"d_eth":10,"d_btc":10,"d_gold":10}
+        return rules_home.Rules(m_,{"opened":home_open,"flip":rule_flip,"go":navigate_to,"bodies":bodies,"pages":pages_})
+    def rules_part(name,build):
+        """One card of Home by rules on its own host; a fault takes only that card."""
+        def make():
+            v=rules_data()
+            if not v:return ft.Container()
+            try:return card(build(rules_ui(),v))
+            except Exception as exc:
+                log_error(name,exc);return card(txt("यह कार्ड नहीं बना: "+type(exc).__name__,11,RED))
+        make.sig=lambda:rules_home.sig(rules_data(),name,home_open,(desk_cache.get("recs_at"),desk_cache.get("recs_busy")) if name=="r_records" else [(desk_cache.get("cards") or {}).get("morning"),(desk_cache.get("cards") or {}).get("oneway"),desk_cache.get("momentum")])
+        return desk_host(name,make)
+    def rules_home_page():
+        link=lambda t_,i:ft.Container(content=txt(t_,13,GOLD,True),padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,border=ft.border.all(1,BORDER),bgcolor=PANEL2,alignment=ft.alignment.center,expand=True,on_click=lambda e:navigate_to(i))   # noqa: E731
+        return [update_bar(),desk_host("conn",conn_strip),report_button_row(),rules_part("r_total",lambda u,v:u.total(v)),desk_positions_card(),desk_host("alerts",desk_alert_card),
+                rules_part("r_shares",lambda u,v:u.shares(v))]+[rules_part("r_"+g.lower(),lambda u,v,g=g,t_=t_:u.group(v,g,t_)) for g,t_ in rules_home.CARDS]+[
+                rules_part("r_records",lambda u,v:u.records(v,desk_cache.get("recs"),bool(desk_cache.get("recs_busy")))),doctor_home_strip(),
+                ft.Row([link("वॉचलिस्ट ›",4),link("रिपोर्ट पेज ›",6)],spacing=4)]
     def one_way_on():return v3_one_way.data(desk_cache.get("cards")) is not None
     def one_way_card():
         """B721: the separate paper line, on its own card; nothing on an older server."""
@@ -12800,6 +12850,11 @@ console.log('BOT KING Lightweight Charts ready');
             if only and name not in only and not any(o.endswith("*") and name.startswith(o[:-1]) for o in only):continue
             if host.page is None:continue
             try:
+                _sig=getattr(factory,"sig",None)   # B725: a rules card whose figures are the same is not built again
+                if _sig is not None:
+                    _now=_sig()
+                    if _now is not None and _now==getattr(factory,"last",None):continue
+                    factory.last=_now
                 _new=polish_tree(factory(),"d"+name)
                 _done,_n=v3_tree_patch.patch(host.content,_new)   # B615: same shape -> only the changed numbers/words are repainted, the captions stay
                 if _done:
@@ -13102,7 +13157,7 @@ console.log('BOT KING Lightweight Charts ready');
             # B712: Doctor, ARM and data age are one line (the picture); the details open on a tap, and only a real fault keeps a line of its own under it
             _arm=paper_hb_cache.get("arm");_arm=_arm if isinstance(_arm,dict) else {};_cap=str(_arm.get("cap") or "")
             arm_w="ARM मिली" if _arm.get("got") else "ARM गड़बड़" if _arm.get("home") else "ARM रुकी" if "रुकी" in _cap else "ARM चालू" if "चालू" in _cap else "ARM"   # always visible (owner 24 Dec), the whole line on a tap
-            row=ft.Container(content=ft.Row([morning_ui().no(8 if one_way_on() else 7),ft.Container(content=txt("डॉक्टर • "+arm_w+" • डेटा",12,WHITE,True),expand=True),txt(text,12,color,True),txt(" ▴" if _op else " ▾",12,GOLD,True)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
+            row=ft.Container(content=ft.Row(([] if rules_on() else [morning_ui().no(8 if one_way_on() else 7)])+[ft.Container(content=txt("डॉक्टर • "+arm_w+" • डेटा",12,WHITE,True),expand=True),txt(text,12,color,True),txt(" ▴" if _op else " ▾",12,GOLD,True)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
             # B619 (owner 18 Dec): the temporary ARM line (B552) is gone; the data-age and feed lines always keep their own fixed slot,
             # so Home never moves when they come or go
             da=paper_hb_cache.get("data_age");da=da if isinstance(da,dict) else {}
@@ -13366,7 +13421,14 @@ console.log('BOT KING Lightweight Charts ready');
         row_=[ft.Container(content=txt(("⏸ " if held_ else "🤖 ")+text_,12,GOLD if held_ else MUTED,held_),expand=True)]
         if label_:row_.append(ft.OutlinedButton(label_,on_click=ask,height=30,style=ft.ButtonStyle(color=GOLD,side=ft.BorderSide(1,GOLD),padding=ft.padding.symmetric(horizontal=12,vertical=0))))
         return [ft.Row(row_,spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER)]+([txt(small_,11,MUTED)] if small_ else [])
-    def home_account(child):return card(morning_ui().numbered(1,"आज का हिसाब"),child)   # B712: Home's four numbered parts and three lines
+    def home_account(child):
+        v=rules_data();r_=rules_home.row_of(v,"main")
+        if r_:   # B725: rule 1 with its own row, today's names and, under them, everything the card had before
+            try:
+                n5=(desk_cache.get("cards") or {}).get("night5")
+                return card(rules_ui().main(r_,v.get("at"),(morning_ui().names5(n5,ist_today())[1:] if isinstance(n5,dict) else [])+[child]))
+            except Exception as exc:log_error("rules_main",exc)
+        return card(morning_ui().numbered(1,"आज का हिसाब"),child)   # B712: Home's four numbered parts and three lines
     def desk_positions_build():
         book=desk_cache.get("book") or {}
         orders=book.get("orders") or []
@@ -13400,10 +13462,11 @@ console.log('BOT KING Lightweight Charts ready');
         def day_rows():
             """B320 (owner 02 Dec): today's result stays on Home after the trades close - total, wins/losses, each closed trade, auto-bot line."""
             big_,col_,det_=desk.pnl_head(sp_)
+            _by_rule=rules_home.row_of(rules_data(),"main") is not None   # B725: the row above carries today's sum
             # B641 (owner 21 Dec): the total was in the one-line card heading and got cut ("कुल लाभ-हानि -"); now its own big bold line,
             # and every number in its own colour (profit green, loss red, zero orange) - no white
             _rz,_fl=sp_.get("realized") or 0,sp_.get("floating") or 0
-            out=[txt(big_,22,DESK_COLORS.get(col_,GOLD),True),
+            out=([] if _by_rule else [txt(big_,22,DESK_COLORS.get(col_,GOLD),True)])+[
                  ctxt([("कटे (खर्च काटकर) %+.0f"%_rz,sgn_col(_rz)),(" • ",MUTED),("चल रहे %+.0f"%_fl,sgn_col(_fl)),(" • ",MUTED),
                        ("जीते %d"%(sp_.get("wins") or 0),GREEN),(" • ",MUTED),("हारे %d"%(sp_.get("losses") or 0),RED)],12,True)]
             if not opens:
@@ -13431,7 +13494,7 @@ console.log('BOT KING Lightweight Charts ready');
             return out
         if not opens:
             _rows=day_rows()   # B320 (owner 02 Dec): the heading is fixed - it shows even before any order (zero result + auto-bot status)
-            _rows[2:2]=waiting_block()   # B374: waiting orders show even with no open trade
+            _rows[1 if rules_on() else 2:1 if rules_on() else 2]=waiting_block()   # B374: waiting orders show even with no open trade
             if not sp_["closed"] and not sp_["cancelled"] and not sp_["waiting"]:_rows.append(note("आज अभी कोई सौदा नहीं"))
             return home_account(ft.Column(_rows,spacing=2))   # B641 (owner 21 Dec): heading short, the total is the big first line under it
         summ,cap,rp=capital_summary()
@@ -13529,7 +13592,7 @@ console.log('BOT KING Lightweight Charts ready');
                               +[ft.OutlinedButton("बंद करें",on_click=_home_close,height=30,style=ft.ButtonStyle(color=RED,side=ft.BorderSide(1,RED),padding=ft.padding.symmetric(horizontal=12,vertical=0)))]
                               +[ft.TextButton("कम ▴" if _full_on else "पूरा ▾",on_click=_flip,height=30,style=ft.ButtonStyle(color=GOLD,padding=4))],spacing=6,wrap=True,run_spacing=2))   # B348: auto trades fix themselves - no edit button; B397: carry / cut-at-15:15 toggle
             rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8,border=ft.border.all(1.5,DESK_COLORS.get(bcol_,BORDER))))   # B473: the card's frame shows profit (green) / loss (red) / near-stop (yellow)
-        if sp_["closed"]:rows.extend(day_rows()[1:])   # B320: closed trades of today stay under the open ones
+        if sp_["closed"]:rows.extend(day_rows()[0 if rules_on() else 1:])   # B320: closed trades of today stay under the open ones
         if _reconnecting:rows.append(note("⚠ सर्वर से दोबारा जुड़ रहा है — ये आँकड़े आख़िरी बार के हैं"))
         if _man:rows.append(note("सुधारें = SL/टारगेट बदलें • बंद करें = अभी निकलें • सलाह अनुमान है, गारंटी नहीं"))
         return home_account(ft.Column(rows,spacing=3))   # B712: one heading, with or without an open trade
@@ -13730,14 +13793,16 @@ console.log('BOT KING Lightweight Charts ready');
                 _fc=await desk_keep("paper_cards")
                 _oc=desk_cache.get("cards")
                 if isinstance(_fc,dict) and isinstance(_oc,dict):   # B644: a reply without the board/picks (bot busy) keeps the last ones
-                    for _k in ("board","picks","morning","night5","oneway"):
+                    for _k in ("board","picks","morning","night5","oneway","rules"):
                         if not isinstance(_fc.get(_k),dict) and isinstance(_oc.get(_k),dict):_fc[_k]=_oc[_k]
+                _mode=rules_on()
                 desk_cache["cards"]=_fc or desk_cache.get("cards")   # B304: server-built dashboard blocks + B327 pool board: fetched FIRST so Home fills before the slower tables
                 if _fc and desk_cache.get("from_disk"):
                     desk_cache["from_disk"]=None   # B607: fresh data is in, the saved copy's label goes
                     desk_cache["book"]=await desk_keep("paper_book") or desk_cache.get("book")
                     if not desk_cache.get("typing"):desk_hosts_refresh("disk_age","orders","positions","open_live_*","mine_open")
-                if not desk_cache.get("typing"):desk_hosts_refresh("board*","morning","oneway","mstrip","picks")   # B327: the board paints as soon as its own data is in
+                if not desk_cache.get("typing"):desk_hosts_refresh("board*","morning","oneway","mstrip","picks",*(["r_*"] if _fc else []))   # B327: the board paints as soon as its own data is in
+                if rules_on()!=_mode and current[0]==0:request_view_refresh(0)   # B725: the server has just begun to send the rules - Home changes to its cards once
                 if time.time()-desk_cache.get("mhist_at",0)>300:   # B492: nightly per-share move history for the watchlist card (changes once a day); fetched early and the page repainted when it first arrives
                     _had=isinstance(desk_cache.get("mhist"),dict)
                     desk_cache["mhist"]=await desk_keep("server_movehist") or desk_cache.get("mhist");desk_cache["mhist_at"]=time.time()
@@ -13759,7 +13824,7 @@ console.log('BOT KING Lightweight Charts ready');
                 if time.time()-desk_cache.get("momentum_at",0)>600:   # changes once per evening
                     desk_cache["momentum_at"]=time.time();_was=desk_cache.get("momentum")
                     desk_cache["momentum"]=await desk_keep("server_momentum") or _was
-                    if desk_cache["momentum"]!=_was and not desk_cache.get("typing"):desk_hosts_refresh("momentum")
+                    if desk_cache["momentum"]!=_was and not desk_cache.get("typing"):desk_hosts_refresh("momentum","r_shares")
                 if time.time()-float(desk_cache.get("beat_at",0))>300:     # B300: tiny status slip for the server report (no keys/PINs/URLs)
                     desk_cache["beat_at"]=time.time()
                     try:
@@ -13818,9 +13883,35 @@ console.log('BOT KING Lightweight Charts ready');
         body=[txt(l,11,WHITE) for l in lines[-20:]] or [note("सर्वर की ऑटो-बोट स्थिति अभी नहीं आई • डॉक्टर की जाँच चलने पर भरेगी")]
         body.append(ab_status)
         return ft.Column(body,spacing=2)
-    async def copy_full_report():
+    async def copy_brief_report():
+        """B725 (owner 30 Dec 20:20): ONE report in short codes, server to crypto, with the doctor's what / why / what to do. False = this server cannot make it yet."""
+        got=await desk_fetch("server_report","brief")
+        if not (isinstance(got,dict) and got.get("kind")=="brief" and got.get("text")):return False
+        import v3_report_codes as _rc, clone_v2_gateway as _cgw
+        old_=None
+        try:old_=_rc.old_line(got,time.time())
+        except Exception as exc:log_error("report_old_line",exc)
+        hp=[]
+        for _per,_lb in (("week","wk"),("month","mo")):
+            _r=await desk_fetch("paper_report",_per,1,desk_cache.get("mode")) or {}
+            hp.append((_lb,next((d for d in (_r.get("days") or []) if isinstance(d,dict)),None) if _r.get("ok") else None))
+        r=doctor_cache.get("result") or {}
+        text=_rc.brief_join(got["text"],([old_] if old_ else [])+_rc.brief_lines({"ver":APP_VERSION,"ota":getattr(ota_boot,"STATE",None) if ota_boot else None,"next":ota_next_staged(),"doctor_at":doctor_cache.get("at"),
+            "findings":(r.get("errors") or [])+(r.get("warnings") or []),"tally":dict(err_tally),"pu":list(getattr(_cgw,"PU_LOG",[])),"ap":ap_stat,"guard":list(doctor_guard.log),"hp":hp,
+            "fz":(freeze_book.n,(["old "+x for x in freeze_prev[-2:]]+list(freeze_log))[-3:]),"ds":dict(desk_disk_stat),"ol":list(order_latency),"now":time.time()}))
+        page.set_clipboard(text)
+        prefs["report_copied_at"]=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%Y-%m-%d %H:%M");save()
+        page.open(ft.SnackBar(content=ft.Text("कॉपी हो गई, पर "+old_.lstrip("⚠ ").replace("|"," • ") if old_ else "पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))))
+        return True
+    async def copy_full_report(long=False):
+        """long=True (Settings, उन्नत): the old long coded report, for a deep look."""
         try:
             page.open(ft.SnackBar(content=ft.Text("पूरी रिपोर्ट बन रही है…")))
+            if not long:
+                try:
+                    if await copy_brief_report():return
+                except asyncio.CancelledError:raise
+                except Exception as exc:log_error("copy_brief_report",exc)   # the long one below still comes
             stamp=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
             code=await desk_fetch("server_report","code")   # B582 (owner 15 Dec): ONE coded report (BK1 day lines, BK2, server, day totals, orders, checks) instead of three long word reports + a separate short button
             if isinstance(code,dict) and code.get("kind")=="code" and code.get("text"):
@@ -13904,8 +13995,8 @@ console.log('BOT KING Lightweight Charts ready');
         at=desk.copy_stamp(prefs.get("report_copied_at"),ist_today())   # B719: another day's copy says its date
         # B620 (owner 18 Dec): both buttons on one line; the caption line also carries the gold "पिछला डेटा" note (no separate empty slot)
         return ft.Column([ft.Row([ft.Container(content=ft.ElevatedButton("पूरी रिपोर्ट कॉपी करें",icon=ft.Icons.COPY,bgcolor=GREEN,color=BG,height=32,
-                    style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),padding=4),on_click=lambda e:page.run_task(copy_full_report)),expand=62),
-                ft.Container(content=ft.OutlinedButton("डॉक्टर कॉपी",icon=ft.Icons.MEDICAL_SERVICES_OUTLINED,height=32,tooltip="डॉक्टर रिपोर्ट कॉपी करें",style=ft.ButtonStyle(padding=4),on_click=doctor_copy(True)),expand=38)],spacing=4),   # B611 (owner 18 Dec): the Doctor's own full report, one tap from Home
+                    style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12),padding=4),on_click=lambda e:page.run_task(copy_full_report)),expand=62)]+([] if rules_on() else [   # B725: the doctor's what / why / what to do is inside the one report
+                ft.Container(content=ft.OutlinedButton("डॉक्टर कॉपी",icon=ft.Icons.MEDICAL_SERVICES_OUTLINED,height=32,tooltip="डॉक्टर रिपोर्ट कॉपी करें",style=ft.ButtonStyle(padding=4),on_click=doctor_copy(True)),expand=38)]),spacing=4),   # B611 (owner 18 Dec): the Doctor's own full report, one tap from Home
                 ft.Row([note("आख़िरी कॉपी "+at if at else "एक टैप = पूरी कोड रिपोर्ट"),desk_host("disk_age",disk_age_note)],spacing=6,wrap=True),   # B622e: no fixed height
                 ],spacing=2,horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     def reports():
@@ -14076,7 +14167,8 @@ console.log('BOT KING Lightweight Charts ready');
             # Quotes and filters are repainted by watch_visible_tick in-place.
             return
         if target==1 and time.monotonic()<tk_edit_until[0]:return   # B354: the owner is typing in the ticket - do not rebuild under his fingers
-        if target==0 and "positions" in desk_hosts and desk_hosts["positions"][0].page is not None:
+        if target==0 and home_rules_built[0]!=rules_on():pass   # B725: another layout than the one on screen - build the page once
+        elif target==0 and "positions" in desk_hosts and desk_hosts["positions"][0].page is not None:
             desk_hosts_refresh()   # B601: light Home = hosts only; repaint them in place, never the page
             return
         if target==1 and prefs.get("opt_mode","order")=="auto":
@@ -14139,6 +14231,7 @@ console.log('BOT KING Lightweight Charts ready');
         changed=current[0]!=i
         _lang=prefs.get("language","English")
         _kept=page_keep.get(i) if changed and i in PAGE_KEEP else None
+        if _kept and i==0 and home_rules_built[0]!=rules_on():_kept=None   # B725
         if _kept and (_kept[1]!=_lang or time.monotonic()-_kept[2]>600):_kept=None
         if _kept:
             return render_kept(i,_kept[0])
@@ -15766,10 +15859,11 @@ console.log('BOT KING Lightweight Charts ready');
             data={k:desk_cache.get(k) for k in ("cards","book","mhist","scanner","advice") if isinstance(desk_cache.get(k),dict)}
             if isinstance(server_quotes_cache.get("table"),dict):data["quotes"]=server_quotes_cache["table"]
             _old_sig=desk_disk_stat.get("sig")
+            _when=float(desk_cache.get("from_disk") or time.time())   # B725: leaving the app before fresh data came saved the old copy with the time of that moment, so the note called old figures fresh ("19:55 का")
             def _work():   # B658: hashing (a full JSON dump) and the write both run off the UI thread
                 _s=hash(json.dumps(data,sort_keys=True,default=str))
                 if _s==_old_sig and not force:return _s,None
-                return _s,market_store.put("desk_last",("latest",),{"saved":time.time(),"data":data})
+                return _s,market_store.put("desk_last",("latest",),{"saved":_when,"data":data})
             sig,ok=await asyncio.to_thread(_work)
             if ok is None:return
             if ok:

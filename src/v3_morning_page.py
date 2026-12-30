@@ -283,8 +283,8 @@ class Page:
             out.append(self.txt("रोज़ के %d वाले हिस्से में गड़बड़: %s" % (of, str(f["err"])[:60]), 10, self.RED))
         return out
 
-    def stricts(self, v, ask_close=None):
-        """B723 (owner 30 Dec "जैसा मार्केट हो"): the 09:31 shares that pass both conditions, 0 to 5; its count beside the records; the old way (always five) folded, record only."""
+    def stricts(self, v, ask_close=None, old=True):
+        """B723 (owner 30 Dec "जैसा मार्केट हो"): the 09:31 shares that pass both conditions, 0 to 5; its count beside the comparisons; the old way (always five, a paper book of its own) folded - or, old=False, on its own row of Home."""
         k, f = strict(v), five(v)
         real = [t for t in k.get("picks") or [] if t.get("id")]
         done = k.get("st") in ("picked", "none", "done")
@@ -303,13 +303,14 @@ class Page:
             n = d.get("n") or 0
             rows.append(self.cells([self.txt(name, 12, self.WHITE if main else self.GOLD, main), self.txt(n or "–", 12, self.WHITE, main), self.txt("%d%%" % round(100.0 * (d.get("w") or 0) / n) if n else "–", 12, self.WHITE, main),
                                     self.txt(rs(d.get("avg")) if n else "–", 12, self.sgn_col(d.get("avg")) if n else self.MUTED, main), self.txt(rs(d.get("sum")) if n else "–", 12, self.sgn_col(d.get("sum")) if n else self.MUTED, True)], w))
-        rows.append(self.txt("सुनहरी लाइनें सिर्फ़ रिकॉर्ड, सौदा नहीं", 10, self.MUTED))
+        rows.append(self.txt("सुनहरी लाइनें तुलना के लिए, इस नियम के सौदे नहीं", 10, self.MUTED))
         out.append(self.box(rows))
         two = [t for t in k.get("picks") or [] if t.get("two")]
         if two:
             out.append(self.fold("k5_two", "स्टॉप के बाद दूसरा सौदा: %d, सिर्फ़ रिकॉर्ड" % len(two), [self.pick(t) for t in two]))
         d = f.get("today") or {}
-        out.append(self.fold("k5_old", "पुराना तरीका, रोज़ पक्के %d, सिर्फ़ रिकॉर्ड: आज %s" % (f.get("of") or 5, rs(d.get("net")) if d.get("n") else "–"), self.fives(v, None, False)))
+        if old:   # B725: these ARE paper trades, in a book of their own - "record only" was wrong
+            out.append(self.fold("k5_old", "रोज़ पक्के %d (पुराना तरीका), अलग पेपर हिसाब: आज %s" % (f.get("of") or 5, rs(d.get("net")) if d.get("n") else "–"), self.fives(v, None, False)))
         if k.get("err"):
             out.append(self.txt("09:31 वाले हिस्से में गड़बड़: %s" % str(k["err"])[:60], 10, self.RED))
         return out
@@ -501,7 +502,7 @@ class Page:
         if k:
             rules = ("पहले 16 मिनट का वॉल्यूम आम दिन से %g गुना से ज़्यादा, सबसे ज़्यादा वाले पहले, 0 से %d" % (k.get("vol_x") or 3, k.get("of") or 5), rules[1],
                      "ऑप्शन ₹%g या उससे महँगा, 1 लॉट %s तक" % (k.get("prem") or 80, rs(k.get("lot_max") or 40000, False)), "ख़रीद-बिक्री का फ़र्क़ पहले %g%% तक, 2 मिनट में न मिले तो %g%% तक" % tuple(k.get("gaps") or (1, 2)),
-                     "पुराना तरीका (रोज़ पक्के %d) साथ में, सिर्फ़ रिकॉर्ड" % (f.get("of") or 5))
+                     "रोज़ पक्के %d (पुराना तरीका) साथ में, अपने अलग पेपर हिसाब में" % (f.get("of") or 5))
         for i, s in enumerate(rules, 1):
             out.append(self.txt("%d.  %s" % (i, s), 12, self.WHITE))
         bad = {}

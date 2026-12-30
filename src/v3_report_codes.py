@@ -195,3 +195,67 @@ def restore_today(saved, now=None):
     now = now or time.time()
     day = datetime.fromtimestamp(now, IST).strftime("%Y-%m-%d")
     return dict(saved) if isinstance(saved, dict) and saved.get("_day") == day else {}
+
+
+def _d1(d):
+    """2026-12-30 -> 30-12."""
+    d = str(d or "")
+    return "%s-%s" % (d[8:10], d[5:7]) if len(d) >= 10 else d or "-"
+
+
+def brief_lines(ctx):
+    """B725: the phone's own part of the ONE short report, after the server's #4 and before END. ctx: ver, ota (OTA state), next, doctor_at, findings (level, area, what, why, todo), diagnostics,
+    tally, pu (events), ap (stat), guard (log), hp ([(name, period row)]), fz (n, last places), ds (disk stat), ol (order times), now. A part that cannot be read says so; none is dropped."""
+    out = []
+
+    def add(code, fn):
+        try:
+            v = fn()
+            out.extend(v if isinstance(v, list) else [v] if v else [])
+        except Exception as exc:
+            out.append("%s|ERR %s" % (code, type(exc).__name__))
+
+    st, ds = ctx.get("ota") or {}, ctx.get("ds") or {}
+    fz, now = ctx.get("fz") or (0, []), ctx.get("now")
+
+    def ph():
+        run = ("%s %s" % (st.get("ota"), str(st.get("sha") or "")[:7])) if st.get("active") else "APK code"
+        age = "" if not isinstance(ds.get("age"), int) else "opened with %dm old" % (ds["age"] // 60)
+        return "|".join(x for x in ("PH", "app%s ota%s" % (ctx.get("ver"), run), "new%s ready" % ctx["next"] if ctx.get("next") else "", "frz%d" % fz[0], "save%d fail%d" % (ds.get("saves", 0), ds.get("fails", 0)), age) if x)
+
+    def hp():
+        c = []
+        for nm, d in ctx.get("hp") or []:
+            net = d.get("net") if d and d.get("net") is not None else (d or {}).get("pnl")
+            c.append("%s %s" % (nm, "-" if not d else "%s n%d w%d %+.0f" % (d.get("period") or "", int(d.get("trades") or 0), int(d.get("wins") or 0), float(net or 0))))
+        return "HP|" + "|".join(c) if c else ""
+
+    def dr():
+        fs = [f for f in ctx.get("findings") or [] if isinstance(f, dict)]
+        tl = {k: v for k, v in (ctx.get("tally") or {}).items() if k != "_day"}
+        top = sorted(tl.items(), key=lambda kv: -int(kv[1]))[:3]
+        res = ["DR%d|%s%s" % (len(fs), ctx.get("doctor_at") or "not run", ("|ERR " + " ".join("%s x%s" % kv for kv in top)) if top else "")]
+        for f in fs:   # what, why, what to do: the old "डॉक्टर कॉपी" button lives here now
+            res.append("DR|%s|%s: %s%s%s" % (f.get("level"), f.get("area"), f.get("what"), "|क्यों: " + str(f["why"])[:140] if f.get("why") else "", "|करें: " + str(f["todo"])[:140] if f.get("todo") else ""))
+        return res
+
+    add("PH", ph)
+    if fz[1]:
+        add("FZ", lambda: "FZ|" + "|".join(str(x)[:110] for x in fz[1][-3:]))
+    add("AP", lambda: ap_line(ctx.get("ap") or {}, now) if isinstance(ctx.get("ap"), dict) and ctx["ap"].get("_day") else "")
+    add("PU", lambda: pu_line(ctx.get("pu"), now) if not pu_line(ctx.get("pu"), now).endswith("आज 0") else "")
+    add("AF", lambda: af_line(ctx.get("guard"), now) if not af_line(ctx.get("guard"), now).endswith("आज 0") else "")
+    ol = list(ctx.get("ol") or [])[-20:]
+    if ol:
+        add("OL", lambda: "OL|n%d avg%.1fs max%.1fs fail%d" % (len(ol), sum(x[1] for x in ol) / len(ol), max(x[1] for x in ol), sum(1 for x in ol if not x[3])))
+    add("HP", hp)
+    add("DR", dr)
+    return out
+
+
+def brief_join(server_text, phone):
+    """The whole copy: the server's part, the phone's part inside #4 (COV stays near the end), END with the number of lines, so a cut paste shows."""
+    lines = str(server_text or "").strip().split("\n")
+    at = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith("COV|")), len(lines))
+    lines = lines[:at] + list(phone) + lines[at:]
+    return "\n".join(lines + ["END|%d lines" % (len(lines) + 1)])

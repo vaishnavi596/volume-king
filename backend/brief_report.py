@@ -271,7 +271,7 @@ def market_lines(L):
 
 
 def text(now, market_open, long_text, rules, checks, night=None):
-    """The server's part. The phone adds its own lines (PH, DR, NEED) and END."""
+    """The server's part. The phone adds its own lines (PH to DR) and END."""
     L = [l for l in str(long_text or "").split("\n") if l.strip()]
     ru = rules or {}
     rows = ru.get("rows") or []

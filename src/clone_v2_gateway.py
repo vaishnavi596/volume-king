@@ -117,7 +117,7 @@ class CloneV2Gateway:
         except (OSError,URLError,ValueError,UnicodeError,RecursionError):
             return {"reachable":False,"reason":"HEARTBEAT_UNAVAILABLE"}
 
-    _READ_ONLY_EXTRA=("snapshot/momentum","snapshot/oi-lock","snapshot/shadow","snapshot/digest","snapshot/scanner","snapshot/move-history","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result","review")
+    _READ_ONLY_EXTRA=("snapshot/momentum","snapshot/rules","snapshot/oi-lock","snapshot/shadow","snapshot/digest","snapshot/scanner","snapshot/move-history","snapshot/chains","advice","suggest","option-entry","book","report","events","server-report","server-action/result","review")
     _ACTIONS=("status","update_now","restart_runner","restart_gateway","restart_all","log_runner","log_gateway","log_updater","replay_now")
 
     def _paper_call(self, method, path, body=None, params=None, limit=65536, timeout=10):
@@ -263,6 +263,10 @@ class CloneV2Gateway:
         out=self._paper_call("GET","snapshot/momentum",limit=65536)
         if out.get("reason")=="HTTP_404":return {"reason":"NOT_INSTALLED"}
         return out if isinstance(out.get("rows"),list) or out.get("reason") in ("NOT_STARTED","NOT_INSTALLED") else None
+
+    def server_rules(self):
+        """B725: every rule whole and the record-only lines; asked only when the owner opens that list on Home."""
+        return self._paper_call("GET","snapshot/rules",limit=131072,timeout=20)
 
     def server_digest(self):
         """B553: the compact coded digest (BK1 ... line + the day's half-hourly lines); never a key or token."""

@@ -216,7 +216,7 @@ class WatchlistWiringTests(unittest.TestCase):
         # launch guard rather than relying on unrelated cooldown code.
         begin=self.source.index("    def render_page(i):")
         end=self.source.index("    def remember_scroll",begin) if "    def remember_scroll" in self.source[begin:] else begin+4000
-        launch=self.source[begin:begin+4500]
+        launch=self.source[begin:begin+4700]
         self.assertIn('dhan_feed.cooldown_remaining("/v2/snapshot")==0',launch)
         self.assertIn('dhan_feed.cooldown_remaining("/dhan/selected-ltp-batch")==0',launch)
         poll=ast.get_source_segment(self.source,self.functions["dhan_quote_poll"])

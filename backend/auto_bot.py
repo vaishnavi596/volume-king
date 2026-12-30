@@ -1957,6 +1957,10 @@ class AutoBot:
         finally:
             self.lock.release()
 
+    def switches(self):
+        """B724: rule 1's own switches for the report."""
+        return {k: bool(self.cfg.get(k, True)) for k in ("lots136", "count136", "night5", "stop3")}
+
     def tap_ids(self):
         """B724: the trades the owner's own tap on the board opened (rule 1's "हाथ" part); a plain read, no lock, never raises."""
         try:

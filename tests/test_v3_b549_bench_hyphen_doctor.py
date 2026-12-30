@@ -109,7 +109,7 @@ class DoctorSignalCacheRow(unittest.TestCase):
 class CopyReportDedup(unittest.TestCase):
     def test_copy_report_dedups_and_fetches_shadow(self):
         src = open(os.path.join(os.path.dirname(__file__), "..", "src", "main.py"), encoding="utf-8").read()
-        body = src.split("    async def copy_full_report():", 1)[1].split("    def reports():", 1)[0]
+        body = src.split("    async def copy_full_report(long=False):", 1)[1].split("    def reports():", 1)[0]
         self.assertIn("seen_lines", body)
         self.assertIn('desk_keep("server_shadow")', body)
 

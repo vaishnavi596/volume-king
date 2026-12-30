@@ -1748,7 +1748,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         nv = au.night_view()
         inp["main"] = {"on": au.cfg.get("enabled"), "ids": au.taken_ids() if ids is None else ids, "taps": au.tap_ids(), "orders": (orders or paper.orders())["orders"], "duel": au.state.get("duel"), "held": au.held(),
                        "l136": (au.duel() or {}).get("l136") or au._step_view(now), "names": nv.get("names"), "old4": not nv.get("five"), "why": nv.get("why"), "next": {k: (nv.get("next") or {}).get(k) for k in ("for", "names", "why")} if nv.get("next") else None,
-                       "sw": {k: bool(au.cfg.get(k, True)) for k in ("lots136", "count136", "night5")}}
+                       "sw": au.switches()}
         for key, slot in (("strict", "strict"), ("five", "five"), ("m931", "bot"), ("oneway", "ow")):
             inp[key] = m9[slot].s if m9[slot] is not None else None
         out = rbook.collect(inp, now, full)
@@ -1766,7 +1766,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                                         _ab.kind_stats(list(au.state.get("twins") or []), js, day0), " ".join(_ab.loss_c_lines(js)))
         return out
 
-    @app.get("/clone-v2/rules")
+    @app.get("/clone-v2/snapshot/rules")
     def rules_all(x_botking_key: Optional[str] = Header(default=None)):
         """B724: the same list as in the cards, whole: today's closed trades and every record-only line (asked only when the owner opens that list)."""
         authorized(x_botking_key)

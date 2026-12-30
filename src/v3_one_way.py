@@ -77,12 +77,13 @@ class Card:
             rows.append(p.txt("मुख्य बोट इस समय बड़ी चाल की रोक में था", 10, p.MUTED))
         return p.box(rows, p.LIVE if live else None)
 
-    def build(self, d):
+    def build(self, d, head=True):
+        """head=False (B725): inside Home's row of rule 3, which has the name and the total already."""
         p, ft, t, tot = self.p, self.p.ft, d.get("t"), d.get("tot") or {}
         word, col, under = state(d)
         n, total = tot.get("n") or 0, tot.get("now") if mp.num(tot.get("now")) else tot.get("sum")
         right = "कुल %s" % mp.rs(total) if n or mp.num(tot.get("now")) else "शुरुआत"
-        out = [p.line(NO, "एक तरफ़ा दिन • " + word, right, p.sgn_col(total) if (n or mp.num(tot.get("now"))) and mp.num(total) else p.MUTED, lambda e: self.flip(), self.opened)]
+        out = [p.txt(word if word.startswith("आज") else "आज: " + word, 12, getattr(p, col), True)] if not head else [p.line(NO, "एक तरफ़ा दिन • " + word, right, p.sgn_col(total) if (n or mp.num(tot.get("now"))) and mp.num(total) else p.MUTED, lambda e: self.flip(), self.opened)]
         if under:
             out.append(p.txt(under, 11, getattr(p, col)))
         if t and t.get("st") in ("open", "out"):

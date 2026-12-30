@@ -53,10 +53,10 @@ class CodeReport(unittest.TestCase):
 
     def test_wiring(self):
         g = src("backend", "clone_v2_gateway.py")
-        self.assertIn('("health", "market", "orders", "code")', g)
-        self.assertIn('paper.orders() if kind in ("orders", "market", "code")', g)
+        self.assertIn('("health", "market", "orders", "code", "brief")', g)
+        self.assertIn('paper.orders() if kind in ("orders", "market", "code", "brief")', g)
         m = src("src", "main.py")
-        body = m.split("    async def copy_full_report():", 1)[1].split("    def reports():", 1)[0]
+        body = m.split("    async def copy_full_report(long=False):", 1)[1].split("    def reports():", 1)[0]
         self.assertIn('desk_fetch("server_report","code")', body)
         self.assertIn('"DR|%s|%d"', body)
         self.assertIn('"SH|"', body)
@@ -89,7 +89,7 @@ class AppButton(unittest.TestCase):
             asyncio.run(fn())
         finally:
             cell.cell_contents = old
-        self.assertEqual([c for c in calls if c[0] == "server_report"], [("server_report", "code")])   # one server call, not three
+        self.assertEqual([c for c in calls if c[0] == "server_report"], [("server_report", "brief"), ("server_report", "code")])   # B725: the short report first; this server only knows the long one
         self.assertIn("पूरी रिपोर्ट (कोड)", copied[0])
         self.assertIn("BK0|x\nSV|y", copied[0])
         self.assertIn("DR|", copied[0])
