@@ -56,6 +56,7 @@ import v3_doctor_guard
 import v3_morning_page   # B667
 import v3_tree_patch
 from v3_freeze_watch import FreezeBook
+import v3_link_words
 import v3_server_candles
 import v3_capital
 import v3_inline_advice as inadv
@@ -13051,7 +13052,7 @@ console.log('BOT KING Lightweight Charts ready');
         """B629 (owner 20 Dec): one small line on top of Home - phone<->server and server<->Dhan, live whether the market is open or not."""
         hb=paper_hb_cache;rep=hb.get("report") or {}
         age=int(time.monotonic()-float(hb.get("at"))) if hb.get("at") else None
-        srv_ok=bool(rep.get("reachable")) and age is not None and age<60
+        srv_ok=v3_link_words.link_ok(rep.get("reachable"),age)   # B717: the state is read once a minute, so 60-75 s is a healthy age
         cn=hb.get("conn") or {}
         tok=cn.get("token");feed=cn.get("feed");mk=cn.get("market")
         if tok is None:dtxt,dok="Dhan: पता नहीं",None
@@ -13059,7 +13060,7 @@ console.log('BOT KING Lightweight Charts ready');
         elif mk and feed is False:dtxt,dok="Dhan फ़ीड रुकी %ss"%(cn.get("feed_down") or 0),False
         else:dtxt,dok="Dhan जुड़ा • टोकन ठीक"+(" • फ़ीड लाइव" if feed else ""),True
         dot=lambda ok:txt("●",13,GREEN if ok else (RED if ok is False else MUTED),True)
-        stxt="सर्वर जुड़ा • %ss पहले"%age if srv_ok else ("सर्वर नहीं जुड़ा" if not getattr(clone_v2_gateway,"connected",False) else "सर्वर जवाब नहीं • %s"%("%ss"%age if age is not None else "—"))
+        stxt="सर्वर जुड़ा • %ss पहले"%age if srv_ok else v3_link_words.link_trouble(getattr(clone_v2_gateway,"connected",False),rep.get("reachable"),age)
         rm=cn.get("ram") if isinstance(cn.get("ram"),dict) else {}
         av=rm.get("avail")   # B640 (owner 21 Dec): server free RAM on Home (green >=300 MB, gold 150-299, red <150)
         rtxt="RAM %s MB"%av if isinstance(av,int) and srv_ok else ""
@@ -16143,6 +16144,7 @@ console.log('BOT KING Lightweight Charts ready');
             await asyncio.sleep(0.25)
     def freeze_watchdog():
         import threading as _th,sys as _sys,os as _os
+        from v3_link_words import stall_frames as _frames
         reported=[0.0]
         _tick=_th.Event()   # Event.wait, not time.sleep: tests that patch time.sleep must not see this thread
         _prev=[time.monotonic()]
@@ -16157,7 +16159,7 @@ console.log('BOT KING Lightweight Charts ready');
                 stalled=time.monotonic()-last
                 if stalled>0.6 and reported[0]!=last:   # B666: note the place from 0.6 s on; the beat after the stall writes it down
                     fr=_sys._current_frames().get(tid)
-                    stack=traceback.extract_stack(fr)[-6:] if fr is not None else []
+                    stack=_frames(traceback.extract_stack(fr)) if fr is not None else []   # B717: names who asked for a long copy
                     where=" ← ".join("%s:%s %s"%(_os.path.basename(f.filename),f.lineno,f.name) for f in reversed(stack)) or "?"
                     if where.startswith("selectors.py"):
                         # B659 (owner 22 Dec page freezes 1.6-7.7 s with the loop idle in select()): another thread held the GIL - name it (thread + its top 2 frames)
