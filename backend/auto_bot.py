@@ -3984,6 +3984,14 @@ class AutoBot:
     # ---- B710: the owner's stop for the rest of the day ----
     def held(self, now=None):
         """Today's stop ({"d", "t", "net"}) or None. It is bound to the date, so it ends by itself with the day."""
+        fn = self.deps.get("hold_all")   # B726: Home's one button over every rule; it stays until the owner takes it back, whatever the day
+        if fn:
+            try:
+                v = fn()
+                if v.get("on"):
+                    return {"d": datetime.fromtimestamp(now or self.clock(), IST).date().isoformat(), "t": int(v.get("at") or now or self.clock()), "net": None, "why": "ALL"}
+            except Exception:
+                pass
         h = self.state.get("hold")
         return h if isinstance(h, dict) and h.get("d") == datetime.fromtimestamp(now or self.clock(), IST).date().isoformat() else None
 
@@ -3999,6 +4007,15 @@ class AutoBot:
         self.state["hold"] = {"d": day, "t": int(now), "net": net, **({"why": why} if why else {})}
         self.state["holds"] = (self.state.get("holds") or [])[-199:] + [{"d": day, "t": int(now), "on": True, "net": net, **({"why": why} if why else {})}]   # which days were cut short, for the studies
         self._log("1-3-6 में लगातार 3 हार: आज नए सौदे नहीं" if why == "3L" else "आज के लिए रोका: नए सौदे नहीं")
+        self._drop_waiting()
+
+    def drop_waiting(self):
+        """B726: the one button over every rule was pressed."""
+        with self.lock:
+            self._drop_waiting()
+            self._save()
+
+    def _drop_waiting(self):
         if self.deps.get("cancel_pending"):   # an order still waiting for its price would be a new trade
             for t in self.state["taken"]:
                 if t.get("wait") and not t.get("filled") and not t.get("closed_by_bot"):
@@ -4043,6 +4060,8 @@ class AutoBot:
             if not self.cfg["enabled"]:
                 raise ValueError("ऑटो-बोट ऑप्शन पेज से बंद है")
             cur = self.held(now)
+            if cur and cur.get("why") == "ALL":
+                raise ValueError("होम के ऊपर के बटन से सब रुके हैं, वहीं से चालू करें")
             if on != bool(cur):
                 self._stop_day(now) if on else self._free(now)
                 self._save()
@@ -4574,7 +4593,7 @@ class AutoBot:
             return
         _hold = self._chain_stop(now)   # B711: also a chain that was lost a moment ago, inside this very round
         if _hold:   # B710: every check above has run and its records are written; only the order itself is not placed
-            st["why"] = ("1-3-6 में 3 हार पर आज रुका (%s), सौदा नहीं" if _hold.get("why") == "3L" else "आपने आज के लिए रोका (%s), सौदा नहीं") % datetime.fromtimestamp(_hold["t"], IST).strftime("%H:%M")
+            st["why"] = ("1-3-6 में 3 हार पर आज रुका (%s), सौदा नहीं" if _hold.get("why") == "3L" else "आपने सब नए सौदे रोके (%s), सौदा नहीं" if _hold.get("why") == "ALL" else "आपने आज के लिए रोका (%s), सौदा नहीं") % datetime.fromtimestamp(_hold["t"], IST).strftime("%H:%M")
             self._hold_record(name, expiry, strike, side, plan, minute, mine_open, now)
             return
         if _stp and _stp["k"] > 1:

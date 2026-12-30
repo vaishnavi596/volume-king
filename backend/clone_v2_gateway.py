@@ -1604,12 +1604,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         from . import night_five as nfive   # B712
         from . import one_way_day as oneway   # B721
         from . import rules_book as rbook   # B724
+        from . import hold_all as holdall   # B726
     except ImportError:
         from server_paper_positions import LIVE_ORDERS_ENABLED, PaperBooks, PaperEngine, scenarios as paper_scenarios
         import morning_pick as mpick
         import night_five as nfive
         import one_way_day as oneway
         import rules_book as rbook
+        import hold_all as holdall
     paper = PaperEngine(os.environ.get("BOTKING_PAPER_STATE_FILE"))
     # B667 (owner 23 Dec 12:59 "हाँ, जोड़ दो"): the 09:31 version trades in a paper book of its own, beside the old four-name bot. Two books, so an open
     # trade, a limit or a loss of one never stops the other, and the two results never mix. Hand trades and board taps are in the first book as always.
@@ -1731,6 +1733,28 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             pass
         return paper_json(payload)
 
+    hold_all = holdall.HoldAll(m9_base())   # B726: one button over every new paper trade; off until the owner presses
+    app.state.hold_all = hold_all
+
+    class HoldAllIn(BaseModel):
+        on: bool
+    globals()['HoldAllIn'] = HoldAllIn
+
+    @app.post("/clone-v2/rules/hold")
+    def rules_hold(body: HoldAllIn, x_botking_key: Optional[str] = Header(default=None)):
+        """B726: no new paper trade of any rule / let them trade again. Open trades, records, Demo, the shares held and trades by hand are not touched."""
+        authorized(x_botking_key)
+        try:
+            got = hold_all.set(body.on)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        if got["on"]:
+            try:
+                app.state.auto_bot.drop_waiting()
+            except Exception:
+                pass
+        return paper_json(got)
+
     _rules_svc = {"at": 0.0, "rows": None}
     RULES_SVC_S = 10.0   # the services' files (hold, crypto, Demo) are read again at most this often; only the finished rows stay in memory, never a parsed file
 
@@ -1745,6 +1769,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             if full:
                 inp.update(src)
         inp["svc"] = _rules_svc["rows"]
+        inp["stop"] = hold_all.view()
         nv = au.night_view()
         inp["main"] = {"on": au.cfg.get("enabled"), "ids": au.taken_ids() if ids is None else ids, "taps": au.tap_ids(), "orders": (orders or paper.orders())["orders"], "duel": au.state.get("duel"), "held": au.held(),
                        "l136": (au.duel() or {}).get("l136") or au._step_view(now), "names": nv.get("names"), "old4": not nv.get("five"), "why": nv.get("why"), "next": {k: (nv.get("next") or {}).get(k) for k in ("for", "names", "why")} if nv.get("next") else None,
@@ -4451,7 +4476,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     _auto_path = os.environ.get("BOTKING_PAPER_STATE_FILE")
     auto = AutoBot((_auto_path + ".auto.json") if _auto_path else None,
                    {"signals": auto_signals, "strikes": auto_strikes, "spot": lambda n: (server_quote_price(n) or (None,))[0], "spot_loose": lambda n: (server_quote_price(n, 120) or (None,))[0], "last_px": auto_last_price,
-                    "plan": auto_plan, "tag": auto_tag, "paper_only": auto_paper_only, "day_total": auto_day_total, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
+                    "plan": auto_plan, "tag": auto_tag, "paper_only": auto_paper_only, "hold_all": hold_all.view, "day_total": auto_day_total, "open": auto_open, "open_ids": auto_open_ids, "position": auto_position, "post_watch": auto_post_watch, "watch_raw": auto_watch_raw, "px_raw": auto_px_raw, "contract": option_contract, "post_px": auto_post_px, "vix": auto_vix,
                     "edit_stop": auto_edit_stop, "edit_levels": lambda pid, ch: paper.edit_levels(pid, ch), "drop_levels": auto_drop_levels, "study": auto_study, "pending": auto_pending, "reprice": auto_reprice, "chain_rows": auto_chain_rows, "cancel_pending": paper.cancel_pending, "sig_px": paper.set_sig, "flow": auto_flow, "priority": auto_priority, "advice": auto_advice, "close": auto_close, "today_net": paper._today_net, "result": auto_result, "closed_info": auto_closed_info, "night_inputs": auto_night_inputs, "age": auto_age, "universe": auto_universe,
                     "fresh": auto_fresh, "want_fresh": auto_want, "night5": auto_night5, "px_src": auto_px_src, "delta": auto_delta,
                     "day_bars": lambda n: (advice_file("BOTKING_CANDLES_FILE", "/home/opc/botking-clone-v2-private/candles-latest.json.gz", True).get("bars") or {}).get(n)})
@@ -4602,7 +4627,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     if os.environ.get("BOTKING_PAPER_POLL") == "1" and os.environ.get("BOTKING_M931", "1") != "0":
         _m9_deps = {"stock": m9_stock, "chain": m9_chain, "contract": option_contract, "quote": m9_row, "want": m9_want,
                     "alive": lambda now: ws_feed.get("obj") is not None and _ws_alive(ws_feed["obj"], now), "trading_day": m9_trading_day,
-                    "index": m9_index, "vix": auto_vix, "duel": auto.duel}
+                    "index": m9_index, "vix": auto_vix, "duel": auto.duel, "held": hold_all.on}
         m9["bot"] = mpick.MorningBot(m9_base(), dict(_m9_deps, **m9_book(paper_m9, "सुबह 09:31")))
         if os.environ.get("BOTKING_TOP5", "1") != "0":   # B675 (owner 24 Dec): the five shares with the most volume, every day; BOTKING_TOP5=0 switches it off
             m9["five"] = mpick.FiveBot(m9_base(), dict(_m9_deps, **m9_book(paper_five, "रोज़ के 5")), m9["bot"])
@@ -4631,7 +4656,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         return _ab.day_regime(ow_bars(), now)
 
     if os.environ.get("BOTKING_PAPER_POLL") == "1" and os.environ.get("BOTKING_ONEWAY", "1") != "0":   # B721 (owner 30 Dec 13:20): BOTKING_ONEWAY=0 takes the whole line out
-        m9["ow"] = oneway.OneWayBot(m9_base(), {"stock": m9_stock, "bars": ow_bars, "chain": ow_chain, "contract": option_contract, "quote": m9_row, "want": m9_want,
+        m9["ow"] = oneway.OneWayBot(m9_base(), {"held": hold_all.on, "stock": m9_stock, "bars": ow_bars, "chain": ow_chain, "contract": option_contract, "quote": m9_row, "want": m9_want,
                                                 "trading_day": m9_trading_day, "regime": ow_regime})
 
     def m9_loop():

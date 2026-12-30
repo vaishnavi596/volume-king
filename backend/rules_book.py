@@ -348,7 +348,12 @@ def collect(inp, now, full=False):
         for f in ("m", "d", "u", "t"):
             x[f] = round(x[f], 2) if cur == DOLLAR else int(round(x[f]))
         tot.append(x)
-    return {"v": 1, "at": int(now), "rows": rows, "tot": tot, "on": [sum(1 for r in rows if r["on"] and r["kd"] == k) for k in ("paper", "demo", "hand")],
+    stop = inp.get("stop") or {}
+    if stop.get("on"):   # B726: the owner's one button; the shares held, Demo and trades by hand are not under it
+        for r in rows:
+            if r["kd"] == "paper" and r["k"] != "hold" and r["on"]:
+                r["halt"] = 1
+    return {"v": 1, "at": int(now), "stop": {"on": bool(stop.get("on")), "at": stop.get("at")} if stop else None, "rows": rows, "tot": tot, "on": [sum(1 for r in rows if r["on"] and r["kd"] == k) for k in ("paper", "demo", "hand")],
             "rec": [sum(1 for r in RECORDS if r[1] in ("duel", "kind", "mark") or r[0] >= 60), sum(1 for r in RECORDS if r[1] in ("track", "own") and r[0] < 60)]}
 
 

@@ -286,6 +286,8 @@ def text(now, market_open, long_text, rules, checks, night=None):
         on = ru.get("on") or [0, 0, 0]
         off = [str(r["no"]) for r in rows if not r["on"]]
         out.append("ON paper%d demo%d hand%d|OFF %s" % (on[0], on[1], on[2], ",".join(off) or "-"))
+    if (ru.get("stop") or {}).get("on"):
+        out.append("HALT|no new trade of any rule since %s|open ones run on" % (datetime.fromtimestamp(ru["stop"]["at"], rb.IST).strftime("%d-%m %H:%M") if ru["stop"].get("at") else "?"))   # B726
     out.append("#2 RULES")
     for r in rows:
         out.append(rule_line(r))

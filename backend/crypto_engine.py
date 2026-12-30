@@ -1289,6 +1289,7 @@ class Engine:
         os.makedirs(self.dir, exist_ok=True)
         self.now, self.fetch = now, fetch
         self.settings = clean_settings(_read(os.path.join(self.dir, "settings.json"), {}))
+        self.hold_all = self.read_hold()
         st = _read(os.path.join(self.dir, "engine.json"), {}) or {}
         self.sides = st.get("sides") if isinstance(st.get("sides"), dict) else {}
         self.shadow = st.get("shadow") if isinstance(st.get("shadow"), dict) else {}
@@ -1378,6 +1379,11 @@ class Engine:
                 sd["margin"] = side_avg(sd) * sd["qty"] / max(1.0, float(track_cfg(self.settings, tr, c, sd["side"])["lev"]))
 
     # -- logging
+    def read_hold(self):
+        """B726: Home's one button over every rule (hold_all.py, one folder up). It stops new trades of the hedge and auto bots only; open trades and all record lines go on."""
+        got = _read(os.path.join(os.path.dirname(os.path.abspath(self.dir)), "hold-all.json"), {})
+        return isinstance(got, dict) and got.get("on") is True
+
     def note(self, text):
         self.events.append("%s %s" % (datetime.fromtimestamp(self.now(), IST).strftime("%d %H:%M"), text[:120]))
 
@@ -1544,7 +1550,7 @@ class Engine:
                 if not gap:
                     fs = self.fsig.get(coin) or (None, 0, 0)
                     fb = (self.settings.get("coin_fb") or {}).get(coin) or dict(FB, on=True)
-                    may = self.settings["running"] and fb.get("on", True) and not self.day_hit("auto", coin)   # B660: daily loss limit
+                    may = self.settings["running"] and fb.get("on", True) and not self.day_hit("auto", coin) and not self.hold_all   # B726; B660: daily loss limit
                     rg = self.regime.get(coin) or {}
                     was = self.rec_before(coin)
                     au = self.auto_sig.get(coin)
@@ -1567,6 +1573,8 @@ class Engine:
                 sd = self.sides["%s|%s|%s" % (tr, coin, s)]
                 ctx = ctx_for(self.settings, cfg, s, ln, t_ist, coin)
                 ctx["slip"] = slip
+                if cfg.get("mine") and self.hold_all:
+                    ctx["may_open"] = False   # B726
                 if cfg.get("mine") and self.pol_on(coin, s):
                     ctx["may_open"] = False   # B704: the new rule took this side over - the running old trade finishes, no new one
                 step_side(sd, px, t, cfg, ctx, out, coin, tr, gap)
@@ -1594,7 +1602,7 @@ class Engine:
                 continue
             old = self.sides.get("%s|%s|%s" % (mt, coin, s)) or {}
             allowed = mode == "hedge" or (mode == "long" and s == "L") or (mode == "short" and s == "S")
-            ctx = {"may_open": self.settings["running"] and allowed and not old.get("qty") and not self.day_hit("mine", coin), "slip": slip}
+            ctx = {"may_open": self.settings["running"] and allowed and not old.get("qty") and not self.day_hit("mine", coin) and not self.hold_all, "slip": slip}
             if coin in METALS:
                 hm, wk = t_ist.hour * 100 + t_ist.minute, t_ist.weekday()
                 if wk == 6 or (wk == 5 and hm >= 330) or (wk == 0 and hm < 330):
@@ -2151,6 +2159,7 @@ class Engine:
         t = self.now()
         self.beat = time.time()
         self.settings = clean_settings(_read(os.path.join(self.dir, "settings.json"), self.settings))
+        self.hold_all = self.read_hold()
         self.apply_cmd()
         avail = mem_avail_mb()
         t_ist = datetime.fromtimestamp(t, IST)

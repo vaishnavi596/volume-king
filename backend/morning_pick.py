@@ -58,7 +58,7 @@ READY_FILE, VOL_FILE, SPREAD_FILE, STATE_FILE, DAYS_FILE, CARD_FILE = (
     "morning-ready.json", "morning-vol16.json", "morning-spread.json", "morning-state.json", "morning-days.jsonl", "morning-card.json")
 WHY = {"day": "आज का भाव नहीं आया", "bars": "कैंडल अधूरी", "vol": "वॉल्यूम का इतिहास कम", "contract": "ऑप्शन की सूची में नहीं", "costly": "लॉट महँगा", "cheap": "लॉट बहुत सस्ता",
        "spread": "ख़रीद-बिक्री का फ़र्क़ बड़ा", "skip": "आपने हटाया", "side": "एक तरफ़ 3 पहले से", "max": "5 पहले से", "noquote": "ऑप्शन का भाव नहीं मिला",
-       "engine": "पेपर इंजन ने मना किया", "paused": "पहली जाँच में रुका", "ready": "तैयार सूची से बाहर",
+       "engine": "पेपर इंजन ने मना किया", "paused": "पहली जाँच में रुका", "ready": "तैयार सूची से बाहर", "held": "आपने सब नए सौदे रोके थे",
        "prem": "ऑप्शन ₹%g से सस्ता" % STRICT_PREM,
        "second": "स्टॉप के बाद दूसरा, सिर्फ़ रिकॉर्ड", "flat": "भाव खुलने वाले भाव पर ही"}
 
@@ -733,6 +733,8 @@ class MorningBot:
                 t["miss"] = "spread"
         ask = float(q["ask"])
         stop = round(ask * (1 - STOP_PCT / 100.0), 2)
+        if not t.get("miss") and self.deps.get("held") and self.deps["held"]():   # B726: followed to its exit like every missed one, only no paper money goes in
+            t["miss"] = "held"
         if not t.get("miss"):
             try:
                 pos = self.deps["open"](t["n"], t["exp"], t["k"], t["s"], {"seg": t["seg"], "sid": t["sid"], "lot": t["lot"]}, ask, stop, [q["bid"], q["ask"]])
@@ -1040,7 +1042,7 @@ class FiveBot(MorningBot):
 
     def _try(self, t, now, m):
         MorningBot._try(self, t, now, m)
-        if t["st"] == "open" and not t.get("id") and not t.get("two"):      # not bought: no record is followed, the next name gets the place
+        if t["st"] == "open" and not t.get("id") and not t.get("two") and t.get("miss") != "held":      # not bought: no record is followed, the next name gets the place
             t["st"] = "miss"
 
     def _after(self, now, m, day):

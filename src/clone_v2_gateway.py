@@ -124,14 +124,14 @@ class CloneV2Gateway:
         """B244/B245/B278: read/write the server PAPER engine only; never an order route."""
         if not self.connected:
             return {"ok":False,"reason":"DISCONNECTED"}
-        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","auto/hold","morning/skip","crypto/state","crypto/settings","crypto/cmd","crypto/settings-patch","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys","delta-demo/keys-remove","delta-rules/state","delta-rules/cmd")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B677: Delta TESTNET demo; B693: Delta rules
+        if path not in ("state","open","close","edit","carry","open-option","preview-option","signals/latest","signals/journal","snapshot/boxes","snapshot/quotes","server-action","settings","snapshot/filter18","app/heartbeat","app/prefs","cards","study","auto/config","auto/status","auto/take","auto/hold","rules/hold","morning/skip","crypto/state","crypto/settings","crypto/cmd","crypto/settings-patch","delta-demo/state","delta-demo/settings","delta-demo/cmd","delta-demo/keys","delta-demo/keys-remove","delta-rules/state","delta-rules/cmd")+self._READ_ONLY_EXTRA:   # B623: crypto paper segment; B677: Delta TESTNET demo; B693: Delta rules
             raise ValueError("Unsupported paper path")
         if path in self._READ_ONLY_EXTRA and method!="GET":
             raise ValueError("Read-only server path")
         origin,key=self._origin,self._key
         if path in ("server-report","server-action","app/prefs","server-action/result","app/heartbeat"):   # B332: the heartbeat route lives at /clone-v2/app/heartbeat (not under /paper/): every slip was a 404
             url=origin+"/clone-v2/"+path
-        elif path.startswith(("crypto/","delta-demo/","delta-rules/")):   # B623: /clone-v2/crypto/...; B677: /clone-v2/delta-demo/...; B693: /clone-v2/delta-rules/...
+        elif path.startswith(("crypto/","delta-demo/","delta-rules/","rules/")):   # B623: /clone-v2/crypto/...; B677: /clone-v2/delta-demo/...; B693: /clone-v2/delta-rules/...
             url=origin+"/clone-v2/"+path
         else:
             url=origin+"/clone-v2/"+(path if path.startswith(("signals/","snapshot/","auto/","morning/")) else "paper/"+path)
@@ -398,6 +398,10 @@ class CloneV2Gateway:
     def auto_hold(self, on):
         """B710: stop the bot's new PAPER trades for today, or let it take them again."""
         return self._paper_call("POST","auto/hold",body={"on":bool(on)})
+
+    def rules_hold(self, on):
+        """B726: Home's one button: no new PAPER trade of any rule, or let them trade again."""
+        return self._paper_call("POST","rules/hold",body={"on":bool(on)})
 
     def morning_skip(self, name, on=True):
         """B667: take one name off (or back on) the ready list of the coming morning."""

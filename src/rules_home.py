@@ -57,7 +57,7 @@ def sig(v, part, opened, more=None):
     if not v:
         return None
     if part == "r_total":
-        got = [v.get("tot"), v.get("on")]
+        got = [v.get("tot"), v.get("on"), v.get("stop")]
     elif part == "r_records":
         got = [v.get("rec"), more if opened("recs") else None]
     else:
@@ -79,7 +79,7 @@ class Rules:
     # ---- pieces ----
     def chip(self, r):
         p, ft = self.p, self.ft
-        word, col, fill = ("?", p.MUTED, False) if r.get("on") is None else ("हाथ", p.GOLD, False) if r["kd"] == "hand" and r["on"] else ("चालू", p.LIVE, False) if r["on"] else ("बंद", p.GOLD, True)
+        word, col, fill = ("?", p.MUTED, False) if r.get("on") is None else ("हाथ", p.GOLD, False) if r["kd"] == "hand" and r["on"] else ("रुका", p.GOLD, True) if r.get("halt") else ("चालू", p.LIVE, False) if r["on"] else ("बंद", p.GOLD, True)
         return ft.Container(content=ft.Text(word, size=10, weight=ft.FontWeight.BOLD, color=p.BG if fill else col, no_wrap=True), bgcolor=col if fill else None, border=ft.border.all(1, col),
                             padding=ft.padding.symmetric(horizontal=5, vertical=0), border_radius=8)
 
@@ -159,7 +159,7 @@ class Rules:
         """What every part has open, the money in it, today's closed result and the whole."""
         p = self.p
         on = v.get("on") or [0, 0, 0]
-        w = (30, 62, 66, 70)
+        w, st = (30, 62, 66, 70), v.get("stop")
         rows = [p.pair(p.txt("कुल हिसाब", 15, p.ORANGE, True), p.txt("चालू: %d पेपर, %d Demo%s" % (on[0], on[1], ", %d हाथ वाला" % on[2] if on[2] else ""), 10, p.MUTED)),
                 p.cells([p.txt(" ", 10, p.MUTED)] + [p.txt(x, 10, p.MUTED) for x in ("खुले", "लगी", "आज", "कुल")], w)]
         for t in v.get("tot") or []:
@@ -169,6 +169,11 @@ class Rules:
             if t.get("bad"):
                 rows.append(p.txt("%s के %d नियम का हाल नहीं आया, जोड़ अधूरा है" % (SHORT.get(t["g"], ""), t["bad"]), 10, p.RED, True))
         rows.append(p.txt("आज = कटे सौदे • कुल = कटे और चल रहे, हर नियम की शुरुआत से", 10, p.MUTED))
+        if isinstance(st, dict) and self.a.get("halt"):   # B726: one button over every new paper trade; a server without it shows none
+            ft, on = self.ft, bool(st.get("on"))
+            rows.append(ft.Row([ft.Container(content=p.txt("सब नए सौदे रुके हैं, %s से" % when(st["at"]) if on and num(st.get("at")) else "सब नए सौदे रुके हैं" if on else "सारे नियम नए सौदे ले रहे हैं", 12, p.GOLD if on else p.MUTED, on), expand=True),
+                                ft.OutlinedButton("फिर चालू करें" if on else "सब नए सौदे रोकें", height=30, on_click=lambda e: self.a["halt"](not on), style=ft.ButtonStyle(color=p.GOLD, side=ft.BorderSide(1, p.GOLD), padding=ft.padding.symmetric(horizontal=12, vertical=0)))],
+                               spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         return self.ft.Column(rows, spacing=3)
 
     def main(self, r, now, inside):

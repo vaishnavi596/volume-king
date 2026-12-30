@@ -29,7 +29,7 @@ MOVE, EDGE, TRAIL, MIN_DAYS = 0.6, 0.80, 0.75, 2
 ENTRY_WAIT_S = 120                          # no believable price for so long after the signal bar = the day's one chance is written down as missed
 FEE = 25.0                                  # rupees per order, as everywhere in the app
 STATE_FILE, TRADES_FILE, DAYS_FILE = "one-way-state.json", "one-way-trades.jsonl", "one-way-days.jsonl"
-MISS = {"off": "बटन बंद था", "late": "सर्वर उस समय बंद था", "contract": "ऑप्शन नहीं मिला", "noquote": "ऑप्शन का भाव नहीं आया"}
+MISS = {"off": "बटन बंद था", "held": "आपने सब नए सौदे रोके थे", "late": "सर्वर उस समय बंद था", "contract": "ऑप्शन नहीं मिला", "noquote": "ऑप्शन का भाव नहीं आया"}
 
 
 # ---------------- the rule (pure) ----------------
@@ -224,6 +224,8 @@ class OneWayBot:
         k = self._contract(c, today)
         if not self.s["on"]:
             t.update(st="miss", miss="off")
+        elif self.deps.get("held") and self.deps["held"]():   # B726
+            t.update(st="miss", miss="held")
         elif now > t["dl"]:
             t.update(st="miss", miss="late")
         elif not k:
@@ -233,6 +235,10 @@ class OneWayBot:
             self.deps["want"](k["seg"], k["sid"])
 
     def _enter(self, t, now):
+        if self.deps.get("held") and self.deps["held"]():   # B726: pressed between the signal and the purchase
+            t.update(st="miss", miss="held")
+            self.save()
+            return
         q = self.deps["quote"](t["seg"], t["sid"])
         if not quote_ok(q, now, 20) or 100.0 * (q["ask"] - q["bid"]) / q["ask"] > 5.0:
             if now > t["dl"]:

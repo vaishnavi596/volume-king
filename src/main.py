@@ -12242,7 +12242,24 @@ console.log('BOT KING Lightweight Charts ready');
         bodies={"strict":old(lambda:m_.stricts(v,morning_ask_close,old=False) if v3_morning_page.strict(v) else note("यह नियम सर्वर पर नहीं चल रहा")),"oneway":one,"hold":rule_hold_body,
                 "five":old(lambda:m_.fives(v,None,False) if v3_morning_page.five(v) else note("यह नियम सर्वर पर नहीं चल रहा")),"m931":old(lambda:m_.chosen(v,morning_ask_close))}
         pages_={"c_hedge":8,"c_auto":9,"weekend":8,"g_hedge":11,"g_auto":11,"s_hedge":11,"s_auto":11,"d_sol":10,"d_eth":10,"d_btc":10,"d_gold":10}
-        return rules_home.Rules(m_,{"opened":home_open,"flip":rule_flip,"go":navigate_to,"bodies":bodies,"pages":pages_})
+        return rules_home.Rules(m_,{"halt":rules_halt_ask,"opened":home_open,"flip":rule_flip,"go":navigate_to,"bodies":bodies,"pages":pages_})
+    def rules_halt_ask(on):
+        """B726: asks once, then stops (or lets go on) every new paper trade."""
+        async def send():
+            res=await asyncio.to_thread(clone_v2_gateway.rules_hold,on)
+            if isinstance(res,dict) and res.get("on") is on:
+                v=rules_data()
+                if v:v["stop"]={"on":on,"at":res.get("at")}
+                say_="रुक गए: कोई नियम नया सौदा नहीं लेगा" if on else "फिर चालू: सारे नियम नए सौदे लेंगे"
+            else:say_="नहीं हुआ: "+str((res or {}).get("detail") or (res or {}).get("reason"))[:80]
+            page.open(ft.SnackBar(content=ft.Text(say_)))
+            desk_hosts_refresh("r_total");request_desk_refresh(True)
+        def yes(ev):
+            page.close(dlg_);page.run_task(send)
+        dlg_=ft.AlertDialog(title=txt("सारे नियमों के नए सौदे रोकें?" if on else "सारे नियम फिर चालू करें?",14,GOLD,True),
+            content=txt("शेयर, क्रिप्टो, सोना और चाँदी का कोई पेपर नियम नया सौदा नहीं लेगा, जब तक आप फिर चालू न करें। खुले सौदे अपने स्टॉप और टारगेट तक चलेंगे और रिकॉर्ड बनता रहेगा। शेयर रखो, Demo और आपके हाथ के सौदे इसमें नहीं आते।" if on else "सारे पेपर नियम अपने समय और शर्त पर फिर से नए सौदे लेने लगेंगे।",13,WHITE),
+            actions=[ft.TextButton("हाँ, रोकें" if on else "हाँ, चालू करें",on_click=yes),ft.TextButton("नहीं",on_click=lambda ev:page.close(dlg_))])
+        page.open(dlg_)
     def rules_part(name,build):
         """One card of Home by rules on its own host; a fault takes only that card."""
         def make():
