@@ -97,12 +97,22 @@ class Legs:
         self.path = os.path.join(base, LEGS_FILE)
         d = read_json(self.path)
         self.day, self.rows, self.last, self.saved = d.get("day"), d.get("n") if isinstance(d.get("n"), dict) else {}, {}, 0.0
+        self.why = d.get("why") if isinstance(d.get("why"), dict) else {}
+
+    def missed(self, name, code, now):
+        """B729: why this minute could not measure the name ("price", "hole", "quote"); each cause is counted for the day, the evening list names the commonest one."""
+        d = day_of(now)
+        if self.day != d:
+            self.day, self.rows, self.last, self.why = d, {}, {}, {}
+        if FROM_M <= minute_of(now) < TO_M:
+            w = self.why.setdefault(name, {})
+            w[code] = w.get(code, 0) + 1
 
     def note(self, name, exp, atm, legs, lot, now):
         """legs = [(strike, CE row, PE row)] of the strikes around the price (feed rows: ltp, bid, ask, vol, t). One look every five minutes counts."""
         d = day_of(now)
         if self.day != d:
-            self.day, self.rows, self.last = d, {}, {}
+            self.day, self.rows, self.last, self.why = d, {}, {}, {}
         if not (FROM_M <= minute_of(now) < TO_M) or now - self.last.get((name, exp), 0) < EVERY_S - 5:
             return False
         gaps, prem, turn, vols = [], [], 0.0, []
@@ -136,7 +146,7 @@ class Legs:
         for n, p in (plans or {}).items():
             if n in self.rows:
                 self.rows[n]["buy"] = p.get("buy")
-        write_json(self.path, {"v": 1, "day": self.day, "at": int(now), "n": self.rows})
+        write_json(self.path, {"v": 1, "day": self.day, "at": int(now), "n": self.rows, "why": self.why})
         self.saved = now
         return True
 
@@ -160,6 +170,9 @@ def make(now, for_day, data_day, names, legs, bad=(), traded=True):
             out["why"] = "data"
         elif not isinstance(r, dict) or len(r.get("g") or []) < MIN_SAMPLES or not r.get("lot"):
             out["why"] = "measure"
+            mw = ((legs or {}).get("why") or {}).get(n) if whole else None
+            if mw:   # B729
+                out["mw"] = max(sorted(mw), key=lambda k: mw[k])
         else:
             gap, cost = median(r["g"]), r["p"] * r["lot"]
             out.update(gap=round(gap, 2), prem=r["p"], lot=r["lot"], cost=int(cost), turn=r["turn"])
@@ -205,6 +218,19 @@ def evening(base, now, due, names, ready):
     except OSError:
         pass
     return doc
+
+
+MISSED = {"price": "नाम का लाइव भाव नहीं आया", "hole": "पास की किसी स्ट्राइक का CALL या PUT सूची में नहीं", "quote": "ऑप्शन का ख़रीद-बिक्री भाव नहीं आया", "data": "दिन की कैंडल अधूरी"}
+
+
+def unmeasured(doc, day):
+    """B729 (owner 31 Dec 09:19), for Home: the names of the newest list whose evening measurement did not finish, with the cause where it is known; None when there are none or the
+    list is an old one. The list itself is not touched."""
+    if not isinstance(doc, dict) or str(doc.get("for") or "") < day:
+        return None
+    rows = doc.get("rows") or {}
+    bad = [[n, MISSED.get("data" if r.get("why") == "data" else r.get("mw"))] for n, r in rows.items() if isinstance(r, dict) and r.get("why") in ("data", "measure")]
+    return {"for": doc["for"], "n": bad[:6], "all": len(bad), "of": len(rows)} if bad else None
 
 
 # ---------------- next day (gateway: the bot; runner: whose chains are read) ----------------

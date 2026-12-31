@@ -86,6 +86,17 @@ n0 = json.dumps(auto.get_config(), sort_keys=True)
 out["oneway"] = (r0["oneway"], cfg()["oneway"], cfg(oneway=False)["oneway"], ow.s["on"], cfg()["oneway"], cfg(oneway=True)["oneway"], "oneway" in auto.get_config(), json.dumps(auto.get_config(), sort_keys=True) == n0)
 ow.step()
 out["oneway_card"] = (c.get("/clone-v2/paper/cards", headers=h).json()["oneway"]["v"], ow.deps["chain"]("NIFTY"), ow.deps["regime"](time.time())["level"], ow.err)
+sh = app.state.side_share   # B729: rule 18 - the bot's own nine votes, read only; nothing while the tables are old; its own switch, its block with the cards and its row in the list of rules
+out["side70"] = (r0["side70"], cfg(side70=False)["side70"], sh.s["on"], cfg()["side70"], cfg(side70=True)["side70"], "side70" in auto.get_config(), json.dumps(auto.get_config(), sort_keys=True) == n0)
+tab = lambda ago: [json.dump({"at": time.time() - ago, "rows": {"NIFTY": r}}, open(os.path.join(base, f), "w")) for f, r in
+                   (("boxes-latest.json", {k: {"b": 3, "s": 1} for k in "TCFO"}), ("scanner-latest.json", {"5m": {"votes": []}}))]
+os.environ.update(BOTKING_BOXES_FILE=os.path.join(base, "boxes-latest.json"), BOTKING_SCANNER_FILE=os.path.join(base, "scanner-latest.json"))
+before = json.dumps(auto.state, sort_keys=True, default=str)
+tab(10); got = sh.deps["votes"]("NIFTY", time.time()); none = sh.deps["votes"]("BSE", time.time())
+tab(400); os.utime(os.path.join(base, "boxes-latest.json"), (1, 1)); os.utime(os.path.join(base, "scanner-latest.json"), (1, 1)); old = sh.deps["votes"]("NIFTY", time.time())
+sh.step(); v = c.get("/clone-v2/paper/cards", headers=h).json()
+r18 = next(r for r in v["rules"]["rows"] if r["no"] == 18)
+out["side70_card"] = ({k: got[k] for k in "TCFO"}, none, old, before == json.dumps(auto.state, sort_keys=True, default=str), v["side70"]["v"], len(v["side70"]["rows"]), sh.deps["chain"]("NIFTY"), sh.deps["chain"]("BSE"), sh.err, r18["on"], r18["nm"])
 out["files"] = sorted(f for f in os.listdir(os.path.dirname(os.environ["BOTKING_PAPER_STATE_FILE"])) if "paper" in f)
 print("OUT" + json.dumps(out))
 sys.stdout.flush()
@@ -123,6 +134,8 @@ class Gateway(unittest.TestCase):
         self.assertEqual(o["strict"], [True, True, "09:31", "CLOSED", True, "wait", 80.0, [], 0])
         self.assertIn("paper.json.strict.json", o["files"])
         self.assertEqual(o["oneway"], [True, True, False, False, False, True, False, True])
+        self.assertEqual(o["side70"], [True, False, False, False, True, False, True])
+        self.assertEqual(o["side70_card"], [{"T": 1, "C": 1, "F": 1, "O": 1}, None, None, True, 1, 4, {"2027-01-05": [25400.0]}, {}, None, True, "60-70% वाला"])
         self.assertEqual(o["oneway_card"], [1, {"2026-12-29": [25400.0], "2027-01-05": [25400.0]}, 0, None])
 
 

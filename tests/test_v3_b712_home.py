@@ -105,7 +105,7 @@ class Wiring(unittest.TestCase):
         for k in ("ab_c136", "ab_n5"):
             i = SRC.index("    %s=ft.Switch(" % k)
             self.assertIn("visible=False", SRC[i:i + 160])
-        self.assertIn('for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway")):\n                if isinstance(res.get(_k),bool):\n                    _sw.visible=True', SRC)
+        self.assertIn('for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway"),(ab_ss,"side70")):\n                if isinstance(res.get(_k),bool):\n                    _sw.visible=True', SRC)
         self.assertIn('if _sw.visible:cfg[_k]=bool(_sw.value)', SRC)
         self.assertIn("ab_on,ab_n5,ab_136,ab_c136,", SRC)
 

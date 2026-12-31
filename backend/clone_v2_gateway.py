@@ -1603,6 +1603,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         from . import morning_pick as mpick
         from . import night_five as nfive   # B712
         from . import one_way_day as oneway   # B721
+        from . import side_share as sideshare   # B729
         from . import rules_book as rbook   # B724
         from . import hold_all as holdall   # B726
     except ImportError:
@@ -1610,6 +1611,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         import morning_pick as mpick
         import night_five as nfive
         import one_way_day as oneway
+        import side_share as sideshare
         import rules_book as rbook
         import hold_all as holdall
     paper = PaperEngine(os.environ.get("BOTKING_PAPER_STATE_FILE"))
@@ -1619,7 +1621,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     paper_five = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".top5.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)   # B675: the five shares of every day, a third book for the same reason
     paper_strict = PaperEngine((os.environ["BOTKING_PAPER_STATE_FILE"] + ".strict.json") if os.environ.get("BOTKING_PAPER_STATE_FILE") else None)   # B723: the 09:31 shares that pass both conditions
     books = PaperBooks(paper, paper_m9, paper_five, paper_strict)
-    m9 = {"bot": None, "five": None, "strict": None, "ow": None}
+    m9 = {"bot": None, "five": None, "strict": None, "ow": None, "ss": None}
 
     def m9_base():
         return os.environ.get("BOTKING_PRIVATE_DIR", "/home/opc/botking-clone-v2-private")
@@ -1722,6 +1724,11 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 payload["oneway"] = m9["ow"].view()
         except Exception:
             pass
+        try:   # B729: rule 18, the separate paper line "60-70% जिस तरफ़"
+            if m9["ss"] is not None:
+                payload["side70"] = m9["ss"].view()
+        except Exception:
+            pass
         try:   # B667: the 09:31 version's page (chosen names, tomorrow's list, hedge record, paper check)
             if m9["bot"] is not None:
                 payload["morning"] = m9["bot"].view()
@@ -1773,12 +1780,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         nv = au.night_view()
         inp["main"] = {"on": au.cfg.get("enabled"), "ids": au.taken_ids() if ids is None else ids, "taps": au.tap_ids(), "orders": (orders or paper.orders())["orders"], "duel": au.state.get("duel"), "held": au.held(),
                        "l136": (au.duel() or {}).get("l136") or au._step_view(now), "names": nv.get("names"), "old4": not nv.get("five"), "why": nv.get("why"), "next": {k: (nv.get("next") or {}).get(k) for k in ("for", "names", "why")} if nv.get("next") else None,
-                       "sw": au.switches()}
-        for key, slot in (("strict", "strict"), ("five", "five"), ("m931", "bot"), ("oneway", "ow")):
+                       "sw": au.switches(), "shut": au.side_shut(now), "unm": nfive.unmeasured(auto_night5(), mpick.day_of(now))}
+        for key, slot in (("strict", "strict"), ("five", "five"), ("m931", "bot"), ("oneway", "ow"), ("side70", "ss")):
             inp[key] = m9[slot].s if m9[slot] is not None else None
         out = rbook.collect(inp, now, full)
         for r in out["rows"]:   # a line that this server does not run at all is not "on"
-            if r["k"] in ("strict", "five", "m931", "oneway") and inp.get(r["k"]) is None:
+            if r["k"] in ("strict", "five", "m931", "oneway", "side70") and inp.get(r["k"]) is None:
                 r.update(on=False, off_srv=1)
         if full:   # the report and Home's "सिर्फ़ रिकॉर्ड" list
             try:
@@ -3762,17 +3769,24 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 r = f.row(str(k[0]), str(k[1])) if f is not None and k else None
                 spot = r.get("ltp") if r and now - r.get("t", 0) <= 300 else None
                 if spot is None:
+                    leg_win["obj"].missed(n, "price", now)   # B729
                     new.update({x: w for x, w in leg_win["names"].items() if x[0] == n})
                     continue
                 for e in {p["near"], p["buy"], p["morn"]}:
                     w = mflow.atm_window_pairs(p["ks"][e], spot, lambda s_, side, _n=n, _e=e: option_contract(_n, _e, s_, side), half=1)
                     if not w:
+                        if e == p["buy"]:
+                            leg_win["obj"].missed(n, "hole", now)
                         continue
                     if e != p["near"]:
                         new[(n, e)] = (e, w[0], w[1])
                     elif n not in slow_win["names"] and n not in opt_win["names"]:
+                        if e == p["buy"]:
+                            leg_win["obj"].missed(n, "hole", now)   # B729: the 7 strikes around the price are not whole (one without its CALL or PUT), so the name has no live options at all - INFY, 30 Dec
                         continue
                     c = option_contract(n, e, w[0], "CE") or {}
+                    if e == p["buy"] and now - leg_win["obj"].last.get((n, e), 0) > 1800:
+                        leg_win["obj"].missed(n, "quote", now)
                     if leg_win["obj"].note(n, e, w[0], [(s_, m9_row(*ce), m9_row(*pe)) for s_, ce, pe in w[1]], c.get("lot"), now) and e == p["morn"] != p["near"] and m9["bot"] is not None and n not in ATM_INDEXES:
                         m9["bot"].note_spread(n, leg_win["obj"].rows[n][e]["g"][-1], now)
             except Exception:
@@ -4507,10 +4521,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         night5: Optional[bool] = None   # B712: trade only the evening's five names
         stop3: Optional[bool] = None     # B711: no new trade today after a lost 1-3-6 chain
         oneway: Optional[bool] = None    # B721: the separate paper line; it is not the main bot's setting and never reaches it
+        side70: Optional[bool] = None    # B729: rule 18, the same
     globals()['AutoConfigIn'] = AutoConfigIn
 
     def with_oneway(cfg):
-        return dict(cfg, oneway=m9["ow"].s["on"]) if m9["ow"] is not None else cfg
+        cfg = dict(cfg, oneway=m9["ow"].s["on"]) if m9["ow"] is not None else cfg
+        return dict(cfg, side70=m9["ss"].s["on"]) if m9["ss"] is not None else cfg   # B729
 
     @app.get("/clone-v2/auto/config")
     def auto_config_get(x_botking_key: Optional[str] = Header(default=None)):
@@ -4524,6 +4540,8 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             got = auto.set_config(body.enabled, body.max_day, body.max_open, [r.dict() for r in body.rules], body.carry, body.lots136, body.count136, body.night5, body.stop3)
             if m9["ow"] is not None and body.oneway is not None:
                 m9["ow"].set_on(body.oneway)
+            if m9["ss"] is not None and body.side70 is not None:
+                m9["ss"].set_on(body.side70)
             return paper_json(with_oneway(got))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
@@ -4665,10 +4683,41 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         m9["ow"] = oneway.OneWayBot(m9_base(), {"held": hold_all.on, "stock": m9_stock, "bars": ow_bars, "chain": ow_chain, "contract": option_contract, "quote": m9_row, "want": m9_want,
                                                 "trading_day": m9_trading_day, "regime": ow_regime})
 
+    _ss_ch = {"key": None, "by": {}}
+
+    def ss_chain(name):
+        """The strikes of rule 18's four names, from the contract file the gateway has open anyway: one pass a day, only the expiries that can be bought."""
+        option_contract(name, "2000-01-01", 0.0, "CE")
+        now = time.time()
+        key = (contract_cache["mtime"], mpick.day_of(now))
+        if _ss_ch["key"] != key:
+            by = mpick.contracts_of(contract_cache["data"], list(sideshare.NAMES))
+            _ss_ch.update(key=key, by={n: {e: sorted(v[e]) for e in [oneway.expiry_for(v.keys(), key[1])] if e} for n, v in by.items()})
+        return _ss_ch["by"].get(name) or {}
+
+    def ss_spot(name):
+        r = m9_stock(name)
+        return r["ltp"] if r and isinstance(r.get("ltp"), (int, float)) and r["ltp"] > 0 and time.time() - r["t"] <= 180 else None
+
+    def ss_votes(name, now):
+        """The bot's own nine votes of a name as they stand now, read and nothing else; None while the tables or the newest candle are old (the limits of the bot's own look)."""
+        age = auto_age(name)
+        if not isinstance(age, (int, float)) or age > 150:
+            return None
+        box, scan = auto_signals(name)
+        lb = (box or {}).get("last_bar")
+        if not box or (type(lb) in (int, float) and now - (lb + 60) > 300):
+            return None
+        return auto.votes_now(name, box, scan, now)
+
+    if os.environ.get("BOTKING_PAPER_POLL") == "1" and os.environ.get("BOTKING_SIDE70", "1") != "0":   # B729 (owner 31 Dec 09:19): rule 18; BOTKING_SIDE70=0 takes the whole line out
+        m9["ss"] = sideshare.SideShareBot(m9_base(), {"held": hold_all.on, "votes": ss_votes, "spot": ss_spot, "chain": ss_chain, "contract": option_contract, "quote": m9_row, "want": m9_want,
+                                                      "trading_day": m9_trading_day})
+
     def m9_loop():
         while True:
             time.sleep(1)
-            for b in (m9["bot"], m9["five"], m9["strict"], m9["ow"]):   # B675: the five a day read the morning's numbers right after the 3-times version has measured them
+            for b in (m9["bot"], m9["five"], m9["strict"], m9["ow"], m9["ss"]):   # B675: the five a day read the morning's numbers right after the 3-times version has measured them
                 try:
                     if b is not None:
                         b.step()
@@ -4743,7 +4792,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         threading.Thread(target=advice_loop, name="paper-advice", daemon=True).start()
         # B422: the OI-at-9:20 test is switched off - every run answered "Dhan token expired or data access not entitled" (rollingoption) and fed nothing to the bot
         threading.Thread(target=auto_loop, name="auto-bot", daemon=True).start()
-        if m9["bot"] is not None or m9["ow"] is not None:
+        if m9["bot"] is not None or m9["ow"] is not None or m9["ss"] is not None:
             threading.Thread(target=m9_loop, name="morning-0931", daemon=True).start()   # B667
         threading.Thread(target=auto_fast_loop, name="auto-fast", daemon=True).start()
     app.state.paper_engine = paper
@@ -4753,6 +4802,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
     app.state.five_bot, app.state.paper_five = m9["five"], paper_five   # B675
     app.state.strict_bot, app.state.paper_strict = m9["strict"], paper_strict   # B723
     app.state.oneway = m9["ow"]   # B721
+    app.state.side_share = m9["ss"]   # B729
     app.state.brain_memory = brain
     app.state.paper_poll_once = paper_poll_once
     app.state.paper_fast_once = paper_fast_once

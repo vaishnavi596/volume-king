@@ -8,6 +8,6 @@ def mark(ft, opened, color, size=26):
     return ft.Icon(I.CHEVRON_RIGHT if opened is None else I.KEYBOARD_ARROW_UP if opened else I.KEYBOARD_ARROW_DOWN, color=color, size=size)
 
 
-def button(ft, opened, color, fill):
-    """The arrow in its own little frame, for a bar that opens a part of the page."""
-    return ft.Container(content=mark(ft, opened, color, 28), width=38, height=30, alignment=ft.alignment.center, bgcolor=fill, border=ft.border.all(1, color), border_radius=8)
+def button(ft, opened, color, fill, small=False):
+    """The arrow in its own little frame, for a bar that opens a part of the page; small = for the rows of Home."""
+    return ft.Container(content=mark(ft, opened, color, 24 if small else 28), width=30 if small else 38, height=26 if small else 30, alignment=ft.alignment.center, bgcolor=fill, border=ft.border.all(1, color), border_radius=8)

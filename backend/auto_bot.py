@@ -2001,7 +2001,20 @@ class AutoBot:
             return c[1]
         w = wv_engine.apply_holds(wv_engine.flat_if_empty(wv_engine.weights_from(wv_engine.tally(wv_engine.archive_rows(self._tape_path(), day))))[0], day)   # B639: D held until 24 Dec
         self._wv_cache = (day, w)
+        self.state["wvz"] = {"d": day, "CE": sum(1 for e in w.values() if (e or {}).get("CE")), "PE": sum(1 for e in w.values() if (e or {}).get("PE"))}   # B729: how many votes count on each side today, for Home
         return w
+
+    def side_shut(self, now):
+        """B729 (owner 31 Dec 09:19), for the eye only: "CE" / "PE" when every vote of that side weighs nothing today, so that decide() can never come out on it and this bot takes no
+        such trade all day; else None. Known from the bot's first look of the day; with the old way of voting (weights off) there is nothing to say."""
+        z = self.state.get("wvz")
+        if not isinstance(z, dict) or z.get("d") != datetime.fromtimestamp(now, IST).date().isoformat() or not wv_engine.on(now) or not self.cfg.get("enabled"):
+            return None
+        return "CE" if not z.get("CE") and z.get("PE") else "PE" if not z.get("PE") and z.get("CE") else None
+
+    def votes_now(self, name, box_row, scan_row, now):
+        """B729: the nine votes of a name from its rows, exactly as the bot reads them, for the paper line that counts them with equal weight. Changes nothing."""
+        return wv_engine.row_votes(self._bx_with_d(box_leans(box_row), name), filter_confidence(scan_row)[0], self._wv_sx(name, now))
 
     def _wv_sx(self, name, now):
         """sm (sector peers' mean move) and dm (own move since the open) for the live vote."""

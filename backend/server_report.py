@@ -1505,6 +1505,14 @@ def code_text(base, now, market_open, st, dg, bk2, checks, report, orders, lines
         out.extend(_ow.report_lines(str(base)))
     except Exception as exc:
         out.append("OW|पढ़ नहीं सके (%s)" % type(exc).__name__)
+    try:   # B729: rule 18, the separate paper line "60-70% जिस तरफ़"
+        try:
+            from . import side_share as _ss
+        except ImportError:
+            import side_share as _ss
+        out.extend(_ss.report_lines(str(base)))
+    except Exception as exc:
+        out.append("SS|पढ़ नहीं सके (%s)" % type(exc).__name__)
     try:   # B623 (owner 19 Dec): crypto segment (Delta, paper only) - the crypto service's own coded lines CR/CX/CT/CF/CE
         _cs = _json(Path(base) / "crypto" / "state.json") or {}
         if _cs.get("lines"):

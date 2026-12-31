@@ -6,7 +6,8 @@ import fold_mark
 WHAT = {"main": "रात के 5 नाम • स्टॉप 7%, टारगेट 5%, 15:15 पर बंद", "strict": "0 से 5 शेयर, 3 गुना कारोबार • स्टॉप 25%, 15:14", "oneway": "NIFTY 1 लॉट, दिन में 1 सौदा, 10:16 से 14:00",
         "hold": "20 मज़बूत शेयर, ₹1 लाख • 3 महीने में बदलाव", "five": "रोज़ 5 शेयर • स्टॉप 25%, 15:14", "m931": "3 गुना कारोबार, पुराना रूप",
         "c_hedge": "LONG और SHORT साथ, औसत", "c_auto": "चारों वोट एक तरफ़ हों तभी", "weekend": "सौदा सिर्फ़ आपके दबाने पर", "g_hedge": "LONG और SHORT साथ, औसत", "g_auto": "चारों वोट एक तरफ़ हों तभी",
-        "s_hedge": "LONG और SHORT साथ, औसत", "s_auto": "चारों वोट एक तरफ़ हों तभी", "d_sol": "LONG और SHORT साथ", "d_eth": "3 + 2 औसत", "d_btc": "4 घंटे का रुझान", "d_gold": "टारगेट 2 गुना"}
+        "s_hedge": "LONG और SHORT साथ, औसत", "s_auto": "चारों वोट एक तरफ़ हों तभी", "d_sol": "LONG और SHORT साथ", "d_eth": "3 + 2 औसत", "d_btc": "4 घंटे का रुझान", "d_gold": "टारगेट 2 गुना",
+        "side70": "70% वोट जिस तरफ़ वही; 50% से नीचे, 25% या 15:14 पर बाहर"}
 SHORT = {"EQ": "शेयर ऑप्शन", "HOLD": "शेयर रखो", "CR": "क्रिप्टो", "GO": "सोना", "SI": "चाँदी", "DEMO": "Demo"}
 CARDS = (("CR", "क्रिप्टो: BTC, ETH, SOL"), ("GO", "सोना"), ("SI", "चाँदी"), ("DEMO", "Demo: नकली पैसा"))
 OLD_S = 420   # a service's file older than this is said to be old
@@ -87,7 +88,7 @@ class Rules:
     def cols(self, title, *caps):
         """A card's heading with its column names over the figures."""
         p = self.p
-        return p.cells([p.txt(title, 15, p.ORANGE, True)] + [p.txt(c, 10, p.MUTED) for c in caps] + [p.txt("", 10, p.MUTED)], (68, 70, 20))
+        return p.cells([p.txt(title, 15, p.ORANGE, True)] + [p.txt(c, 10, p.MUTED) for c in caps] + [p.txt("", 10, p.MUTED)], (66, 68, 30))
 
     def fig(self, x, cur, some=True, bold=True):
         p = self.p
@@ -99,7 +100,7 @@ class Rules:
         dem = r["g"] == "DEMO"
         name = ft.Row([p.no(r["no"]), p.txt(r["nm"], 13, p.WHITE, True), self.chip(r)], spacing=5, wrap=True, run_spacing=1, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         some = bool(r["n"] or r["d"])
-        line = p.cells([name, self.fig(r["d"], r["cur"], some, not dem), self.fig(r["t"], r["cur"], bool(r["tn"] or r["t"] or r["op"]), not dem), end or p.txt("", 10, p.MUTED)], (68, 70, 20))
+        line = p.cells([name, self.fig(r["d"], r["cur"], some, not dem), self.fig(r["t"], r["cur"], bool(r["tn"] or r["t"] or r["op"]), not dem), end or p.txt("", 10, p.MUTED)], (66, 68, 30))
         return ft.Container(content=line, on_click=tap) if tap else line
 
     def under(self, r, now):
@@ -135,7 +136,7 @@ class Rules:
                 for side, m, col in sides:
                     parts += [(side, p.NAME), (m, col), ("   ", p.MUTED)]
                 out.append(p.ctxt(parts[:-1], 11, True))
-        elif r["k"] in ("strict", "five", "m931", "oneway"):
+        elif r["k"] in ("strict", "five", "m931", "oneway", "side70"):
             for x in r["pos"]:
                 out.append(p.pair(p.txt("%s  ₹%s → ₹%s" % (x.get("s"), "%g" % x["in"] if num(x.get("in")) else "–", "%g" % x["px"] if num(x.get("px")) else "–"), 11, p.NAME, True), p.txt(money(x.get("net")), 12, p.sgn_col(x.get("net") or 0), True)))
         return out
@@ -146,7 +147,7 @@ class Rules:
         go = r["k"] if r["k"] in (self.a.get("pages") or {}) else None
         op = bool(body and self.a["opened"]("rule%d" % r["no"]))
         tap = (lambda e, k=r["no"]: self.a["flip"]("rule%d" % k)) if body else (lambda e, t=go: self.a["go"](t)) if go is not None else None
-        out = [self.head(r, fold_mark.mark(ft, None if go is not None else op, self.p.GOLD, 22) if tap else None, tap)] + self.under(r, now)
+        out = [self.head(r, fold_mark.button(ft, None if go is not None else op, self.p.GOLD, self.p.PANEL2, True) if tap else None, tap)] + self.under(dict(r, pos=[]) if op and r["k"] == "side70" else r, now)   # B729: open, its own part has every trade under its name
         if op:
             try:
                 got = body()
@@ -177,10 +178,26 @@ class Rules:
                                spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         return self.ft.Column(rows, spacing=3)
 
+    def notes(self, r):
+        """B729 (owner 31 Dec 09:19): the side this bot can't take today, and the names the evening could not measure. Both only tell; neither changes a trade."""
+        p, out = self.p, []
+        if r.get("shut") in ("CE", "PE"):
+            out.append(p.txt("आज %s बंद है, वज़न शून्य • सिर्फ़ मुख्य बोट में, बाकी नियम ले सकते हैं" % ("CALL" if r["shut"] == "CE" else "PUT"), 11, p.GOLD, True))
+        u = r.get("unm")
+        if isinstance(u, dict) and u.get("n"):
+            if u.get("all") == u.get("of"):
+                out.append(p.txt("⚠ %s की सूची: किसी नाम की शाम की नाप पूरी नहीं हुई" % day2(u.get("for")), 11, p.GOLD, True))
+            else:
+                why = next((w for _n, w in u["n"] if w), None) if len({w for _n, w in u["n"]}) == 1 else None
+                more = (u.get("all") or 0) - len(u["n"])
+                out.append(p.txt("⚠ शाम की नाप छूटी: %s • %s की सूची में गिनती नहीं हुई%s" % (", ".join(n for n, _w in u["n"]) + (" और %d" % more if more > 0 else ""), day2(u.get("for")),
+                                                                                " • कारण: " + why if why else ""), 11, p.GOLD, True))
+        return out
+
     def main(self, r, now, inside):
         """Rule 1 with the day's trades, names and the stop button (all as before) under its row."""
         hand = r.get("hand") or {}
-        out = [self.cols("शेयर", "आज", "कुल"), self.head(r)] + self.under(r, now)
+        out = [self.cols("शेयर", "आज", "कुल"), self.head(r)] + self.under(r, now) + self.notes(r)
         if hand.get("op") or hand.get("n"):
             p = self.p
             bits = (["%d खुले" % hand["op"]] if hand.get("op") else []) + (["आज %d कटे" % hand["n"]] if hand.get("n") else [])
@@ -199,7 +216,7 @@ class Rules:
         """The record-only lines, one closed line on Home; the list is asked from the server only when it is opened."""
         p, ft = self.p, self.ft
         n, op = v.get("rec") or [0, 0], bool(self.a["opened"]("recs"))
-        head = ft.Container(content=p.pair(p.txt("सिर्फ़ रिकॉर्ड, कोई सौदा नहीं", 13, p.WHITE, True), ft.Row([p.txt("शेयर %d • क्रिप्टो %d" % (n[0], n[1]), 11, p.GOLD, True), fold_mark.mark(ft, op, p.GOLD, 26)], spacing=4, tight=True)), on_click=lambda e: self.a["flip"]("recs"))
+        head = ft.Container(content=p.pair(p.txt("सिर्फ़ रिकॉर्ड, कोई सौदा नहीं", 13, p.WHITE, True), ft.Row([p.txt("शेयर %d • क्रिप्टो %d" % (n[0], n[1]), 11, p.GOLD, True), fold_mark.button(ft, op, p.GOLD, p.PANEL2, True)], spacing=4, tight=True)), on_click=lambda e: self.a["flip"]("recs"))
         if not op:
             return head
         if not recs:

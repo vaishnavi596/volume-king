@@ -15,14 +15,14 @@ KEY_V = 2
 # where each code of the long report went: a code of this report, or "long" = detail that stays in the long report and on the server
 PLACED = {
     "BK0": "BKR", "SV": "SV", "DH": "DH", "WS": "WS", "TR": "TR", "CS": "WARN", "EP": "WARN", "KC": "long", "GP": "DATA", "CV": "DATA", "W3": "WS", "PV": "WARN", "PC": "long", "TP": "TR",
-    "M9": "6", "M9T": "6", "M9S": "6", "M9D": "R", "M9L": "R", "M9R": "2 5 6", "M5": "5", "M5T": "5", "M5S": "5", "K5": "2", "K5T": "2", "K5S": "2", "OW": "3", "OWT": "3", "OWS": "3",
+    "M9": "6", "M9T": "6", "M9S": "6", "M9D": "R", "M9L": "R", "M9R": "2 5 6", "M5": "5", "M5T": "5", "M5S": "5", "K5": "2", "K5T": "2", "K5S": "2", "OW": "3", "OWT": "3", "OWS": "3", "SS": "18", "SST": "18",
     "CR": "CRS", "CX": "PX", "CT": "7 8 R", "CF": "VOTE", "CO": "long", "CG": "R55", "CW": "9 R56", "CE": "WARN", "CP": "10 12", "CL": "R", "UP": "UPD", "CH": "DATA", "TK": "DH", "ER": "ERR", "HS": "5D", "DL": "DL",
     "NT": "long", "BG": "BK", "AC": "long", "RP": "long", "BK1": "long", "BK2": "long", "Z": "long", "T": "1", "T=": "1", "L136A": "1", "L136": "1", "TB": "long", "RE": "long", "DA": "long",
     "L": "LOSS", "SH": "R38-47", "DF": "long", "DU": "long", "N5": "NM", "DC": "long", "OD": "long", "WB": "long", "RR": "long", "NN": "long", "K": "R", "R": "NO", "RF": "NO", "TG": "long",
     "X": "BX15", "M": "MK", "P": "1", "N": "long", "G": "GATE", "WV": "W", "FS": "long", "Q4": "long", "S": "RAM", "RS": "UPD", "D": "RAM", "H": "long", "BW": "long", "HX": "long", "OR": "1", "SD": "SD", "CK": "CK",
     "DY": "long", "M2": "long", "SP": "long", "DN": "long", "SR": "long",
 }
-WHY = {"T": "T", "S": "S", "E": "E", "R": "R", "H": "H", None: ""}
+WHY = {"T": "T", "S": "S", "E": "E", "R": "R", "H": "H", "V": "V", None: ""}   # B729: V = the share fell under 50% (rule 18)
 
 
 def f(x, n=2):
@@ -72,6 +72,8 @@ def rule_line(r):
         l, h, sw = r.get("l136") or {}, r.get("held"), r.get("sw") or {}
         c.append("L136 %s next%s lost%s" % ("on" if l.get("on") else "off", l.get("next", "-"), l.get("lost", "-")))
         c.append("hold %s" % (("%s %s" % (rb.hm(h["t"]).replace(":", "") if rb.num(h.get("t")) else "?", h.get("why") or "hand")) if h else "-"))
+        if r.get("shut") or r.get("unm"):   # B729: the side with no weight today, the names the evening did not measure
+            c.append("shut %s unm %s" % (r.get("shut") or "-", ",".join(n for n, _w in (r.get("unm") or {}).get("n") or []) or "-"))
         c.append("sw " + " ".join("%s%s" % (k, "+" if v else "-") for k, v in sorted(sw.items())))
     if r["k"] == "hold":
         c += ["v%s" % r.get("v"), "low " + " ".join("%s%+d%%" % (a, b) for a, b in r.get("low") or []), "top " + " ".join("%s%+d%%" % (a, b) for a, b in r.get("top") or [])]
@@ -300,7 +302,7 @@ def text(now, market_open, long_text, rules, checks, night=None):
         if h.get("op") or h.get("n"):
             out.append("1H|op%d|m%s|n%dw%d|d%s|u%s" % (h["op"], h["m"], h["n"], h["w"], f(h["d"]), f(h["u"])))
             out += [trade(t) for t in sorted((h.get("done") or []) + (h.get("pos") or []), key=lambda t: t.get("t0") or 0)]
-        for c in {"strict": ("K5",), "oneway": ("OW", "OWT")}.get(r["k"], ()):   # why it did or did not trade today
+        for c in {"strict": ("K5",), "oneway": ("OW", "OWT"), "side70": ("SS", "SST")}.get(r["k"], ()):   # why it did or did not trade today
             l = _find(L, c)
             if l and not r.get("wait"):
                 out.append(l)
