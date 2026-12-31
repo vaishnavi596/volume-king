@@ -1,6 +1,7 @@
 """B725 (owner 30 Dec 20:11 "कार्ड के रूप में", 20:55, 20:56; picture home-rules-wireframe-2026-12-30): Home by rules. Every rule that buys and sells has its own row under its
 fixed number, shares, crypto, gold, silver and Demo apart, one sum on top. Words and layout only: numbers, names and figures come ready from the server's one list
 (backend/rules_book.py, cards["rules"]); no clock but the server's, no network, no order here. An older server sends no "rules" and Home stays as it was."""
+import fold_mark
 
 WHAT = {"main": "रात के 5 नाम • स्टॉप 7%, टारगेट 5%, 15:15 पर बंद", "strict": "0 से 5 शेयर, 3 गुना कारोबार • स्टॉप 25%, 15:14", "oneway": "NIFTY 1 लॉट, दिन में 1 सौदा, 10:16 से 14:00",
         "hold": "20 मज़बूत शेयर, ₹1 लाख • 3 महीने में बदलाव", "five": "रोज़ 5 शेयर • स्टॉप 25%, 15:14", "m931": "3 गुना कारोबार, पुराना रूप",
@@ -86,19 +87,19 @@ class Rules:
     def cols(self, title, *caps):
         """A card's heading with its column names over the figures."""
         p = self.p
-        return p.cells([p.txt(title, 15, p.ORANGE, True)] + [p.txt(c, 10, p.MUTED) for c in caps] + [p.txt("", 10, p.MUTED)], (68, 72, 10))
+        return p.cells([p.txt(title, 15, p.ORANGE, True)] + [p.txt(c, 10, p.MUTED) for c in caps] + [p.txt("", 10, p.MUTED)], (68, 70, 20))
 
     def fig(self, x, cur, some=True, bold=True):
         p = self.p
         return p.txt(money(x, cur) if some else "–", 13, p.sgn_col(x) if some and num(x) and x else p.MUTED, bold)
 
-    def head(self, r, end="", tap=None):
+    def head(self, r, end=None, tap=None):
         """number, name, on / off, today, total. Today is a dash until the rule has closed something today; total until it has ever traded."""
         p, ft = self.p, self.ft
         dem = r["g"] == "DEMO"
         name = ft.Row([p.no(r["no"]), p.txt(r["nm"], 13, p.WHITE, True), self.chip(r)], spacing=5, wrap=True, run_spacing=1, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         some = bool(r["n"] or r["d"])
-        line = p.cells([name, self.fig(r["d"], r["cur"], some, not dem), self.fig(r["t"], r["cur"], bool(r["tn"] or r["t"] or r["op"]), not dem), p.txt(end, 13, p.GOLD, True)], (68, 72, 10))
+        line = p.cells([name, self.fig(r["d"], r["cur"], some, not dem), self.fig(r["t"], r["cur"], bool(r["tn"] or r["t"] or r["op"]), not dem), end or p.txt("", 10, p.MUTED)], (68, 70, 20))
         return ft.Container(content=line, on_click=tap) if tap else line
 
     def under(self, r, now):
@@ -145,7 +146,7 @@ class Rules:
         go = r["k"] if r["k"] in (self.a.get("pages") or {}) else None
         op = bool(body and self.a["opened"]("rule%d" % r["no"]))
         tap = (lambda e, k=r["no"]: self.a["flip"]("rule%d" % k)) if body else (lambda e, t=go: self.a["go"](t)) if go is not None else None
-        out = [self.head(r, "" if not tap else "›" if go is not None else "▴" if op else "▾", tap)] + self.under(r, now)
+        out = [self.head(r, fold_mark.mark(ft, None if go is not None else op, self.p.GOLD, 22) if tap else None, tap)] + self.under(r, now)
         if op:
             try:
                 got = body()
@@ -198,7 +199,7 @@ class Rules:
         """The record-only lines, one closed line on Home; the list is asked from the server only when it is opened."""
         p, ft = self.p, self.ft
         n, op = v.get("rec") or [0, 0], bool(self.a["opened"]("recs"))
-        head = ft.Container(content=p.pair(p.txt("सिर्फ़ रिकॉर्ड, कोई सौदा नहीं", 13, p.WHITE, True), p.txt("शेयर %d • क्रिप्टो %d  %s" % (n[0], n[1], "▴" if op else "▾"), 11, p.GOLD, True)), on_click=lambda e: self.a["flip"]("recs"))
+        head = ft.Container(content=p.pair(p.txt("सिर्फ़ रिकॉर्ड, कोई सौदा नहीं", 13, p.WHITE, True), ft.Row([p.txt("शेयर %d • क्रिप्टो %d" % (n[0], n[1]), 11, p.GOLD, True), fold_mark.mark(ft, op, p.GOLD, 26)], spacing=4, tight=True)), on_click=lambda e: self.a["flip"]("recs"))
         if not op:
             return head
         if not recs:

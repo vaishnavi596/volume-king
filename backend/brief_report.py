@@ -198,14 +198,14 @@ def server_lines(L, checks):
             return None
         g = lambda rx: _g(re.search(rx, first("CR")))
         e = [l for l in L if l.startswith("CE|")]
-        return j("CRS", s[1], "on" if s[2] == "चालू" else s[2], "rss%s free%s" % (g(r"rss (\d+)"), g(r"free (\d+)")), "pause" + g(r"pause (\d+)"), "gap" + g(r"gap (\d+min/\d+)"), "feed" + g(r"feed ([^|\s]+)"), "err" + g(r"err (\d+)"), "age" + g(r"age ([^|\s]+)")) + (
+        return j("CRS", s[1], "on" if s[2] == "चालू" else s[2], "rss%s free%s" % (g(r"rss (\d+)"), g(r"free (\d+)")), "low" + g(r"pause (\d+)"), "gap" + g(r"gap (\d+min/\d+)"), "feed" + g(r"feed ([^|\s]+)"), "err" + g(r"err (\d+)"), "age" + g(r"age ([^|\s]+)")) + (
             "\n" + "\n".join(e) if e else "")
 
     def bk():
         s = _find(L, "BG", r"BG\|([^|]*)\|([^|]*)\|([^|]*)")
         x = _find(L, "BG", r"ok(\d+)\|fail(\d+)\|held(\d+)\|miss(\d+)")
         m = [w for w in first("BG").split("|")[-1].split(",") if re.match(r"(M:|H:)|.*\.json", w)]
-        return s and j("BK", "%s %s" % (_g(s, 2), _g(s)), x and "files%s fail%s held%s miss%s" % (_g(x), _g(x, 2), _g(x, 3), _g(x, 4)), ",".join(m)[:120])
+        return s and j("BK", "%s %s" % (_g(s, 2), _g(s)), x and "files%s fail%s held%s miss%s" % (_g(x), _g(x, 2), _g(x, 3), _g(x, 4)), ",".join(m)[:600])   # B728: was 120 - every missing file by its name
 
     def upd():
         s = first("UP")

@@ -146,7 +146,7 @@ def summary(ft, c, txt, snap, opened, tap, no=None):
         out.append(txt(say, 11, c["GOLD"] if snap.get("err") else c["MUTED"]))
     if have:
         more = "बंद करें ▴" if opened else "पूरे %d शेयर देखें ▾" % len(rows) if rows else "चुने हुए नाम देखें ▾" if snap.get("wait") else "कैसे चुनते हैं ▾"
-        out.append(txt(more, 11, c["GOLD"], True))
+        out.append(txt(more, 13, c["GOLD"], True))
     return ft.Container(content=ft.Column(out, spacing=3), on_click=tap if have else None)
 
 

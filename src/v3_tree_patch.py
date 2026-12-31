@@ -7,8 +7,8 @@ are always refreshed so a button never keeps an old trade's id. Pure Python: wor
 """
 SINGLE = ("content", "title", "subtitle", "leading", "trailing")
 LISTS = ("controls",)
-VALUES = ("value", "text", "color", "size", "weight", "bgcolor", "visible", "icon", "icon_color", "tooltip", "disabled", "opacity",
-          "border", "expand")   # B663: the card frame (profit / loss colour) and the ▲▼ strip lengths stayed at their first paint
+VALUES = ("value", "text", "color", "size", "weight", "bgcolor", "visible", "icon", "name", "icon_color", "tooltip", "disabled", "opacity",
+          "border", "expand")   # B663: the card frame (profit / loss colour) and the ▲▼ strip lengths stayed at their first paint; B728: name = which picture an ft.Icon shows
 HANDLERS = ("on_click", "on_change", "data")
 
 

@@ -5,6 +5,7 @@ direction, each coin's LONG | SHORT ladder of the main track, closed trades fold
 Buttons: START / STOP / close all (paper, with a confirm). The live part repaints in place every 10 s; the settings fold is built once."""
 import asyncio
 import time
+import fold_mark
 
 TRACK_NAMES = {"anmol_stop": "Anmol • स्टॉप के साथ", "anmol_nostop": "Anmol • बिना स्टॉप", "anmol_guard": "Anmol • ट्रेंड गार्ड", "safe30_stop": "30% सुरक्षित • -35% स्टॉप", "safe30_nostop": "30% सुरक्षित • बिना स्टॉप", "filter_bot": "फ़िल्टर बोट (4 वर्ग)"}
 MODE_NAMES = {"FULL": "पूरा", "LIGHT": "हल्का (NSE समय)", "LOW": "कम RAM • भाव चालू", "PAUSED": "कम RAM • भाव चालू", "RESUME": "फिर शुरू", "START": "शुरू हो रहा"}
@@ -86,6 +87,32 @@ def range_safe(x, cf, maint=0.005):
         q, cost, mg, last = q + m * lev / trig, cost + m * lev, mg + m, trig
     a = cost / q
     return (a * q - mg) / ((1 - maint) * q) < 100 - x
+
+
+def liq_kind(x, cf, maint=0.005):
+    """B728 (31 Dec 06:30: ETH and BTC SHORT were cut by liq at 15x, the page had warned of silver only): (kind, liq % from the first price).
+    "all" = even with every average filled liq comes before the stop; "held" = only when the trend guard holds the averages back (the first ones
+    are in, the rest never come); None = the stop comes first. The averages' real distance counts, not the one the range button would set."""
+    try:
+        lev, base, am, mult, n = float(cf["lev"]), float(cf["base"]), float(cf["avg"]), float(cf["mult"]), int(float(cf["max_avg"]))
+        st = [float(y) for y in cf.get("steps") or []] if x == float(cf.get("stop_pct") or 0) else []
+    except (KeyError, TypeError, ValueError):
+        return None, 0
+    q, cost, mg, last, away = base * lev / 100.0, base * lev, base, 100.0, []
+    for i in range(n + 1):
+        away.append(100 - max(0.0, (cost - mg) / ((1 - maint) * q)))
+        if i == n:
+            break
+        last *= 1 - (st[min(i, len(st) - 1)] if st else x / (n + 0.5)) / 100
+        if 100 - last >= min(x, away[-1]):   # the stop or liq is there before this average
+            break
+        m = am * mult ** i
+        q, cost, mg = q + m * lev / last, cost + m * lev, mg + m
+    if away[-1] <= x:
+        return "all", away[-1]
+    return ("held", min(away)) if cf.get("guard") and min(away) <= x else (None, away[-1])
+
+
 HEDGE = ["anmol_stop", "anmol_nostop", "anmol_guard", "safe30_stop", "safe30_nostop"]
 
 
@@ -538,7 +565,7 @@ class CryptoPanel:
         top = ft.Row([ft.Row([self.t(r["coin"] + ("" if on else " (बंद)"), 15, None, True), self.price_text(r["coin"], r.get("px"), pa, 15), self.t(chs, 12, g(ch or 0)),
                               self.t("%s%s" % ({"UP": "ऊपर", "DOWN": "नीचे", "RANGE": "दायरा"}.get(ln, ln), " ✱" if r.get("strong") else ""), 12, lc, True)],
                              spacing=6, wrap=True, run_spacing=0, expand=True),
-                      self.t(_m(nl + ns), 14, g(nl + ns), True), self.t("▾" if opened else "›", 16, c["GOLD"], True)], spacing=6)
+                      self.t(_m(nl + ns), 14, g(nl + ns), True), fold_mark.mark(ft, opened or None, c["GOLD"], 26)], spacing=6)
         own = "$%s • %sx" % (_f(cf.get("base"), 0), cf.get("lev", "—")) if view == "filter_bot" else ""
         if view == "filter_bot" and not any((sides.get(x) or {}).get("open") for x in ("L", "S")):
             sl = [self.t("LONG / SHORT खाली • संकेत का इंतज़ार • " + own, 12, c["MUTED"])]   # one line while the auto bot has nothing open
@@ -595,10 +622,13 @@ class CryptoPanel:
         for s, name in (("L", "LONG"), ("S", "SHORT")):
             cf = self.ccfg(self.state or {}, r["coin"], view, s) or {}
             x = float(cf.get("stop_pct") or 0)
-            if x and not range_safe(x, cf):
-                warn.append(("liq", str(cf.get("lev")), x, max([y for y in RANGES if range_safe(y, cf)] or [0]), r["coin"], name))
-                continue
             d = sides.get(s) or {}
+            if not d.get("open") and self.pol_side(r, s).get("on"):
+                continue   # B728: this side's next trade goes by the new rule, whose stop always comes before liq
+            kind = liq_kind(x, cf)[0] if x else None
+            if kind:
+                warn.append(("liq" if kind == "all" else "held", str(cf.get("lev")), x, max([y for y in RANGES if not liq_kind(y, cf)[0]] or [0]), r["coin"], name))
+                continue
             if not (x and x <= 10 and d.get("open")):
                 continue
             try:
@@ -621,8 +651,16 @@ class CryptoPanel:
                 groups.setdefault((kind, lev, x, safe), {}).setdefault(coin, []).append(name)
         if not groups:
             return []
-        out = []
+        out, held = [], [(k, w) for k, w in groups.items() if k[0] == "held"]
+        if held:   # B728: one line for all of them, and under it what is open now
+            out.append(self.t("⚠ औसत रुक जाएँ तो liq स्टॉप से पहले: " + " • ".join("%s %sx/%g%%" % (", ".join(k + ("" if len(v) == 2 else " " + v[0]) for k, v in w.items()), key[1], key[2]) for key, w in held), 13, c["GOLD"], True))
+            out.append(self.t("तेज़ चाल में गार्ड औसत रोकता है, तब सौदा स्टॉप पर नहीं, liq पर कटता है • लीवरेज कम करें या नया नियम लगाएँ", 12, c["MUTED"]))
+            now = sorted((w for r in rows for w in self.liq_now(st, r, view) if any(w[1] in v.get(r["coin"], ()) for _k, v in held)), key=lambda w: w[4])[:2]
+            if now:   # the two nearest to it
+                out.append(self.t("सबसे पास: " + " • ".join("%s %s liq %s (%.1f%% दूर), स्टॉप %s" % (a, b, _px(lq), far, _px(sp)) for a, b, lq, sp, far in now), 12, c["GOLD"]))
         for (kind, lev, x, safe), who in groups.items():
+            if kind == "held":
+                continue
             both = all(len(v) == 2 for v in who.values())
             names = ("सभी %d कॉइन" % len(who)) if (both and len(who) == len(rows) and len(who) > 1) else ", ".join(k + ("" if len(v) == 2 else " " + v[0]) for k, v in who.items())
             if kind == "liq":
@@ -632,6 +670,20 @@ class CryptoPanel:
                 out.append(self.t("⚠ %s: बड़ी चाल, रेंज %g%% छोटी है" % (names, x), 13, c["GOLD"], True))
                 out.append(self.t("स्टॉप जल्दी लग सकता है • हमारी 2 साल की परख में चौड़ी रेंज से हर कॉइन में फ़ायदा नहीं हुआ • बदलना हो तो कॉइन टैप करें", 12, c["MUTED"]))
         return [ft.Container(content=ft.Column(out, spacing=1), bgcolor=c["PANEL"], border_radius=8, padding=8, border=ft.border.all(1.5, c["GOLD"]))]
+
+    def liq_now(self, st, r, view):
+        """B728: [(coin, side, liq, stop, % away)] of the open sides whose liq, as they stand now, comes before their stop."""
+        out = []
+        for s, name in (("L", "LONG"), ("S", "SHORT")):
+            d = self.sides_of(r, view).get(s) or {}
+            try:
+                x = float((self.ccfg(st, r["coin"], view, s) or {}).get("stop_pct") or 0)
+                lq, stop = float(d["liq"]), float(d["first"]) * (1 - x / 100 if s == "L" else 1 + x / 100)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if d.get("open") and x and (lq >= stop if s == "L" else lq <= stop):
+                out.append((r["coin"], name, lq, stop, float(d["liq_pct"]) if d.get("liq_pct") is not None else 99.0))
+        return out
 
     def track_words(self, st, coin, cf):
         k = (cf or {}).get("track")
@@ -708,7 +760,7 @@ class CryptoPanel:
             pr = self.ccfg(st, r["coin"], view, s) or {}
             sp = float(pr.get("stop_pct") or 0) if view == "mine" else 0
             if view != "mine":   # B713: the own bot's averages stand in the boxes below, counted from the last real fill; the old line and its 25 % / 35 % marks said other prices
-                body += self.ladder_lines(d, bool(sp and not range_safe(sp, pr)), sp)
+                body += self.ladder_lines(d, bool(sp and liq_kind(sp, pr)[0]), sp)
             if view != "filter_bot":
                 body.append(self.avg_boxes(d, s, r.get("px"), view, st, r["coin"]))
             out.append(ft.Container(content=ft.Column(body, spacing=2), padding=6, border_radius=6, bgcolor=c["PANEL2"]))
@@ -1227,7 +1279,7 @@ class CryptoPanel:
                     fields[sd] = fs
                     chips = []
                     for x in RANGES:   # B660: green = safe at this leverage, red = liquidation before the stop
-                        ok = range_safe(x, one)
+                        ok = not liq_kind(x, one)[0]
                         on = int(one.get("range") or 0) == x
                         chips.append(ft.Container(content=self.t("%d%%" % x, 13, c["BG"] if on else (c["GREEN"] if ok else c["RED"]), True),
                                                   bgcolor=(c["GREEN"] if ok else c["RED"]) if on else c["PANEL2"], border_radius=12,
@@ -1237,7 +1289,7 @@ class CryptoPanel:
                     capline = self.t("सारे %s औसत भरने पर इस तरफ़ $%s (करीब ₹%s) लगेंगे • %sx" % (one.get("max_avg", "—"), _f(cap, 0),
                                                                                             "{:,}".format(int(round((cap or 0) * INR, -2))), one.get("lev", "—")), 12, c["MUTED"])
                     parts.append(ft.Container(content=ft.Column([self.t("%s की सेटिंग" % name, 13, col, True),
-                                                                 self.t("रेंज (स्टॉप %) • हरा = इस लीवरेज पर सुरक्षित, लाल = स्टॉप से पहले liq", 12, c["MUTED"]),
+                                                                 self.t("रेंज (स्टॉप %) • हरा = इस लीवरेज पर सुरक्षित, लाल = liq स्टॉप से पहले आ सकता है", 12, c["MUTED"]),
                                                                  ft.Row(chips, wrap=True, spacing=4, run_spacing=4), capline,
                                                                  grid(list(fs.values()))], spacing=8),
                                               padding=ft.padding.only(top=6)))
@@ -1702,8 +1754,9 @@ class CryptoPanel:
             text += "\n\n⚠ भाव पहले ही %.1f%% उल्टा है: बदलते ही यह सौदा स्टॉप पर बंद हो जाएगा।" % abs(mv)
         elif d.get("open"):
             text += "\n\nचलता सौदा: लगे हुए औसत वैसे ही रहेंगे, बाकी नए फ़ासले पर।"
-        if not range_safe(x, cur):
-            text += "\n\n⚠ %sx पर liquidation स्टॉप से पहले आएगा। लीवरेज कम करें।" % cur.get("lev")
+        kind = liq_kind(x, cur)[0]
+        if kind:
+            text += "\n\n⚠ %sx पर %sliquidation स्टॉप से पहले आएगा। लीवरेज कम करें।" % (cur.get("lev"), "" if kind == "all" else "औसत रुक जाएँ तो ")
         self.confirm(text, lambda: self.page.run_task(self.save_coin, key, {side: cur}))
 
     def ask_coin_save(self, key):

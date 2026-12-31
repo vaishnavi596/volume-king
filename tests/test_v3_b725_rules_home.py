@@ -45,7 +45,7 @@ class Numbers(unittest.TestCase):
     def test_records_have_their_own_numbers(self):
         v = rh.data(cards())
         u, acts = ui()
-        self.assertIn("शेयर 52 • क्रिप्टो 12  ▾", u.records(v, None).text())
+        self.assertIn("शेयर 52 • क्रिप्टो 12 | KEYBOARD_ARROW_DOWN", u.records(v, None).text())
         u, _ = ui(("recs",))
         self.assertIn("सूची आ रही है", u.records(v, None, True).text())
         t = u.records(v, rb.records({}, NOW, None, {"I": [3, 0, -5587]}, "")).text()

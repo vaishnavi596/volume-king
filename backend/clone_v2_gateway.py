@@ -3180,7 +3180,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         # app asks "health" without fresh=1 (22 builds on 17 Dec came from the Doctor, 2 from the owner's button); the button asks fresh=1.
         _reuse = int(os.environ.get("BOTKING_REPORT_REUSE_S", "600")) if (kind == "health" and (_light or (not fresh and regular_session_now()))) else 60
         fresh = job["out"] is not None and time.time() - job["at"] < _reuse
-        low_ram = False
+        low_ram, _av = False, None
         try:   # B577: below ~50 MB free a forked report child (+190 MB) risks the OOM killer / 504; keep the last report (max 10 min old) instead
             _av = next(int(l.split()[1]) // 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable:"))
             # B607 (owner 17 Dec): in market hours keep 250 MB free - the 11:58 report build took free RAM down to 38 MB
@@ -3190,6 +3190,12 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             low_ram = False
         if low_ram and not job["running"]:
             return paper_json(dict(job["out"], note="पुरानी रिपोर्ट (RAM कम, नई नहीं बनी)"))
+        # B728 (31 Dec): a full build takes 150-170 MB, and the guard above only worked with a report of the last 10 minutes at hand - the first press
+        # of the day built it whatever was free. In market hours that press now waits too, and says why.
+        if not fresh and not job["running"] and kind in ("brief", "code", "market", "orders") and regular_session_now():
+            _need = int(os.environ.get("BOTKING_REPORT_FIRST_AV_MB", "230"))
+            if _av is not None and _av < _need:
+                return paper_json({"kind": kind, "text": "", "wait": "LOW_RAM", "free": _av, "need": _need, "reason": "सर्वर की मेमोरी अभी कम है (खाली %d MB, चाहिए %d) • सौदों पर असर न हो, इसलिए रिपोर्ट नहीं बनाई • 2-3 मिनट बाद फिर दबाएँ" % (_av, _need)})
         if not fresh and not job["running"]:
             job["running"] = True
 

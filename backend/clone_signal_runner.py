@@ -651,6 +651,19 @@ def oi_morning_step(ledger, out, now, field="oi_lean", book_key="oi_morning", st
     return ledger
 
 
+def closed_lean(old, new):
+    """B728 (owner's copy of 31 Dec 08:24: BANKNIFTY "O —"): a reading of the closed hours without a direction no longer wipes the last good one from the
+    screen. The good one stays with its own time; the plain reading rides along under "flat" and open_lean() puts it back, so nothing of this
+    reaches a vote of the open market."""
+    if type(new.get("bullish")) in (int, float) or not isinstance(old, dict) or type(old.get("bullish")) not in (int, float):
+        return new
+    return dict({k: v for k, v in old.items() if k != "flat"}, flat=new)
+
+
+def open_lean(v):
+    return v["flat"] if isinstance(v, dict) and isinstance(v.get("flat"), dict) else v
+
+
 def cycle(key, now, minute_index, previous):
     out = {"generated_utc": datetime.fromtimestamp(now, timezone.utc).isoformat(),
            "market_open": bool(regular_equity_hours(datetime.fromtimestamp(now, timezone.utc))),
@@ -670,8 +683,10 @@ def cycle(key, now, minute_index, previous):
                 except Exception:
                     snap = None
                 if snap:
-                    out.setdefault("oi_lean", {})[s_] = dict(snap, t=int(now), closed=True)
+                    out.setdefault("oi_lean", {})[s_] = closed_lean(carried.get(s_), dict(snap, t=int(now), closed=True))
         return out
+    if (previous or {}).get("oi_lean"):   # B728: what the closed hours kept for the eye goes back to the plain reading before the open market uses it
+        previous = dict(previous, oi_lean={k: open_lean(v) for k, v in previous["oi_lean"].items()})
     try:
         quotes = post("/clone-v2/market/quotes", {"symbols": list(SYMBOLS)}, key).get("quotes", {})
     except Exception as exc:   # B556: the quote lane's own table stands in; before, one refused call skipped the whole minute
@@ -1653,6 +1668,12 @@ def oi_result_apply(box_state, name, snap, fresh_chain, now):
     return False
 
 
+def o_flat(name, lean):
+    """B728: True when the last reading did come but had no direction (equal, or a change too small)."""
+    why = lean.get("reason") if isinstance(lean, dict) and type(lean.get("bullish")) not in (int, float) else (BOX_STATE.get("oi_why") or {}).get(name)
+    return str(why or "").startswith("OI")
+
+
 def oi_why_code(reason):
     """B557: a 2-4 letter code for why a chain gave no O lean (shown in the short report next to the name)."""
     r = str(reason or "no chain")
@@ -1959,7 +1980,7 @@ def slow_pass_turn(key, job, now, stats):
             t = int(now) if which == "e" else int(last_close_end(now) or now)   # a morning read shows the last close, so it carries that time
             BOX_STATE["chains"][name] = {"t": t, "expiry": snap.get("expiry"), "metrics": sink["metrics"]}
             if which == "e":
-                oi_result_apply(BOX_STATE, name, snap, True, now)
+                oi_result_apply(BOX_STATE, name, snap, False, now)   # B728: closed market - no direction now keeps the last good one (an O from an earlier session never votes, B557)
             chains_save()
         stats["ok"] += 1
         return "ok"
@@ -2826,6 +2847,8 @@ def box_publish(now):
         if lo:   # B572: live O wins while it is fresh; the chain's PCR stays; "src" says where the lean came from
             row["O"] = {"b": lo["bullish"], "s": lo["bearish"], "expiry": lo.get("expiry"), "pcr": (o or {}).get("pcr") if isinstance(o, dict) else None,
                         "t": lo["t"], "src": "live"}
+        if not row.get("O") and o_flat(name, oi.get(name)):
+            row["oeq"] = 1   # B728: display only - the phone says "O बराबर", not "no data"; no vote reads it
         rows[name] = row
     if market_open and market_flow is not None:   # B401: "where did the money go" recorder (shadow; never trades)
         try:

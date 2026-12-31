@@ -2,6 +2,7 @@
 
 Home after 09:31: a thin market line, today's chosen names, the hedge record, how the paper check stands, and the ready list for the next morning.
 The server does everything; this file only turns the "morning" part of the cards answer into controls. No clock, no network, no order here."""
+import fold_mark
 
 
 LATE_LINES, LATE_FROM, LATE_TEXT = ("s", "s2", "f2", "m4", "m6", "p", "q", "lk", "x", "f"), 1798396200, "28 दिसं से"   # B688: lines whose first day is Monday 28 Dec 2026 (00:00 IST, against the server's own time in the block)
@@ -531,7 +532,7 @@ class Page:
     def line(self, n, title, value, col, on_click, opened=None):
         """One thing of Home in one line; a tap opens it."""
         ft = self.ft
-        end = self.txt("›" if opened is None else "▴" if opened else "▾", 13, self.GOLD, True)
+        end = fold_mark.mark(ft, opened, self.GOLD, 24)
         t = self.txt(title, 13, self.WHITE, True)
         return ft.Container(content=ft.Row([self.no(n), ft.Container(content=t, expand=True), self.txt(value, 13, col, True), end], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                             bgcolor=self.PANEL2, padding=ft.padding.symmetric(horizontal=8, vertical=6), border_radius=8, border=ft.border.all(1, self.BORDER), on_click=on_click)

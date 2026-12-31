@@ -43,7 +43,7 @@ def texts(x, out):
 def strip(hb, cache=None, last=None):
     ran = []
     ns = {"ft": FT, "txt": C, "doctor_status_text": lambda: ("6 सावधानी", "G"), "doctor_cache": cache if cache is not None else {}, "prefs": {"doctor_last": last},
-          "doctor_sum": ds, "paper_hb_cache": hb, "GOLD": "gold", "GREEN": "green", "RED": "red", "MUTED": "muted", "WHITE": "white", "PANEL2": "p", "one_way_on": lambda: False, "rules_on": lambda: False, "morning_ui": lambda: types.SimpleNamespace(no=lambda n: C(str(n))), "desk_host": lambda n, f: f(),
+          "doctor_sum": ds, "paper_hb_cache": hb, "GOLD": "gold", "GREEN": "green", "RED": "red", "MUTED": "muted", "WHITE": "white", "PANEL2": "p", "one_way_on": lambda: False, "rules_on": lambda: False, "fold_mark": types.SimpleNamespace(mark=lambda ft, op, col, size: C("▴" if op else "▾")), "morning_ui": lambda: types.SimpleNamespace(no=lambda n: C(str(n))), "desk_host": lambda n, f: f(),
           "desk_hosts_refresh": lambda *a: ran.append("draw"), "doctor_scan": None, "page": types.SimpleNamespace(run_task=lambda f: ran.append("scan"))}
     exec(BODY, ns)
     box = ns["doctor_home_strip"]()

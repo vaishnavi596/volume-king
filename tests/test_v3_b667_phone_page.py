@@ -31,7 +31,15 @@ class C:
         return " | ".join(out)
 
 
+class Names:
+    """ft.Icons: every picture is its own name"""
+    def __getattr__(self, k):
+        return k
+
+
 class FT:
+    Icons = Names()
+
     def __getattr__(self, k):
         return C if k[:1].isupper() and k not in ("FontWeight", "MainAxisAlignment", "CrossAxisAlignment") else NS()
 

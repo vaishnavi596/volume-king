@@ -6,6 +6,7 @@ built when it is opened, so the page stays light; changing the coin shuts what w
 import crypto_page
 import delta_demo_page
 import delta_rules_page
+import fold_mark
 import rule_list
 from crypto_page import CryptoPanel, METALS, _f, _m, _px
 
@@ -165,8 +166,8 @@ class OnePanel(CryptoPanel):
         """A folded part, built only while it is open."""
         ft, c = self.ft, self.c
         op = force or self.is_open(key)
-        head = ft.Container(content=self.row([self.t(title, 13, c["WHITE"], True)], [self.t(small, 11, c["MUTED"]), self.t("▴" if op else "▾", 13, c["GOLD"], True)]), on_click=lambda e: self.flip(key),
-                            padding=ft.padding.symmetric(horizontal=8, vertical=6), bgcolor=c["PANEL2"], border_radius=8)
+        head = ft.Container(content=self.row([self.t(title, 13, c["WHITE"], True)], [self.t(small, 11, c["MUTED"]), fold_mark.button(ft, op, c["GOLD"], c["PANEL"])]), on_click=lambda e: self.flip(key),
+                            padding=ft.padding.only(left=8, right=5, top=4, bottom=4), bgcolor=c["PANEL2"], border_radius=8)
         if not op:
             return head
         try:
@@ -295,7 +296,7 @@ class OnePanel(CryptoPanel):
         ft, c, k = self.ft, self.c, self.coin()
         no = RULE[k][2] if k else None
         badge = ft.Container(content=self.t("DEMO", 11, c["BG"], True), bgcolor=c["WHITE"], border_radius=6, padding=ft.padding.symmetric(horizontal=6, vertical=1))
-        arrow = self.t("▴" if self.is_open("demo") else "▾", 13, c["GOLD"], True)
+        arrow = fold_mark.button(ft, self.is_open("demo"), c["GOLD"], c["PANEL"])
         if k == "SILVER":
             rows = [self.row([badge, self.t("चाँदी का Demo नहीं है", 12, c["MUTED"])], [])]
         elif k is None:

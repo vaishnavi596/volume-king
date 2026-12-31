@@ -60,6 +60,7 @@ import v3_link_words
 import v3_vote_words   # B720
 import v3_one_way   # B721
 import rules_home   # B725
+import fold_mark   # B728
 import v3_page_nav
 import v3_server_candles
 import v3_capital
@@ -2545,6 +2546,8 @@ def app_main(page:ft.Page):
                 cards.append(chip(k+" ▲"+str(round(e["b"]))+" ▼"+str(round(e["s"]))+tag,CALL if e["b"]>e["s"] else PUT if e["s"]>e["b"] else MUTED))   # B620 (owner 18 Dec): ▲ = CE side %, ▼ = PE side %
             else:
                 reason={"T":"कैंडल वोट नहीं","C":"कैंडल कम","F":"फ़्यूचर्स नहीं","O":"ऑप्शन चेन नहीं"}[k]
+                if k=="O" and row.get("oeq"):   # B728
+                    cards.append(chip("O बराबर • कोई साफ़ दिशा नहीं",MUTED));continue
                 if k in ("T","C") and (row.get("why") or {}).get(k):reason=str(row["why"][k])[:22]
                 cards.append(chip(k+" खाली • "+reason,MUTED))
         m=row.get("M") or {};a=m.get("h30") if isinstance(m,dict) else None
@@ -3776,7 +3779,7 @@ def app_main(page:ft.Page):
             if type(b_) in (int,float) and type(s_) in (int,float):
                 have+=1
                 parts.append(("▲%d  "%round(b_),CALL) if b_>s_ else ("▼%d  "%round(s_),PUT) if s_>b_ else ("50/50  ",MUTED))
-            else:parts.append(("—  ",MUTED))
+            else:parts.append(("बराबर  " if k=="O" and row.get("oeq") else "—  ",MUTED))   # B728: read, but both sides are equal or barely moved - not a missing reading
         v_=row.get("V") or {}
         said=v_.get("d") not in (1,-1) and undecided_text(sym,v_.get("p")).endswith("डेटा")   # B713: "3/4 डेटा" already stands on this card
         return ft.Row([ft.Container(content=ctxt(parts,12,True),expand=True),*([] if said else [txt("%d/4 बॉक्स"%have,11,MUTED)])],spacing=4)
@@ -3794,7 +3797,7 @@ def app_main(page:ft.Page):
         nt,w,net=r.get("n"),r.get("w"),r.get("net")
         left=[txt("%d सौदे, %s जीते"%(nt,w if w is not None else "—"),11,MUTED),pl_txt(net or 0,12)] if isinstance(nt,int) and nt>0 else [txt("अभी कोई सौदा नहीं",11,MUTED)]
         on=(sym in watch_full) if opened is None else opened
-        return ft.Row(left+[ft.Container(expand=True),ft.Container(content=txt("कम ▴" if on else "पूरा ▾",11,GOLD,True),padding=ft.padding.symmetric(horizontal=8,vertical=2),on_click=lambda e,s_=sym:(flip or watch_flip)(s_))],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        return ft.Row(left+[ft.Container(expand=True),ft.Container(content=txt("कम ▴" if on else "पूरा ▾",13,GOLD,True),padding=ft.padding.symmetric(horizontal=8,vertical=6),on_click=lambda e,s_=sym:(flip or watch_flip)(s_))],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER)
     def watch_boxes(sym):
         return five_engine_chips(sym,display_timeframe="1m") if (sym in watch_full or not prefs.get("compact_watch",True)) else watch_box_line(sym)
     def watch_body(sym):
@@ -3883,10 +3886,11 @@ def app_main(page:ft.Page):
         text="%d/%d सर्वर से जुड़े • %d पर बोट-वोट"%(len(names)-len(absent),len(names),voted)   # B663: one short line; the names open with a tap
         if absent:text+=" • पंक्ति नहीं: "+", ".join(absent[:3])+(" +%d"%(len(absent)-3) if len(absent)>3 else "")
         opened=bool(desk_cache.get("cover_more"))
-        if novote:text+=" • %d पर नहीं %s"%(len(novote),"▴" if opened else "▾")
+        if novote:text+=" • %d पर नहीं"%len(novote)
         def flip(e):
             desk_cache["cover_more"]=not desk_cache.get("cover_more");fill_watch()
-        lines=[txt(text,11,GOLD if absent else MUTED,bool(absent))]
+        _l0=txt(text,11,GOLD if absent else MUTED,bool(absent))
+        lines=[ft.Row([ft.Container(content=_l0,expand=True),fold_mark.mark(ft,opened,GOLD,22)],spacing=4,vertical_alignment=ft.CrossAxisAlignment.CENTER) if novote or absent else _l0]   # B728
         if opened:
             if absent:lines.append(txt("पंक्ति नहीं: "+", ".join(absent),11,MUTED))
             if novote:lines.append(txt("वोट नहीं: "+", ".join(novote)+srv_tag(),11,MUTED))
@@ -13189,7 +13193,7 @@ console.log('BOT KING Lightweight Charts ready');
             # B712: Doctor, ARM and data age are one line (the picture); the details open on a tap, and only a real fault keeps a line of its own under it
             _arm=paper_hb_cache.get("arm");_arm=_arm if isinstance(_arm,dict) else {};_cap=str(_arm.get("cap") or "")
             arm_w="ARM मिली" if _arm.get("got") else "ARM गड़बड़" if _arm.get("home") else "ARM रुकी" if "रुकी" in _cap else "ARM चालू" if "चालू" in _cap else "ARM"   # always visible (owner 24 Dec), the whole line on a tap
-            row=ft.Container(content=ft.Row(([] if rules_on() else [morning_ui().no(8 if one_way_on() else 7)])+[ft.Container(content=txt("डॉक्टर • "+arm_w+" • डेटा",12,WHITE,True),expand=True),txt(text,12,color,True),txt(" ▴" if _op else " ▾",12,GOLD,True)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
+            row=ft.Container(content=ft.Row(([] if rules_on() else [morning_ui().no(8 if one_way_on() else 7)])+[ft.Container(content=txt("डॉक्टर • "+arm_w+" • डेटा",12,WHITE,True),expand=True),txt(text,12,color,True),fold_mark.mark(ft,_op,GOLD,24)],spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER))   # B622e: no fixed height (bigger font clipped)   # B619: one fixed line
             # B619 (owner 18 Dec): the temporary ARM line (B552) is gone; the data-age and feed lines always keep their own fixed slot,
             # so Home never moves when they come or go
             da=paper_hb_cache.get("data_age");da=da if isinstance(da,dict) else {}
@@ -13428,7 +13432,7 @@ console.log('BOT KING Lightweight Charts ready');
         vals=[str(c_.value) for c_ in ab_status.controls if hasattr(c_,"value") and c_.value]
         if not vals:return []
         on=pos_more_on()
-        head=ft.Row([ft.Container(content=txt("🤖 "+vals[0],11,MUTED),expand=True)]+([txt("कम ▴" if on else "हर नाम ▾",11,GOLD)] if len(vals)>1 else []),spacing=4)
+        head=ft.Row([ft.Container(content=txt("🤖 "+vals[0],11,MUTED),expand=True)]+([txt("कम ▴" if on else "हर नाम ▾",13,GOLD,True)] if len(vals)>1 else []),spacing=4)
         return [ft.Container(content=head,on_click=pos_more_flip)]+([txt(v,11,MUTED) for v in vals[1:6]] if on else [])
     def bot_hold_row():
         """B710 (owner 29 Dec 11:08): the bot's stop for the rest of the day, right under the day's profit; both ways ask once."""
@@ -13918,6 +13922,9 @@ console.log('BOT KING Lightweight Charts ready');
     async def copy_brief_report():
         """B725 (owner 30 Dec 20:20): ONE report in short codes, server to crypto, with the doctor's what / why / what to do. False = this server cannot make it yet."""
         got=await desk_fetch("server_report","brief")
+        if isinstance(got,dict) and got.get("wait")=="LOW_RAM":   # B728: the server keeps its memory for the trades; the old long report would only ask it again
+            page.open(ft.SnackBar(content=ft.Text(str(got.get("reason") or "सर्वर की मेमोरी कम है • 2-3 मिनट बाद फिर दबाएँ")),duration=8000))
+            return True
         if not (isinstance(got,dict) and got.get("kind")=="brief" and got.get("text")):return False
         import v3_report_codes as _rc, clone_v2_gateway as _cgw
         old_=None
@@ -13946,6 +13953,8 @@ console.log('BOT KING Lightweight Charts ready');
                 except Exception as exc:log_error("copy_brief_report",exc)   # the long one below still comes
             stamp=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%d %b %H:%M IST")
             code=await desk_fetch("server_report","code")   # B582 (owner 15 Dec): ONE coded report (BK1 day lines, BK2, server, day totals, orders, checks) instead of three long word reports + a separate short button
+            if isinstance(code,dict) and code.get("wait")=="LOW_RAM":   # B728
+                page.open(ft.SnackBar(content=ft.Text(str(code.get("reason") or "सर्वर की मेमोरी कम है • 2-3 मिनट बाद फिर दबाएँ")),duration=8000));return
             if isinstance(code,dict) and code.get("kind")=="code" and code.get("text"):
                 parts=["BOT KING V3 • पूरी रिपोर्ट (कोड) • "+stamp+" • ऐप "+str(APP_VERSION),str(code.get("text")).strip()]
                 _old_rep=None
