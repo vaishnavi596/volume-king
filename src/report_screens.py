@@ -10,7 +10,7 @@ EXTRA = []   # (code, function(ctx) -> line or list of lines): a new warning of 
 KEY = ("KEY|1 5names sl7 tg5 out1515|2 0-5sh 3xvol opt80+ sl25 out1514|3 NF 1L 1/day 1016-1400 trail25|4 20sh 1lakh quarterly|5 5sh sl25 out1514|6 old 3xvol|7 10 12 L+S averages|"
        "8 11 13 all 4 votes|9 by hand|14 15 hedge|16 4h trend|17 tg2x|18 in70% out50% sl25 out1514")
 SIDE = (("L", "LONG"), ("S", "SHORT"))
-WHY = {"tp": "T", "half": "T/2", "stop": "S", "liq": "LIQ", "manual": "H", "trail": "TR", "flip": "FL", "near": "NR", "hold_stop": "HS"}
+WHY = {"tp": "T", "half": "T/2", "stop": "S", "liq": "LIQ", "liq_stop": "SL*", "manual": "H", "trail": "TR", "flip": "FL", "near": "NR", "hold_stop": "HS"}
 SHORT = {"NIFTY": "NF", "BANKNIFTY": "BN", "SENSEX": "SX"}
 
 
@@ -70,14 +70,14 @@ def c_side(p, st, r, s, name):
         if d.get("open"):
             x, first = float(cf.get("stop_pct") or 0), d.get("first")
             sp = first * (1 - x / 100 if s == "L" else 1 + x / 100) if x and num(first) else None
-            out.append(" %s|old %s/%s @%s u%s tp%s sp%s lq%s(%s%%) nx%s w%s" % (s, d.get("n"), d.get("max"), g(d.get("avg")), sg(d.get("upnl")), g(d.get("tp")), g(sp), g(d.get("liq")), g(d.get("liq_pct"), 1), g(d.get("next")), g(d.get("wallet"), 0)))
+            out.append(" %s|old %s/%s @%s u%s tp%s sp%s lq%s(%s%%) nx%s w%s" % (s, d.get("n"), d.get("max"), g(d.get("avg")), sg(d.get("upnl")), g(d.get("tp")), g(sp), g(d.get("liq")), g(d.get("liq_pct"), 1), g(d.get("next")), g(d.get("wallet"), 0)) + (" CUT BEFORE LIQ %s" % g(d["pull"]) if d.get("pull") else ""))
         else:
             out.append(" %s|%s" % (s, "OFF" if d.get("on") is False and not pol.get("on") else "empty, next by new" if pol.get("on") else "empty"))
         out[-1] += "|c%s t%s" % (d.get("cycles", 0), sg(d.get("pnl")))
     if pol.get("open"):
         out.append(" %s|new %s/%s @%s u%s tp%s(%s%%) sp%s%%(%s) lq%s nx%s%s%s|c%s t%s" % (
             s, pol.get("n"), pol.get("max"), g(pol.get("avg")), sg(pol.get("upnl")), g(pol.get("tp")), g(pol.get("tgt_pct")), g(pol.get("stop_pct")), sg(-abs(pol["stop_loss"]) if num(pol.get("stop_loss")) else None), g(pol.get("liq")), g(pol.get("next")),
-            " HOLD%sd" % g(pol.get("days_hold"), 1) if pol.get("hold") else "", " FROZEN" if pol.get("frozen") and not pol.get("hold") else "", pol.get("cycles", 0), sg(pol.get("pnl"))))
+            " HOLD%sd" % g(pol.get("days_hold"), 1) if pol.get("hold") else "", " FROZEN" if pol.get("frozen") and not pol.get("hold") else "", pol.get("cycles", 0), sg(pol.get("pnl"))) + (" CUT BEFORE LIQ %s" % g(pol["pull"]) if pol.get("pull") else ""))
     return out
 
 
@@ -120,6 +120,14 @@ def policy(p, st):
                 got.setdefault(" ".join("%s/%s" % (g(x), g(cp.pol_tgt(c, n))) for n, x in enumerate(cp.pol_levels(c), 1)) or "none", []).append(r["coin"] + s)
     long = max(got, key=len) if got else ""
     return ["POL|" + ",".join(who) + "|" + (k if k == long or not long.startswith(k) else "first %d of the longest" % len(k.split())) for k, who in sorted(got.items(), key=lambda x: -len(x[0]))] or None
+
+
+def money_need(fund):
+    """FT: the crypto money card's table (B732): $ one side needs when the price goes 5 to 35 % against it. The accounts themselves are LQ in the server's part."""
+    out = []
+    for c, t in ((fund or {}).get("tab") or {}).items():
+        out.append("%s %sx stop%s %s" % (c, g(t.get("lev")), "/".join(g(x) for x in t.get("stop") or []), " ".join("%d%%:%s/%s" % (x, g(a, 0), g(b, 0)) for x, a, b in zip((5, 10, 15, 20, 25, 30, 35), t.get("L") or [], t.get("S") or []))))
+    return "FT|L/S $|" + "|".join(out) if out else None
 
 
 def closed(p, st):
@@ -182,6 +190,7 @@ def d_side(s, d):
             a += "|cut now%s more%s" % (sg(d.get("upnl")), g(ladder_cap(cf) - ladder_cap(cf, d.get("n", 0)), 0))
         if d.get("widened") or d.get("margin_added"):
             a += "|wider x%s %sx %s%% margin+%s" % (d.get("widened", 0), g(d.get("run_lev")), g(d.get("run_range")), g(d.get("margin_added")))
+        a += "|CUT BEFORE LIQ" if d.get("liq_stop") else ""
         a += "|SHORT OF MONEY %s" % g(d["short"], 0) if d.get("short") else ""
         a += "|not placed " + ",".join(map(str, d["unfunded"])) if d.get("unfunded") else ""
     a += "|HOLD" if pol.get("hold") else "|FROZEN" if pol.get("frozen") else ""
@@ -425,6 +434,8 @@ def lines(ctx):
         add("CEV", lambda: "CEV|" + "|".join(re.sub(r"(\d\d):(\d\d)", r"\1\2", str(x)).replace(" (भाव चालू)", "") for x in (st.get("events") or [])[-6:]))
     else:
         add("CQ", lambda: None)
+    if isinstance(ctx.get("fund"), dict):
+        add("FT", lambda: money_need(ctx["fund"]))
     for code, fn in list(EXTRA):
         add(code, lambda fn=fn: fn(ctx))
     out.append("#6 DEMO")

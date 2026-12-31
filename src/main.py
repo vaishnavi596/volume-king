@@ -14003,7 +14003,7 @@ console.log('BOT KING Lightweight Charts ready');
             panel=page_copy.panel_of(ft,clone_v2_gateway,copy_colors(),dict(crypto_cache,state=st),dict(demo_cache,demo_state=sol,rules_state=rs),log_error) if st.get("coins") else None
             return report_screens.lines({"panel":panel,"crypto":st,"demo":sol,"rules":rs,"book":desk_cache.get("book"),"cap":capital_summary()[0],"advice":desk_cache.get("advice"),"cards":desk_cache.get("cards"),
                 "momentum":desk_cache.get("momentum"),"review":desk_cache.get("review"),"watch":[(n,watch_price_and_status(n)[0],srv_box_row(n),hist.get(n)) for n in names],
-                "bot":[str(c_.value) for c_ in ab_status.controls if getattr(c_,"value",None)],"shadow":desk_cache.get("shadow"),"chain":chain_line(),
+                "bot":[str(c_.value) for c_ in ab_status.controls if getattr(c_,"value",None)],"fund":(rules_data() or {}).get("fund"),"shadow":desk_cache.get("shadow"),"chain":chain_line(),
                 "settings":"bot %s|hand loss %s 1515 %s|src %s"%("%s/day open%s%s"%(ab_day.value,ab_open.value,"" if ab_on.value else " OFF") if ab_status.controls else "?",("%s/day"%report_screens.g(lim.get("daily_loss"),0) if lim.get("daily_loss") else "no limit") if lim else "?",("on" if lim.get("square_off") else "off") if lim else "?",prefs.get("source") or "-"),
                 "alerts":desk.live_alerts(desk_cache.get("alerts"),(desk_cache.get("book") or {}).get("orders")),
                 "arm":paper_hb_cache.get("arm"),"age":paper_hb_cache.get("data_age"),"healthy":len(doctor.get("healthy") or []) if doctor else None,"now":time.time()})

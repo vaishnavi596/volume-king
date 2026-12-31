@@ -99,6 +99,15 @@ class Screens(unittest.TestCase):
         lost = sorted({x for x in page if x.strip() and not place(x.strip())})
         self.assertEqual(lost, [])
 
+    def test_the_crypto_money_card(self):
+        """B734: with B732 on the server, its table and its nearer stop are in the report, and every line of the opened card has its place."""
+        fund = {"rows": [], "tab": {"SOL": {"lev": 10, "stop": [25], "n": [4] * 7, "L": [59, 100, 140, 180, 220, 260, 300], "S": [58, 99, 139, 179, 219, 259, 299]}}}
+        ctx = dict(self.ctx, fund=fund)
+        ctx["crypto"]["coins"][0]["mine"]["S"] = {"open": True, "n": 1, "max": 5, "avg": 100.0, "first": 100.0, "liq": 106.0, "pull": 105.5}
+        t = "\n".join(rs.lines(ctx))
+        self.assertIn("FT|L/S $|SOL 10x stop25 5%:59/58 10%:100/99", t)
+        self.assertIn("CUT BEFORE LIQ 105.5", t)
+
     def test_put_before_the_cover_line_and_counted_again(self):
         t = codes.brief_add("BKR|x\n#4 SERVER\nCOV|rules 18/18\nEND|4 lines", ["#5 CRYPTO", "CQ|1"]).split("\n")
         self.assertEqual(t, ["BKR|x", "#4 SERVER", "#5 CRYPTO", "CQ|1", "COV|rules 18/18", "END|6 lines"])
