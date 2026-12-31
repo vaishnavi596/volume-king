@@ -311,7 +311,12 @@ def picks(cards):
     return out
 
 
+HOW = (("सीधे टारगेट", "direct"), ("मुनाफ़े में निकासी", "out in profit"), ("ख़र्च", "cost ate it"), ("फिर पलटा", "turned back"), ("सीधा उलटा", "against at once"), ("टिका नहीं", "did not hold"), ("कुछ लौटा", "gave back"),
+       ("औसत किया", "averaged"), ("संदर्भ दर्ज नहीं", "no signals saved"))
+
+
 def review(rv, day0):
+    """RT: every checked trade: result, T/S/H, minutes, how it went, signals for-against, which were right (ok) and wrong (bad)."""
     if not isinstance(rv, dict) or not rv.get("ok"):
         return None
     sc = ["%s %s/%s" % (x.get("signal") or x.get("name"), x.get("right", 0), x.get("total", 0)) for x in rv.get("scoreboard") or []]
@@ -321,8 +326,13 @@ def review(rv, day0):
         if isinstance(x, dict):
             nm = str(x.get("symbol") or "?").split()
             old = hm(x["closed_at"], True)[:5] + " " if num(x.get("closed_at")) and x["closed_at"] < day0 else ""
-            one.append(old + "%s%s %s yes%s%% bad:%s" % (" ".join(nm[:2]), nm[2][0] if len(nm) > 2 else "", sg(x.get("pnl"), 0), x.get("agree_pct"), ",".join(map(str, x.get("wrong") or [])) or "-"))
-    return out + ["RT|" + "|".join(one[i:i + 4]) for i in range(0, len(one), 4)]
+            why = " ".join(map(str, x.get("why") or []))
+            mins, best, sides = re.search(r"(\d+) मिनट में", why), re.search(r"\+(-?[\d.]+)R", why), re.search(r"\((\d+) साथ, (\d+) विरुद्ध\)", why)
+            how = [b for a, b in HOW if a in why]
+            one.append(old + "%s%s %s %s%s %s%s yes%s%%%s ok:%s bad:%s" % (
+                " ".join(nm[:2]), nm[2][0] if len(nm) > 2 else "", sg(x.get("pnl"), 0), "T" if "टारगेट मिला" in why else "S" if "स्टॉप-लॉस लगा" in why else "H" if "हाथ से बंद" in why else "E", " %sm" % mins.group(1) if mins else "",
+                "+".join(how) or "-", " best%sR" % best.group(1) if best else "", x.get("agree_pct"), "(%s-%s)" % sides.groups() if sides else "", ",".join(map(str, x.get("right") or [])) or "-", ",".join(map(str, x.get("wrong") or [])) or "-"))
+    return out + ["RT|" + "|".join(one[i:i + 3]) for i in range(0, len(one), 3)]
 
 
 SHADOW = (("हर बॉक्स", "box"), ("नाम की 15", "atr"), ("VIX", "vix"), ("सेक्टर के साथ", "sec+"), ("सेक्टर के उल्टा", "sec-"), ("OI बदलाव", "oi"), ("टॉप-3", "top3"), ("ADX", "adx"), ("समय के", "time"),

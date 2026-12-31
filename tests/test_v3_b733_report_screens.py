@@ -39,7 +39,7 @@ SHARE = {
         {"id": 2, "status": "CLOSED", "symbol": "BSE 4150 PE 25Jan27", "net_pnl": 1256}]},
     "cap": {"capital": 100000, "free": 10782, "max_loss": 6456, "warnings": ["कुल जोखिम तय सीमा से ऊपर"]}, "advice": {"items": [{"id": 1, "action": "EXIT", "r": 0.22, "agree_pct": 29}]},
     "momentum": {"v": 90934, "cash": 56, "pct": -9.07, "nifty": -0.8, "guard": -9.07, "guard_on": True, "next": "2027-03", "leave": [], "rows": [{"s": "SBC", "g": -18.1}, {"s": "RUBICON", "g": 1.9}]},
-    "review": {"ok": True, "scoreboard": [{"signal": "T", "right": 97, "total": 184}], "reviews": [{"symbol": "BSE 4150 PE 25Jan27", "pnl": 1422, "agree_pct": 67, "wrong": ["T", "C"], "closed_at": NOW - 60},
+    "review": {"ok": True, "scoreboard": [{"signal": "T", "right": 97, "total": 184}], "reviews": [{"symbol": "BSE 4150 PE 25Jan27", "pnl": 1422, "agree_pct": 67, "wrong": ["T", "C"], "right": ["5m"], "closed_at": NOW - 60, "why": ["मुनाफ़ा ₹1,422 • टारगेट मिला • 5 मिनट में", "कैसे: भाव सीधे टारगेट तक गया — दिशा सही थी।", "एंट्री पर 67% संकेत आपकी दिशा में (8 साथ, 4 विरुद्ध)।"]},
                                                                                                {"symbol": "NIFTY 25350 CE 05Jan27", "pnl": 605, "agree_pct": 75, "wrong": [], "closed_at": NOW - 3 * 86400}]},
     "shadow": {"ok": True, "lines": ["हर बॉक्स अकेले 15 मिनट बाद सही: C 58% (614 में) • T 61% (814 में)", "गैप की दिशा आगे चली (गैप-अप=तेज़ी): 32% (662 में)"]},
     "cards": {"morning": {"v": 1, "vol_x": 3.0, "picks": [], "sum": {}, "five": {"picks": [{"n": "JIOFIN", "s": "CE", "x": 1.95, "mv": 0.64, "low": -3692, "h": {"net": -1181}}], "sum": {"m": {"n": 15, "w": 5, "avg": -2233, "worst": -19100, "cost": 249}},
@@ -58,7 +58,7 @@ class Screens(unittest.TestCase):
         self.assertNotIn("|ERR", self.t)
         for w in ("KEY|", "#5 CRYPTO", "CQ|fund", "LW|", "BTC|", "ETH|", "SOL|", "GOLD|", "SILVER|", " L|old 3/10 @3580.2 u+3.4 tp3637.5", "lq3358.3(5.8%) nx3490.5", " set|", " new|", " auto|", "XC|", "#6 DEMO", "DM|SOL", "DM|ETH", "DK|", "#7 SCREENS",
                   "HM|used92250 peak92250", "CE 0/0+0 PE 1/0+1256", "AB|5/200 चालू|NF b51.2 f75 2/4", "LG|13:40:39", "OP|INDIGO 5350P q450 @147.9>150.15 sp137.55 tg155.3 u+1012|EXIT R0.22 yes29%", "HD|v90934", "SBC-18 RUBICON+2",
-                  "PK5|JIOFINC 1.9x +0.6% low-3692 h-1181", "RV|T 97/184", "BSE 4150P +1422 yes67% bad:T,C", "NIFTY 25350C +605", "PC5|m n15 w5 avg-2233", "ERA|", "PST|11-24Dec|", "SHD|box C 58%/614 T 61%/814|gap 32%/662", "OC|", "SET|",
+                  "PK5|JIOFINC 1.9x +0.6% low-3692 h-1181", "RV|T 97/184", "BSE 4150P +1422 T 5m direct yes67%(8-4) ok:5m bad:T,C", "NIFTY 25350C +605", "PC5|m n15 w5 avg-2233", "ERA|", "PST|11-24Dec|", "SHD|box C 58%/614 T 61%/814|gap 32%/662", "OC|", "SET|",
                   "WL|NF 25710.9 +69 T88 C= F? O-61 27/53-7212", "HL|NF 0.7/1.2", "ARM|", "AGE|", "OK24", "SCR|parts "):
             self.assertIn(w, self.t)
         self.assertEqual(self.t.count("SCR|"), 1)
