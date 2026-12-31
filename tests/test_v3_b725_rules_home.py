@@ -69,6 +69,14 @@ class Cards(unittest.TestCase):
         self.assertIn("आपके अपने सौदे: आज 1 कटे", t)
         self.assertIn("-₹40", t)
 
+    def test_open_trades_stand_first_in_the_main_bots_block(self):
+        """B732 (owner 31 Dec 12:35): under the rule's own row, over its caption and everything else."""
+        v = rh.data(cards())
+        t = ui()[0].main(rh.row_of(v, "main"), v["at"], [P.C("चार खाने")], [P.C("खुला सौदा")]).text()
+        at = [t.index(x) for x in (rule_list.NAMES[1], "खुला सौदा", rh.WHAT["main"], "चार खाने")]
+        self.assertEqual(at, sorted(at))
+        self.assertIn("return home_account(ft.Column(rows,spacing=3),top_)", MAIN)
+
     def test_a_tap_opens_the_part_or_the_page(self):
         v = rh.data(cards())
         u, _ = ui(("rule5",), {"five": lambda: P.C("पुराना हिस्सा"), "hold": lambda: 1 / 0})

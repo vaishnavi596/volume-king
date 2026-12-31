@@ -69,7 +69,7 @@ class Screen(unittest.TestCase):
             v["select"](i)
             self.assertEqual([c.visible for c in arrows + home], [True] * 3 + [False] * 2, i)
         v["select"](6)
-        self.assertEqual([c.visible for c in arrows + home], [False] * 3 + [True] * 2)
+        self.assertEqual([c.visible for c in arrows + home], [False] * 3 + [True, False])   # B731: the copy button stands where the empty space was
         v["strip_home"].on_click(None)
         self.assertEqual(v["current"][0], 0)
         for i in (6, 10, 1):                                   # the phone's own button

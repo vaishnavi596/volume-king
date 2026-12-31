@@ -1589,8 +1589,9 @@ class CryptoPanel:
                 rows.append(ft.Row(acts, spacing=4))
             else:
                 rows.append(self.t("खाली • कुल %s • TP %s • स्टॉप %s" % (_m(v.get("pnl")), v.get("tp_n", 0), v.get("stops", 0)), 12, c["MUTED"]))
-            if v.get("line"):
-                rows.append(self.t(v["line"], 12, c["MUTED"]))
+            if v.get("line"):   # B731 (owner's page 31 Dec, GOLD LONG): while the old rule's trade runs on this side, nothing opens on the next move
+                wait = on and not v.get("open") and ((r.get("mine") or {}).get(sd) or {}).get("open")
+                rows.append(self.t("पुराने नियम का सौदा चल रहा है, उसके कटने के बाद अगला सौदा इस नियम से खुलेगा" if wait else v["line"], 12, c["MUTED"]))
             lv = pol_levels(p)
             rows.append(self.t("%d औसत • हर ऑर्डर $%s • %sx • स्टॉप %s%% • चेतावनी %s • सारे भरने पर करीब $%s" % (
                 len(lv), _f(p.get("size"), 0), p.get("lev", "—"), _f(p.get("stop"), 0), "चालू" if p.get("warn") else "बंद", _f(v.get("full_need"), 0)), 11, c["MUTED"]))

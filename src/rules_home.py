@@ -194,10 +194,10 @@ class Rules:
                                                                                 " • कारण: " + why if why else ""), 11, p.GOLD, True))
         return out
 
-    def main(self, r, now, inside):
-        """Rule 1 with the day's trades, names and the stop button (all as before) under its row."""
+    def main(self, r, now, inside, first=()):
+        """Rule 1: its own row, then what is open right now (first, B732), then the captions, the day's trades, names and the stop button."""
         hand = r.get("hand") or {}
-        out = [self.cols("शेयर", "आज", "कुल"), self.head(r)] + self.under(r, now) + self.notes(r)
+        out = [self.cols("शेयर", "आज", "कुल"), self.head(r)] + list(first) + self.under(r, now) + self.notes(r)
         if hand.get("op") or hand.get("n"):
             p = self.p
             bits = (["%d खुले" % hand["op"]] if hand.get("op") else []) + (["आज %d कटे" % hand["n"]] if hand.get("n") else [])
@@ -220,7 +220,7 @@ class Rules:
         if not op:
             return head
         if not recs:
-            return ft.Column([head, p.txt("सूची आ रही है…" if busy else "सूची नहीं आई, सर्वर से जुड़ने पर दोबारा दबाएँ", 11, p.MUTED)], spacing=3)
+            return ft.Column([head, p.txt("यह सूची अभी फ़ोन पर नहीं है, यह हिस्सा एक बार खोलने पर आती है" if busy is None else "सूची आ रही है…" if busy else "सूची नहीं आई, सर्वर से जुड़ने पर दोबारा दबाएँ", 11, p.MUTED)], spacing=3)
         w = (64, 70)
         out = [head, p.cells([p.txt("नंबर और नाम", 10, p.MUTED), p.txt("आज", 10, p.MUTED), p.txt("कुल", 10, p.MUTED)], w)]
         for no, nm, cur, k, _w, d, tn, _tw, t, note in recs:

@@ -259,3 +259,11 @@ def brief_join(server_text, phone):
     at = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith("COV|")), len(lines))
     lines = lines[:at] + list(phone) + lines[at:]
     return "\n".join(lines + ["END|%d lines" % (len(lines) + 1)])
+
+
+def brief_add(text, more):
+    """B733: the phone's #5-#7 go in before COV, and END counts the lines again, so a cut paste still shows."""
+    lines = [l for l in str(text or "").split("\n") if not l.startswith("END|")]
+    at = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith("COV|")), len(lines))
+    lines = lines[:at] + [str(x) for x in more or []] + lines[at:]
+    return "\n".join(lines + ["END|%d lines" % (len(lines) + 1)])
