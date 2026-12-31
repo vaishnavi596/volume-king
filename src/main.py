@@ -12296,7 +12296,8 @@ console.log('BOT KING Lightweight Charts ready');
         return desk_host(name,make)
     def rules_home_page():
         link=lambda t_,i:ft.Container(content=txt(t_,13,GOLD,True),padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,border=ft.border.all(1,BORDER),bgcolor=PANEL2,alignment=ft.alignment.center,expand=True,on_click=lambda e:navigate_to(i))   # noqa: E731
-        return [update_bar(),desk_host("conn",conn_strip),report_button_row(),rules_part("r_total",lambda u,v:u.total(v)),desk_positions_card(),desk_host("alerts",desk_alert_card),
+        # B730 (owner 31 Dec 09:54 "सबसे मुख्य यही ऑटो बोट है, इसी के नीचे सारे हैं"): rule 1 with its open trades first, then the sum, the report button and every other rule
+        return [update_bar(),desk_host("conn",conn_strip),desk_positions_card(),desk_host("alerts",desk_alert_card),rules_part("r_total",lambda u,v:u.total(v)),report_button_row(),
                 rules_part("r_shares",lambda u,v:u.shares(v))]+[rules_part("r_"+g.lower(),lambda u,v,g=g,t_=t_:u.group(v,g,t_)) for g,t_ in rules_home.CARDS]+[
                 rules_part("r_records",lambda u,v:u.records(v,desk_cache.get("recs"),bool(desk_cache.get("recs_busy")))),doctor_home_strip(),
                 ft.Row([link("वॉचलिस्ट ›",4),link("रिपोर्ट पेज ›",6)],spacing=4)]
