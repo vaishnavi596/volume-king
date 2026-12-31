@@ -16,7 +16,7 @@ KEY_V = 2
 PLACED = {
     "BK0": "BKR", "SV": "SV", "DH": "DH", "WS": "WS", "TR": "TR", "CS": "WARN", "EP": "WARN", "KC": "long", "GP": "DATA", "CV": "DATA", "W3": "WS", "PV": "WARN", "PC": "long", "TP": "TR",
     "M9": "6", "M9T": "6", "M9S": "6", "M9D": "R", "M9L": "R", "M9R": "2 5 6", "M5": "5", "M5T": "5", "M5S": "5", "K5": "2", "K5T": "2", "K5S": "2", "OW": "3", "OWT": "3", "OWS": "3", "SS": "18", "SST": "18",
-    "CR": "CRS", "CX": "PX", "CT": "7 8 R", "CF": "VOTE", "CO": "long", "CG": "R55", "CW": "9 R56", "CE": "WARN", "CP": "10 12", "CL": "R", "UP": "UPD", "CH": "DATA", "TK": "DH", "ER": "ERR", "HS": "5D", "DL": "DL",
+    "CR": "CRS", "CX": "PX", "CT": "7 8 R", "CF": "VOTE", "CO": "long", "CM": "LQ", "CG": "R55", "CW": "9 R56", "CE": "WARN", "CP": "10 12", "CL": "R", "UP": "UPD", "CH": "DATA", "TK": "DH", "ER": "ERR", "HS": "5D", "DL": "DL",
     "NT": "long", "BG": "BK", "AC": "long", "RP": "long", "BK1": "long", "BK2": "long", "Z": "long", "T": "1", "T=": "1", "L136A": "1", "L136": "1", "TB": "long", "RE": "long", "DA": "long",
     "L": "LOSS", "SH": "R38-47", "DF": "long", "DU": "long", "N5": "NM", "DC": "long", "OD": "long", "WB": "long", "RR": "long", "NN": "long", "K": "R", "R": "NO", "RF": "NO", "TG": "long",
     "X": "BX15", "M": "MK", "P": "1", "N": "long", "G": "GATE", "WV": "W", "FS": "long", "Q4": "long", "S": "RAM", "RS": "UPD", "D": "RAM", "H": "long", "BW": "long", "HX": "long", "OR": "1", "SD": "SD", "CK": "CK",
@@ -272,6 +272,15 @@ def market_lines(L):
     return out
 
 
+def fund_lines(fund):
+    """B732: LQ = the crypto accounts against liquidation. D Demo / P paper; have/need $, +what to add, how far the price is against it > how far the money lasts / its stop, ST* = cut there before liquidation."""
+    rows = [r for r in (fund or {}).get("rows") or [] if r["b"] == "demo" or r["lv"]]
+    if not rows:
+        return ["LQ|all full"] if fund and fund.get("rows") else []
+    return ["LQ|" + "|".join("%s%s %s%s $%s/%s%s%s%s" % ("D" if r["b"] == "demo" else "P", r["no"], r["c"], r["s"], p(round(r["have"])), p(round(r["need"])), " +%d" % r["add"] if r.get("add") else " ok",
+                                                         " %s>%s/%s%%" % (p(r["now"]), p(r["cover"]), p(r["stop"])) if r.get("op") else " idle", " ST*%s" % p(r["pull"]) if r.get("pull") else "") for r in rows)]
+
+
 def text(now, market_open, long_text, rules, checks, night=None):
     """The server's part. The phone adds its own lines (PH to DR) and END."""
     L = [l for l in str(long_text or "").split("\n") if l.strip()]
@@ -306,6 +315,7 @@ def text(now, market_open, long_text, rules, checks, night=None):
             l = _find(L, c)
             if l and not r.get("wait"):
                 out.append(l)
+    out += fund_lines(ru.get("fund"))
     out.append("#3 RECORD today n/w sum, t total")
     out += rec_lines(ru.get("recs") or [])
     if night:

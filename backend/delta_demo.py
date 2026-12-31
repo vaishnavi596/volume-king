@@ -646,6 +646,78 @@ class Demo:
         need = max(cost / lev, loss + MAINT * qty * sp)
         return need, max(0.0, loss)
 
+    # -- B732 (owner 31 Dec 12:35 "नियम के साथ बनाइए"): the money of a side against liquidation
+    def side_money(self, s):
+        """what this side may lose before Delta liquidates it: the whole account behind it (its own sub-account; a coin's share of a shared one). When margin could
+        not be added to an isolated position, only what is already in it. None = not known, and then no stop is moved."""
+        b, sd = self.bal[s] or {}, self.sides[s]
+        tot = float(b.get("total") or 0)
+        if tot <= 0:
+            return None
+        if self.budget:
+            tot = min(tot, self.budget)
+        pos = self.pos[s] or {}
+        mg = float(pos.get("margin") or 0)
+        if mg and pos.get("liq") and self.now() - float(sd.get("mg_no") or 0) < 3600 and self.mode.get(s) not in ("cross", "portfolio") and not sd.get("shared"):
+            return mg   # only where Delta itself names a liquidation price for the position; tried again after an hour
+        return max(tot, mg)   # a balance smaller than the margin already in the position is a half-read answer, never a reason to cut
+
+    def liq_guard(self, s, pos, size, cv, sp, tick):
+        """The stop to stand on Delta: the rule's own while the money reaches it, else a nearer one a little before liquidation. It moves only when two reads in a
+        row say so, stays put for small changes, and goes back by itself when the owner has added the money."""
+        sd, name = self.sides[s], "LONG" if s == "L" else "SHORT"
+        money, ent, old = self.side_money(s), float(pos.get("entry") or 0), sd.get("liq_sp")
+        if money is None or not ent or not size:
+            return float(old) if old else sp
+        q = size * cv
+        want = ce.liq_stop(q, ent * q, s, float(sp), money)
+        if want is None:
+            if old and ce.liq_stop(q, ent * q, s, float(sp), money - 1.0) is not None:
+                return float(old)   # within a dollar of the line: no going back and forth
+            if old:
+                self.note("%s पैसा पूरा: स्टॉप वापस %s पर" % (name, sp))
+            sd.update(liq_sp=None, liq_n=0)
+            return sp
+        sd["liq_n"] = int(sd.get("liq_n") or 0) + 1
+        if not old and sd["liq_n"] < 2:
+            return sp
+        want = _round_tick(want, tick)
+        if old and abs(want / float(old) - 1) < 0.0025:
+            return float(old)
+        sd["liq_sp"] = want
+        self.note("⚠ %s पैसा कम: स्टॉप liq से पहले %s पर (अपना स्टॉप %s) • नए औसत रुके" % (name, want, sp))
+        return want
+
+    def fund(self, s):
+        """this side's row for the warning on Home (crypto_engine.fund_row)"""
+        sd, cv = self.sides[s], float((self.product or {}).get("contract_value") or 0)
+        have = self.side_money(s)
+        if have is None or not self.px or not cv or not self.demo_on:
+            return None
+        newr = bool(sd["open"] and sd.get("rule") == "new" and sd["first"])
+        pol = self.pol(s) if newr or (self.pol_on.get(s) and not sd["open"]) else None
+        cf = self.cf(s)
+        if not sd["open"] and not cf["on"]:
+            return None
+        lev = float(sd.get("lev") or cf["lev"]) if sd["open"] else float((pol or cf)["lev"])
+        if pol:
+            stop = ce.POL_HOLD_STOP if newr and sd.get("hold") else pol["stop"]
+            need = self.pol_plan(pol, s, sd["first"] if newr else None)[0]
+            lv = [(x, contracts(pol["size"] / pol["lev"], lev, ce.pol_at(sd["first"] or self.px, s, x), cv) * cv) for x in ce.pol_levels(pol)]
+        else:
+            rcf = self.stage_cf(sd, dict(cf, lev=lev, range=sd.get("range_now") or cf["range"], max_avg=sd.get("plan_max") or cf["max_avg"])) if sd["open"] else cf
+            stop, need, f0 = float(rcf["range"]), ladder_loss(rcf)["need"], sd["first"] or self.px
+            lv = [(ce.pol_against(f0, s, level_price(f0, rcf, s, i)), contracts(rcf["avg"] * rcf["mult"] ** (i - 1), lev, level_price(f0, rcf, s, i), cv) * cv) for i in range(1, int(rcf["max_avg"]) + 1)]
+        pos = self.pos[s] or {}
+        size, ent = abs(pos.get("size") or 0), pos.get("entry")
+        if not (sd["open"] and size and ent and sd["first"]):
+            return ce.fund_row("demo", self.coin, s, have, need, stop, px=self.px)
+        q, more = size * cv, [] if newr and (sd.get("hold") or sd.get("frozen")) else [x for x in lv[int(sd["n"] or 0):] if x[0] < stop]
+        if not more:
+            need = max(0.0, ce.money_at(q, ent * q, s, ce.pol_at(sd["first"], s, stop)))
+        return ce.fund_row("demo", self.coin, s, have, need, stop, ce.fund_cover(q, ent * q, s, sd["first"], stop, lev, have, more), ce.pol_against(sd["first"], s, self.px),
+                           ce.money_ends(q, ent * q, s, have), sd.get("liq_sp"), self.px)
+
     def pol_count(self, size, sd, pol, s, cv):
         """how many averages the position holds under the new rule (first order + each level's placed contracts, in order)"""
         tot, n = int(sd.get("n0") or size), 0
@@ -948,7 +1020,7 @@ class Demo:
                     pnl = est_net(prev_pos, prev_ords, why, self.px, cv, s, sd.get("guard"))
                 rule = sd.get("rule") or "old"
                 sd.update(open=False, first=None, n=0, closed_at=self.now(), last_size=0, warn_since=0, warn_ok=False, mismatch="",
-                          rule=None, hold=False, frozen=False, hold_at=0, warn_at=0, warn_off=False, avg_why="")
+                          rule=None, hold=False, frozen=False, hold_at=0, warn_at=0, warn_off=False, avg_why="", liq_sp=None, liq_n=0, mg_no=0)
                 if rule == "new":   # B704: the new rule's results are also counted on their own
                     sd["pnl_new"] = round(float(sd.get("pnl_new") or 0) + pnl, 4)
                     sd["cycles_new"] = int(sd.get("cycles_new") or 0) + 1
@@ -998,7 +1070,7 @@ class Demo:
             self.send(s, "open", pid, n0, buy, order_type="market_order", price_key="open")
             sd.update(open=True, first=None, n=0, n0=n0, opened_at=sd["opened_at"], last_size=0, mismatch="", lev=lev, range_now=cf["range"],
                       placed={}, widened=0, margin_added=0.0, short=0.0, no_stop=0, plan_max=None, plan_scale=1.0, n_lock=None, stage=0, stage_hold="",
-                      rule="new" if pol else "old", hold=False, frozen=False, hold_at=0, warn_at=0, warn_off=False, avg_why="")
+                      rule="new" if pol else "old", hold=False, frozen=False, hold_at=0, warn_at=0, warn_off=False, avg_why="", liq_sp=None, liq_n=0, mg_no=0)
             if pol:
                 self.note("%s खुला (नया नियम): %d contract, %dx, स्टॉप %g%%, %d औसत" % ("LONG" if s == "L" else "SHORT", n0, lev, pol["stop"], len(ce.pol_levels(pol))))
             else:
@@ -1046,6 +1118,7 @@ class Demo:
         avgs = [o for o in ords if not o.get("reduce_only") and not o.get("stop_order_type")]
         # 0. price already past the (new) stop: the owner confirmed the change on the page, so close now at market
         sp = _round_tick(stop_price(sd["first"], rcf, s), tick)
+        sp = self.liq_guard(s, pos, size, cv, sp, tick)   # B732
         if not self.guard_orders(s, c, pid, cv, tick, pos, size, sell, stops, tps, sp, cf["tp"], avg):
             return
         # 3. the next averages: only the next `rest_avg` levels rest on Delta, and only those the money in the account covers;
@@ -1057,7 +1130,7 @@ class Demo:
         if self.budget:   # B696: in an account shared with another coin, this coin uses only its own share
             avail = min(avail, self.budget - size * float(avg or 0) * cv / float(sd["lev"]))
         sd["unfunded"] = []
-        for i in range(sd["n"] + 1, min(rcf["max_avg"], sd["n"] + self.settings["rest_avg"]) + 1):
+        for i in [] if sd.get("liq_sp") else range(sd["n"] + 1, min(rcf["max_avg"], sd["n"] + self.settings["rest_avg"]) + 1):   # B732: none while the stop stands before liquidation
             m = rcf["avg"] * rcf["mult"] ** (i - 1)
             lp = _round_tick(level_price(sd["first"], rcf, s, i), tick)
             if (s == "L" and lp <= sp) or (s == "S" and lp >= sp):
@@ -1107,6 +1180,7 @@ class Demo:
         tps = [o for o in ords if o.get("reduce_only") and o.get("order_type") == "limit_order" and not o.get("stop_order_type")]
         avgs = [o for o in ords if not o.get("reduce_only") and not o.get("stop_order_type")]
         sp = _round_tick(ce.pol_at(sd["first"], s, ce.POL_HOLD_STOP if hold else pol["stop"]), tick)
+        sp = self.liq_guard(s, pos, size, cv, sp, tick)   # B732
         tp_pct = ce.pol_target_pct(pol, sd["n"])
         if not self.guard_orders(s, c, pid, cv, tick, pos, size, sell, stops, tps, sp, tp_pct, avg):
             return
@@ -1130,6 +1204,8 @@ class Demo:
             sd["avg_why"] = "चेतावनी: औसत रुके"
         elif sd.get("stop_part"):
             sd["avg_why"] = "स्टॉप पूरे आकार पर नहीं: नया औसत नहीं"
+        elif sd.get("liq_sp"):
+            sd["avg_why"] = "पैसा कम: औसत रुके, स्टॉप liq से पहले %s पर" % sd["liq_sp"]
         else:
             avail = (self.bal[s] or {}).get("avail") or 0.0
             avail += sum(float(o.get("size") or 0) * float(o.get("limit_price") or 0) * cv / float(sd["lev"]) for o in avgs)
@@ -1213,9 +1289,10 @@ class Demo:
                 try:
                     c.change_margin(pid, add)
                     sd["margin_added"] = round(float(sd.get("margin_added") or 0) + add, 2)
+                    sd["mg_no"] = 0
                     self.note("%s margin +$%.2f (स्टॉप से पहले liq न आए)" % ("LONG" if s == "L" else "SHORT", add))
                 except DeltaError as exc:
-                    sd["short"] = round(add, 2)
+                    sd["short"], sd["mg_no"] = round(add, 2), self.now()   # B732: only the money already in the position counts then
                     self.note("⚠ %s margin नहीं जुड़ा (%s)" % ("LONG" if s == "L" else "SHORT", str(exc)[:40]))
             else:
                 sd["short"] = round(add - free, 2)
@@ -1611,6 +1688,11 @@ class Demo:
                                tp=round(ent * (1 + tgt / 100.0 if s == "L" else 1 - tgt / 100.0), 4) if ent else None,
                                at_stop=round(-((ent - stp) * sz * cv * (1 if s == "L" else -1)) - stp * sz * cv * FEE_TAKER, 2) if sz and ent and cv else None)
             rows[s]["pol"] = pv
+            try:   # B732
+                rows[s]["fund"] = self.fund(s)
+            except Exception as exc:
+                rows[s]["fund"] = None
+                self.err = self.err or "fund %s" % type(exc).__name__
             # B704 (Doc list): why the next average does not rest on Delta, in one line (the page shows it)
             rows[s]["avg_why"] = (sd.get("avg_why") or sd.get("stop_part") or sd.get("stage_hold") or sd.get("hold_why")
                                   or ("पैसा कम: औसत %s नहीं लगे" % ", ".join(str(x) for x in sd.get("unfunded") or []) if sd.get("unfunded") else "")) if sd["open"] else ""
@@ -1620,6 +1702,9 @@ class Demo:
                                run_range=run["range"] if sd["open"] else None,
                                stop=round(stop_price(sd["first"], run, s), 4) if sd["first"] and sd["open"] else rows[s]["stop"],
                                loss_now=ladder_loss(run, min(sd["n"], run["max_avg"]))["loss"] if sd["open"] else None)
+            if sd["open"] and sd.get("liq_sp"):   # B732: the stop that really stands on Delta
+                q_ = sz * cv
+                rows[s].update(stop=sd["liq_sp"], liq_stop=True, at_stop=round(-ce.pol_loss_at(q_, ent * q_, s, sd["liq_sp"]) - sd["liq_sp"] * q_ * FEE_TAKER, 2) if q_ and ent else rows[s]["at_stop"])
         cmp = {}
         cpx = getattr(self, "cmp_px", None)
         for s, sd in (self.cmp or {}).items():

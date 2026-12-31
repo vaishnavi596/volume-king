@@ -499,7 +499,9 @@ class DemoPanel:
             rows.append(self.t("अभी कोई सौदा खुला नहीं", 12, c["MUTED"]))
         if d.get("open") and (d.get("widened") or d.get("margin_added")):
             rows.append(self.t("चलते सौदे में: %sx • रेंज %s%% • रेंज बढ़ाई %d बार • margin जोड़ा $%.2f" % (d.get("run_lev"), d.get("run_range"), d.get("widened", 0), d.get("margin_added", 0)), 12, c["WHITE"]))
-        if d.get("short"):
+        if d.get("liq_stop"):   # B732
+            rows.append(self.t("पैसा कम: स्टॉप liq से पहले %s पर • नए औसत रुके • पैसा डालने पर अपने-आप वापस" % _p(d.get("stop")), 13, c["RED"], True))
+        elif d.get("short"):
             rows.append(self.t("पैसा कम: $%.0f • स्टॉप से पहले liq आ सकता है • पैसा डालें या रेंज घटाएँ" % d["short"], 13, c["RED"], True))
         if d.get("hold_why"):
             rows.append(self.t(d["hold_why"], 12, c["GOLD"]))
