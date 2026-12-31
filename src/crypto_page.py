@@ -10,7 +10,7 @@ import fold_mark
 TRACK_NAMES = {"anmol_stop": "Anmol • स्टॉप के साथ", "anmol_nostop": "Anmol • बिना स्टॉप", "anmol_guard": "Anmol • ट्रेंड गार्ड", "safe30_stop": "30% सुरक्षित • -35% स्टॉप", "safe30_nostop": "30% सुरक्षित • बिना स्टॉप", "filter_bot": "फ़िल्टर बोट (4 वर्ग)"}
 MODE_NAMES = {"FULL": "पूरा", "LIGHT": "हल्का (NSE समय)", "LOW": "कम RAM • भाव चालू", "PAUSED": "कम RAM • भाव चालू", "RESUME": "फिर शुरू", "START": "शुरू हो रहा"}
 VOTE_NAMES = {"T1": "1 घंटा ट्रेंड", "T4": "4 घंटा ट्रेंड", "M15": "15 मिनट रफ़्तार", "ADX": "ADX ताक़त", "BTC": "BTC साथ", "FUND": "funding", "OI": "OI", "VOL": "वॉल्यूम"}
-WHY = {"tp": "TP", "half": "आधा TP", "stop": "स्टॉप", "liq": "liq", "manual": "हाथ से", "trail": "ट्रेल स्टॉप", "flip": "वर्ग उलटे", "near": "लक्ष्य के पास", "hold_stop": "होल्ड का स्टॉप"}
+WHY = {"tp": "TP", "half": "आधा TP", "stop": "स्टॉप", "liq": "liq", "liq_stop": "liq से पहले स्टॉप", "manual": "हाथ से", "trail": "ट्रेल स्टॉप", "flip": "वर्ग उलटे", "near": "लक्ष्य के पास", "hold_stop": "होल्ड का स्टॉप"}
 GROUP_NAMES = {"T": "T ट्रेंड", "C": "C रफ़्तार", "F": "F ताक़त", "O": "O पैसा"}
 PRESET_FIELDS = [("base", "शुरू $"), ("avg", "औसत $"), ("mult", "गुणा"), ("max_avg", "अधि. औसत"), ("lev", "लीवरेज"), ("cooldown", "रुकें s"),
                  ("tp_floor", "TP नीचे %"), ("tp_target", "TP लक्ष्य %"), ("part_tp", "आधा TP %"), ("steps", "गिरावट % (कॉमा)")]   # B631: short captions
@@ -654,7 +654,7 @@ class CryptoPanel:
         out, held = [], [(k, w) for k, w in groups.items() if k[0] == "held"]
         if held:   # B728: one line for all of them, and under it what is open now
             out.append(self.t("⚠ औसत रुक जाएँ तो liq स्टॉप से पहले: " + " • ".join("%s %sx/%g%%" % (", ".join(k + ("" if len(v) == 2 else " " + v[0]) for k, v in w.items()), key[1], key[2]) for key, w in held), 13, c["GOLD"], True))
-            out.append(self.t("तेज़ चाल में गार्ड औसत रोकता है, तब सौदा स्टॉप पर नहीं, liq पर कटता है • लीवरेज कम करें या नया नियम लगाएँ", 12, c["MUTED"]))
+            out.append(self.t("तेज़ चाल में गार्ड औसत रोकता है, तब सौदा स्टॉप पर नहीं, %s कटता है • लीवरेज कम करें या नया नियम लगाएँ" % ("liq से थोड़ा पहले" if "funds" in st else "liq पर"), 12, c["MUTED"]))
             now = sorted((w for r in rows for w in self.liq_now(st, r, view) if any(w[1] in v.get(r["coin"], ()) for _k, v in held)), key=lambda w: w[4])[:2]
             if now:   # the two nearest to it
                 out.append(self.t("सबसे पास: " + " • ".join("%s %s liq %s (%.1f%% दूर), स्टॉप %s" % (a, b, _px(lq), far, _px(sp)) for a, b, lq, sp, far in now), 12, c["GOLD"]))
@@ -664,7 +664,7 @@ class CryptoPanel:
             both = all(len(v) == 2 for v in who.values())
             names = ("सभी %d कॉइन" % len(who)) if (both and len(who) == len(rows) and len(who) > 1) else ", ".join(k + ("" if len(v) == 2 else " " + v[0]) for k, v in who.items())
             if kind == "liq":
-                out.append(self.t("⚠ %s: %sx पर liq %g%% स्टॉप से पहले आएगा, यानी सौदा स्टॉप पर नहीं, liq पर कटेगा" % (names, lev, x), 13, c["GOLD"], True))
+                out.append(self.t("⚠ %s: %sx पर liq %g%% स्टॉप से पहले आएगा, यानी सौदा स्टॉप पर नहीं, %s कटेगा" % (names, lev, x, "liq से थोड़ा पहले" if "funds" in st else "liq पर"), 13, c["GOLD"], True))   # B732
                 out.append(self.t("लीवरेज कम करें" + (" या स्टॉप %d%% रखें" % safe if safe else "") + " • कॉइन टैप करके बदलें", 12, c["MUTED"]))
             else:
                 out.append(self.t("⚠ %s: बड़ी चाल, रेंज %g%% छोटी है" % (names, x), 13, c["GOLD"], True))
@@ -1038,7 +1038,7 @@ class CryptoPanel:
         if lp is not None and lp > 100:
             return self.t("liquidation: बहुत दूर (>100%%) • %s" % _px(d.get("liq")), 13, c["MUTED"])
         red = lp is not None and lp < 10
-        return self.t("liquidation %s • %s%% दूर" % (_px(d.get("liq")), _f(lp, 1)), 13, c["GOLD"] if red else c["MUTED"], red)
+        return self.t("liquidation %s • %s%% दूर%s" % (_px(d.get("liq")), _f(lp, 1), " • उससे पहले %s पर कटेगा" % _px(d["pull"]) if d.get("pull") else ""), 13, c["GOLD"] if red else c["MUTED"], red)
 
     def trade_line(self, x, tag=False):
         c = self.c
@@ -1576,6 +1576,8 @@ class CryptoPanel:
                 rows.append(self.t("औसत %s/%s • लक्ष्य %s%% (%s) • स्टॉप %s%% (%s)" % (v.get("n", 0), v.get("max", 0), _f(v.get("tgt_pct"), 1), _px(v.get("tp")),
                                                                              _f(v.get("stop_pct"), 0), _m(-abs(float(v.get("stop_loss") or 0)))), 13, c["WHITE"], True))
                 rows.append(self.t("औसत भाव %s • P&L %s • liq %s" % (_px(v.get("avg")), _m(up), _px(v.get("liq"))), 12, c["GREEN"] if up >= 0 else c["RED"]))
+                if v.get("pull"):   # B732
+                    rows.append(self.t("पैसा कम: स्टॉप liq से पहले %s पर" % _px(v["pull"]), 12, c["RED"], True))
                 if v.get("hold"):
                     rows.append(self.t("होल्ड पर %s दिन • औसत रुके • स्टॉप 65%%" % _f(v.get("days_hold"), 1), 12, c["GOLD"], True))
                 elif v.get("frozen"):

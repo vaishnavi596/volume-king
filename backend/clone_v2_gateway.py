@@ -1762,7 +1762,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
                 pass
         return paper_json(got)
 
-    _rules_svc = {"at": 0.0, "rows": None}
+    _rules_svc = {"at": 0.0, "rows": None, "fund": None}
     RULES_SVC_S = 10.0   # the services' files (hold, crypto, Demo) are read again at most this often; only the finished rows stay in memory, never a parsed file
 
     def rules_payload(ids=None, orders=None, full=False):
@@ -1772,10 +1772,10 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         if full or _rules_svc["rows"] is None or not 0 <= now - _rules_svc["at"] < RULES_SVC_S:
             src = {"hold": mpick.read_json(os.path.join(base, "momentum-paper.json")), "crypto": mpick.read_json(os.path.join(base, "crypto", "state.json")),
                    "demo": mpick.read_json(os.path.join(base, "delta-demo", "state.json")), "delta": mpick.read_json(os.path.join(base, "delta-rules", "state.json"))}
-            _rules_svc.update(at=now, rows=rbook.service_rows(src, now))
+            _rules_svc.update(at=now, rows=rbook.service_rows(src, now), fund=rbook._fund_safe(src, now))   # B732
             if full:
                 inp.update(src)
-        inp["svc"] = _rules_svc["rows"]
+        inp["svc"], inp["fund"] = _rules_svc["rows"], _rules_svc["fund"]
         inp["stop"] = hold_all.view()
         nv = au.night_view()
         inp["main"] = {"on": au.cfg.get("enabled"), "ids": au.taken_ids() if ids is None else ids, "taps": au.tap_ids(), "orders": (orders or paper.orders())["orders"], "duel": au.state.get("duel"), "held": au.held(),
