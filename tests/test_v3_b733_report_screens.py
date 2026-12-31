@@ -56,7 +56,7 @@ class Screens(unittest.TestCase):
 
     def test_every_part_is_there(self):
         self.assertNotIn("|ERR", self.t)
-        for w in ("KEY|", "#5 CRYPTO", "CQ|fund", "LQ|", "BTC|", "ETH|", "SOL|", "GOLD|", "SILVER|", " L|old 3/10 @3580.2 u+3.4 tp3637.5", "lq3358.3(5.8%) nx3490.5", " set|", " new|", " auto|", "XC|", "#6 DEMO", "DM|SOL", "DM|ETH", "DK|", "#7 SCREENS",
+        for w in ("KEY|", "#5 CRYPTO", "CQ|fund", "LW|", "BTC|", "ETH|", "SOL|", "GOLD|", "SILVER|", " L|old 3/10 @3580.2 u+3.4 tp3637.5", "lq3358.3(5.8%) nx3490.5", " set|", " new|", " auto|", "XC|", "#6 DEMO", "DM|SOL", "DM|ETH", "DK|", "#7 SCREENS",
                   "HM|used92250 peak92250", "CE 0/0+0 PE 1/0+1256", "AB|5/200 चालू|NF b51.2 f75 2/4", "LG|13:40:39", "OP|INDIGO 5350P q450 @147.9>150.15 sp137.55 tg155.3 u+1012|EXIT R0.22 yes29%", "HD|v90934", "SBC-18 RUBICON+2",
                   "PK5|JIOFINC 1.9x +0.6% low-3692 h-1181", "RV|T 97/184", "BSE 4150P +1422 yes67% bad:T,C", "NIFTY 25350C +605", "PC5|m n15 w5 avg-2233", "ERA|", "PST|11-24Dec|", "SHD|box C 58%/614 T 61%/814|gap 32%/662", "OC|", "SET|",
                   "WL|NF 25710.9 +69 T88 C= F? O-61 27/53-7212", "HL|NF 0.7/1.2", "ARM|", "AGE|", "OK24", "SCR|parts "):

@@ -48,7 +48,7 @@ def ladder(cf):
 
 
 def warnings(p, st):
-    """LQ: every liq / big move warning of the pages, with the sides it names and the nearest open one."""
+    """LW: every liq / big move warning of the pages, with the sides it names and the nearest open one."""
     groups, near = {}, []
     for r in st.get("coins") or []:
         if not (p.ccfg(st, r["coin"], "mine") or {}).get("on", True):
@@ -60,7 +60,7 @@ def warnings(p, st):
     out = ["%s %s%s" % (word.get(k[0], "move"), " ".join(c + ("" if len(v) == 2 else v[0]) for c, v in who.items()), " %sx/%s%%%s" % (g(float(k[1])), g(k[2]), ">%s" % g(k[3]) if k[3] else "") if k[1] not in ("", "None") else " %s%%" % g(k[2]))
            for k, who in groups.items()]
     out += ["now %s%s lq%s %s%% sp%s" % (c, s[0], g(lq), g(far, 1), g(sp)) for c, s, lq, sp, far in sorted(near, key=lambda w: w[4])]
-    return "LQ|" + ("|".join(out) or "none")
+    return "LW|" + ("|".join(out) or "none")
 
 
 def c_side(p, st, r, s, name):
@@ -403,7 +403,7 @@ def lines(ctx):
     if st.get("coins") and p is not None:
         from crypto_one import demo_now, RULE
         add("CQ", lambda: money(p, st))
-        add("LQ", lambda: warnings(p, st))
+        add("LW", lambda: warnings(p, st))
         for r in st["coins"]:
             ok, _on, bk, run, _pos = demo_now(r["coin"], ctx.get("demo"), ctx.get("rules")) if RULE.get(r["coin"], (0, 0, None))[2] else (False, 0, 0, 0, 0)
             add(r["coin"], lambda r=r, w=" d" + sg(bk + run) if ok else "": coin(p, st, r, w))
