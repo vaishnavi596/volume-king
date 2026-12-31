@@ -63,6 +63,7 @@ import v3_side_share   # B729
 import rules_home   # B725
 import fold_mark   # B728
 import page_copy   # B731
+import report_screens   # B733
 import threading as copy_threads
 import v3_page_nav
 import v3_server_candles
@@ -13958,6 +13959,41 @@ console.log('BOT KING Lightweight Charts ready');
         body=[txt(l,11,WHITE) for l in lines[-20:]] or [note("सर्वर की ऑटो-बोट स्थिति अभी नहीं आई • डॉक्टर की जाँच चलने पर भरेगी")]
         body.append(ab_status)
         return ft.Column(body,spacing=2)
+    def v3_brief_put(text,more):
+        import v3_report_codes as _rc
+        return _rc.brief_add(text,more)
+    async def report_screen_lines(doctor):
+        """B733: the small answers behind the crypto and Demo pages are asked again only when the phone's copy is older than a minute; the rest is what the phone holds."""
+        async def fresh(cache,key,at,kind,*args):
+            if clone_v2_gateway.connected and not (cache.get(key) and time.monotonic()-float(cache.get(at) or -1e9)<60):
+                got=await desk_fetch(kind,*args)
+                if isinstance(got,dict) and got.get("ok",True) and (got.get("coins") or got.get("sides") or got.get("eth")):
+                    return got
+            return cache.get(key) or {}
+        st=await fresh(crypto_cache,"state","state_ok_at","crypto_state","mine")
+        sol=await fresh(demo_cache,"demo_state","demo_ok_at","demo_state")
+        rs=await fresh(demo_cache,"rules_state","rules_ok_at","rules_state")
+        for key,kind in (("book","paper_book"),("cards","paper_cards"),("advice","paper_advice"),("review","server_review"),("momentum","server_momentum"),("shadow","server_shadow"),("mhist","server_movehist")):
+            if not desk_cache.get(key) and clone_v2_gateway.connected:desk_cache[key]=await desk_keep(kind) or desk_cache.get(key)   # a part this phone has not asked for yet (button pressed right after the start)
+        lim=await desk_fetch("paper_settings") if clone_v2_gateway.connected else None
+        lim=lim if isinstance(lim,dict) and lim.get("ok") else {}
+        def chain_line():
+            m=dhan_option_metrics
+            if not m.get("symbol"):return None
+            ce,pe=chain_tint.side_change(option_chain_display_context(m).get("rows") or [])
+            mp=m.get("max_pain")
+            return "%s %s|maxpain %s|dOI pe%s ce%s"%(m.get("symbol"),m.get("expiry"),report_screens.g(mp,0),report_screens.sg(pe,0),report_screens.sg(ce,0))
+        def build():
+            hist=(desk_cache.get("mhist") or {}).get("rows") or {}
+            names=[n for n in ("NIFTY","BANKNIFTY","SENSEX")]+[n for n in all_watch_symbols() if n not in ("NIFTY","BANKNIFTY","SENSEX")]
+            panel=page_copy.panel_of(ft,clone_v2_gateway,copy_colors(),dict(crypto_cache,state=st),dict(demo_cache,demo_state=sol,rules_state=rs),log_error) if st.get("coins") else None
+            return report_screens.lines({"panel":panel,"crypto":st,"demo":sol,"rules":rs,"book":desk_cache.get("book"),"cap":capital_summary()[0],"advice":desk_cache.get("advice"),"cards":desk_cache.get("cards"),
+                "momentum":desk_cache.get("momentum"),"review":desk_cache.get("review"),"watch":[(n,watch_price_and_status(n)[0],srv_box_row(n),hist.get(n)) for n in names],
+                "bot":[str(c_.value) for c_ in ab_status.controls if getattr(c_,"value",None)],"shadow":desk_cache.get("shadow"),"chain":chain_line(),
+                "settings":"bot %s|hand loss %s 1515 %s|src %s"%("%s/day open%s%s"%(ab_day.value,ab_open.value,"" if ab_on.value else " OFF") if ab_status.controls else "?",("%s/day"%report_screens.g(lim.get("daily_loss"),0) if lim.get("daily_loss") else "no limit") if lim else "?",("on" if lim.get("square_off") else "off") if lim else "?",prefs.get("source") or "-"),
+                "alerts":desk.live_alerts(desk_cache.get("alerts"),(desk_cache.get("book") or {}).get("orders")),
+                "arm":paper_hb_cache.get("arm"),"age":paper_hb_cache.get("data_age"),"healthy":len(doctor.get("healthy") or []) if doctor else None,"now":time.time()})
+        return await asyncio.to_thread(build)
     async def copy_brief_report():
         """B725 (owner 30 Dec 20:20): ONE report in short codes, server to crypto, with the doctor's what / why / what to do. False = this server cannot make it yet."""
         got=await desk_fetch("server_report","brief")
@@ -13977,6 +14013,11 @@ console.log('BOT KING Lightweight Charts ready');
         text=_rc.brief_join(got["text"],([old_] if old_ else [])+_rc.brief_lines({"ver":APP_VERSION,"ota":getattr(ota_boot,"STATE",None) if ota_boot else None,"next":ota_next_staged(),"doctor_at":doctor_cache.get("at"),
             "findings":(r.get("errors") or [])+(r.get("warnings") or []),"tally":dict(err_tally),"pu":list(getattr(_cgw,"PU_LOG",[])),"ap":ap_stat,"guard":list(doctor_guard.log),"hp":hp,
             "fz":(freeze_book.n,(["old "+x for x in freeze_prev[-2:]]+list(freeze_log))[-3:]),"ds":dict(desk_disk_stat),"ol":list(order_latency),"now":time.time()}))
+        try:   # B733 (owner 31 Dec 12:36): everything the pages show and the server's part does not carry; a fault here never takes the report away
+            text=v3_brief_put(text,await report_screen_lines(r))
+        except asyncio.CancelledError:raise
+        except Exception as exc:
+            log_error("report_screens",exc);text=v3_brief_put(text,["SCR|ERR "+type(exc).__name__])
         page.set_clipboard(text)
         prefs["report_copied_at"]=datetime.now(timezone(timedelta(hours=5,minutes=30))).strftime("%Y-%m-%d %H:%M");save()
         page.open(ft.SnackBar(content=ft.Text("कॉपी हो गई, पर "+old_.lstrip("⚠ ").replace("|"," • ") if old_ else "पूरी रिपोर्ट कॉपी हो गई (%d अक्षर) • मुझे भेज दें"%len(text))))

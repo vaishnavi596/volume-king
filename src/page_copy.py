@@ -115,7 +115,7 @@ def demo_settings(p, st):
     return out + ([p.t(lim)] if lim else [])
 
 
-def _panel(gw, colors, ft, log, cache, demo_cache):
+def panel_of(ft, gw, colors, cache, demo_cache, log=lambda *a: None):
     import crypto_page as cp
     from crypto_one import OnePanel
 
@@ -186,7 +186,7 @@ def crypto(ft, gw, colors, cache, demo_cache, log=lambda *a: None, only=None):
     st = cache.get("state") or {}
     if not st.get("coins"):
         return ["क्रिप्टो का डेटा अभी फ़ोन पर नहीं है: %s" % (st.get("reason") or "पेज एक बार खुलने पर सर्वर से आता है")]
-    p = _panel(gw, colors, ft, log, cache, demo_cache)
+    p = panel_of(ft, gw, colors, cache, demo_cache, log)
     out = []
     at = cache.get("state_ok_at")
     if at:
