@@ -561,6 +561,12 @@ def step_side(sd, px, t, cfg, ctx, out, coin, track, gap=False):
             _close(sd, px, 1.0, fee, "stop", t, out, coin, track, gap, sl)
             sd["stops"] += 1
             return
+        if cfg.get("mine"):   # B732: the owner's own ladder is cut a little before liquidation when the money in the trade does not reach its stop; the comparison ladders stay as they are
+            pull = liq_stop(sd["qty"], sd["cost"], sd["side"], pol_at(sd["first"], sd["side"], cfg["stop_pct"]), side_margin(sd, cfg["lev"]))
+            if pull and past(sd["side"], px, pull):
+                _close(sd, px, 1.0, fee, "liq_stop", t, out, coin, track, gap, sl)
+                sd["stops"] += 1
+                return
     if cfg["part_tp"] and not sd["half"] and gain >= cfg["part_tp"]:
         _close(sd, px, 0.5, fee, "half", t, out, coin, track, gap, sl)
         sd["half"] = True
@@ -624,8 +630,17 @@ def step_policy(sd, px, t, pol, ctx, out, coin, lohi=(None, None), fee=0.059, ga
         sd["liq"] += 1
         sd["wait_until"] = t + STOP_PAUSE
         return
+    # B732: the side's money does not reach the stop - out a little before liquidation, and no average that the money left cannot carry
+    pull = liq_stop(sd["qty"], sd["cost"], side, sp, sd["wallet"])
+    if pull and past(side, px, pull):
+        _close(sd, px, 1.0, fee, "liq_stop", t, out, coin, POLICY_TRACK, gap, sl)
+        sd["stops"] += 1
+        sd["wait_until"] = t + STOP_PAUSE
+        return
     # averages: every level the price has passed (a jump fills several at once, each at this price)
     while not hold and not sd.get("frozen") and sd["n"] < len(lv) and pol_against(first, side, px) >= lv[sd["n"]]:
+        if LIQ_STOP_ON and sd["wallet"] - side_margin(sd, pol["lev"]) < pol["size"] / pol["lev"]:
+            break
         _fill(sd, px, pol["size"] / pol["lev"], pol["lev"], fee * 0.34, sl)   # resting limit orders pay the maker fee
         sd["n"] += 1
         sd["peak"] = 0.0
@@ -706,6 +721,9 @@ def pol_view(sd, pol, px, t):
                  days_hold=round((t - sd["hold_at"]) / 86400, 1) if sd.get("hold_at") else None)
         lq = liq_price(sd, lev=pol["lev"])
         v["liq"] = round(lq, 6) if lq else None
+        pull = liq_stop(q, sd["cost"], side, pol_at(first, side, stop), sd["wallet"])
+        if pull:   # B732: the money does not reach the range's stop
+            v["pull"] = v["stop"] = round(pull, 6)
         v["margin"], v["lev"] = round(side_margin(sd, pol["lev"]), 2), pol["lev"]   # B713: the capital account counts this trade too
     if px:
         v["full_need"], _n = pol_full_need(pol, first or px, side)
@@ -995,6 +1013,140 @@ def _pol_p(v):
 
 def _pol_f(v):
     return ("%g" % v)
+
+
+# ---------------------------------------------------------------- B732: money against liquidation, and the stop that always comes first
+# B732 (owner 31 Dec 12:26 "डैशबोर्ड पर वार्निंग ... इस अकाउंट में इतना पैसा ट्रांसफ़र करें", 12:35 "ठीक है, नियम के साथ बनाइए"; figures bot-king/crypto-liq-money-2026-12-31.md):
+#   * the warning: how much money a side has, how much its whole range needs, how far against it that money lasts, and what to add;
+#   * the rule: a side whose money does not reach its own stop is cut at a nearer stop, a little before liquidation, and takes no more averages.
+# Only tells and cuts: nothing here moves money between accounts, and more money puts liquidation off, it does not make the loss at the stop smaller.
+LIQ_STOP_ON = os.environ.get("BOTKING_LIQSTOP", "1") != "0"
+LIQ_FEE = 0.00059        # taker fee with tax, to close
+LIQ_ROOM = 0.01          # the nearer stop stands where 1 % of the position's value is still left above maintenance (a fast price slips past a stop)
+FUND_NEAR, FUND_RED = 10.0, 5.0   # % of move left to liquidation: yellow, red
+FUND_STEPS = (5, 10, 15, 20, 25, 30, 35)
+FUND_CV = {"BTC": 0.001, "ETH": 0.01, "SOL": 1.0, "GOLD": 0.001, "SILVER": 0.1}   # one contract on Delta
+
+
+def money_at(qty, cost, side, px):
+    """money the position must hold so that it still stands at px: the loss there, maintenance and the fee to close"""
+    return pol_loss_at(qty, cost, side, px) + (MAINT + LIQ_FEE) * qty * px
+
+
+def money_ends(qty, cost, side, money, room=0.0):
+    """the price where `money` is used up but for maintenance, the closing fee and `room` (a share of the position's value); None = never"""
+    k = MAINT + LIQ_FEE + room
+    p = (cost - money) / (qty * (1 - k)) if side == "L" else (cost + money) / (qty * (1 + k))
+    return p if p > 0 else None
+
+
+def liq_stop(qty, cost, side, want, money):
+    """None while the money reaches the wanted stop; else the nearer stop, a little before liquidation"""
+    if not LIQ_STOP_ON or not qty or money_at(qty, cost, side, want) <= money:
+        return None
+    p = money_ends(qty, cost, side, money, LIQ_ROOM)
+    return None if p is None or (p <= want if side == "L" else p >= want) else p
+
+
+def past(side, px, at):
+    return px <= at if side == "L" else px >= at
+
+
+def fund_cover(qty, cost, side, first, stop, lev, money, levels=()):
+    """how many % against the first entry the money lasts (at most the stop), averages filling on the way as long as the bot would place them:
+    an average goes in only from money that is not already held in the position up to its stop. levels = [(%, quantity), ...] still to come."""
+    sp = pol_at(first, side, stop)
+    for x, dq in list(levels) + [(stop, 0.0)]:
+        p = money_ends(qty, cost, side, money) if qty else None
+        at = pol_against(first, side, p) if p else 1e9
+        if at < x:
+            return round(max(0.0, at), 1)
+        m = dq * pol_at(first, side, x) / lev
+        if dq and money - max(cost / lev, min(money, money_at(qty, cost, side, sp))) >= m:
+            qty, cost = qty + dq, cost + m * lev
+    return float(stop)
+
+
+def fund_need(pol, first, side, cv=0.0):
+    """money one side needs with every average of its range filled and the price at the stop (the Demo page's "चाहिए": Delta's whole contracts, fees in)"""
+    qty = cost = fee = 0.0
+    sp = pol_at(first, side, pol["stop"])
+    for i, x in enumerate([0.0] + pol_levels(pol)):
+        p = pol_at(first, side, x)
+        q = max(1, int(round(pol["size"] / (p * cv)))) * cv if cv else pol["size"] / p
+        qty, cost, fee = qty + q, cost + q * p, fee + q * p * (0.0005 if i == 0 else 0.0002)
+    return max(cost / pol["lev"], pol_loss_at(qty, cost, side, sp) + qty * sp * (0.0005 + MAINT) + fee)
+
+
+def fund_row(book, coin, side, have, need, stop, cover=None, now=None, liq=None, pull=None, px=None):
+    """one side for the warning. lv: 0 = the money is there, 1 = short, 2 = liquidation within 10 % of move, 3 = within 5 %"""
+    short = max(0.0, need - have)
+    r = {"b": book, "c": coin, "s": side, "op": 1 if now is not None else 0, "have": round(have, 2), "need": round(need, 2), "short": round(short, 2) if short > 0.5 else 0, "stop": stop, "lv": 0}
+    if now is not None:
+        r.update(now=round(now, 1), cover=cover, left=round(max(0.0, cover - now), 1))
+    if r["short"]:
+        r["lv"] = 1 if now is None or r["left"] > FUND_NEAR else 2 if r["left"] > FUND_RED else 3
+        r["add"] = int(math.ceil(short / 5.0) * 5)
+    if liq:
+        r["liq"] = round(liq, 6)
+    if pull:
+        r["pull"] = round(pull, 6)
+    if px:
+        r["px"] = px
+    return r
+
+
+def fund_levels(pol, n, first, side):
+    return [(x, pol["size"] / pol_at(first, side, x)) for x in pol_levels(pol)[n:]]
+
+
+def paper_funds(eng):
+    """the paper sides for the warning: the coin's own old ladder (only the money inside the trade counts, like Delta's isolated margin) and the new rule (its whole wallet)"""
+    out = []
+    for c in COINS:
+        px = (eng.tick.get(c) or {}).get("px")
+        if not px:
+            continue
+        cc = (eng.settings.get("coin_cfg") or {}).get(c, {})
+        tr = cc.get("track", eng.settings["main_track"])
+        for s in ("L", "S"):
+            sd = eng.sides.get("%s|%s|%s" % (tr, c, s))
+            cfg = track_cfg(eng.settings, tr, c, s)
+            if sd and sd["qty"] and sd["first"] and cfg.get("stop_pct") and cfg.get("mine"):
+                q, cost, m, want = sd["qty"], sd["cost"], side_margin(sd, cfg["lev"]), pol_at(sd["first"], s, cfg["stop_pct"])
+                out.append(fund_row("old", c, s, m, money_at(q, cost, s, want), cfg["stop_pct"], fund_cover(q, cost, s, sd["first"], cfg["stop_pct"], cfg["lev"], m),
+                                    pol_against(sd["first"], s, px), money_ends(q, cost, s, m), liq_stop(q, cost, s, want, m), px))
+            pol, sd = eng.settings["policy"][c][s], eng.sides["%s|%s|%s" % (POLICY_TRACK, c, s)]
+            if sd["qty"] and sd["first"]:
+                stop = POL_HOLD_STOP if sd.get("hold") else pol["stop"]
+                more = [] if sd.get("hold") or sd.get("frozen") else fund_levels(pol, sd["n"], sd["first"], s)
+                q, cost, m = sd["qty"], sd["cost"], sd["wallet"]
+                need = max(money_at(q, cost, s, pol_at(sd["first"], s, stop)), 0.0 if not more else fund_need(pol, sd["first"], s))
+                out.append(fund_row("new", c, s, m, need, stop, fund_cover(q, cost, s, sd["first"], stop, pol["lev"], m, more), pol_against(sd["first"], s, px),
+                                    money_ends(q, cost, s, m), liq_stop(q, cost, s, pol_at(sd["first"], s, stop), m), px))
+            elif pol.get("on"):
+                out.append(fund_row("new", c, s, sd["wallet"], fund_need(pol, px, s), pol["stop"], px=px))
+    return out
+
+
+def fund_table(eng):
+    """for the page behind the warning: money per coin and side at 5 to 35 % against, on that coin's own settings of the new rule; worked out again only when a price moved 1 % or a setting changed"""
+    old, out = getattr(eng, "_fund_tab", None) or {}, {}
+    for c in COINS:
+        px = (eng.tick.get(c) or {}).get("px")
+        if not px:
+            continue
+        pols = eng.settings["policy"][c]
+        sig = json.dumps(pols, sort_keys=True)
+        k = old.get(c)
+        if not (k and k["sig"] == sig and abs(px / k["px"] - 1) < 0.01):
+            k = {"sig": sig, "px": px, "v": {"stop": [pols["L"]["stop"], pols["S"]["stop"]], "lev": pols["L"]["lev"], "n": [len(pol_levels(pols["L"], x)) for x in FUND_STEPS],
+                                             "L": [int(round(fund_need(dict(pols["L"], stop=x), px, "L", FUND_CV.get(c, 0)))) for x in FUND_STEPS],
+                                             "S": [int(round(fund_need(dict(pols["S"], stop=x), px, "S", FUND_CV.get(c, 0)))) for x in FUND_STEPS]}}
+        old[c] = k
+        out[c] = k["v"]
+    eng._fund_tab = old
+    return out
 
 
 # ---------------------------------------------------------------- the service
@@ -1939,6 +2091,11 @@ class Engine:
             row["sides"] = row["tracks"][main]
             mt = (self.settings.get("coin_cfg") or {}).get(c, {}).get("track", main)   # B637: the coin's own hedge bot
             row["mine"] = dict(row["tracks"].get(mt) or {}, track=mt)
+            for s in ("L", "S"):   # B732: where the owner's own ladder is cut before liquidation, when its money does not reach its stop
+                sd, cfg = self.sides["%s|%s|%s" % (mt, c, s)], track_cfg(self.settings, mt, c, s)
+                pull = liq_stop(sd["qty"], sd["cost"], s, pol_at(sd["first"], s, cfg["stop_pct"]), side_margin(sd, cfg["lev"])) if sd["qty"] and sd["first"] and cfg.get("stop_pct") and cfg.get("mine") else None
+                if pull:
+                    row["mine"][s] = dict(row["mine"][s], pull=round(pull, 6))
             row["day"] = {"mine": round(self.day_pnl("mine", c), 2), "auto": round(self.day_pnl("auto", c), 2),
                           "mine_hit": self.day_hit("mine", c), "auto_hit": self.day_hit("auto", c)}   # B660
             fsg = self.fsig.get(c) or (None, 0, 0)
@@ -1987,6 +2144,11 @@ class Engine:
               "weekend": self.wk_view(t),
               "filter3": f3, "fb_lines": lines, "shadow": acc, "votes_ok_since": self.votes_ok_since, "pressed": self.pressed, "settings": self.settings, "events": list(self.events), "live_orders": False,
               "recent": keep_recent(self.recent, 60), "pause": self.pause_info}
+        try:   # B732: only what the warning shows; a fault here never stops the engine's file
+            st["funds"], st["fund_tab"] = paper_funds(self), fund_table(self)
+        except Exception as exc:
+            st["funds"], st["fund_tab"] = [], {}
+            self.note("funds %s %s" % (type(exc).__name__, str(exc)[:40]))
         st["lines"] = report_lines(st)
         return st
 
@@ -2324,6 +2486,9 @@ def report_lines(st):
     sh = st.get("shadow") or {}
     out.append("CF|" + " ".join("%s %s/%d" % (f, ("%d%%" % sh[f]["pct"]) if sh[f].get("pct") is not None else "-", sh[f]["n"])
                                for f in FILTERS + ["LEAN"] if f in sh) if sh else "CF|अभी नमूना नहीं (60 मिनट बाद)")
+    if st.get("funds"):   # B732: money of every open paper side against liquidation (P = old ladder, N = new rule): have/need $, move left to liquidation, the nearer stop
+        out.append("CM|" + "|".join("%s %s%s $%.0f/%.0f %s%s" % (r["c"], r["s"], "N" if r["b"] == "new" else "P", r["have"], r["need"], "%.1f%%" % r["left"] if r["lv"] else "पूरा", " ST* %s" % _r6(r["pull"]) if r.get("pull") else "")
+                                    for r in st["funds"] if r.get("op")))
     if st.get("votes_ok_since"):   # B700: rows older than this have votes from partly wrong hourly candles
         out.append("CO|वोट सही " + datetime.fromtimestamp(st["votes_ok_since"], IST).strftime("%d-%m %H:%M") + " से")
     gr = st.get("gold_rule") or {}

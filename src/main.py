@@ -61,6 +61,7 @@ import v3_vote_words   # B720
 import v3_one_way   # B721
 import v3_side_share   # B729
 import rules_home   # B725
+import liq_card   # B732
 import fold_mark   # B728
 import page_copy   # B731
 import report_screens   # B733
@@ -12326,10 +12327,23 @@ console.log('BOT KING Lightweight Charts ready');
                 log_error(name,exc);return card(txt("यह कार्ड नहीं बना: "+type(exc).__name__,11,RED))
         make.sig=lambda:rules_home.sig(rules_data(),name,home_open,(desk_cache.get("recs_at"),desk_cache.get("recs_busy")) if name=="r_records" else [(desk_cache.get("cards") or {}).get("morning"),(desk_cache.get("cards") or {}).get("oneway"),(desk_cache.get("cards") or {}).get("side70"),desk_cache.get("momentum")])
         return desk_host(name,make)
+    def fund_part():
+        """B732: the crypto accounts against liquidation; nothing on an older server."""
+        coin=lambda:desk_cache.get("fund_coin")
+        def choose(c_):desk_cache["fund_coin"]=c_;desk_hosts_refresh("r_fund")
+        def make():
+            v=rules_data()
+            if not liq_card.data(v):return ft.Container()
+            try:return card(liq_card.Card(morning_ui(),{"opened":lambda:home_open("fund"),"flip":lambda:home_flip("fund","r_fund"),"coin":coin,"choose":choose}).build(v))
+            except Exception as exc:
+                log_error("r_fund",exc);return card(txt("क्रिप्टो खातों वाला कार्ड नहीं बना: "+type(exc).__name__,11,RED))
+        make.sig=lambda:liq_card.sig(rules_data(),home_open("fund"),coin())
+        return desk_host("r_fund",make)
     def rules_home_page():
         link=lambda t_,i:ft.Container(content=txt(t_,13,GOLD,True),padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,border=ft.border.all(1,BORDER),bgcolor=PANEL2,alignment=ft.alignment.center,expand=True,on_click=lambda e:navigate_to(i))   # noqa: E731
         # B730 (owner 31 Dec 09:54 "सबसे मुख्य यही ऑटो बोट है, इसी के नीचे सारे हैं"): rule 1 with its open trades first, then the sum, the report button and every other rule
-        return [update_bar(),desk_host("conn",conn_strip),desk_positions_card(),desk_host("alerts",desk_alert_card),rules_part("r_total",lambda u,v:u.total(v)),report_button_row(),
+        # B732 (owner 31 Dec 12:35 "जो सौदा खुला हुआ है वो सबसे ऊपर रहेगा, इस बात को याद रखें"): the crypto money warning stands under the open trades, in every state
+        return [update_bar(),desk_host("conn",conn_strip),desk_positions_card(),fund_part(),desk_host("alerts",desk_alert_card),rules_part("r_total",lambda u,v:u.total(v)),report_button_row(),
                 rules_part("r_shares",lambda u,v:u.shares(v))]+[rules_part("r_"+g.lower(),lambda u,v,g=g,t_=t_:u.group(v,g,t_)) for g,t_ in rules_home.CARDS]+[
                 rules_part("r_records",lambda u,v:u.records(v,desk_cache.get("recs"),None if copying() else bool(desk_cache.get("recs_busy")))),doctor_home_strip(),
                 ft.Row([link("वॉचलिस्ट ›",4),link("रिपोर्ट पेज ›",6)],spacing=4)]
@@ -13989,7 +14003,7 @@ console.log('BOT KING Lightweight Charts ready');
             panel=page_copy.panel_of(ft,clone_v2_gateway,copy_colors(),dict(crypto_cache,state=st),dict(demo_cache,demo_state=sol,rules_state=rs),log_error) if st.get("coins") else None
             return report_screens.lines({"panel":panel,"crypto":st,"demo":sol,"rules":rs,"book":desk_cache.get("book"),"cap":capital_summary()[0],"advice":desk_cache.get("advice"),"cards":desk_cache.get("cards"),
                 "momentum":desk_cache.get("momentum"),"review":desk_cache.get("review"),"watch":[(n,watch_price_and_status(n)[0],srv_box_row(n),hist.get(n)) for n in names],
-                "bot":[str(c_.value) for c_ in ab_status.controls if getattr(c_,"value",None)],"shadow":desk_cache.get("shadow"),"chain":chain_line(),
+                "bot":[str(c_.value) for c_ in ab_status.controls if getattr(c_,"value",None)],"fund":(rules_data() or {}).get("fund"),"shadow":desk_cache.get("shadow"),"chain":chain_line(),
                 "settings":"bot %s|hand loss %s 1515 %s|src %s"%("%s/day open%s%s"%(ab_day.value,ab_open.value,"" if ab_on.value else " OFF") if ab_status.controls else "?",("%s/day"%report_screens.g(lim.get("daily_loss"),0) if lim.get("daily_loss") else "no limit") if lim else "?",("on" if lim.get("square_off") else "off") if lim else "?",prefs.get("source") or "-"),
                 "alerts":desk.live_alerts(desk_cache.get("alerts"),(desk_cache.get("book") or {}).get("orders")),
                 "arm":paper_hb_cache.get("arm"),"age":paper_hb_cache.get("data_age"),"healthy":len(doctor.get("healthy") or []) if doctor else None,"now":time.time()})
