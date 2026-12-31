@@ -58,6 +58,9 @@ class Cards(unittest.TestCase):
         for c in (None, {}, {"rules": None}, {"rules": {"v": 2, "rows": [1]}}, {"rules": {"v": 1, "rows": []}}):
             self.assertIsNone(rh.data(c))
         self.assertIn("if rules_on():return rules_home_page()", MAIN)
+        body = MAIN[MAIN.index("    def rules_home_page():"):]
+        order = [body.index(x) for x in ("update_bar()", 'desk_host("conn"', "desk_positions_card()", 'desk_host("alerts"', '"r_total"', "report_button_row()", '"r_shares"', "rules_home.CARDS", '"r_records"', "doctor_home_strip()")]
+        self.assertEqual(order, sorted(order))                                  # B730: the main bot stands first, the sum and all other rules under it; nothing left out
         self.assertIn('return [update_bar(),desk_host("conn",conn_strip),report_button_row(),desk_positions_card(),desk_host("alerts",desk_alert_card),desk_host("morning",morning_home)', MAIN)
 
     def test_hand_trades_are_shown_apart_in_number_1(self):
