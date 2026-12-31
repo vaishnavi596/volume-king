@@ -62,6 +62,8 @@ import v3_one_way   # B721
 import v3_side_share   # B729
 import rules_home   # B725
 import fold_mark   # B728
+import page_copy   # B731
+import threading as copy_threads
 import v3_page_nav
 import v3_server_candles
 import v3_capital
@@ -1033,6 +1035,7 @@ def app_main(page:ft.Page):
         return txt("● "+shown,size,px_color(key,v,host),True)
     def px_color(key,v,host="board"):
         """B636: the live colour alone (light blue, ~1 s green/red flash on a change) - also for the Options page price and open deals."""
+        if copying():return LIVE   # B731
         now=time.monotonic();last=px_seen.get(key)
         if last is None:px_seen[key]=(v,0.0,0)
         elif last[0]!=v:
@@ -1093,25 +1096,53 @@ def app_main(page:ft.Page):
             desk_refresh_deferred[0]=False
             try:desk_hosts_refresh()
             except Exception as exc:log_error("desk_deferred",exc)
-    sel_copy={"text":"","fab":None}   # B622c (owner 19 Dec): the app's own copy button for selected text (Android's menu drops after "select all")
+    copy_tl=copy_threads.local()   # B731: True only on the thread that builds a page for copying, so there every folded part is open and the screen is not touched
+    def copying():return bool(getattr(copy_tl,"on",False))
+    sel_copy={"text":"","fab":None,"whole":False}   # B622c (owner 19 Dec): the app's own copy button for selected text (Android's menu drops after "select all")
     def selection_changed(e):
         raw=str(getattr(e,"data","") or "")
         picked=raw.strip()
         selection_until[0]=time.monotonic()+120 if picked else 0.0
         sel_copy["text"]=raw if picked else ""
+        sel_copy["whole"]=bool(picked) and page_copy.whole(raw) and current[0]!=2   # B731: "Select all" = the whole page, folded parts too; Settings has fields and stays as it was
         fab=sel_copy.get("fab")
         if fab is not None:
             try:
                 fab.visible=bool(picked)
-                fab.content.text="कॉपी करें (%d)"%len(picked) if picked else "कॉपी करें"
+                fab.content.text="पूरा पेज कॉपी करें" if sel_copy["whole"] else "कॉपी करें (%d)"%len(picked) if picked else "कॉपी करें"
                 fab.update()
             except Exception:pass
     def copy_selected(e=None):
         t=sel_copy.get("text") or ""
         if not t:return
+        if sel_copy.get("whole"):
+            page.run_task(copy_whole_page);return
         try:
             page.set_clipboard(t);page.open(ft.SnackBar(content=ft.Text("कॉपी हुआ (%d अक्षर)"%len(t.strip())),duration=2000))
         except Exception as exc:log_error("copy_selected",exc)
+    copy_page_busy=[False]
+    def copy_colors():return {"BG":BG,"PANEL":PANEL,"PANEL2":PANEL2,"GOLD":GOLD,"GREEN":GREEN,"RED":RED,"WHITE":WHITE,"MUTED":MUTED,"BORDER":BORDER,"LIVE":LIVE,"STALE":STALE,"CALL":CALL,"PUT":PUT,"SCALE":0}
+    def page_copy_text(i):
+        """B731: the whole of page i as text, every folded part too, from what the phone holds; runs on a worker thread and asks the server nothing."""
+        copy_tl.on=True
+        try:
+            if i in (7,8,9,11,12):   # the old crypto pages show the same coins: the copy is the whole crypto page's
+                body_=page_copy.crypto(ft,clone_v2_gateway,copy_colors(),crypto_cache,demo_cache,log_error,("GOLD","SILVER") if i==11 else None)
+            elif i==10:body_=page_copy.demo_page(ft,clone_v2_gateway,copy_colors(),demo_cache,log_error,getattr(live_panel.get("panel"),"last_ok",0))
+            else:body_=page_copy.page(rules_home_page() if i==0 and rules_on() else reports() if i==6 else list(body.controls))
+            linked="" if clone_v2_gateway.connected else "सर्वर से जुड़ा नहीं • नीचे पिछला डेटा है"
+            return page_copy.join(names[i],body_,note=linked)
+        finally:copy_tl.on=False
+    async def copy_whole_page(e=None):
+        if copy_page_busy[0] or current[0]==2:return
+        copy_page_busy[0]=True
+        try:
+            text=await asyncio.to_thread(page_copy_text,current[0])
+            page.set_clipboard(text);page.open(ft.SnackBar(content=ft.Text("पूरा पेज कॉपी हुआ, बंद हिस्से भी (%d अक्षर)"%len(text)),duration=2500))
+        except asyncio.CancelledError:raise
+        except Exception as exc:
+            log_error("copy_whole_page",exc);page.open(ft.SnackBar(content=ft.Text("पेज कॉपी नहीं हो पाया: "+type(exc).__name__)))
+        finally:copy_page_busy[0]=False
     def remembered_fold(key,title,controls,default_open=False):
         # B601 (owner 16 Dec): a fold the owner opened stays open after a refresh or restart (closed by default)
         opened=prefs.setdefault("fold_open",{})
@@ -12206,7 +12237,7 @@ console.log('BOT KING Lightweight Charts ready');
             actions=[ft.TextButton("हाँ, बंद करें",on_click=yes),ft.TextButton("नहीं",on_click=lambda e:page.close(dlg))])
         page.open(dlg)
     def ist_today():return time.strftime("%Y-%m-%d",time.gmtime(time.time()+19800))
-    def home_open(key):return bool((prefs.get("fold_open") or {}).get("home_"+key))
+    def home_open(key):return copying() or bool((prefs.get("fold_open") or {}).get("home_"+key))
     def home_flip(key,host):   # B712: a one-line thing of Home opens on a tap; its inside is built only while it is open
         f=prefs.setdefault("fold_open",{});f["home_"+key]=not f.get("home_"+key);save();desk_hosts_refresh(host)
     def market_line():
@@ -12299,7 +12330,7 @@ console.log('BOT KING Lightweight Charts ready');
         # B730 (owner 31 Dec 09:54 "सबसे मुख्य यही ऑटो बोट है, इसी के नीचे सारे हैं"): rule 1 with its open trades first, then the sum, the report button and every other rule
         return [update_bar(),desk_host("conn",conn_strip),desk_positions_card(),desk_host("alerts",desk_alert_card),rules_part("r_total",lambda u,v:u.total(v)),report_button_row(),
                 rules_part("r_shares",lambda u,v:u.shares(v))]+[rules_part("r_"+g.lower(),lambda u,v,g=g,t_=t_:u.group(v,g,t_)) for g,t_ in rules_home.CARDS]+[
-                rules_part("r_records",lambda u,v:u.records(v,desk_cache.get("recs"),bool(desk_cache.get("recs_busy")))),doctor_home_strip(),
+                rules_part("r_records",lambda u,v:u.records(v,desk_cache.get("recs"),None if copying() else bool(desk_cache.get("recs_busy")))),doctor_home_strip(),
                 ft.Row([link("वॉचलिस्ट ›",4),link("रिपोर्ट पेज ›",6)],spacing=4)]
     def one_way_on():return v3_one_way.data(desk_cache.get("cards")) is not None
     def one_way_card():
@@ -12614,7 +12645,7 @@ console.log('BOT KING Lightweight Charts ready');
             return ft.Container(content=ft.Row([txt("🆕 नया वर्ज़न %s आया है"%res.get("version"),13,BG,True),
                 ft.ElevatedButton("डाउनलोड और इंस्टॉल" if native.get("bridge") is not None else "डाउनलोड",on_click=_use,bgcolor=BG,color=GOLD)],alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 bgcolor=GOLD,padding=ft.padding.symmetric(horizontal=8,vertical=4),border_radius=6)
-        if not upd["auto"]:
+        if not upd["auto"] and not copying():
             upd["auto"]=True;update_run_check()
         return desk_host("updatebar",build)
     def momentum_card():
@@ -12868,6 +12899,7 @@ console.log('BOT KING Lightweight Charts ready');
     # ---- B279: desk cards live INSIDE Options/Settings as collapsible tiles (no 7th tab); hosts are repainted in place ----
     desk_hosts={}
     def desk_host(name,factory):
+        if copying():return ft.Container(content=factory())   # B731: never on the screen, so never repainted
         host=ft.Container(content=factory());desk_hosts[name]=(host,factory);return host
     desk_paint_sig={"sig":None,"at":0.0}
     def desk_data_unchanged():
@@ -12914,7 +12946,7 @@ console.log('BOT KING Lightweight Charts ready');
                 if lazy and opened:   # B325: a closed tile is not built (the Options page was paying ~1.9 s for 20 collapsed reviews)
                     try:desk_hosts_refresh(name)
                     except Exception as exc:log_error("desk_lazy_"+name,exc)
-            is_open=bool(desk_cache.setdefault("open",{}).get(name,False))
+            is_open=copying() or bool(desk_cache.setdefault("open",{}).get(name,False))
             body=body_fn() if (is_open or not lazy) else note("खोलने पर लोड होगा")
             return ft.ExpansionTile(title=txt(title+((" • "+sub) if sub else ""),13,GOLD,True),
                 initially_expanded=is_open,on_change=changed,
@@ -13183,7 +13215,7 @@ console.log('BOT KING Lightweight Charts ready');
         short_s="सर्वर %ss"%age if srv_ok else stxt   # B663: one short line while all is well; a problem is always written out; a tap shows everything
         short_d="Dhan" if dok else dtxt
         warn_=str(cn.get("warn") or "")[:160] if srv_ok else ""   # B702: from 08:30 of a trading day the server says when its share prices are old, and why
-        opened=bool(desk_cache.get("conn_more"))
+        opened=copying() or bool(desk_cache.get("conn_more"))
         def flip(e):
             desk_cache["conn_more"]=not desk_cache.get("conn_more");desk_hosts_refresh("conn")
         top=ft.Row([dot(srv_ok),txt(short_s,11,GREEN if srv_ok else RED,True),dot(dok if srv_ok else None),txt(short_d,11,GREEN if (dok and srv_ok) else RED if dok is False else GOLD,True),
@@ -13195,7 +13227,7 @@ console.log('BOT KING Lightweight Charts ready');
             text,color=doctor_status_text()
             at=doctor_cache.get("at") or (None if doctor_cache.get("result") else (prefs.get("doctor_last") or {}).get("at"))
             _nm=doctor_sum.names(doctor_cache["result"]) if doctor_cache.get("result") else [x for x in ((prefs.get("doctor_last") or {}).get("n") or []) if isinstance(x,(list,tuple)) and len(x)==3 and all(isinstance(y,str) for y in x)]
-            _op=bool(doctor_cache.get("home_open"))
+            _op=copying() or bool(doctor_cache.get("home_open"))
             # B712: Doctor, ARM and data age are one line (the picture); the details open on a tap, and only a real fault keeps a line of its own under it
             _arm=paper_hb_cache.get("arm");_arm=_arm if isinstance(_arm,dict) else {};_cap=str(_arm.get("cap") or "")
             arm_w="ARM मिली" if _arm.get("got") else "ARM गड़बड़" if _arm.get("home") else "ARM रुकी" if "रुकी" in _cap else "ARM चालू" if "चालू" in _cap else "ARM"   # always visible (owner 24 Dec), the whole line on a tap
@@ -13215,7 +13247,7 @@ console.log('BOT KING Lightweight Charts ready');
             if not arm.get("home"):arm_t.max_lines=1;arm_t.overflow=ft.TextOverflow.ELLIPSIS
             arm_rows=[arm_t] if arm_s and (_op or arm.get("home")) else []
             # B678 (owner 24 Dec): a tap opens each error / warning by name, so none can hide behind a number
-            name_rows=[txt(("❌ " if lv=="error" else "⚠ ")+wh+(" • "+wy if wy else ""),11,RED if lv=="error" else GOLD) for lv,wh,wy in _nm] if _op and not doctor_cache.get("full_open") else []
+            name_rows=[txt(("❌ " if lv=="error" else "⚠ ")+wh+(" • "+wy if wy else ""),11,RED if lv=="error" else GOLD) for lv,wh,wy in _nm] if _op and not copying() and not doctor_cache.get("full_open") else []
             if _op:name_rows.insert(0,txt("डॉक्टर: "+text+(" • "+at if at else " • अपने-आप जाँच"),11,MUTED))
             def tapped(e):
                 doctor_cache["home_open"]=not doctor_cache.get("home_open")
@@ -13229,7 +13261,7 @@ console.log('BOT KING Lightweight Charts ready');
                 doctor_cache["full_open"]=not doctor_cache.get("full_open");desk_hosts_refresh("doctor_strip")
             # B713: the full card (what to do, "सुधारें", the server doctor's log, copy) could not be reached from anywhere since the reports page lost its button
             return ft.Column([strip_,ft.TextButton("पूरा कार्ड बंद करें ▴" if doctor_cache.get("full_open") else "पूरा कार्ड: क्या करें और सुधारें ▾",on_click=full,style=ft.ButtonStyle(color=GOLD,padding=2,visual_density=ft.VisualDensity.COMPACT))]
-                +([doctor_card_host()] if doctor_cache.get("full_open") else []),spacing=1)
+                +([doctor_card_host()] if copying() or doctor_cache.get("full_open") else []),spacing=1)
         return desk_host("doctor_strip",build)
     def doctor_fix_run(fix):
         def run(e):
@@ -13422,12 +13454,12 @@ console.log('BOT KING Lightweight Charts ready');
         def flip(e,i=oid):
             (full.discard if i in full else full.add)(i);desk_hosts_refresh("positions","orders")
         rows_=[ft.Row([txt("🤖" if o.get("bot") else "✋",11),chip,n_]+([lot_chip(mk_)] if mk_ else [])+[ft.Container(content=w_,expand=True)]+([] if dead else [pl_txt(order_net(o),12)]),spacing=5,vertical_alignment=ft.CrossAxisAlignment.CENTER)]
-        if oid in full:
+        if copying() or oid in full:
             t_,_k=desk.order_line(o)
             rows_.append(txt(t_+((" • खर्च काटकर %+.0f"%o["net_pnl"]) if isinstance(o.get("net_pnl"),(int,float)) else ""),11,MUTED))
             rows_.extend(lot_line(o))
         return ft.Container(content=ft.Column(rows_,spacing=0),padding=ft.padding.symmetric(vertical=2),on_click=flip)
-    def pos_more_on():return bool(desk_cache.get("pos_more"))
+    def pos_more_on():return copying() or bool(desk_cache.get("pos_more"))
     def pos_more_flip(e=None):
         desk_cache["pos_more"]=not desk_cache.get("pos_more");desk_hosts_refresh("positions")
     def pos_tile(label,value,col):
@@ -13463,14 +13495,14 @@ console.log('BOT KING Lightweight Charts ready');
         row_=[ft.Container(content=txt(("⏸ " if held_ else "🤖 ")+text_,12,GOLD if held_ else MUTED,held_),expand=True)]
         if label_:row_.append(ft.OutlinedButton(label_,on_click=ask,height=30,style=ft.ButtonStyle(color=GOLD,side=ft.BorderSide(1,GOLD),padding=ft.padding.symmetric(horizontal=12,vertical=0))))
         return [ft.Row(row_,spacing=6,vertical_alignment=ft.CrossAxisAlignment.CENTER)]+([txt(small_,11,MUTED)] if small_ else [])
-    def home_account(child):
+    def home_account(child,first=()):   # B732: first = the open trades, right under the rule's own row
         v=rules_data();r_=rules_home.row_of(v,"main")
         if r_:   # B725: rule 1 with its own row, today's names and, under them, everything the card had before
             try:
                 n5=(desk_cache.get("cards") or {}).get("night5")
-                return card(rules_ui().main(r_,v.get("at"),(morning_ui().names5(n5,ist_today())[1:] if isinstance(n5,dict) else [])+[child]))
+                return card(rules_ui().main(r_,v.get("at"),(morning_ui().names5(n5,ist_today())[1:] if isinstance(n5,dict) else [])+[child],first))
             except Exception as exc:log_error("rules_main",exc)
-        return card(morning_ui().numbered(1,"आज का हिसाब"),child)   # B712: Home's four numbered parts and three lines
+        return card(morning_ui().numbered(1,"आज का हिसाब"),*first,child)   # B712: Home's four numbered parts and three lines
     def desk_positions_build():
         book=desk_cache.get("book") or {}
         orders=book.get("orders") or []
@@ -13530,7 +13562,7 @@ console.log('BOT KING Lightweight Charts ready');
             _cl=[closed_row(c_) for c_ in sorted(sp_["closed"],key=lambda x:x.get("closed_at") or 0)]   # B663: one line per deal
             _cl+=[closed_row(c_) for c_ in sp_.get("cancelled") or []]   # B374: a cancelled waiting order stays visible (folded) after the cancel
             if _cl:out.append(closed_tile("कटे सौदे (आज) %d"%len(_cl),_cl))   # B366: folded by default
-            if time.time()-ab_last[0]>20:
+            if time.time()-ab_last[0]>20 and not copying():
                 ab_last[0]=time.time();page.run_task(ab_load)   # the auto-bot status is read from the server here too (not only on the Options page)
             out.extend(bot_lines())   # copies, never the Options card's own controls
             return out
@@ -13544,7 +13576,7 @@ console.log('BOT KING Lightweight Charts ready');
         _hand={o.get("id") for o in opens if not o.get("bot")}
         act=sum(1 for it in adv.values() if it.get("level")=="act" and it.get("id") in _hand)   # B712: the bot looks after its own trades; only the owner's count
         pnl=summ["day_pnl"]
-        rows=[]
+        rows=[];top_=[]   # B732 (owner 31 Dec 12:35 "जो सौदा खुला हुआ है वो सबसे ऊपर रहेगा"): the open trades' cards, over every tile and caption
         _more=pos_more_on()
         if act:rows.append(txt("%d सौदे पर कार्रवाई चाहिए"%act,12,GOLD,True))
         for w in summ["warnings"]:rows.append(txt("⚠ "+w,11,RED))
@@ -13577,7 +13609,7 @@ console.log('BOT KING Lightweight Charts ready');
         for _i,o in enumerate(_sorted_opens,1):
             if _flagged and _man and _bot and _last_grp[0]!=bool(o.get("bot")):   # B663: group names only when both kinds are open (each card carries its own mark)
                 _last_grp[0]=bool(o.get("bot"))
-                rows.append(txt("🤖 ऑटो-बॉट के सौदे" if _last_grp[0] else "✋ मेरे मैनुअल सौदे",12,GOLD,True))
+                top_.append(txt("🤖 ऑटो-बॉट के सौदे" if _last_grp[0] else "✋ मेरे मैनुअल सौदे",12,GOLD,True))
             text,color=desk.order_line(o)
             big_,bcol_,status_=desk.order_status(o)
             if o.get("ltp") and o.get("stop") is not None and o.get("target") is not None:   # B363: the new SL/target line below already says how far each is - drop the old duplicates
@@ -13585,7 +13617,7 @@ console.log('BOT KING Lightweight Charts ready');
                 text=_re2.sub(r"\s*•\s*स्टॉप से [\d.]+% दूर","",str(text))
                 status_=_re2.sub(r"\s*•\s*(?:टारगेट|स्टॉप) से ≈?[\d.]+% दूर","",str(status_))
             _tf=desk_cache.setdefault("trade_full",set())
-            _full_on=o.get("id") in _tf
+            _full_on=copying() or o.get("id") in _tf
             def _flip(e,i=o.get("id"),b_=_tf):
                 (b_.discard if i in b_ else b_.add)(i);desk_hosts_refresh("positions")
             _fp=o.get("floating_pnl");_en=o.get("entry");_lt=o.get("ltp")
@@ -13633,11 +13665,11 @@ console.log('BOT KING Lightweight Charts ready');
                               +([] if o.get("bot") else [ft.OutlinedButton(("✂ 15:15 पर कटेगा" if _cut else "🌙 कल तक रखेंगे"),on_click=lambda e,f=_toggle_carry:page.run_task(f),height=34)])   # B433: no carry switch on auto-bot trades
                               +[ft.OutlinedButton("बंद करें",on_click=_home_close,height=30,style=ft.ButtonStyle(color=RED,side=ft.BorderSide(1,RED),padding=ft.padding.symmetric(horizontal=12,vertical=0)))]
                               +[ft.TextButton("कम ▴" if _full_on else "पूरा ▾",on_click=_flip,height=30,style=ft.ButtonStyle(color=GOLD,padding=4))],spacing=6,wrap=True,run_spacing=2))   # B348: auto trades fix themselves - no edit button; B397: carry / cut-at-15:15 toggle
-            rows.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8,border=ft.border.all(1.5,DESK_COLORS.get(bcol_,BORDER))))   # B473: the card's frame shows profit (green) / loss (red) / near-stop (yellow)
+            top_.append(ft.Container(content=ft.Column(col,spacing=2),bgcolor=PANEL2,padding=6,border_radius=8,border=ft.border.all(1.5,DESK_COLORS.get(bcol_,BORDER))))   # B473: the card's frame shows profit (green) / loss (red) / near-stop (yellow)
         if sp_["closed"]:rows.extend(day_rows()[0 if rules_on() else 1:])   # B320: closed trades of today stay under the open ones
         if _reconnecting:rows.append(note("⚠ सर्वर से दोबारा जुड़ रहा है — ये आँकड़े आख़िरी बार के हैं"))
         if _man:rows.append(note("सुधारें = SL/टारगेट बदलें • बंद करें = अभी निकलें • सलाह अनुमान है, गारंटी नहीं"))
-        return home_account(ft.Column(rows,spacing=3))   # B712: one heading, with or without an open trade
+        return home_account(ft.Column(rows,spacing=3),top_)   # B712: one heading, with or without an open trade
     def desk_positions_card():
         if clone_v2_gateway.connected:request_desk_refresh(False)
         return desk_host("positions",desk_positions_build)
@@ -13827,6 +13859,7 @@ console.log('BOT KING Lightweight Charts ready');
         except Exception as exc:log_error("ticket_advice",exc)
     desk_refresh_busy=[False]
     def request_desk_refresh(force):
+        if copying():return   # B731
         if desk_refresh_busy[0] and not force:return
         if not force and time.monotonic()-desk_cache.get("at",-1e9)<15:return   # a re-render must never trigger a fetch loop (B362: 8 -> 15 s; the server does all the trading and exits, the phone only displays)
         desk_refresh_busy[0]=True
@@ -13897,7 +13930,7 @@ console.log('BOT KING Lightweight Charts ready');
         if box.page is not None:box.update()
     def report_kind_body(kind,label):
         return ft.Column([ft.ElevatedButton(label+" लाएँ",on_click=lambda e:page.run_task(report_kind_run,kind)),
-                          ft.Container(content=report_kind_box(kind),padding=6,border=ft.border.all(1,BORDER),border_radius=6)],spacing=4)
+                          ft.Container(content=note(label+": अभी फ़ोन पर नहीं है, यह रिपोर्ट बटन दबाने पर सर्वर से आती है") if copying() and not report_kind_box(kind).value else report_kind_box(kind),padding=6,border=ft.border.all(1,BORDER),border_radius=6)],spacing=4)
     def desk_period_lines():
         rep_=desk_cache.get("report") or {}
         period=desk_cache["period"]
@@ -14405,7 +14438,7 @@ console.log('BOT KING Lightweight Charts ready');
         strip_dots.value=" ".join("●" if j==i else "○" for j in NAV_ORDER)
         only_home=v3_page_nav.linked(NAV_ORDER,i)   # B718: a page opened by a link has one way, back to Home
         strip_dots.visible=strip_left.visible=strip_right.visible=not only_home
-        strip_home.visible=strip_gap.visible=only_home
+        strip_home.visible=only_home;strip_copy.visible=i!=2;strip_gap.visible=only_home and i==2   # B731: the copy button on every page but Settings
         try:v3_page_nav.back_sync(page,i,lambda:ft.View(route=v3_page_nav.UNDER,controls=[],bgcolor=BG,padding=0))
         except Exception as exc:log_error("back_sync",exc)
     def phone_back(e=None):
@@ -14431,9 +14464,11 @@ console.log('BOT KING Lightweight Charts ready');
     strip_home=ft.Container(content=ft.Row([ft.Icon(ft.Icons.CHEVRON_LEFT,color=BG,size=18),ft.Text("होम",size=14,color=BG,weight=ft.FontWeight.BOLD,no_wrap=True)],spacing=0,alignment=ft.MainAxisAlignment.CENTER,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                             width=74,height=30,bgcolor=GOLD,border_radius=8,margin=ft.margin.only(left=4),on_click=lambda e:navigate_to(v3_page_nav.HOME),visible=False)   # B718
     strip_gap=ft.Container(width=78,visible=False)   # as wide as the button, so the page's name stays in the middle
+    strip_copy=ft.Container(content=ft.Text("पूरा पेज कॉपी",size=12,color=GOLD,weight=ft.FontWeight.BOLD,no_wrap=True),width=92,height=28,alignment=ft.alignment.center,border=ft.border.all(1,GOLD),border_radius=8,
+                            margin=ft.margin.only(right=3),on_click=lambda e:page.run_task(copy_whole_page))   # B731 (owner 31 Dec 12:24): the page with its folded parts, one press, always in reach
     page_strip=ft.Container(content=ft.Row([strip_left,strip_home,
                                             ft.Container(content=ft.Column([strip_name,strip_dots],spacing=0,horizontal_alignment=ft.CrossAxisAlignment.CENTER,alignment=ft.MainAxisAlignment.CENTER),expand=True,on_click=page_menu),
-                                            strip_right,strip_gap],spacing=0,vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                            strip_copy,strip_right,strip_gap],spacing=0,vertical_alignment=ft.CrossAxisAlignment.CENTER),
                             bgcolor=PANEL,padding=ft.padding.symmetric(horizontal=2,vertical=0),border=ft.border.only(bottom=ft.border.BorderSide(1,BORDER)),
                             height=40,left=0,right=0,top=HEADER_H)
     navbar_box=ft.Container(content=navbar,bgcolor=PANEL,padding=ft.padding.symmetric(vertical=3),border=ft.border.only(top=ft.border.BorderSide(1,BORDER)),visible=False)   # B634: hidden, kept for the old nav code
