@@ -871,7 +871,7 @@ class Rules:
         eth = self.eth.state()
         eth_sides = {s: {x: eth["sides"][s].get(x) for x in ("open", "n", "max", "stage", "stage_hold", "stop", "avg", "size", "open_net", "pnl",
                                                              "tp_n", "stops", "key_state", "key_err", "block", "run_range", "loss_now", "bal",
-                                                             "order_err", "mode", "lev_note", "budget", "pol", "avg_why", "liq", "at_stop", "tp")}
+                                                             "order_err", "mode", "lev_note", "budget", "pol", "avg_why", "liq", "at_stop", "tp", "fund", "liq_stop")}
                      for s in ("L", "S")}
         return {"ver": 1, "demo_only": True, "net": "testnet", "at": int(self.now()), "settings": self.settings,
                 "eth": {"on": eth["demo_on"], "px": eth["px"], "sides": eth_sides, "day": eth["day"], "day_hit": eth["day_hit"],

@@ -339,6 +339,30 @@ def service_rows(inp, now):
     return rows
 
 
+def fund_block(inp, now):
+    """B732 (owner 31 Dec 12:26): the crypto sides against liquidation for the warning on Home: Demo's accounts first (there money can really be moved), then paper.
+    Money, need and distance come ready from the services (crypto_engine.fund_row); None = no service sends them yet."""
+    cr, demo, eth = inp.get("crypto") or {}, inp.get("demo") or {}, (inp.get("delta") or {}).get("eth") or {}
+    rows, seen = [], False
+    for st, no, on, at in ((demo, 14, demo.get("demo_on"), demo.get("at")), (eth, 15, eth.get("on"), (inp.get("delta") or {}).get("at"))):
+        sides = st.get("sides") or {}
+        two = {s: (sides.get(s) or {}).get("fund") for s in ("L", "S")}
+        seen = seen or any("fund" in (sides.get(s) or {}) for s in ("L", "S"))
+        for s, o in (("L", "S"), ("S", "L")):
+            r, other = two[s], two[o]
+            if on and isinstance(r, dict):
+                spare = int(other["have"] - other["need"]) if isinstance(other, dict) else 0
+                rows.append(dict(r, no=no, at=at, **({"spare": spare} if r["lv"] and spare >= 5 else {})))
+    if isinstance(cr.get("funds"), list):
+        seen = True
+        nos = {c: NUM[{"CR": "c_hedge", "GO": "g_hedge", "SI": "s_hedge"}[g]] for g, cs in COINS.items() for c in cs}
+        rows += [dict(r, no=nos.get(r.get("c")), at=cr.get("at")) for r in cr["funds"] if isinstance(r, dict)]
+    if not seen:
+        return None
+    rows.sort(key=lambda r: (r["b"] != "demo", -r["lv"], r.get("left", 99.0), r["no"], r["s"]))
+    return {"rows": rows, "tab": cr.get("fund_tab") or {}}
+
+
 def collect(inp, now, full=False):
     """inp: main {on, ids, taps, orders, duel, held, l136, names, old4, next, sw, since}, strict / five / m931 / oneway / side70 / hold = raw states, crypto / demo / delta = the services' state.json
     (or svc = service_rows made a moment ago). full = with today's closed trades one by one (the report); Home has them in its order book."""
@@ -364,13 +388,23 @@ def collect(inp, now, full=False):
         for f in ("m", "d", "u", "t"):
             x[f] = round(x[f], 2) if cur == DOLLAR else int(round(x[f]))
         tot.append(x)
+    fund = inp.get("fund")
+    if "fund" not in inp:
+        fund = _fund_safe(inp, now)
     stop = inp.get("stop") or {}
     if stop.get("on"):   # B726: the owner's one button; the shares held, Demo and trades by hand are not under it
         for r in rows:
             if r["kd"] == "paper" and r["k"] != "hold" and r["on"]:
                 r["halt"] = 1
-    return {"v": 1, "at": int(now), "stop": {"on": bool(stop.get("on")), "at": stop.get("at")} if stop else None, "rows": rows, "tot": tot, "on": [sum(1 for r in rows if r["on"] and r["kd"] == k) for k in ("paper", "demo", "hand")],
+    return {"v": 1, "at": int(now), "stop": {"on": bool(stop.get("on")), "at": stop.get("at")} if stop else None, "rows": rows, "tot": tot, "fund": fund, "on": [sum(1 for r in rows if r["on"] and r["kd"] == k) for k in ("paper", "demo", "hand")],
             "rec": [sum(1 for r in RECORDS if r[1] in ("duel", "kind", "mark") or r[0] >= 60), sum(1 for r in RECORDS if r[1] in ("track", "own") and r[0] < 60)]}
+
+
+def _fund_safe(inp, now):
+    try:
+        return fund_block(inp, now)
+    except Exception:   # a broken state takes only the warning, never the list
+        return None
 
 
 MARK = re.compile(r"\b(C\d|BE)[\d.]* (?:रोकता|बचाता) n(\d+) ([+-]?\d+)")

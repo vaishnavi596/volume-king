@@ -258,7 +258,7 @@ class OnePanel(CryptoPanel):
             d = pol[s] if pol[s].get("open") and not (mine.get(s) or {}).get("open") else mine.get(s) or {}
             if d.get("open"):
                 sp, first = num((self.ccfg(st, k, "mine", s) or {}).get("stop_pct")), num(d.get("first"))
-                at = d.get("stop") or (first * (1 - sp / 100 if s == "L" else 1 + sp / 100) if sp and first else None)
+                at = d.get("pull") or d.get("stop") or (first * (1 - sp / 100 if s == "L" else 1 + sp / 100) if sp and first else None)
                 note.append(self.t("%s: औसत भाव %s • टारगेट %s%s" % (name, _px(d.get("avg")), _px(d.get("tp")), " • स्टॉप %s" % _px(at) if at else ""), 11, c["MUTED"]))
         warned = any(p.get("open") and p.get("frozen") for p in pol.values())   # the new rule's warning: its cut button stands open
         cf = self.ccfg(st, k, "filter_bot")

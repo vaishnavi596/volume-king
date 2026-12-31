@@ -61,6 +61,7 @@ import v3_vote_words   # B720
 import v3_one_way   # B721
 import v3_side_share   # B729
 import rules_home   # B725
+import liq_card   # B732
 import fold_mark   # B728
 import v3_page_nav
 import v3_server_candles
@@ -12294,10 +12295,23 @@ console.log('BOT KING Lightweight Charts ready');
                 log_error(name,exc);return card(txt("यह कार्ड नहीं बना: "+type(exc).__name__,11,RED))
         make.sig=lambda:rules_home.sig(rules_data(),name,home_open,(desk_cache.get("recs_at"),desk_cache.get("recs_busy")) if name=="r_records" else [(desk_cache.get("cards") or {}).get("morning"),(desk_cache.get("cards") or {}).get("oneway"),(desk_cache.get("cards") or {}).get("side70"),desk_cache.get("momentum")])
         return desk_host(name,make)
+    def fund_part():
+        """B732: the crypto accounts against liquidation; nothing on an older server."""
+        coin=lambda:desk_cache.get("fund_coin")
+        def choose(c_):desk_cache["fund_coin"]=c_;desk_hosts_refresh("r_fund")
+        def make():
+            v=rules_data()
+            if not liq_card.data(v):return ft.Container()
+            try:return card(liq_card.Card(morning_ui(),{"opened":lambda:home_open("fund"),"flip":lambda:home_flip("fund","r_fund"),"coin":coin,"choose":choose}).build(v))
+            except Exception as exc:
+                log_error("r_fund",exc);return card(txt("क्रिप्टो खातों वाला कार्ड नहीं बना: "+type(exc).__name__,11,RED))
+        make.sig=lambda:liq_card.sig(rules_data(),home_open("fund"),coin())
+        return desk_host("r_fund",make)
     def rules_home_page():
         link=lambda t_,i:ft.Container(content=txt(t_,13,GOLD,True),padding=ft.padding.symmetric(horizontal=10,vertical=6),border_radius=8,border=ft.border.all(1,BORDER),bgcolor=PANEL2,alignment=ft.alignment.center,expand=True,on_click=lambda e:navigate_to(i))   # noqa: E731
         # B730 (owner 31 Dec 09:54 "सबसे मुख्य यही ऑटो बोट है, इसी के नीचे सारे हैं"): rule 1 with its open trades first, then the sum, the report button and every other rule
-        return [update_bar(),desk_host("conn",conn_strip),desk_positions_card(),desk_host("alerts",desk_alert_card),rules_part("r_total",lambda u,v:u.total(v)),report_button_row(),
+        # B732 (owner 31 Dec 12:35 "जो सौदा खुला हुआ है वो सबसे ऊपर रहेगा, इस बात को याद रखें"): the crypto money warning stands under the open trades, in every state
+        return [update_bar(),desk_host("conn",conn_strip),desk_positions_card(),fund_part(),desk_host("alerts",desk_alert_card),rules_part("r_total",lambda u,v:u.total(v)),report_button_row(),
                 rules_part("r_shares",lambda u,v:u.shares(v))]+[rules_part("r_"+g.lower(),lambda u,v,g=g,t_=t_:u.group(v,g,t_)) for g,t_ in rules_home.CARDS]+[
                 rules_part("r_records",lambda u,v:u.records(v,desk_cache.get("recs"),bool(desk_cache.get("recs_busy")))),doctor_home_strip(),
                 ft.Row([link("वॉचलिस्ट ›",4),link("रिपोर्ट पेज ›",6)],spacing=4)]
