@@ -164,11 +164,11 @@ class Report(unittest.TestCase):
         """The gateway's own lines, cut out and run."""
         i = GATE.index("        if not fresh and not job[\"running\"] and kind in (")
         body = GATE[i:GATE.index("        if not fresh and not job[\"running\"]:\n", i)]
-        env = {"os": __import__("os"), "paper_json": lambda d: d}
+        env = {"os": __import__("os"), "time": __import__("time"), "paper_json": lambda d: d}
         src = "def f(kind, _av, fresh, job, regular_session_now):\n" + body + "        return None\n"
         ast.parse(src)
         exec(src, env)
-        return env["f"](kind, free, fresh, {"running": running}, lambda: open_)
+        return env["f"](kind, free, fresh, {"running": running, "out": None, "at": 0.0}, lambda: open_)
 
     def test_the_first_press_waits_in_the_open_market_only(self):
         r = self.guard("brief", 180, True)
@@ -177,7 +177,7 @@ class Report(unittest.TestCase):
         self.assertIsNone(self.guard("brief", 260, True))
         self.assertIsNone(self.guard("brief", 90, False))
         self.assertIsNone(self.guard("brief", 90, True, fresh=True))
-        self.assertIsNone(self.guard("health", 90, True))   # the doctor's own check goes on as before
+        self.assertEqual(self.guard("health", 90, True)["wait"], "LOW_RAM")   # B736: the doctor's own check waits too, at a lower limit
         self.assertIsNone(self.guard("brief", None, True))
 
     def test_the_phone_says_it_and_does_not_ask_again(self):

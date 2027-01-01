@@ -3199,9 +3199,14 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
             return paper_json(dict(job["out"], note="पुरानी रिपोर्ट (RAM कम, नई नहीं बनी)"))
         # B728 (31 Dec): a full build takes 150-170 MB, and the guard above only worked with a report of the last 10 minutes at hand - the first press
         # of the day built it whatever was free. In market hours that press now waits too, and says why.
-        if not fresh and not job["running"] and kind in ("brief", "code", "market", "orders") and regular_session_now():
-            _need = int(os.environ.get("BOTKING_REPORT_FIRST_AV_MB", "230"))
+        if not fresh and not job["running"] and kind in ("brief", "code", "market", "orders", "health") and regular_session_now():
+            # B736: the check the phone's Doctor asks for by itself (12 s after the app opens, then every 5 minutes) was free of this guard and weighs as much as a
+            # full report: 7 dips in market on 31 Dec, the lowest 60 MB free. It needs less now (only today's tape rows are read), so its limit is lower.
+            _need = int(os.environ.get("BOTKING_CHECK_FIRST_AV_MB", "180") if kind == "health" else os.environ.get("BOTKING_REPORT_FIRST_AV_MB", "230"))
             if _av is not None and _av < _need:
+                if kind == "health":   # no old fault goes along (the Doctor acts on faults); only the last good word on the token, so a wait is not read as a dead token
+                    _tok = [c for c in ((job["out"] or {}).get("checks") or []) if c.get("name") == "token" and c.get("ok")] if time.time() - job["at"] < 3600 else []
+                    return paper_json({"kind": kind, "text": "", "checks": _tok, "wait": "LOW_RAM", "free": _av, "need": _need, "reason": "सर्वर की मेमोरी अभी कम है (खाली %d MB, चाहिए %d) • जाँच रुकी है, सौदे चल रहे हैं • 2-3 मिनट बाद फिर होगी" % (_av, _need)})
                 return paper_json({"kind": kind, "text": "", "wait": "LOW_RAM", "free": _av, "need": _need, "reason": "सर्वर की मेमोरी अभी कम है (खाली %d MB, चाहिए %d) • सौदों पर असर न हो, इसलिए रिपोर्ट नहीं बनाई • 2-3 मिनट बाद फिर दबाएँ" % (_av, _need)})
         if not fresh and not job["running"]:
             job["running"] = True
