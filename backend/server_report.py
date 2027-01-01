@@ -21,6 +21,42 @@ def _json(path, gz=False):
         return None
 
 
+def _rows_since(path, t0, step=65536):
+    """B736: the rows of a big JSON list that are not older than t0, read piece by piece. The bot's decision tape holds 40,000 rows of three weeks (11 MB, 55 MB once
+    loaded) and a report uses today's only. The file itself is not touched. A file that is not one whole list gives [], as a failed _json did."""
+    dec, out, buf, began, ended = json.JSONDecoder(), [], "", False, False
+    try:
+        with open(path, encoding="utf-8") as fh:
+            while not ended:
+                more = fh.read(step)
+                buf, i = buf + more, 0
+                while True:
+                    while i < len(buf) and buf[i] in " \t\r\n,":
+                        i += 1
+                    if i >= len(buf):
+                        break
+                    if not began:
+                        if buf[i] != "[":
+                            return []
+                        began, i = True, i + 1
+                        continue
+                    if buf[i] == "]":
+                        ended = True
+                        break
+                    try:
+                        row, i = dec.raw_decode(buf, i)
+                    except ValueError:
+                        break   # the row goes on in the next piece
+                    if isinstance(row, dict) and type(row.get("t")) in (int, float) and row["t"] >= t0:
+                        out.append(row)
+                buf = buf[i:]
+                if not more and not ended:
+                    return []
+    except (OSError, ValueError):
+        return []
+    return out
+
+
 def _age(path, now):
     try:
         return int(now - Path(path).stat().st_mtime)
@@ -398,12 +434,13 @@ def build(base, now, market_open, paper_heartbeat=None, orders=None, report=None
             except Exception as exc:
                 lines.append("पूल की स्थिति पढ़ नहीं सके (%s)" % type(exc).__name__)
             try:   # B320: decision tape summary (reasons for waiting + how the market moved after)
-                tape = _json(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json.tape.json") or []
+                tape = []
                 try:
                     from . import auto_bot as _ab
                 except ImportError:
                     import auto_bot as _ab
                 day0 = datetime.fromtimestamp(now, _ab.IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+                tape = _rows_since(Path(base).parent / "botking-clone-v2-runtime" / "paper_state.json.auto.json.tape.json", day0)   # B736: every line below reads today's rows only
                 lines.extend(_ab.tape_summary(tape, day0))
             except Exception as exc:
                 tape = []

@@ -751,19 +751,30 @@ SURGE_MULT, SURGE_MIN_HIST = 3.0, 5
 
 def atm_window_pairs(strikes, spot, contract, half=3):
     """2*half+1 (default 7) listed strikes centred on the one nearest `spot`: (atm, [(strike, (seg, sid) CE, (seg, sid) PE), ...]) or None.
-    contract(strike, side) -> {"seg","sid"} or None. B603: half=10 gives an index's +-10 strikes (live PCR)."""
+    contract(strike, side) -> {"seg","sid"} or None. B603: half=10 gives an index's +-10 strikes (live PCR).
+    B736: a strike listed with only its CALL or only its PUT is passed over and the next whole one taken. Until now one such strike near the price left the name
+    without any window for the day (INFY, 30 and 31 Dec: "win" in every half-hour line, no evening measurement). More than max(2, half) of them = None, as before."""
     ks = sorted(set(float(k) for k in (strikes or []) if type(k) in (int, float) and k > 0))
-    if len(ks) < 2 * half + 1 or not (type(spot) in (int, float) and spot > 0):
+    if not (type(spot) in (int, float) and spot > 0):
         return None
-    i = min(range(len(ks)), key=lambda j: (abs(ks[j] - spot), ks[j]))
-    i = max(half, min(len(ks) - half - 1, i))
-    out = []
-    for k in ks[i - half:i + half + 1]:
-        ce, pe = contract(k, "CE"), contract(k, "PE")
-        if not ce or not pe:
+    left = max(2, half)
+    while len(ks) >= 2 * half + 1:
+        i = min(range(len(ks)), key=lambda j: (abs(ks[j] - spot), ks[j]))
+        i = max(half, min(len(ks) - half - 1, i))
+        out, torn = [], set()
+        for k in ks[i - half:i + half + 1]:
+            ce, pe = contract(k, "CE"), contract(k, "PE")
+            if not ce or not pe:
+                torn.add(k)
+            else:
+                out.append((k, (str(ce["seg"]), str(ce["sid"])), (str(pe["seg"]), str(pe["sid"]))))
+        if not torn:
+            return ks[i], out
+        left -= len(torn)
+        if left < 0:
             return None
-        out.append((k, (str(ce["seg"]), str(ce["sid"])), (str(pe["seg"]), str(pe["sid"]))))
-    return ks[i], out
+        ks = [k for k in ks if k not in torn]
+    return None
 
 
 def live_oi_entry(window, row, now, prev_oi=None, why=None):
