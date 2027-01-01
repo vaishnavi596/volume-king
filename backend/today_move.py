@@ -33,7 +33,7 @@ DAYS, MIN_DAYS = 10, 5
 ENTRY_WAIT_S = 120                          # no believable price for so long = the chance is written down as missed
 STATE_FILE, TRADES_FILE, DAYS_FILE, MIN_FILE = "today-move-state.json", "today-move-trades.jsonl", "today-move-days.jsonl", "today-move-min-%s.jsonl"
 MISS = {"off": "बटन बंद था", "held": "आपने सब नए सौदे रोके थे", "contract": "ऑप्शन नहीं मिला", "noquote": "ऑप्शन का भाव नहीं आया"}
-WAIT = {"early": "10:16 से पहले नहीं", "late": "14:45 के बाद नया नहीं", "data": "ताज़ा भाव का इंतज़ार", "small": "दिन अभी छोटा है", "move": "चाल अभी कम है", "messy": "चाल साफ़ नहीं, उलझी है",
+WAIT = {"early": "10:16 से पहले नहीं", "late": "14:45 के बाद नया नहीं", "data": "ताज़ा भाव का इंतज़ार", "small": "आज का दायरा अभी छोटा है", "move": "चाल अभी कम है", "messy": "चाल साफ़ नहीं, उलझी है",
         "same": "इस चाल का सौदा हो चुका"}
 
 
