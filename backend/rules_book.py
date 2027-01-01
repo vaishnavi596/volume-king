@@ -31,6 +31,7 @@ RULES = (
     (16, "d_btc", "Demo BTC रुझान", "DEMO", "demo"),
     (17, "d_gold", "Demo सोना 2 गुना", "DEMO", "demo"),
     (18, "side70", "60-70% वाला", "EQ", "paper"),   # B729 (owner 31 Dec 09:19)
+    (19, "today", "आज की चाल", "EQ", "paper"),   # B739 (owner 1 Jan 2027 14:13)
 )
 STOPPED = ()   # numbers of rules that no longer run: they stay in RULES, their number is never given again
 GROUPS = (("EQ", "शेयर के ऑप्शन", RUPEE), ("HOLD", "शेयर रखो", RUPEE), ("CR", "क्रिप्टो BTC ETH SOL", DOLLAR), ("GO", "सोना", DOLLAR), ("SI", "चाँदी", DOLLAR), ("DEMO", "Demo (नकली पैसा)", DOLLAR))
@@ -169,17 +170,17 @@ def oneway_row(s, now):
                 tn=tot.get("n") or 0, tw=tot.get("w") or 0, since=s.get("since"), pos=[one] if op else [], done=[one] if done else [], live=1)
 
 
-def side70_row(s, now):
-    """Rule 18: up to four trades at a time, one in a name."""
+def side70_row(s, now, key="side70"):
+    """Rules 18 and 19 (B739, the same shape of state): several trades at a time, one in a name."""
     if not isinstance(s, dict) or s.get("v") != 1:
-        return _row("side70", on=True, wait=1)
+        return _row(key, on=True, wait=1)
     tot, today = s.get("tot") or {}, day_of(now)
     one = lambda t, live: {"s": "%s %s %s" % (t.get("n"), ("%g" % t["k"]) if num(t.get("k")) else "-", t.get("s")), "t0": t.get("t0"), "t1": None if live else t.get("t1"), "in": t.get("in"), "out": t.get("out"),
-                           "px": t.get("px"), "why": None if live else {"STOP_25": "S", "SHARE_50": "V"}.get(t.get("why")) or _why(t.get("why")), "net": t.get("net"), "lots": 1}
+                           "px": t.get("px"), "why": None if live else {"STOP_25": "S", "SHARE_50": "V", "MOVE_BACK": "V"}.get(t.get("why")) or _why(t.get("why")), "net": t.get("net"), "lots": 1}
     op = [t for t in list((s.get("open") or {}).values()) if t.get("st") == "open"]
     done = [t for t in list((s.get("day") or {}).get("done") or []) if num(t.get("t1")) and day_of(t["t1"]) == today]
     u = sum(t.get("net") or 0 for t in op)
-    return _row("side70", on=bool(s.get("on")), op=len(op), m=sum(t.get("money") or 0 for t in op), n=len(done), w=sum(1 for t in done if t["net"] > 0), d=sum(t["net"] for t in done), u=u,
+    return _row(key, on=bool(s.get("on")), op=len(op), m=sum(t.get("money") or 0 for t in op), n=len(done), w=sum(1 for t in done if t["net"] > 0), d=sum(t["net"] for t in done), u=u,
                 t=(tot.get("sum") or 0) + u, tn=tot.get("n") or 0, tw=tot.get("w") or 0, since=s.get("since"), pos=[one(t, 1) for t in op], done=[one(t, 0) for t in done], live=1)
 
 
@@ -365,10 +366,10 @@ def fund_block(inp, now):
 
 
 def collect(inp, now, full=False):
-    """inp: main {on, ids, taps, orders, duel, held, l136, names, old4, next, sw, since}, strict / five / m931 / oneway / side70 / hold = raw states, crypto / demo / delta = the services' state.json
+    """inp: main {on, ids, taps, orders, duel, held, l136, names, old4, next, sw, since}, strict / five / m931 / oneway / side70 / today / hold = raw states, crypto / demo / delta = the services' state.json
     (or svc = service_rows made a moment ago). full = with today's closed trades one by one (the report); Home has them in its order book."""
     rows = [_safe("main", main_row, inp, now), _safe("strict", morning_row, "strict", inp.get("strict"), now), _safe("oneway", oneway_row, inp.get("oneway"), now),
-            _safe("five", morning_row, "five", inp.get("five"), now), _safe("m931", morning_row, "m931", inp.get("m931"), now), _safe("side70", side70_row, inp.get("side70"), now)] + [dict(r) for r in inp.get("svc") or service_rows(inp, now)]
+            _safe("five", morning_row, "five", inp.get("five"), now), _safe("m931", morning_row, "m931", inp.get("m931"), now), _safe("side70", side70_row, inp.get("side70"), now), _safe("today", side70_row, inp.get("today"), now, "today")] + [dict(r) for r in inp.get("svc") or service_rows(inp, now)]
     if not full:
         for r in rows:
             r.pop("done", None)

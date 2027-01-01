@@ -60,6 +60,7 @@ import v3_link_words
 import v3_vote_words   # B720
 import v3_one_way   # B721
 import v3_side_share   # B729
+import v3_today_move   # B739
 import names_now   # B737
 import rules_home   # B725
 import liq_card   # B732
@@ -7123,6 +7124,7 @@ def app_main(page:ft.Page):
     ab_s3=ft.Switch(label="लगातार 3 हार पर उस दिन रुकें (1-3-6 के साथ)",value=True,visible=False)   # B711
     ab_ow=ft.Switch(label="एक तरफ़ा दिन (NIFTY, अलग पेपर, मुख्य बोट से अलग)",value=True,visible=False)   # B721
     ab_ss=ft.Switch(label="60-70% वाला (नियम 18, अलग पेपर, मुख्य बोट से अलग)",value=True,visible=False)   # B729
+    ab_tm=ft.Switch(label="आज की चाल (नियम 19, अलग पेपर, मुख्य बोट से अलग)",value=True,visible=False)   # B739
     ab_name=ft.Dropdown(label="नाम",value="NIFTY",dense=True,expand=5,options=[ft.dropdown.Option(x) for x in ("NIFTY","BANKNIFTY","SENSEX")])
     ab_box=ft.TextField(label="5 बॉक्स ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
     ab_flt=ft.TextField(label="फ़िल्टर ≥ %",value="70",dense=True,expand=4,keyboard_type=ft.KeyboardType.NUMBER)
@@ -7176,7 +7178,7 @@ def app_main(page:ft.Page):
             if isinstance(res.get("lots136"),bool):
                 ab_136.visible=True
                 if not ab_sw[0]:ab_136.value=res["lots136"]
-            for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway"),(ab_ss,"side70")):
+            for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway"),(ab_ss,"side70"),(ab_tm,"today")):
                 if isinstance(res.get(_k),bool):
                     _sw.visible=True
                     if not ab_sw[0]:_sw.value=res[_k]
@@ -7196,7 +7198,7 @@ def app_main(page:ft.Page):
         ab_dirty[0]=False;ab_fill(ab_name.value,True);page.update()
     ab_name.on_change=ab_name_changed
     for _f in (ab_box,ab_flt,ab_lots,ab_start,ab_end):_f.on_change=ab_mark_dirty
-    for _f in (ab_on,ab_day,ab_open,ab_136,ab_c136,ab_n5,ab_s3,ab_ow,ab_ss):_f.on_change=ab_mark_switch
+    for _f in (ab_on,ab_day,ab_open,ab_136,ab_c136,ab_n5,ab_s3,ab_ow,ab_ss,ab_tm):_f.on_change=ab_mark_switch
     async def ab_save(e=None):
         try:
             rule={"name":ab_name.value,"min_box":float(ab_box.value),"min_filter":float(ab_flt.value),"lots":int(float(ab_lots.value)),"start":ab_start.value.strip(),"end":ab_end.value.strip()}
@@ -7205,7 +7207,7 @@ def app_main(page:ft.Page):
         ab_rules[rule["name"]]=rule
         cfg={"enabled":bool(ab_on.value),"max_day":int(ab_day.value),"max_open":int(ab_open.value),"rules":list(ab_rules.values())}
         if ab_136.visible:cfg["lots136"]=bool(ab_136.value)
-        for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway"),(ab_ss,"side70")):
+        for _sw,_k in ((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway"),(ab_ss,"side70"),(ab_tm,"today")):
             if _sw.visible:cfg[_k]=bool(_sw.value)
         res=await asyncio.to_thread(clone_v2_gateway.auto_config,cfg)
         if "rules" in res:
@@ -7226,7 +7228,7 @@ def app_main(page:ft.Page):
         return section("ऑटो-बोट • पेपर • सर्वर",ft.Column([
             note("कब लेता है: बॉक्स (T C M F O) और फ़िल्टर के वोट वज़न से जुड़ते हैं, एक तरफ़ 60%+ और दिशा 3 मिनट टिके • 09:30 के बाद • भाव दिन के छोर (आख़िरी 10%) पर हो तो नहीं • 1-3-6 चालू हो तो हार पर 3, फिर 6 लॉट"),   # B663: the text still described the rules before 21-22 Dec (3 of 4 groups, half booking, trailing)
             note("कब निकलता है: स्टॉप 7%, टारगेट 5%, बीच में निकास नहीं • औसत नहीं • फ़ोन बंद हो तब भी चलता है • असली ऑर्डर कभी नहीं"),
-            ab_on,ab_n5,ab_136,ab_c136,ab_s3,ab_ow,ab_ss,ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
+            ab_on,ab_n5,ab_136,ab_c136,ab_s3,ab_ow,ab_ss,ab_tm,ft.Row([ab_lots,ab_start,ab_end],spacing=6),ft.Row([ab_day,ab_open],spacing=6),
             note("यही नियम सब नामों पर • एक दिशा में 2 सौदे (रुझान के दिन 4), \"एक साथ\" 1 या 2 चुनें तो 5 माना जाता है"),   # B713: the name list and the two % boxes are gone from the card (one rule drives every name since B322, the % only fed the old comparison); their saved values still travel with Save
             ft.Row([ft.ElevatedButton("सेव करें",on_click=lambda ev:page.run_task(ab_save,ev),bgcolor=GOLD,color=BG),
                     ft.OutlinedButton("स्थिति ताज़ा करें",on_click=lambda ev:page.run_task(ab_load,ev))],spacing=8,wrap=True),ab_msg,ab_status],spacing=4))
@@ -12271,7 +12273,10 @@ console.log('BOT KING Lightweight Charts ready');
         def side70():
             d=v3_side_share.data(desk_cache.get("cards"))
             return v3_side_share.Card(m_).build(d) if d else note("सर्वर से अभी नहीं आया")
-        bodies={"side70":side70,"strict":old(lambda:m_.stricts(v,morning_ask_close,old=False) if v3_morning_page.strict(v) else note("यह नियम सर्वर पर नहीं चल रहा")),"oneway":one,"hold":rule_hold_body,
+        def today_move():
+            d=v3_today_move.data(desk_cache.get("cards"))
+            return v3_today_move.Card(m_).build(d) if d else note("सर्वर से अभी नहीं आया")
+        bodies={"side70":side70,"today":today_move,"strict":old(lambda:m_.stricts(v,morning_ask_close,old=False) if v3_morning_page.strict(v) else note("यह नियम सर्वर पर नहीं चल रहा")),"oneway":one,"hold":rule_hold_body,
                 "five":old(lambda:m_.fives(v,None,False) if v3_morning_page.five(v) else note("यह नियम सर्वर पर नहीं चल रहा")),"m931":old(lambda:m_.chosen(v,morning_ask_close))}
         pages_={"c_hedge":None,"c_auto":None,"weekend":None,"g_hedge":"GOLD","g_auto":"GOLD","s_hedge":"SILVER","s_auto":"SILVER","d_sol":"SOL","d_eth":"ETH","d_btc":"BTC","d_gold":"GOLD"}   # B727: the coin on the one crypto page
         def go_crypto(key):
@@ -12304,7 +12309,7 @@ console.log('BOT KING Lightweight Charts ready');
             try:return card(build(rules_ui(),v))
             except Exception as exc:
                 log_error(name,exc);return card(txt("यह कार्ड नहीं बना: "+type(exc).__name__,11,RED))
-        make.sig=lambda:rules_home.sig(rules_data(),name,home_open,(desk_cache.get("recs_at"),desk_cache.get("recs_busy")) if name=="r_records" else [(desk_cache.get("cards") or {}).get("morning"),(desk_cache.get("cards") or {}).get("oneway"),(desk_cache.get("cards") or {}).get("side70"),desk_cache.get("momentum")])
+        make.sig=lambda:rules_home.sig(rules_data(),name,home_open,(desk_cache.get("recs_at"),desk_cache.get("recs_busy")) if name=="r_records" else [(desk_cache.get("cards") or {}).get("morning"),(desk_cache.get("cards") or {}).get("oneway"),(desk_cache.get("cards") or {}).get("side70"),(desk_cache.get("cards") or {}).get("today"),desk_cache.get("momentum")])
         return desk_host(name,make)
     def fund_part():
         """B732: the crypto accounts against liquidation; nothing on an older server."""
@@ -12902,7 +12907,7 @@ console.log('BOT KING Lightweight Charts ready');
         try:
             import json as _js
             _cd=desk_cache.get("cards") if isinstance(desk_cache.get("cards"),dict) else {}
-            sig=hash(_js.dumps({"book":desk_cache.get("book"),"advice":desk_cache.get("advice"),"cl":_cd.get("cards"),"pk":_cd.get("picks"),"bd":_cd.get("board"),"m9":_cd.get("morning"),"n5":_cd.get("night5"),"ow":_cd.get("oneway"),"ss":_cd.get("side70"),
+            sig=hash(_js.dumps({"book":desk_cache.get("book"),"advice":desk_cache.get("advice"),"cl":_cd.get("cards"),"pk":_cd.get("picks"),"bd":_cd.get("board"),"m9":_cd.get("morning"),"n5":_cd.get("night5"),"ow":_cd.get("oneway"),"ss":_cd.get("side70"),"tm":_cd.get("today"),
                                 "oilock":desk_cache.get("oilock"),"f18":desk_cache.get("f18"),"shadow":desk_cache.get("shadow")},default=str,sort_keys=True))
         except Exception:return False
         same=(sig==desk_paint_sig["sig"] and time.monotonic()-desk_paint_sig["at"]<45)
@@ -13873,7 +13878,7 @@ console.log('BOT KING Lightweight Charts ready');
                 _fc=await desk_keep("paper_cards")
                 _oc=desk_cache.get("cards")
                 if isinstance(_fc,dict) and isinstance(_oc,dict):   # B644: a reply without the board/picks (bot busy) keeps the last ones
-                    for _k in ("board","picks","morning","night5","oneway","side70","rules"):
+                    for _k in ("board","picks","morning","night5","oneway","side70","today","rules"):
                         if not isinstance(_fc.get(_k),dict) and isinstance(_oc.get(_k),dict):_fc[_k]=_oc[_k]
                 _mode=rules_on()
                 desk_cache["cards"]=_fc or desk_cache.get("cards")   # B304: server-built dashboard blocks + B327 pool board: fetched FIRST so Home fills before the slower tables

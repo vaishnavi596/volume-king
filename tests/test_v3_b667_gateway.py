@@ -97,6 +97,11 @@ tab(400); os.utime(os.path.join(base, "boxes-latest.json"), (1, 1)); os.utime(os
 sh.step(); v = c.get("/clone-v2/paper/cards", headers=h).json()
 r18 = next(r for r in v["rules"]["rows"] if r["no"] == 18)
 out["side70_card"] = ({k: got[k] for k in "TCFO"}, none, old, before == json.dumps(auto.state, sort_keys=True, default=str), v["side70"]["v"], len(v["side70"]["rows"]), sh.deps["chain"]("NIFTY"), sh.deps["chain"]("BSE"), sh.err, r18["on"], r18["nm"])
+td = app.state.today_move   # B739: rule 19 - the main bot's names, the server's own candles and daily bars; its own switch, its block with the cards and its row in the list of rules
+out["today"] = (r0["today"], cfg(today=False)["today"], td.s["on"], cfg()["today"], cfg(today=True)["today"], "today" in auto.get_config(), json.dumps(auto.get_config(), sort_keys=True) == n0)
+td.step(); v = c.get("/clone-v2/paper/cards", headers=h).json()
+r19 = next(r for r in v["rules"]["rows"] if r["no"] == 19)
+out["today_card"] = (td.deps["names"]() == auto.night_view()["names"], v["today"]["v"], td.deps["chain"]("NIFTY"), td.deps["daily"]("NIFTY") is None, td.err, r19["on"], r19["nm"])
 out["files"] = sorted(f for f in os.listdir(os.path.dirname(os.environ["BOTKING_PAPER_STATE_FILE"])) if "paper" in f)
 print("OUT" + json.dumps(out))
 sys.stdout.flush()
@@ -135,6 +140,8 @@ class Gateway(unittest.TestCase):
         self.assertIn("paper.json.strict.json", o["files"])
         self.assertEqual(o["oneway"], [True, True, False, False, False, True, False, True])
         self.assertEqual(o["side70"], [True, False, False, False, True, False, True])
+        self.assertEqual(o["today"], [True, False, False, False, True, False, True])
+        self.assertEqual(o["today_card"], [True, 1, {"2027-01-05": [25400.0]}, True, None, True, "आज की चाल"])
         self.assertEqual(o["side70_card"], [{"T": 1, "C": 1, "F": 1, "O": 1}, None, None, True, 1, 4, {"2027-01-05": [25400.0]}, {}, None, True, "60-70% वाला"])
         self.assertEqual(o["oneway_card"], [1, {"2026-12-29": [25400.0], "2027-01-05": [25400.0]}, 0, None])
 

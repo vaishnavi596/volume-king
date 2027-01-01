@@ -7,7 +7,7 @@ WHAT = {"main": "रात के 5 नाम • स्टॉप 7%, टार�
         "hold": "20 मज़बूत शेयर, ₹1 लाख • 3 महीने में बदलाव", "five": "रोज़ 5 शेयर • स्टॉप 25%, 15:14", "m931": "3 गुना कारोबार, पुराना रूप",
         "c_hedge": "LONG और SHORT साथ, औसत", "c_auto": "चारों वोट एक तरफ़ हों तभी", "weekend": "सौदा सिर्फ़ आपके दबाने पर", "g_hedge": "LONG और SHORT साथ, औसत", "g_auto": "चारों वोट एक तरफ़ हों तभी",
         "s_hedge": "LONG और SHORT साथ, औसत", "s_auto": "चारों वोट एक तरफ़ हों तभी", "d_sol": "LONG और SHORT साथ", "d_eth": "3 + 2 औसत", "d_btc": "4 घंटे का रुझान", "d_gold": "टारगेट 2 गुना",
-        "side70": "70% वोट जिस तरफ़ वही; 50% से नीचे, 25% या 15:14 पर बाहर"}
+        "side70": "70% वोट जिस तरफ़ वही; 50% से नीचे, 25% या 15:14 पर बाहर", "today": "दिन के 5 नाम, आज जिधर चाल उधर; चाल लौटे, 25% या 15:15 पर बाहर"}
 SHORT = {"EQ": "शेयर ऑप्शन", "HOLD": "शेयर रखो", "CR": "क्रिप्टो", "GO": "सोना", "SI": "चाँदी", "DEMO": "Demo"}
 CARDS = (("CR", "क्रिप्टो: BTC, ETH, SOL"), ("GO", "सोना"), ("SI", "चाँदी"), ("DEMO", "Demo: नकली पैसा"))
 RUN_WARN = 3   # B738: days in a row at a loss before Home warns
@@ -131,7 +131,7 @@ class Rules:
         if one:
             now_ = sum(x.get("net") or 0 for x in r["pos"])
             out.append(p.ctxt([("%d खुले, अभी " % r["op"], p.NAME), (money(now_, r["cur"]), p.sgn_col(now_))] + ([("  लगी %s" % money(r["m"], r["cur"], False), p.MUTED)] if r["m"] else []), 12, True))
-        elif r["k"] in ("strict", "five", "m931", "oneway", "side70"):
+        elif r["k"] in ("strict", "five", "m931", "oneway", "side70", "today"):
             for x in r["pos"]:
                 out.append(p.pair(p.txt("%s  ₹%s → ₹%s" % (x.get("s"), "%g" % x["in"] if num(x.get("in")) else "–", "%g" % x["px"] if num(x.get("px")) else "–"), 11, p.NAME, True), p.txt(money(x.get("net")), 12, p.sgn_col(x.get("net") or 0), True)))
         return out
@@ -142,7 +142,7 @@ class Rules:
         go = r["k"] if r["k"] in (self.a.get("pages") or {}) else None
         op = bool(body and self.a["opened"]("rule%d" % r["no"]))
         tap = (lambda e, k=r["no"]: self.a["flip"]("rule%d" % k)) if body else (lambda e, t=go: self.a["go"](t)) if go is not None else None
-        out = [self.head(r, fold_mark.button(ft, None if go is not None else op, self.p.GOLD, self.p.PANEL2, True) if tap else None, tap)] + self.under(dict(r, pos=[]) if op and r["k"] == "side70" else r, now)   # B729: open, its own part has every trade under its name
+        out = [self.head(r, fold_mark.button(ft, None if go is not None else op, self.p.GOLD, self.p.PANEL2, True) if tap else None, tap)] + self.under(dict(r, pos=[]) if op and r["k"] in ("side70", "today") else r, now)   # B729: open, its own part has every trade under its name
         if op:
             try:
                 got = body()

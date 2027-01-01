@@ -165,9 +165,9 @@ class Three(W.World):
 
     def test_phone_and_gateway(self):
         m = open(os.path.join(ROOT, "src", "main.py"), encoding="utf-8").read()
-        self.assertEqual(m.count('((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway"),(ab_ss,"side70"))'), 2)   # read and saved; B721: the paper line's switch beside them
+        self.assertEqual(m.count('((ab_c136,"count136"),(ab_n5,"night5"),(ab_s3,"stop3"),(ab_ow,"oneway"),(ab_ss,"side70"),(ab_tm,"today"))'), 2)   # read and saved; B721: the paper line's switch beside them
         self.assertIn("ab_on,ab_n5,ab_136,ab_c136,ab_s3,", m)
-        self.assertIn("ab_n5,ab_s3,ab_ow,ab_ss):_f.on_change=ab_mark_switch", m)
+        self.assertIn("ab_n5,ab_s3,ab_ow,ab_ss,ab_tm):_f.on_change=ab_mark_switch", m)
         g = open(os.path.join(ROOT, "backend", "clone_v2_gateway.py"), encoding="utf-8").read()
         self.assertIn("body.count136, body.night5, body.stop3)", g)
         self.assertIn('"day_total": auto_day_total', g)

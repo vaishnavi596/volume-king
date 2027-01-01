@@ -225,7 +225,7 @@ class Rule(unittest.TestCase):
         self.assertEqual(lines[0], "SS|ON|12-30 10:58|NIFT P77.8 ++-------|BANK - -|SENS - -|BSE P88.9 +--------")
         self.assertTrue(lines[1].startswith("SST|from 12-30|n1 w0 -50|dd -50|run1 worst1|NIFT:1/0-50|miss -"))
         t = br.text(w.t, True, "\n".join(lines), got, [])
-        for x in ("18|ON|op2", "|n1w0 d-50|", ".NIFTY 25000C 0931-1056 100>100 V -50", lines[0], lines[1], "COV|rules 18/18"):
+        for x in ("18|ON|op2", "|n1w0 d-50|", ".NIFTY 25000C 0931-1056 100>100 V -50", lines[0], lines[1], "COV|rules 19/19"):
             self.assertIn(x, t)
         self.assertEqual(ss.report_lines(os.path.join(self.dir.name, "none")), ["SS|60-70% वाला: अभी शुरू नहीं"])
 

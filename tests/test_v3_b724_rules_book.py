@@ -73,16 +73,16 @@ class TheList(unittest.TestCase):
     def test_every_paper_book_of_the_gateway_is_a_rule(self):
         gw = (ROOT / "backend" / "clone_v2_gateway.py").read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r"^    (paper\w*) = PaperEngine\(", gw, re.M)), {"paper", "paper_m9", "paper_five", "paper_strict"}, "a new paper book needs a number in rules_book")
-        self.assertEqual(set(re.search(r'm9 = \{(.*?)\}', gw).group(1).replace('"', "").replace(": None", "").replace(" ", "").split(",")), {"bot", "five", "strict", "ow", "ss"})
+        self.assertEqual(set(re.search(r'm9 = \{(.*?)\}', gw).group(1).replace('"', "").replace(": None", "").replace(" ", "").split(",")), {"bot", "five", "strict", "ow", "ss", "tm"})
 
 
 class TheFigures(unittest.TestCase):
     def test_an_empty_server_still_names_every_rule(self):
         got = rb.collect({}, NOW)
         self.assertEqual(rb.missing(got), [])
-        self.assertEqual([r["no"] for r in got["rows"]], sorted(FIXED) + [18])
+        self.assertEqual([r["no"] for r in got["rows"]], sorted(FIXED) + [18, 19])
         cut = dict(got, rows=got["rows"][:-1])
-        self.assertEqual(rb.missing(cut), [18])
+        self.assertEqual(rb.missing(cut), [19])
 
     def test_one_broken_state_takes_only_its_own_rule(self):
         got = rb.collect({"five": {"v": 1, "day": {"trades": [{"id": 1, "st": "open", "net": 5}]}, "closed": 7}, "crypto": crypto()}, NOW)
@@ -129,7 +129,7 @@ class TheReport(unittest.TestCase):
         named = " ".join(l for l in lines if re.match(r"R\d* |R- ", l)).replace("|", " ")
         for r in rb.RECORDS:
             self.assertRegex(named, r"(?:^|\s)R?%d!?(?=\s|$)" % r[0], "record R%d is not in the report" % r[0])
-        self.assertIn("COV|rules 18/18|rec %d/%d|miss -" % (len(rb.RECORDS), len(rb.RECORDS)), t)
+        self.assertIn("COV|rules 19/19|rec %d/%d|miss -" % (len(rb.RECORDS), len(rb.RECORDS)), t)
         self.assertIn("SV|ok 768121e 16:37|gw+ rn!failed tm+", t)
         self.assertIn("RAM|now192 min95@09:35", t)
         self.assertIn("R16 3/0-5587", t)
@@ -141,7 +141,7 @@ class TheReport(unittest.TestCase):
         r["rows"] = [x for x in r["rows"] if x["no"] not in (4, 12)]
         r["recs"] = r["recs"][:-1]
         self.assertIn("|miss 4 12 R64", br.text(NOW, False, "", r, []))
-        self.assertIn("COV|rules 0/18", br.text(NOW, False, "", {}, []))
+        self.assertIn("COV|rules 0/19", br.text(NOW, False, "", {}, []))
 
     def test_every_code_of_the_long_report_has_its_place(self):
         src = "".join((ROOT / "backend" / f).read_text(encoding="utf-8") for f in ("server_report.py", "auto_bot.py", "morning_pick.py", "one_way_day.py", "crypto_engine.py"))
