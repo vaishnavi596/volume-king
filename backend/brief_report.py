@@ -75,6 +75,8 @@ def rule_line(r):
         if r.get("shut") or r.get("unm"):   # B729: the side with no weight today, the names the evening did not measure
             c.append("shut %s unm %s" % (r.get("shut") or "-", ",".join(n for n, _w in (r.get("unm") or {}).get("n") or []) or "-"))
         c.append("sw " + " ".join("%s%s" % (k, "+" if v else "-") for k, v in sorted(sw.items())))
+        if r.get("run"):   # B738: days in a row at a loss; from 3 on Home warns
+            c.append("loss days %d %s%s" % (r["run"]["n"], f(r["run"]["net"]), " WARN" if r["run"]["n"] >= 3 else ""))
     if r["k"] == "hold":
         c += ["v%s" % r.get("v"), "low " + " ".join("%s%+d%%" % (a, b) for a, b in r.get("low") or []), "top " + " ".join("%s%+d%%" % (a, b) for a, b in r.get("top") or [])]
     if r["k"] == "weekend":

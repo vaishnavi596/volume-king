@@ -1821,6 +1821,37 @@ class AutoBot:
             pass
         return out
 
+    def loss_run(self, now=None):
+        """B738 (owner 1 Jan 12:02), for the eye only: the days in a row, up to now, on which this bot's closed trades came to a loss after costs: {"n", "net", "days": [[day, net], ..]}
+        or None. A day without a closed trade is no day at all; today counts once its trades are all closed after 15:20. Changes no trade and no lot."""
+        now = self.clock() if now is None else now
+        c = getattr(self, "_lr_cache", None)
+        if c and c[0] == int(now // 60):
+            return c[1]
+        ist = datetime.fromtimestamp(now, IST)
+        today, by, busy = ist.date().isoformat(), {}, False
+        for j in list(self.state.get("journal") or []):
+            if _is_tap(j):
+                continue
+            x = j.get("exit")
+            if x is None:
+                busy = busy or datetime.fromtimestamp(j.get("t") or 0, IST).date().isoformat() == today
+                continue
+            v = real_pnl(x)
+            if isinstance(v, (int, float)) and x.get("t"):
+                d = datetime.fromtimestamp(x["t"], IST).date().isoformat()
+                by[d] = by.get(d, 0.0) + v
+        if busy or ist.hour * 60 + ist.minute < 15 * 60 + 20:
+            by.pop(today, None)
+        run = []
+        for d in sorted(by, reverse=True):
+            if by[d] >= 0:
+                break
+            run.append([d, int(round(by[d]))])
+        out = {"n": len(run), "net": int(round(sum(by[d] for d, _v in run))), "days": run[:5][::-1]} if run else None
+        self._lr_cache = (int(now // 60), out)
+        return out
+
     def _old4_open(self, mine_open):
         """What the old four-name bot would hold now: its record trades that still run and the real trades in its names."""
         ids = {m.get("id"): m for m in mine_open}

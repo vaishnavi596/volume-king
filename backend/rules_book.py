@@ -130,6 +130,7 @@ def main_row(inp, now):
     row["next"] = m.get("next")
     row["sw"] = m.get("sw") or {}
     row["shut"], row["unm"] = m.get("shut"), m.get("unm")   # B729: the side whose votes weigh nothing today; the names the evening could not measure
+    row["run"] = m.get("run")   # B738: days in a row that closed at a loss
     return row
 
 

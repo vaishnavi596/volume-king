@@ -10,6 +10,7 @@ WHAT = {"main": "रात के 5 नाम • स्टॉप 7%, टार�
         "side70": "70% वोट जिस तरफ़ वही; 50% से नीचे, 25% या 15:14 पर बाहर"}
 SHORT = {"EQ": "शेयर ऑप्शन", "HOLD": "शेयर रखो", "CR": "क्रिप्टो", "GO": "सोना", "SI": "चाँदी", "DEMO": "Demo"}
 CARDS = (("CR", "क्रिप्टो: BTC, ETH, SOL"), ("GO", "सोना"), ("SI", "चाँदी"), ("DEMO", "Demo: नकली पैसा"))
+RUN_WARN = 3   # B738: days in a row at a loss before Home warns
 OLD_S = 420   # a service's file older than this is said to be old
 
 
@@ -172,6 +173,15 @@ class Rules:
                                spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         return self.ft.Column(rows, spacing=3)
 
+    def losing(self, r):
+        """B738 (owner 1 Jan 12:02 "ऐप चेतावनी दिखाए, ये ठीक है"): the main bot closed RUN_WARN trading days in a row at a loss. Only tells; gone after a day in profit."""
+        x, p = r.get("run"), self.p
+        if not isinstance(x, dict) or not num(x.get("n")) or x["n"] < RUN_WARN:
+            return []
+        days = [d for d in x.get("days") or [] if isinstance(d, (list, tuple)) and len(d) == 2]
+        return [p.box([p.txt("⚠ मुख्य बोट लगातार %d दिन घाटे में: कुल %s" % (x["n"], money(x.get("net"))), 13, p.RED, True),
+                       p.txt(("" if len(days) == x["n"] else "आख़िरी %d दिन: " % len(days)) + " • ".join("%s %s" % (day2(d), money(v)) for d, v in days), 11, p.MUTED)], p.RED)]
+
     def notes(self, r):
         """B729 (owner 31 Dec 09:19): the side this bot can't take today, and the names the evening could not measure. Both only tell; neither changes a trade."""
         p, out = self.p, []
@@ -191,7 +201,7 @@ class Rules:
     def main(self, r, now, inside, first=()):
         """Rule 1: its own row, then what is open right now (first, B732), then the captions, the day's trades, names and the stop button."""
         hand = r.get("hand") or {}
-        out = [self.cols("शेयर", "आज", "कुल"), self.head(r)] + list(first) + self.under(r, now) + self.notes(r)
+        out = [self.cols("शेयर", "आज", "कुल"), self.head(r)] + list(first) + self.losing(r) + self.under(r, now) + self.notes(r)
         if hand.get("op") or hand.get("n"):
             p = self.p
             bits = (["%d खुले" % hand["op"]] if hand.get("op") else []) + (["आज %d कटे" % hand["n"]] if hand.get("n") else [])

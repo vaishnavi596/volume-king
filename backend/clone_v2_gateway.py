@@ -1780,7 +1780,7 @@ def create_app(*, key_bytes=None, market_feed_factory=None, market_registry=None
         nv = au.night_view()
         inp["main"] = {"on": au.cfg.get("enabled"), "ids": au.taken_ids() if ids is None else ids, "taps": au.tap_ids(), "orders": (orders or paper.orders())["orders"], "duel": au.state.get("duel"), "held": au.held(),
                        "l136": (au.duel() or {}).get("l136") or au._step_view(now), "names": nv.get("names"), "old4": not nv.get("five"), "why": nv.get("why"), "next": {k: (nv.get("next") or {}).get(k) for k in ("for", "names", "why")} if nv.get("next") else None,
-                       "sw": au.switches(), "shut": au.side_shut(now), "unm": nfive.unmeasured(auto_night5(), mpick.day_of(now))}
+                       "sw": au.switches(), "run": au.loss_run(now), "shut": au.side_shut(now), "unm": nfive.unmeasured(auto_night5(), mpick.day_of(now))}
         for key, slot in (("strict", "strict"), ("five", "five"), ("m931", "bot"), ("oneway", "ow"), ("side70", "ss")):
             inp[key] = m9[slot].s if m9[slot] is not None else None
         out = rbook.collect(inp, now, full)
