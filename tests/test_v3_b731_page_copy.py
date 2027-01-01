@@ -70,7 +70,7 @@ class Crypto(unittest.TestCase):
         for i, h in enumerate(heads[1:], 1):
             a, b = out.index(h), out.index(heads[i + 1]) if i + 1 < len(heads) else len(out)
             part = "\n".join(out[a:b])
-            for w in ("▸ नया नियम", "LONG (पुराना नियम)", "SHORT (पुराना नियम)", "के औसत (उल्टा % / लक्ष्य %)", "▸ पूरा ब्योरा", "▸ वोट, सेटिंग और रोकें", "फ़िल्टर वोट", "कटे सौदे", "DEMO"):
+            for w in ("▸ नया नियम", "LONG (पुराना नियम)", "SHORT (पुराना नियम)", "के औसत (उल्टा % / लक्ष्य %)", "▸ सौदे का ब्योरा", "▸ वोट, सेटिंग और रोकें", "फ़िल्टर वोट", "कटे सौदे", "DEMO"):
                 self.assertIn(w, part, h)
         self.assertLess(max(len(x) for x in out), 420, "lines a person can read")
         self.assertLess(len(out), 1200)
@@ -89,9 +89,10 @@ class Crypto(unittest.TestCase):
         self.assertIn("अभी फ़ोन पर नहीं है", out[0])
         self.assertIn("अभी फ़ोन पर नहीं है", pc.join("होम", [], now=0))
 
-    def test_demo_page_has_settings_but_no_field(self):
+    def test_demo_part_has_settings_but_no_field(self):
+        cache = {"state": self.st, "state_ok_at": 1.0}
         d = {"demo_state": dict(t727.SOL, settings={"sides": {"L": {"lev": 10, "range": 10, "max_avg": 8}}, "day_loss": 100}), "rules_state": t727.RULES}
-        t = "\n".join(pc.demo_page(ft, NoServer(), dict(t727.COLS), d))
+        t = "\n".join(pc.crypto(ft, NoServer(), dict(t727.COLS), cache, d))
         self.assertIn("LONG की सेटिंग: 10x • रेंज 10% • 8 औसत", t)
         self.assertIn("रोज़ घाटा सीमा $100", t)
         self.assertNotIn("secret\n", t)

@@ -875,7 +875,7 @@ class B677HotfixPageStates(B677PageTests):
     def test_no_key_page_reaches_the_short_card_and_key_box(self):
         st = self._states()["no_key"]
         j, fields, _p = self._page_texts(st)
-        for w in ("LONG", "SHORT", "अभी कोई सौदा खुला नहीं", "Demo key जोड़ें", "LONG key भेजें", "SHORT key भेजें", "Demo चालू करो"):
+        for w in ("LONG", "SHORT", "खुला नहीं", "Demo key जोड़ें", "LONG key भेजें", "SHORT key भेजें", "Demo चालू करो"):
             self.assertIn(w, j)
         self.assertEqual(len(fields), 10)   # B693: 2 SOL keys + the 3 rule accounts' keys, key and secret each
 
@@ -1137,13 +1137,12 @@ class B685PageKeepsGoing(B677HotfixPageStates):
 
     def test_main_wires_restart_resume_and_ota(self):
         src = open(os.path.join(ROOT, "src", "main.py"), encoding="utf-8").read()
-        self.assertIn("if current[0] not in (0,1,2,4,7,8,9,10,11,12):current[0]=0", src)
+        self.assertIn("if current[0] not in (0,1,2,4,CRYPTO_PAGE):current[0]=0", src)
         self.assertIn("crypto_watch(True)", src)
         self.assertIn("page.run_task(crypto_watch_loop)", src)
-        self.assertIn("if current[0]==10:", src)
+        self.assertIn('if current[0]==CRYPTO_PAGE and "demo" in (crypto_cache.get("one_open") or ()):', src)   # B735: while the Demo part is open
         self.assertIn("demo_cache,hold=screen_hold)", src)   # B687: no open state kept over an app restart
         self.assertIn('prefs.pop("demo_folds",None)', src)
-        self.assertIn("kind,hold=screen_hold)", src)
 
 
 class B685RestartWithOpenTrade(unittest.TestCase):
@@ -1283,7 +1282,7 @@ class B685EveryFoldStaysOpen(B677HotfixPageStates):
         st = self._state()   # has events, an open side
         ft, p = self._panel(st)
         names = sorted(p.folds)
-        self.assertEqual(names, ["events", "keys", "settings"])
+        self.assertEqual(names, ["events", "keys", "settings", "side_L", "side_S"])
         for n in names:
             p.folds[n].on_change(type("E", (), {"data": "true"})())
         tiles = dict(p.folds)
@@ -1291,8 +1290,9 @@ class B685EveryFoldStaysOpen(B677HotfixPageStates):
             p.paint()
         for n in names:
             self.assertIs(p.folds[n], tiles[n], n)
-            self.assertIn(tiles[n], [x for x in p.live.controls], n)
+            self.assertIn(tiles[n], [x for x in p.live.controls] + [y for x in p.live.controls for y in getattr(getattr(x, "content", None), "controls", None) or []], n)   # B735: the sides' folds stand inside their cards
             self.assertTrue(p.cache["demo_fold_" + n], n)
+            self.assertTrue(tiles[n].initially_expanded or not n.startswith("side_"), n)
         src = open(os.path.join(ROOT, "src", "delta_demo_page.py"), encoding="utf-8").read()
         self.assertEqual(src.count("ExpansionTile("), 1)   # only inside fold()
 
@@ -1425,7 +1425,7 @@ class B687FreshStartAllClosed(B677HotfixPageStates):
     def test_fresh_start_closed_running_kept(self):
         st = self._states()["keys_no_trade"]
         ft, p = self._panel(st)
-        self.assertEqual({n: t.initially_expanded for n, t in p.folds.items()}, {"keys": False, "settings": False})
+        self.assertEqual({n: t.initially_expanded for n, t in p.folds.items()}, {"keys": False, "settings": False, "side_L": False, "side_S": False})
         p.folds["keys"].on_change(type("E", (), {"data": "true"})())
         p.key_fields["L"][0].value = "abc"
         import delta_demo_page as dp

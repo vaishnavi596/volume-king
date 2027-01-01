@@ -151,6 +151,7 @@ class DemoPanel:
             self.folds[name] = tile
         else:
             tile.controls = controls
+            tile.initially_expanded = bool(self.cache["demo_fold_" + name])   # B735: a fold inside a card is put on the screen anew with its card: it comes back as it was left
         return tile
 
     def sig(self):
@@ -459,7 +460,7 @@ class DemoPanel:
         tot = booked + opn
         g = lambda x: c["GREEN"] if x > 0 else c["RED"] if x < 0 else c["WHITE"]
         return ft.Container(content=ft.Column([
-            ft.Row([self.t("दोनों तरफ़ कुल (पक्का + खुला)", 12, c["MUTED"]), self.t("%s (%s)" % (_m(tot), _r(tot)), 17, g(tot), True)], spacing=6, wrap=True),
+            ft.Row([self.t("दोनों तरफ़ कुल (पक्का + खुला)", 12, c["MUTED"]), self.t("%s (%s)" % (_m(tot), _r(tot)), 20, g(tot), True)], spacing=6, wrap=True),
             ft.Row([self.t("पक्का (बंद सौदे) %s" % _m(booked), 12, g(booked)), self.t("अभी खुला %s" % _m(opn), 12, g(opn)),
                     self.t("आज का पक्का %s" % _m(today), 12, g(today))], spacing=10, wrap=True),
             self.t("फ़ीस कटकर, Delta के अपने fills से (funding नहीं गिना; पैसा डालना/निकालना मुनाफ़ा नहीं) • खुला = अभी काटें तो", 11, c["MUTED"])], spacing=2),
@@ -477,28 +478,26 @@ class DemoPanel:
         spare = float(bal.get("total") or 0) - need if bal else None
         head = "नया नियम • %sx • स्टॉप %s%% • %s औसत" % (pl.get("lev", "—"), _n0(pl.get("stop_pct")), pl.get("max", "—")) if new else \
             "%sx • रेंज %s%% • %s औसत" % (cf.get("lev", "—"), cf.get("range", "—"), cf.get("max_avg", "—"))
-        rows = [ft.Row([ft.Container(content=self.t(name, 12, c["BG"], True), bgcolor=col, border_radius=12, padding=ft.padding.symmetric(horizontal=7, vertical=3)),
-                        self.t(head, 14, None, True),
-                        self.t("पक्का", 11, c["MUTED"]), self.t(_m(d.get("pnl")), 15, g(d.get("pnl")), True),
-                        self.t("अभी खुला", 11, c["MUTED"]), self.t(_m(d.get("open_net", d.get("upnl"))) if d.get("open") else "—", 15,
-                                                                g(d.get("open_net", d.get("upnl"))) if d.get("open") else c["MUTED"], True)],
-                       spacing=5, wrap=True),
-                self.t("खाते में $%.0f • चाहिए $%.0f • %s" % (float(bal.get("total") or 0), need,
+        # B735 (owner 31 Dec 21:25, on this page): the running trade's profit or loss is what stands out; how the rule works is folded under it
+        rows = [ft.Row([ft.Row([ft.Container(content=self.t(name, 12, c["BG"], True), bgcolor=col, border_radius=12, padding=ft.padding.symmetric(horizontal=7, vertical=3)),
+                                self.t(_m(d.get("open_net", d.get("upnl"))) if d.get("open") else "खुला नहीं", 22 if d.get("open") else 14,
+                                       g(d.get("open_net", d.get("upnl"))) if d.get("open") else c["MUTED"], True)], spacing=8, tight=True),
+                        ft.Row([self.t("पक्का", 11, c["MUTED"]), self.t(_m(d.get("pnl")), 14, g(d.get("pnl")), True)], spacing=5, tight=True)],
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)]
+        how = [self.t(head, 13, None, True), self.t("खाते में $%.0f • चाहिए $%.0f • %s" % (float(bal.get("total") or 0), need,
                                                          ("ख़ाली " + _m(spare)) if (spare or 0) >= 0 else ("कमी " + _m(spare))), 12,
                        c["MUTED"] if (spare or 0) >= 0 else c["RED"])]
         if d.get("open"):
             lp = d.get("liq_pct")
-            rows.append(self.t("औसत %s/%s • भाव %s • TP %s • स्टॉप %s" % (d.get("n", 0), d.get("max", 0), _p(d.get("avg")), _p(d.get("tp")), _p(d.get("stop"))),
+            how.append(self.t("औसत %s/%s • भाव %s • TP %s • स्टॉप %s" % (d.get("n", 0), d.get("max", 0), _p(d.get("avg")), _p(d.get("tp")), _p(d.get("stop"))),
                                12, c["WHITE"]))
-            rows.append(self.t("liq %s (%s) • स्टॉप पर घाटा %s (%s)" % (_p(d.get("liq")), ("%s%% दूर" % lp) if lp is not None else "Delta ने नहीं बताया",
+            how.append(self.t("liq %s (%s) • स्टॉप पर घाटा %s (%s)" % (_p(d.get("liq")), ("%s%% दूर" % lp) if lp is not None else "Delta ने नहीं बताया",
                                                                      _m(d.get("at_stop")), _r(d.get("at_stop"))), 12, c["GOLD"] if (lp or 99) < 5 else c["MUTED"]))   # B704 (Doc list)
             if d.get("avg_why"):
                 rows.append(self.t("अगला औसत क्यों नहीं: " + str(d["avg_why"]), 12, c["GOLD"]))
-            rows.append(self.t("Delta पर लगे ऑर्डर: %s • स्टॉप और TP हमेशा" % d.get("orders", 0), 12, c["MUTED"]))
-        else:
-            rows.append(self.t("अभी कोई सौदा खुला नहीं", 12, c["MUTED"]))
+            how.append(self.t("Delta पर लगे ऑर्डर: %s • स्टॉप और TP हमेशा" % d.get("orders", 0), 12, c["MUTED"]))
         if d.get("open") and (d.get("widened") or d.get("margin_added")):
-            rows.append(self.t("चलते सौदे में: %sx • रेंज %s%% • रेंज बढ़ाई %d बार • margin जोड़ा $%.2f" % (d.get("run_lev"), d.get("run_range"), d.get("widened", 0), d.get("margin_added", 0)), 12, c["WHITE"]))
+            how.append(self.t("चलते सौदे में: %sx • रेंज %s%% • रेंज बढ़ाई %d बार • margin जोड़ा $%.2f" % (d.get("run_lev"), d.get("run_range"), d.get("widened", 0), d.get("margin_added", 0)), 12, c["WHITE"]))
         if d.get("liq_stop"):   # B732
             rows.append(self.t("पैसा कम: स्टॉप liq से पहले %s पर • नए औसत रुके • पैसा डालने पर अपने-आप वापस" % _p(d.get("stop")), 13, c["RED"], True))
         elif d.get("short"):
@@ -520,8 +519,29 @@ class DemoPanel:
                 self.t("चलाते रहने में और बँधेगा: $%.0f (%s)" % (extra, _r(extra)), 12, c["MUTED"]),
                 self.btn("यह तरफ़ अभी काटो", lambda s=s: self.ask_close(s), color=c["RED"], expand=False)], spacing=3),
                 border=ft.border.all(2, c["RED"]), border_radius=8, padding=6))
-        rows += self.pol_rows(d, s, "")
-        return self.box(rows, border=(2, col))
+        how += self.pol_rows(d, s, "")
+        return self.box(rows + [self.fold("side_" + s, "%s का नियम, औसत और काटने के बटन" % name, how)], border=(2, col))
+
+    def sol_rows(self, st):
+        """B735: the SOL Demo on the one crypto page: both sides' profit or loss first, then what is wrong, then the buttons; money, limits, comparison and settings folded."""
+        c, on, day, bad = self.c, bool(st.get("demo_on")), st.get("day") or {}, st.get("safety")
+        f = lambda s: float(day.get(s) or 0)   # noqa: E731
+        rows = self.safe_list(self.pressed_rows, st) + [self.safe(self.total_line, st)] + [self.safe(self.side_card, st, s) for s in ("L", "S")]
+        if bad is not None:
+            rows.append(self.t("सुरक्षित ✓" if not bad else "⚠ " + " • ".join(bad), 13, c["GREEN"] if not bad else c["RED"], True))
+        if st.get("stale_reason"):
+            rows.append(self.t("सर्वर का ताज़ा जवाब नहीं आया (%s) • पुराने अंक" % st["stale_reason"], 12, c["GOLD"]))
+        if st.get("err") and st.get("err") != "NO_KEY":
+            rows.append(self.t("Delta से गड़बड़: %s" % st["err"], 12, c["RED"]))
+        rows.append(self.t("आज का पक्का %s / घाटा सीमा $%.0f%s" % (_m(f("L") + f("S")), float((st.get("settings") or {}).get("day_loss") or 40), " • सीमा पूरी, आज नया सौदा नहीं" if st.get("day_hit") else ""), 13,
+                           c["RED"] if st.get("day_hit") else c["WHITE"]))
+        rows.append(self.ft.Row([self.btn("DEMO SOL बंद करो" if on else "DEMO SOL चालू करो", self.ask_onoff), self.btn("DEMO SOL सब काटो", self.ask_close_all, strong=True)], spacing=6))
+        age = st.get("age")
+        rows.append(self.fold("sol_money", "खाते का पैसा और काटने का तरीका", [
+            self.safe(self.money_box, st), self.safe(self.mode_row, st), self.t("सीमा पूरी होने पर भी पहले से Delta पर लगे औसत भर सकते हैं; स्टॉप वहीं रहता है", 12, c["MUTED"]),
+            self.t("अंक Delta से • %ss पुराना • Delta तक %s ms • %s" % (age if age is not None else "—", st.get("ms") or "—", "Demo चालू" if on else "Demo बंद"), 12, c["MUTED"])]))
+        rows.append(self.fold("sol_cmp", "पेपर से तुलना", [self.safe(self.compare_line, st), self.safe(self.p5_line, st)]))
+        return rows + self.safe_list(self.settings_box, st)
 
     def pol_rows(self, d, s, pre):
         """B704: the one hedge policy on this side - its own switch (OFF at start, only your press), 3 main numbers, and Hold / end /

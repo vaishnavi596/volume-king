@@ -107,6 +107,7 @@ class Rules:
         """What the rule does, and what it has open now, each open trade with its own figure."""
         p = self.p
         out, note = [], []
+        one = r["g"] in ("CR", "GO", "SI", "DEMO") and r["op"] and r["pos"]   # B735: each crypto trade stands once, on the crypto page; here only how many and their sum now
         if r.get("err") or r.get("off_srv"):
             return [p.txt("इस नियम का हाल नहीं आया" + (": " + str(r["err"]) if r.get("err") else ", सर्वर पर नहीं चल रहा"), 11, p.RED, True)]
         if r.get("wait") and r["on"] is None:
@@ -115,7 +116,7 @@ class Rules:
             note.append("खिड़की %s पर" % when(r["win"]))
         if r["k"] == "hold":
             note.append("अब %s" % money(r.get("v"), "₹", False))
-        elif r["op"]:
+        elif r["op"] and not one:
             note.append("%d खुले%s" % (r["op"], (", लगी %s" % money(r["m"], r["cur"], False)) if r["m"] else ""))
         if r.get("since") and r["k"] not in ("hold",) and r["cur"] == "₹":
             note.append("%s से %d सौदे" % (day2(r["since"]), r["tn"]))
@@ -126,16 +127,9 @@ class Rules:
         out.append(p.txt(" • ".join([WHAT.get(r["k"], "")] + note), 11, p.MUTED))
         if num(r.get("at")) and num(now) and now - r["at"] > OLD_S:
             out.append(p.txt("यह हिसाब %d मिनट पुराना है" % round((now - r["at"]) / 60.0), 11, p.GOLD, True))
-        if r["g"] in ("CR", "GO", "SI", "DEMO") and r["pos"]:
-            coins = {}
-            for x in r["pos"]:   # one line per coin, so a figure never wraps away from its side
-                a = str(x.get("s") or "").split()
-                coins.setdefault(a[0] if a else "", []).append(("%s%s " % (a[1] if len(a) > 1 else "", " %d" % x["n"] if x.get("n") else ""), money(x.get("net"), r["cur"]), p.sgn_col(x.get("net") or 0)))
-            for c, sides in coins.items():
-                parts = [(c.replace("GOLD", "सोना").replace("SILVER", "चाँदी") + "  ", p.NAME)]
-                for side, m, col in sides:
-                    parts += [(side, p.NAME), (m, col), ("   ", p.MUTED)]
-                out.append(p.ctxt(parts[:-1], 11, True))
+        if one:
+            now_ = sum(x.get("net") or 0 for x in r["pos"])
+            out.append(p.ctxt([("%d खुले, अभी " % r["op"], p.NAME), (money(now_, r["cur"]), p.sgn_col(now_))] + ([("  लगी %s" % money(r["m"], r["cur"], False), p.MUTED)] if r["m"] else []), 12, True))
         elif r["k"] in ("strict", "five", "m931", "oneway", "side70"):
             for x in r["pos"]:
                 out.append(p.pair(p.txt("%s  ₹%s → ₹%s" % (x.get("s"), "%g" % x["in"] if num(x.get("in")) else "–", "%g" % x["px"] if num(x.get("px")) else "–"), 11, p.NAME, True), p.txt(money(x.get("net")), 12, p.sgn_col(x.get("net") or 0), True)))

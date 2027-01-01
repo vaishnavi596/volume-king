@@ -2,7 +2,11 @@
 
 Chips on top: सब / BTC / ETH / SOL / सोना / चाँदी. Every coin's paper hedge, auto bot and (at the bottom, in its own frame, play money, in no sum) its Demo rule, under the owner's fixed numbers
 (rule_list.py). Nothing new is decided here: every box, button and question is the old pages' own (crypto_page.CryptoPanel, delta_demo_page.DemoPanel), only the order is new. What is folded is
-built when it is opened, so the page stays light; changing the coin shuts what was open, so no press lands on another coin."""
+built when it is opened, so the page stays light; changing the coin shuts what was open, so no press lands on another coin.
+
+B735 (owner 31 Dec 21:18 "क्रिप्टो का एक ही सौदा 3 जगह दिख रहा है", 21:25 "प्रॉफिट एंड लॉस ... हाईलाइट होना चाहिए ना कि इसमें किस तरह से है"): this is the ONLY crypto page. The dashboard, hedge, auto
+bot, gold and silver, and Demo pages are gone; what stood only there is in the folded parts here. Every running trade stands once on top with its profit or loss large, warnings right under
+it, then the sums; how a rule works is folded below."""
 import crypto_page
 import delta_demo_page
 import delta_rules_page
@@ -14,6 +18,7 @@ COINS = (("BTC", "BTC"), ("ETH", "ETH"), ("SOL", "SOL"), ("GOLD", "सोना"
 NAME = dict(COINS)
 RULE = {"BTC": (7, 8, 16), "ETH": (7, 8, 15), "SOL": (7, 8, 14), "GOLD": (10, 11, 17), "SILVER": (12, 13, None)}   # hedge, auto bot, Demo
 DEMO_PART = {"ETH": "eth", "BTC": "btc", "GOLD": "gold"}
+KIND = {7: "हेज", 8: "ऑटो", 9: "शनि-रवि", 10: "हेज", 11: "ऑटो", 12: "हेज", 13: "ऑटो", 14: "हेज", 15: "हेज", 16: "रुझान", 17: "2 गुना"}   # short names of the fixed rule numbers
 
 
 def num(x):
@@ -61,7 +66,9 @@ class DemoPart(delta_demo_page.DemoPanel):
         rows = [self.t("DEMO • %s • नकली पैसा (Delta testnet)" % (NAME.get(coin) or "खाते और चाबी"), 14, c["GOLD"], True)]
         if coin is None:
             ev = st.get("events") or []
-            return rows + self.safe_list(self.keys_box, st) + (self.safe_list(delta_rules_page.rows, self, rs, st, "table") if rs.get("ok") else []) + \
+            return rows + [self.t("चालू: DEMO (नकली पैसा) • LIVE (असली पैसा): बंद, ताला लगा, अलग फ़ैसले के बाद ही", 12, c["MUTED"]),
+                           self.t("हर कॉइन पर एक नियम: उसका पैसा, बटन और दिन की सीमा अलग • सीमा सिर्फ़ नए सौदे रोकती है, खुले सौदे का स्टॉप Delta पर रहता है", 12, c["MUTED"])] + \
+                self.safe_list(self.keys_box, st) + (self.safe_list(delta_rules_page.rows, self, rs, st, "table") if rs.get("ok") else []) + \
                 ([self.fold("events", "Demo की घटनाएँ", [self.t(x, 12, c["MUTED"]) for x in reversed(ev[-10:])])] if ev else [])
         if coin != "SOL" and coin not in DEMO_PART:
             return rows
@@ -69,23 +76,13 @@ class DemoPart(delta_demo_page.DemoPanel):
             return rows + self.safe_list(delta_rules_page.rows, self, rs, st, DEMO_PART[coin])
         if not st.get("sides"):
             return rows + [self.t("Demo का हाल अभी नहीं आया: %s" % (st.get("reason") or "डेटा आ रहा है"), 13, c["MUTED"])]
-        on, day, bad = bool(st.get("demo_on")), st.get("day") or {}, st.get("safety")
-        if bad is not None:
-            rows.append(self.t("सुरक्षित ✓" if not bad else "⚠ " + " • ".join(bad), 13, c["GREEN"] if not bad else c["RED"], True))
-        if st.get("stale_reason"):
-            rows.append(self.t("सर्वर का ताज़ा जवाब नहीं आया (%s) • पुराने अंक" % st["stale_reason"], 12, c["GOLD"]))
-        rows += self.safe_list(self.pressed_rows, st) + [self.safe(self.total_line, st), self.safe(self.money_box, st), self.safe(self.mode_row, st)]
-        rows += [self.safe(self.side_card, st, s) for s in ("L", "S")] + [self.safe(self.compare_line, st), self.safe(self.p5_line, st)]
-        rows.append(self.t("आज का पक्का %s / घाटा सीमा $%.0f%s" % (_m(num(day.get("L")) + num(day.get("S"))), num((st.get("settings") or {}).get("day_loss", 40)), " • सीमा पूरी, आज नया सौदा नहीं" if st.get("day_hit") else ""), 13,
-                           c["RED"] if st.get("day_hit") else c["WHITE"]))
-        rows.append(self.ft.Row([self.btn("DEMO SOL बंद करो" if on else "DEMO SOL चालू करो", self.ask_onoff), self.btn("DEMO SOL सब काटो", self.ask_close_all, strong=True)], spacing=6))
-        return rows + self.safe_list(self.settings_box, st)
+        return rows + self.sol_rows(st)
 
 
 class OnePanel(CryptoPanel):
     def __init__(self, ft, page, gw, colors, visible, log_error=None, cache=None, demo_cache=None, hold=None):
         CryptoPanel.__init__(self, ft, page, gw, colors, visible, log_error, cache, "dash", hold=hold)   # "dash": all five coins, the coins' own bots and the auto bot in one answer
-        self.settings_host.visible, self.settings_built = False, True
+        self.settings_host.visible, self.settings_built, self.general = False, True, None
         self.demo = DemoPart(ft, page, gw, colors, visible, log_error, demo_cache, hold=hold)
         self.demo_head = ft.Container()
         self.control = ft.Column([self.live, self.demo_head, self.demo.control], spacing=4)
@@ -94,8 +91,8 @@ class OnePanel(CryptoPanel):
         self.demo.told = self.demo_came
 
     def demo_came(self):
-        """New Demo figures: the table of all coins shows them too."""
-        if self.coin() is None and (self.state or {}).get("coins") and not self.fresh:
+        """New Demo figures: the running trades on top and the table of all coins show them too."""
+        if (self.state or {}).get("coins") and not self.fresh:
             self.paint()
         else:
             self.paint_demo()
@@ -117,9 +114,17 @@ class OnePanel(CryptoPanel):
         if paint:
             self.redraw(True)
 
+    def pick_open(self, coin, demo):
+        """A running trade pressed in the list of all: its coin, with the Demo's part open when the trade is the Demo's."""
+        self.pick(coin)
+        if demo and not self.is_open("demo"):
+            self.flip("demo")
+
     def flip(self, k):
         o = [x for x in self.cache.get("one_open") or () if x != k]
         self.cache["one_open"] = o if self.is_open(k) else o + [k]
+        if k == "general":   # opened again: the boxes show the settings in force, not what was typed and left
+            self.general = None
         if k == "demo":
             self.demo.show(self.coin(), self.is_open(k))
         self.redraw(k == "demo")
@@ -188,10 +193,110 @@ class OnePanel(CryptoPanel):
         day = r.get("day") or {}
         return (sum(num(d.get("net")) for d in every[:4]), sum(num(d.get("net")) for d in every[4:]), sum(num(d.get("margin")) for d in opens), len(opens), num(day.get("mine")) + num(day.get("auto")))
 
+    def open_trades(self, st, coin=None):
+        """Every paper trade that runs now, once: [(coin, rule number, {"L": [(P&L, word)], "S": [...]}, money in)]."""
+        out, wk = [], {}
+        for p in (st.get("weekend") or {}).get("pos") or [] if isinstance(st.get("weekend"), dict) else []:
+            if p.get("kind") == "hand":   # the tool's own line is record only
+                wk.setdefault(p.get("coin"), {"L": [], "S": []})["L" if p.get("side") == "L" else "S"].append((num(p.get("pnl")), ""))
+        for r in st.get("coins") or []:
+            k = r.get("coin")
+            if coin not in (None, k) or k not in RULE:
+                continue
+            mine, au = r.get("mine") or {}, self.sides_of(r, "filter_bot")
+            for no, books in ((RULE[k][0], [(mine, ""), ({s: self.pol_side(r, s) for s in ("L", "S")}, "नया")]), (RULE[k][1], [(au, "")])):
+                got = {s: [(num((b.get(s) or {}).get("upnl")), w, num((b.get(s) or {}).get("margin"))) for b, w in books if (b.get(s) or {}).get("open")] for s in ("L", "S")}
+                if got["L"] or got["S"]:
+                    out.append((k, no, {s: [x[:2] for x in v] for s, v in got.items()}, sum(x[2] for v in got.values() for x in v)))
+            if k in wk:
+                out.append((k, 9, wk[k], sum(num(p.get("size")) for p in st["weekend"]["pos"] if p.get("kind") == "hand" and p.get("coin") == k)))
+        return out
+
+    def open_demo(self, coin=None):
+        """The same for the Demo (play money, in no paper sum)."""
+        out = []
+        for k, _n in COINS:
+            if coin in (None, k) and RULE[k][2]:
+                pos = demo_now(k, self.demo.state, self.demo.rules)[4]
+                if pos:
+                    out.append((k, RULE[k][2], {s: [(run, "") for name, _w, run in pos if name == side] for s, side in (("L", "LONG"), ("S", "SHORT"))}, 0.0))
+        return out
+
+    def run_box(self, title, rows, coin, demo=False):
+        """B735: the running trades, one line per coin and rule: LONG and SHORT with the profit or loss large and coloured, nothing about how."""
+        ft, c = self.ft, self.c
+        tot = sum(x[0] for r in rows for v in r[2].values() for x in v)
+        n, used = sum(len(v) for r in rows for v in r[2].values()), sum(r[3] for r in rows)
+        out = [self.row([self.t(title, 14, c["GOLD"], True), self.t("%d खुले%s" % (n, " • लगी $%.0f" % used if used else ""), 11, c["MUTED"])] if rows else [self.t(title, 14, c["GOLD"], True)],
+                        [self.t(_m(tot), 22, self.col(tot), True)] if rows else [self.t("कोई खुला नहीं", 13, c["MUTED"])])]
+
+        def cell(s, v):
+            if not v:
+                return ft.Container(content=self.t("–", 13, c["MUTED"]), expand=1, alignment=ft.alignment.center)
+            hue = c["CALL"] if s == "L" else c["PUT"]
+            return ft.Container(content=ft.Column([ft.Row([self.t(("LONG" if s == "L" else "SHORT") + (" " + w if w else ""), 10, hue, True), self.t(_m(x), 18, self.col(x), True)],
+                                                          alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=2) for x, w in v], spacing=0),
+                                expand=1, padding=ft.padding.symmetric(horizontal=6, vertical=3), bgcolor=c["PANEL2"], border_radius=8)
+        for k, no, by, _m_in in rows:
+            name = ft.Column([self.t(NAME[k], 15, c["WHITE"], True), self.t("%d %s" % (no, KIND[no]), 10, c["MUTED"])], spacing=0)
+            out.append(ft.Container(content=ft.Row([ft.Container(content=name, width=62), cell("L", by["L"]), cell("S", by["S"])], spacing=5, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                    on_click=None if coin else lambda e, k=k: self.pick_open(k, demo)))
+        return ft.Container(content=ft.Column(out, spacing=5), bgcolor=c["PANEL"], border_radius=8, padding=8, border=ft.border.all(*((2, c["GOLD"]) if demo else (1, c["BORDER"]))))
+
+    def on_top(self, st, coin=None):
+        """The running trades (paper, then Demo) and every warning right under them."""
+        c, demo, r = self.c, self.open_demo(coin), next((x for x in st["coins"] if x.get("coin") == coin), None)
+        out = [self.run_box("चल रहे सौदे • पेपर", self.open_trades(st, coin), coin)] + ([self.run_box("चल रहे सौदे • Demo, नकली पैसा", demo, coin, True)] if demo else [])
+        bad = self.demo_warnings(coin)
+        if bad:
+            out.append(self.ft.Container(content=self.ft.Column([self.t(x, 12, c["RED"], True) for x in bad], spacing=1), bgcolor=c["PANEL"], border_radius=8, padding=8, border=self.ft.border.all(1.5, c["RED"])))
+        out += self.warn_box(dict(st, coins=[r]) if r else st, "mine")
+        lim = [x for q in ([r] if r else st["coins"]) for x in self.limit_lines(q, bool(r))]
+        return out + ([self.box(lim, pad=8)] if lim else [])
+
+    def limit_lines(self, r, one):
+        """A coin whose daily loss limit is full takes no new trade today: said with the warnings."""
+        got = self.warn_lines(r, "mine", r.get("mine") or {})[0]
+        return got if one or not got else [self.t(NAME.get(r["coin"], r["coin"]) + ": " + got[0].value, 12, self.c["RED"], True)]
+
+    def demo_warnings(self, coin):
+        """What the Demo itself warns of: a side better cut, money short, no stop on Delta, the service standing still."""
+        st, rs, out = self.demo.state or {}, self.demo.rules or {}, []
+        for k, sides in (("SOL", st.get("sides") or {}), ("ETH", (rs.get("eth") or {}).get("sides") or {})):
+            for s, name in (("L", "LONG"), ("S", "SHORT")) if coin in (None, k) else ():
+                d = sides.get(s) or {}
+                if d.get("open") and (d.get("warn") or {}).get("why"):
+                    out.append("⚠ Demo %s %s: काट देना बेहतर, बटन नीचे Demo के अंदर" % (k, name))
+                pol, bal = d.get("pol") if isinstance(d.get("pol"), dict) else {}, d.get("bal") or {}
+                if d.get("open") and pol.get("frozen") and not pol.get("hold"):
+                    out.append("⚠ Demo %s %s: नियम की चेतावनी, औसत रुके हैं" % (k, name))
+                if d.get("open") and d.get("liq_pct") is not None and num(d["liq_pct"]) < 5:
+                    out.append("⚠ Demo %s %s: liq सिर्फ़ %s%% दूर" % (k, name, d["liq_pct"]))
+                left = num(bal.get("total")) - self.demo.rule_now(d)[2] if bal.get("total") is not None else 0
+                if left <= -1 and not d.get("short") and not d.get("liq_stop"):
+                    out.append("⚠ Demo %s %s: सारे औसत के लिए खाते में $%.0f कम" % (k, name, -left))
+                if d.get("liq_stop") or d.get("short"):
+                    out.append("⚠ Demo %s %s: पैसा कम, %s" % (k, name, "स्टॉप liq से पहले %s पर" % _px(d.get("stop")) if d.get("liq_stop") else "स्टॉप से पहले liq आ सकता है"))
+        for k, key in (("BTC", "btc"), ("GOLD", "gold")):
+            po = (rs.get(key) or {}).get("pos")
+            if coin in (None, k) and po and not po.get("stop"):
+                out.append("⚠ Demo %s: Delta पर स्टॉप नहीं है, सर्वर फिर लगा रहा है" % NAME[k])
+        if coin in (None, "SOL"):
+            out += ["⚠ Demo SOL: " + str(x) for x in st.get("safety") or []]
+        for name, x, ks in (("SOL", st, ("SOL",)), ("के नियम", rs, ("ETH", "BTC", "GOLD"))):
+            if not x.get("stale_reason") and num(x.get("age")) > 60 and (coin is None or coin in ks):
+                out.append("⚠ Demo %s की सेवा रुकी है, अंक %s पुराने • लगे स्टॉप और TP Delta पर रहते हैं" % (name, delta_rules_page.old_word(x["age"])))
+        return out
+
+    def pick_view(self, k):
+        """The sums' boxes were switches on the old dashboard; here they only show."""
+
     def closed(self, st, coin=None):
         mt = {r.get("coin"): (r.get("mine") or {}).get("track") for r in st.get("coins") or []}
         got = [y for y in st.get("recent") or [] if y.get("track") in (mt.get(y.get("coin")), "policy", "filter_bot") and coin in (None, y.get("coin"))]
-        return self.box([self.trade_line(x, True) for x in list(reversed(got))[:20]] or [self.t("हाल की सूची में कोई बंद सौदा नहीं", 12, self.c["MUTED"])], pad=8)
+        rows = [self.trade_line(x, True) for x in list(reversed(got))[:20 if coin is None else None]]
+        return self.box(rows + [self.t("घुसने की फ़ीस सौदा खुलते ही कटती है: वह नेट में है, इन लाइनों में नहीं", 11, self.c["MUTED"])] if rows else
+                        [self.t("हाल की सूची में कोई बंद सौदा नहीं", 12, self.c["MUTED"])], pad=8)
 
     # ---- the page
     def paint(self):
@@ -229,21 +334,44 @@ class OnePanel(CryptoPanel):
         table.append(self.t("हेज 7, 10, 12 • ऑटो 8, 11, 13 • Demo 14 से 17 • लाइन दबाने पर वही कॉइन", 11, c["MUTED"]))
         wk, main = st.get("weekend") or {}, st.get("main_track")
         stop = lambda label, col, a: ft.Container(content=ft.ElevatedButton(label, bgcolor=col, color=c["BG"], height=38, style=ft.ButtonStyle(padding=4), on_click=lambda e: self.ask(a)), expand=1)   # noqa: E731
-        return [self.box([self.row([self.t("कुल हिसाब • पेपर", 15, c["GOLD"], True)], [self.t(_m(s[0] + s[1]), 17, self.col(s[0] + s[1]), True)]),
-                          ft.Row([tile("फ़ंड", "$" + "{:,.0f}".format(self.fund(st)[0])), tile("अभी लगी", "$%.0f" % s[2]), tile("खुले", s[3]), tile("आज कटे", _m(s[4]), self.col(s[4]))], spacing=4),
+        booked = self.pnl_parts(st)[1]
+        return self.on_top(st) + [self.box([self.row([self.t("कुल हिसाब • पेपर", 15, c["GOLD"], True)], [self.t(_m(s[0] + s[1]), 17, self.col(s[0] + s[1]), True)]),
+                          ft.Row([tile("फ़ंड", "$" + "{:,.0f}".format(self.fund(st)[0])), tile("अभी लगी", "$%.0f" % s[2]), tile("अब तक कटे", _m(booked), self.col(booked)), tile("आज कटे", _m(s[4]), self.col(s[4]))], spacing=4),
                           self.t("हेज %s • ऑटो बोट %s • भाव %s पुराना • बोट %s" % (_m(s[0]), _m(s[1]), "%ss" % age if age is not None else "—", "चालू" if on else "रुका"), 11,
-                                 c["MUTED"] if on and age is not None and age <= 20 else c["GOLD"])], pad=8)] + self.warn_box(st, "mine") + [
+                                 c["MUTED"] if on and age is not None and age <= 20 else c["GOLD"])], pad=8),
                 self.box(table, pad=8),
                 self.drop("closed", "कटे सौदे", "हेज और ऑटो साथ", lambda: self.closed(st)),
                 self.drop("weekend", "9  शनिवार-रविवार टूल", "चालू" if wk.get("on") else "बंद", lambda: self.weekend_box(st)),
+                self.drop("pnl", "लाभ-हानि का पूरा हिसाब", "टारगेट, स्टॉप, फ़ीस", lambda: self.pnl_detail(st)),
                 self.drop("capital", "पूँजी और लीवरेज की जाँच", "", lambda: self.capital_box(st)),
-                self.drop("records", "तुलना और सिर्फ़ रिकॉर्ड", "कोई सौदा नहीं", lambda: [self.box([self.t("5 तरीकों की तुलना", 14, c["GOLD"], True)] + self.track_rows(st, main), pad=8), self.f3_line(st), self.votes_box(st)]),
+                self.drop("records", "तुलना और सिर्फ़ रिकॉर्ड", "कोई सौदा नहीं", lambda: [self.box([self.t("5 तरीकों की तुलना", 14, c["GOLD"], True)] + self.track_rows(st, main), pad=8), self.best_worst(st), self.f3_line(st), self.votes_box(st)]),
+                self.drop("general", "सामान्य सेटिंग", "वॉलेट, फ़ीस, तुलना वाले तरीके", lambda: self.general_box(st)),
                 self.drop("bot", "पेपर बोट: चालू, रोकें, सब बंद", "पूछकर ही", lambda: self.box([self.t("यह पाँचों कॉइन के पेपर सौदों पर लगेगा, Demo पर नहीं", 12, c["MUTED"]), ft.Row(
-                    [stop("पेपर START", c["GREEN"], "start"), stop("पेपर STOP", c["RED"], "stop"), stop("पेपर सब बंद", c["RED"], "close_all")], spacing=4)], pad=8))]
+                    [stop("पेपर START", c["GREEN"], "start"), stop("पेपर STOP", c["RED"], "stop"), stop("पेपर सब बंद", c["RED"], "close_all")], spacing=4),
+                    ft.OutlinedButton("क्रिप्टो की छोटी रिपोर्ट कॉपी करें", height=36, on_click=lambda e: self.copy())], pad=8))]
+
+    def pnl_detail(self, st):
+        """B735: what stood only on the old dashboard, hedge and metal pages: where the fund comes from, targets, stops and fees of both bots, and the hedge apart for the coins and for gold and silver."""
+        c, (_f0, start, refill), (_tot, booked, run) = self.c, self.fund(st), self.pnl_parts(st)
+        top = [self.t("पक्का %s • अभी खुला %s • शुरू से अब तक, फ़ीस-funding कटकर" % (_m(booked), _m(run)), 12, c["WHITE"], True)]
+        if start:
+            top.append(self.t("फ़ंड = शुरू के $%s + कुल लाभ-हानि" % "{:,.0f}".format(start) + (" • liquidation के बाद $%s फिर डाले गए, फ़ंड में नहीं गिने" % _f(refill) if refill >= 0.01 else ""), 11, c["MUTED"]))
+        return [self.box(top, pad=8)] + self.split_pnl(st, "mine").controls[:2] + [self.hedge_pnl(self.page_state(st, k), k) for k in ("hedge", "metal")]
+
+    def general_box(self, st):
+        """The settings of all coins together; made once while the part is open, so a repaint never touches what is being typed."""
+        if not st.get("settings"):
+            return self.t("सेटिंग सर्वर से अभी नहीं आई", 12, self.c["MUTED"])
+        if self.general is None:
+            self.general = self.box(self.settings_parts(st["settings"]), pad=8)
+        return self.general
 
     def votes_box(self, st):
-        sh = st.get("shadow") or {}
-        return self.box([self.t("वोट कितने सही: " + (" • ".join("%s %s%%/%s" % (k, v.get("pct") if v.get("pct") is not None else "—", v.get("n")) for k, v in sh.items()) or "अभी नमूना नहीं"), 12),
+        sh, ram, up = st.get("shadow") or {}, st.get("ram") or {}, [r.get("lean") for r in st.get("coins") or []]
+        a, b, n = up.count("UP"), up.count("DOWN"), len(up) or 1
+        return self.box([self.t("ट्रेंड मीटर: %s • सेवा: %s • RAM %s MB, खाली %s MB" % ("%d%% ऊपर" % round(100 * a / n) if a > b else "%d%% नीचे" % round(100 * b / n) if b > a else "दायरा",
+                                                                                 self.mode_name(st), ram.get("rss", "—"), ram.get("avail", "—")), 12),
+                         self.t("वोट कितने सही: " + (" • ".join("%s %s%%/%s" % (k, v.get("pct") if v.get("pct") is not None else "—", v.get("n")) for k, v in sh.items()) or "अभी नमूना नहीं"), 12),
                          self.t("घटनाएँ: " + " | ".join((st.get("events") or [])[-6:]), 11, self.c["MUTED"])], pad=8)
 
     def one_coin(self, r, st):
@@ -252,44 +380,44 @@ class OnePanel(CryptoPanel):
         pa = None if r.get("px_age") is None else int(r["px_age"]) + max(0, int(st.get("age") or 0))
         nh, na = RULE[k][:2]
         mine, au, pol = r.get("mine") or {}, self.sides_of(r, "filter_bot"), {s: self.pol_side(r, s) for s in ("L", "S")}
+        warned = any(p.get("open") and p.get("frozen") for p in pol.values())   # the new rule's warning: its cut button stands open
+        cf = self.ccfg(st, k, "filter_bot")
+        pwords = "दोनों तरफ़ चालू" if all(self.pol_cfg(k, s).get("on") for s in ("L", "S")) else "एक तरफ़ चालू" if any(self.pol_cfg(k, s).get("on") for s in ("L", "S")) else "बंद"
+        out = [self.box([self.row([self.t(NAME[k], 16, None, True), self.price_text(k, r.get("px"), pa, 15)], [])], pad=8)] + self.on_top(st, k)
+        out.append(self.box([self.row([self.t("%s का कुल • पेपर" % NAME[k], 14, c["GOLD"], True)], [self.t(_m(hedge + auto), 17, self.col(hedge + auto), True)]),
+                             self.t("कटे और चल रहे साथ • आज कटे %s • लगी $%s" % (_m(today), _f(money, 0)), 11, c["MUTED"])], pad=8))
+        out.append(self.box([self.row([self.tag(nh), self.t(rule_list.NAMES[nh], 14, c["WHITE"], True)], [self.t(_m(hedge), 14, self.col(hedge), True)]),
+            self.drop("detail", "सौदे का ब्योरा", "औसत, टारगेट, स्टॉप, वोट", lambda: self.hedge_detail(r, st, mine, pol)),
+            self.drop("hset", "रेंज, लीवरेज, औसत की सेटिंग", "और LONG / SHORT रोकें", lambda: self.coin_bot_box(r, "mine", st)),
+            self.drop("policy", "नया नियम", pwords, lambda: self.policy_box(r, st), force=warned)], pad=8))
+        out.append(self.box([self.row([self.tag(na), self.t(rule_list.NAMES[na], 14, c["WHITE"], True)], [self.t(_m(auto), 14, self.col(auto), True)]),
+                             self.drop("auto", "वोट, सेटिंग और रोकें", "चालू" if cf.get("on", True) else "रुका", lambda: self.auto_detail(r, st, au, cf))], pad=8))
+        out.append(self.drop("closed", "%s के कटे सौदे" % NAME[k], "हेज और ऑटो", lambda: self.closed(st, k)))
+        if k == "GOLD":
+            out.append(self.drop("gold", "सोने का अपना नियम", "सिर्फ़ रिकॉर्ड", lambda: self.gold_box(st)))
+        return out
+
+    def hedge_detail(self, r, st, mine, pol):
+        """B735: how the hedge stands: averages, prices, each side's own total, then direction, votes and every average."""
+        ft, c = self.ft, self.c
         sides = ft.Row([self.side_box(mine.get(s) or {}, s, r, "mine", pol[s]) for s in ("L", "S")], spacing=5, vertical_alignment=ft.CrossAxisAlignment.START)
-        note = []
+        note, k = [], r["coin"]
         for s, name in (("L", "LONG"), ("S", "SHORT")):   # average price, target and stop of what runs, as in the picture
             d = pol[s] if pol[s].get("open") and not (mine.get(s) or {}).get("open") else mine.get(s) or {}
             if d.get("open"):
                 sp, first = num((self.ccfg(st, k, "mine", s) or {}).get("stop_pct")), num(d.get("first"))
                 at = d.get("pull") or d.get("stop") or (first * (1 - sp / 100 if s == "L" else 1 + sp / 100) if sp and first else None)
                 note.append(self.t("%s: औसत भाव %s • टारगेट %s%s" % (name, _px(d.get("avg")), _px(d.get("tp")), " • स्टॉप %s" % _px(at) if at else ""), 11, c["MUTED"]))
-        warned = any(p.get("open") and p.get("frozen") for p in pol.values())   # the new rule's warning: its cut button stands open
-        cf = self.ccfg(st, k, "filter_bot")
-        run = [(s, au.get(s) or {}) for s in ("L", "S") if (au.get(s) or {}).get("open")]
-        pwords = "दोनों तरफ़ चालू" if all(self.pol_cfg(k, s).get("on") for s in ("L", "S")) else "एक तरफ़ चालू" if any(self.pol_cfg(k, s).get("on") for s in ("L", "S")) else "बंद"
-        out = [self.box([self.row([self.t(NAME[k], 16, None, True), self.price_text(k, r.get("px"), pa, 15)], [self.t(_m(hedge + auto) + " पेपर", 15, self.col(hedge + auto), True)]),
-                         self.t("आज कटे %s • लगी $%s • %d खुले" % (_m(today), _f(money, 0), opens), 11, c["MUTED"])], pad=8)]
-        out += self.warn_box(dict(st, coins=[r]), "mine")
-        out.append(self.box([self.row([self.tag(nh), self.t(rule_list.NAMES[nh], 14, c["WHITE"], True)], [self.t(_m(hedge), 14, self.col(hedge), True)]), sides] + note + self.warn_lines(r, "mine", mine)[0] + [
-            self.drop("hset", "रेंज, लीवरेज, औसत की सेटिंग", "और LONG / SHORT रोकें", lambda: self.coin_bot_box(r, "mine", st)),
-            self.drop("policy", "नया नियम", pwords, lambda: self.policy_box(r, st), force=warned),
-            self.drop("detail", "पूरा ब्योरा", "दिशा, वोट, हर औसत", lambda: self.coin_detail(r, "mine", st, boxes=False))], pad=8))
-        out.append(self.box([self.row([self.tag(na), self.t(rule_list.NAMES[na], 14, c["WHITE"], True)], [self.t(_m(auto), 14, self.col(auto), True)]),
-                             ft.Row([self.side_box(d, s, r, "filter_bot") for s, d in run], spacing=5) if run else
-                             self.t("%s • $%s, %sx" % ("खाली, चारों वोट एक तरफ़ होने का इंतज़ार" if cf.get("on", True) else "रुका", _f(cf.get("base"), 0), cf.get("lev", "—")), 11, c["MUTED"]),
-                             self.drop("auto", "वोट, सेटिंग और रोकें", "", lambda: self.coin_detail(r, "filter_bot", st))], pad=8))
-        out.append(self.drop("closed", "%s के कटे सौदे" % NAME[k], "हेज और ऑटो", lambda: self.closed(st, k)))
-        wk = st.get("weekend")
-        if k in crypto_page.WK_COINS_P and isinstance(wk, dict):
-            out.append(self.drop("weekend", "9  शनिवार-रविवार: %s" % NAME[k], "चालू" if wk.get("on") else "बंद", lambda: self.weekend_coin(k, wk)))
-        if k == "GOLD":
-            out.append(self.drop("gold", "सोने का अपना नियम", "सिर्फ़ रिकॉर्ड", lambda: self.gold_box(st)))
-        return out
+        each = [self.side_line(st, k, vw, s, d, False) for s in ("L", "S") for vw, d in (("mine", mine.get(s) or {}), ("policy", pol[s])) if vw == "mine" or d.get("open") or d.get("cycles")]
+        return [self.box([sides] + note + each, pad=8), self.coin_detail(r, "mine", st, boxes=False, last=False)]
 
-    def weekend_coin(self, k, w):
+    def auto_detail(self, r, st, au, cf):
         ft, c = self.ft, self.c
-        rows = [self.wk_card(k, (w.get("coins") or {}).get(k) or {}, bool(w.get("on")), w)]
-        for p in [p for p in w.get("pos") or [] if p.get("kind") == "hand" and p.get("coin") == k]:
-            rows.append(ft.Row([self.t("%s $%g @ %s • अभी %s" % ("LONG" if p.get("side") == "L" else "SHORT", p.get("size") or 0, _px(p.get("px")), _m(p.get("pnl"))), 13, c["WHITE"], True),
-                                ft.ElevatedButton("अभी काटें", bgcolor=c["RED"], color=c["BG"], height=32, on_click=lambda e, q=p: self.ask_wk_cut(q))], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True))
-        return self.box(rows, pad=6)
+        run = [(s, au.get(s) or {}) for s in ("L", "S") if (au.get(s) or {}).get("open")]
+        top = [ft.Row([self.side_box(d, s, r, "filter_bot") for s, d in run], spacing=5)] if run else \
+            [self.t("%s • $%s, %sx" % ("खाली, चारों वोट एक तरफ़ होने का इंतज़ार" if cf.get("on", True) else "रुका", _f(cf.get("base"), 0), cf.get("lev", "—")), 12, c["MUTED"])]
+        each = [self.side_line(st, r["coin"], "filter_bot", s, au.get(s) or {}, False) for s in ("L", "S")]
+        return self.no_oi_line(st) + [self.box(top + each, pad=8), self.coin_detail(r, "filter_bot", st, last=False)]
 
     def paint_demo(self):
         """The Demo's own line at the bottom: always there, in no paper sum; its buttons only when it is opened."""
@@ -302,15 +430,9 @@ class OnePanel(CryptoPanel):
         elif k is None:
             rows = [self.row([badge, self.t("खाते और चाबी (नकली पैसा)", 13, c["WHITE"], True)], [arrow])]
         else:
-            ok, on, bk, run, pos = demo_now(k, self.demo.state, self.demo.rules)
+            ok, on, bk, run, _pos = demo_now(k, self.demo.state, self.demo.rules)
             rows = [self.row([badge, self.tag(no), self.t(rule_list.NAMES[no].replace("Demo ", ""), 13, c["WHITE"], True)], [self.t(_m(bk + run) if ok else "—", 14, self.col(bk + run) if ok else c["MUTED"], True), arrow]),
-                    self.t(("%s • %s • कटे सौदे %s" % ("चालू" if on else "बंद", " • ".join("%s %s, अभी %s" % (a, b, _m(x)) for a, b, x in pos) or "कोई खुला नहीं", _m(bk))) if ok else "Demo का हाल अभी नहीं आया", 11, c["MUTED"]),
-                    self.t("नकली पैसा, पेपर के कुल में नहीं जुड़ता • बटन: दबाकर खोलें", 10, c["MUTED"])]
-            sides = (self.demo.state or {}).get("sides") or {}
-            for s, name in (("L", "LONG"), ("S", "SHORT")) if k == "SOL" else ():
-                d = sides.get(s) or {}
-                if d.get("open") and (d.get("warn") or {}).get("why"):
-                    rows.append(self.t("⚠ %s: काट देना बेहतर, काटने का बटन इसी के अंदर" % name, 12, c["RED"], True))
+                    self.t("%s • कटे सौदे %s • पेपर के कुल में नहीं जुड़ता" % ("चालू" if on else "बंद", _m(bk)) if ok else "हाल अभी नहीं आया", 11, c["MUTED"])]
         self.demo_head.content = ft.Column(rows, spacing=2)
         self.demo_head.border, self.demo_head.border_radius, self.demo_head.padding = ft.border.all(2, c["GOLD"]), 8, 8
         self.demo_head.on_click = None if k == "SILVER" else lambda e: self.flip("demo")

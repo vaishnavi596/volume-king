@@ -378,7 +378,7 @@ class WiringTests(unittest.TestCase):
         main = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
         dash = main[main.index("    def dashboard():"):main.index("    search=ft.TextField(")]
         self.assertNotIn("segment_bar", dash)   # B624: crypto is its own tab now
-        self.assertIn("NAV_ORDER=(0,1,4,2,12,7,8,11,9,10)", main)   # B681
+        self.assertIn("NAV_ORDER=(0,1,4,2,CRYPTO_PAGE)", main)   # B735
         self.assertIn("lambda:current[0]==pid and crypto_gen[0]==gen", main)
         self.assertIn("market_board_card(),", dash)
         cl = (ROOT / "src" / "clone_v2_gateway.py").read_text(encoding="utf-8")
@@ -562,8 +562,8 @@ class B631Tests(unittest.TestCase):
 class B632Tests(unittest.TestCase):
     def test_crypto_page_not_rebuilt_and_spread_line(self):
         src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn("if target in CRYPTO_PAGES:return   # B632/B634", src)
-        self.assertIn("if current[0] not in CRYPTO_PAGES:select(current[0])", src)
+        self.assertIn("if target==CRYPTO_PAGE:return   # B632/B634", src)
+        self.assertIn("if current[0]!=CRYPTO_PAGE:select(current[0])", src)
         lines = ce.report_lines({"coins": [{"coin": "BTC", "px": 1.0, "lean": "UP", "conf": 60, "spread": 0.0005}],
                                  "tracks": {"anmol_stop": {"equity": 1, "start": 1, "net": 0, "fees": 0, "fund": 0, "slip": 0.0004, "open": 0, "tp": 0, "stops": 0, "liq": 0}}})
         self.assertIn("CS|BTC 0.0005%", lines)
@@ -757,9 +757,9 @@ class B637CoinOwnBotTests(unittest.TestCase):
         self.assertEqual(set(small["coins"][0]["tracks"]), {"filter_bot"})
         self.assertIn("L", small["coins"][0]["mine"])
 
-    def test_three_crypto_pages(self):
+    def test_one_crypto_page(self):
         main = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-        self.assertIn('CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter",10:"demo",11:"metal",12:"one"}', main)   # B681
+        self.assertIn('CRYPTO_PAGE=12;OLD_CRYPTO=(7,8,9,10,11)', main)   # B735
         src = (ROOT / "src" / "crypto_page.py").read_text(encoding="utf-8")
         self.assertIn("def coin_bot_box", src)
         self.assertIn('new = dict((self.state or {}).get("settings") or {})', src)   # the general save keeps every coin's settings

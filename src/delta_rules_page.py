@@ -69,10 +69,9 @@ def rows(p, rs, sol, only=None):
     if len(new) < 2:
         lines.append("3 औसत से शुरू, आख़िरी भरे तो 2 और (9 तक), स्टॉप साथ में 2 कदम आगे • 9 पर एक स्टॉप करीब $171 (सीमा $%s)" % e.get("cap", "—"))
     if part("eth"):
-        out.append(card(p, "ETH • हेज" + ("" if len(new) == 2 else " 3 + 2"), bool(e.get("on")), "eth", lines, g(ed)))
-    if part("eth") and callable(getattr(p, "pol_rows", None)):   # B704: the one hedge policy on the ETH hedge, each side's own switch and presses
-        for s in ("L", "S"):
-            out += p.pol_rows((e.get("sides") or {}).get(s) or {}, s, "eth_")
+        out.append(card(p, "ETH • हेज" + ("" if len(new) == 2 else " 3 + 2"), bool(e.get("on")), "eth", lines, g(ed),
+                        live=[(n, (e.get("sides") or {})[x].get("open_net")) for x, n in (("L", "LONG"), ("S", "SHORT")) if ((e.get("sides") or {}).get(x) or {}).get("open")],
+                        more=[w for x in ("L", "S") for w in p.pol_rows((e.get("sides") or {}).get(x) or {}, x, "eth_")] if callable(getattr(p, "pol_rows", None)) else []))   # B704: the one hedge policy on the ETH hedge, each side's own switch and presses
     # 3. BTC 4-hour trend
     b = rs.get("btc") or {}
     po, ru = b.get("pos"), b.get("rule") or {}
@@ -85,7 +84,8 @@ def rows(p, rs, sol, only=None):
     lines.append("आज %s • पक्का कुल %s (%s सौदे) • सीमा $%s • पूँजी $%s • एक lot $%s" % (_m((b.get("day") or {}).get("pnl")), _m(b.get("pnl")), b.get("trades", 0),
                                                                                  b.get("day_limit", "—"), b.get("stake", "—"), b.get("lot_usd") or "—"))
     if part("btc"):
-        out.append(card(p, "BTC • 4 घंटे की चाल", bool(b.get("on")), "btc", lines, g((b.get("day") or {}).get("pnl")), close="btc" if po else None))
+        out.append(card(p, "BTC • 4 घंटे की चाल", bool(b.get("on")), "btc", lines, g((b.get("day") or {}).get("pnl")), close="btc" if po else None,
+                        live=[("LONG" if po["side"] > 0 else "SHORT", b.get("upnl"))] if po else []))
     # 4. gold 2x line
     o = rs.get("gold") or {}
     po = o.get("pos")
@@ -102,7 +102,8 @@ def rows(p, rs, sol, only=None):
     lines.append("आज %s • पक्का कुल %s (%s सौदे) • सीमा $%s • margin $%s" % (_m((o.get("day") or {}).get("pnl")), _m(o.get("pnl")), o.get("trades", 0),
                                                                      o.get("day_limit", "—"), o.get("margin", "—")))
     if part("gold"):
-        out.append(card(p, "सोना • लक्ष्य 2 गुना (3/4 वोट)", bool(o.get("on")), "gold", lines, g((o.get("day") or {}).get("pnl")), close="gold" if po else None))
+        out.append(card(p, "सोना • लक्ष्य 2 गुना (3/4 वोट)", bool(o.get("on")), "gold", lines, g((o.get("day") or {}).get("pnl")), close="gold" if po else None,
+                        live=[("LONG" if po["side"] > 0 else "SHORT", o.get("upnl"))] if po else []))
     if rs.get("err"):
         out.append(p.t("गड़बड़: " + " • ".join("%s %s" % kv for kv in rs["err"].items()), 11, c["RED"]))
     if part("table"):
@@ -110,11 +111,17 @@ def rows(p, rs, sol, only=None):
     return out
 
 
-def card(p, title, on, key, lines, col, close=None):
+def card(p, title, on, key, lines, col, close=None, live=(), more=()):
+    """B735 (owner 31 Dec 21:25): each running trade's profit or loss large on top, what is wrong in red, the day's sum and the buttons; the rule's words in the folded part."""
     ft, c = p.ft, p.c
     head = [p.t(title, 14, c["WHITE"], True), p.t("चालू" if on else "बंद", 12, c["GREEN"] if on else c["MUTED"], True)]
     ctr = [ft.Row(head, alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True)]
-    ctr += [p.t(x, 12, c["RED"] if x[:1] == "⚠" else col if i == len(lines) - 1 and col else c["WHITE"]) for i, x in enumerate(lines)]
+    if live:
+        sign = lambda x: c["GREEN"] if (x or 0) > 0 else c["RED"] if (x or 0) < 0 else c["WHITE"]   # noqa: E731
+        ctr.append(ft.Row([ft.Row([ft.Container(content=p.t(n, 11, c.get("BG", "#000000"), True), bgcolor=c.get("CALL" if n == "LONG" else "PUT", "#35C9C0"), border_radius=10, padding=5),
+                                   p.t("%s$%.2f" % ("+" if (x or 0) > 0 else "-" if (x or 0) < 0 else "", abs(x or 0)), 21, sign(x), True)], spacing=6, tight=True) for n, x in live], spacing=16, wrap=True))
+    bad = lambda x: x[:1] == "⚠" or "नहीं माना" in x   # noqa: E731
+    ctr += [p.t(x, 12, c["RED"]) for x in lines[:-1] if bad(x)] + [p.t(x, 12, col or c["WHITE"]) for x in lines[-1:]]
     btns = []
     if key:
         btns.append(p.btn("बंद करो" if on else "चालू करो", lambda: ask_switch(p, key, on)))
@@ -122,7 +129,8 @@ def card(p, title, on, key, lines, col, close=None):
         btns.append(p.btn("अभी काटो", lambda: ask_close(p, close), color=c["RED"]))
     if btns:
         ctr.append(ft.Row(btns, spacing=6))
-    return p.box(ctr)
+    how = [p.t(x, 12, c["WHITE"]) for x in lines[:-1] if not bad(x)] + list(more)
+    return p.box(ctr + ([p.fold("rule_" + (key or "sol"), "नियम कैसे चल रहा है", how)] if how else []))
 
 
 def table(p, tb):

@@ -92,7 +92,7 @@ class Page(unittest.TestCase):
             p = self.panel()
             p.pick(k)
             shut = len(self.texts(p.live))
-            for f in ("closed", "weekend", "capital", "records", "bot", "hset", "policy", "detail", "auto", "gold", "demo"):
+            for f in ("closed", "weekend", "pnl", "capital", "records", "general", "bot", "hset", "policy", "detail", "auto", "gold", "demo"):
                 p.flip(f)
                 self.assertFalse([x for x in self.texts(p.control) if "नहीं बना" in x], (k, f))
                 p.flip(f)
@@ -112,8 +112,9 @@ class Page(unittest.TestCase):
         p = self.panel()
         p.pick("SOL")
         t = " ".join(self.texts(p.demo_head))
-        for s in ("DEMO", "14", "पेपर के कुल में नहीं जुड़ता", "⚠ LONG: काट देना बेहतर"):
+        for s in ("DEMO", "14", "पेपर के कुल में नहीं जुड़ता"):
             self.assertIn(s, t)
+        self.assertIn("⚠ Demo SOL LONG: काट देना बेहतर, बटन नीचे Demo के अंदर", self.texts(p.live))   # B735: with the running trades on top
         self.assertFalse(self.texts(p.demo.live), "no Demo button before it is opened")
         self.assertEqual(p.demo.every, 15)
         p.flip("demo")
@@ -141,14 +142,13 @@ class Page(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_the_old_pages_stay(self):
-        self.assertIn('CRYPTO_PAGES={7:"dash",8:"hedge",9:"filter",10:"demo",11:"metal",12:"one"}', MAIN)
-        self.assertIn("NAV_ORDER=(0,1,4,2,12,7,8,11,9,10)", MAIN)
-        self.assertIn("pages.append(lambda:[crypto_one_section(12)])", MAIN)
+    def test_the_only_crypto_page(self):   # B735: the old pages are gone
+        self.assertIn("NAV_ORDER=(0,1,4,2,CRYPTO_PAGE)", MAIN)
+        self.assertIn("pages.append(lambda:[crypto_one_section(CRYPTO_PAGE)])", MAIN)
 
     def test_home_rows_open_the_coin(self):
         self.assertIn('"g_hedge":"GOLD"', MAIN)
-        self.assertIn("navigate_to(12)", MAIN)
+        self.assertIn("navigate_to(CRYPTO_PAGE)", MAIN)
 
     def test_the_old_demo_page_shows_everything_as_before(self):
         src = (ROOT / "src" / "delta_rules_page.py").read_text(encoding="utf-8")

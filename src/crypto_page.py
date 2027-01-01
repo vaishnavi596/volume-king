@@ -408,11 +408,12 @@ class CryptoPanel:
             pass
 
     # ---------- the live part
-    def page_state(self, st):
+    def page_state(self, st, kind=None):
         """B681: the hedge page shows BTC, ETH, SOL and the metal page GOLD, SILVER - same data, every trade kept; the dashboard counts all"""
-        if self.kind not in ("hedge", "metal") or not st.get("coins"):
+        kind = kind or self.kind   # B735: the one page asks for both parts
+        if kind not in ("hedge", "metal") or not st.get("coins"):
             return st
-        keep = (lambda c: c in METALS) if self.kind == "metal" else (lambda c: c not in METALS)
+        keep = (lambda c: c in METALS) if kind == "metal" else (lambda c: c not in METALS)
         out = dict(st)
         out["coins"] = [r for r in st.get("coins") or [] if keep(r.get("coin"))]
         out["recent"] = [x for x in st.get("recent") or [] if keep((x or {}).get("coin"))]
@@ -431,10 +432,7 @@ class CryptoPanel:
         ram = st.get("ram") or {}
         mode = st.get("mode")
         mcol = c["GREEN"] if mode in ("FULL", "LIGHT") else c["GOLD"]
-        mname = MODE_NAMES.get(mode, mode)
-        pz = st.get("pause") or {}
-        if mode in ("LOW", "PAUSED") and pz.get("at"):   # B628: low RAM now only waits the hourly history; prices keep coming
-            mname = "कम RAM (%s पर खाली RAM %s MB) • भाव चालू" % (time.strftime("%H:%M", time.gmtime(pz["at"] + 19800)), pz.get("free"))
+        mname = self.mode_name(st)
         age = self.price_age(st)
         acol = c["GREEN"] if age is not None and age <= 20 else c["RED"]
         head = ft.Row([self.t("क्रिप्टो • paper", 16, c["GOLD"], True), self.t(mname, 13, mcol, True),
@@ -514,6 +512,12 @@ class CryptoPanel:
         if not self.settings_built and st.get("settings"):
             self.settings_host.content = self.settings_fold(st["settings"])
             self.settings_built = True
+
+    def mode_name(self, st):
+        mode, pz = st.get("mode"), st.get("pause") or {}
+        if mode in ("LOW", "PAUSED") and pz.get("at"):   # B628: low RAM now only waits the hourly history; prices keep coming
+            return "कम RAM (%s पर खाली RAM %s MB) • भाव चालू" % (time.strftime("%H:%M", time.gmtime(pz["at"] + 19800)), pz.get("free"))
+        return MODE_NAMES.get(mode, mode)
 
     def track_rows(self, st, main):
         """The compared methods, one row each (B727: its own function, the one crypto page shows it too)."""
@@ -699,7 +703,8 @@ class CryptoPanel:
                                                                 b.get("lev", "—"), "" if b.get("on", True) else " रुका"), 12, c["MUTED"]))
         return out + self.warn_lines(r, view, self.sides_of(r, view))[1]
 
-    def coin_detail(self, r, view, st, boxes=True):   # B727: boxes=False = without the settings and the new rule's box
+    def coin_detail(self, r, view, st, boxes=True, last=True):   # B735: last=False = without the last closed trades (they stand in the coin's own list)
+        # B727: boxes=False = without the settings and the new rule's box
         ft, c = self.ft, self.c
         pa = r.get("px_age")
         if pa is not None:
@@ -764,6 +769,8 @@ class CryptoPanel:
             if view != "filter_bot":
                 body.append(self.avg_boxes(d, s, r.get("px"), view, st, r["coin"]))
             out.append(ft.Container(content=ft.Column(body, spacing=2), padding=6, border_radius=6, bgcolor=c["PANEL2"]))
+        if not last:
+            return ft.Container(content=ft.Column(out, spacing=4), padding=6, border_radius=8, border=self.ft.border.all(1, c["GOLD"]))
         vt = sides.get("track") if view == "mine" else view
         last = [y for y in (st.get("recent") or []) if y.get("coin") == r["coin"] and y.get("track") in ((None, vt, "policy") if view == "mine" else (None, vt))]
         out.append(self.t("आख़िरी 5 बंद सौदे", 13, c["GOLD"], True))
@@ -1130,11 +1137,11 @@ class CryptoPanel:
                 self.c["GREEN"] if n > 0 else self.c["RED"] if n < 0 else self.c["MUTED"]))
         return self.box(rows, pad=6)
 
-    def hedge_pnl(self, st):
+    def hedge_pnl(self, st, kind=None):
         """B638 (owner 20 Dec): the hedge page's own net P&L box on top, like the auto bot page.
         B681: on the hedge and the metal page the box counts only that page's coins."""
-        ft, c = self.ft, self.c
-        if self.kind in ("hedge", "metal"):
+        ft, c, kind = self.ft, self.c, kind or self.kind
+        if kind in ("hedge", "metal"):
             net = cyc = opn = 0
             fund = 0.0
             for r in st.get("coins") or []:
@@ -1146,13 +1153,13 @@ class CryptoPanel:
                     fund += float(d.get("wallet") or 0) + (float(d.get("upnl") or 0) if d.get("open") else 0.0)
             pn, po = self.pol_net(st), int(self.pol_net(st, "open"))   # B713: the new rule's trades belong to this page's sum
             net, cyc, opn, fund = net + pn, cyc + int(self.pol_net(st, "cycles")), opn + po, fund + pn
-            title = "सोना-चाँदी • paper • नेट" if self.kind == "metal" else "आपका हेज बोट (BTC, ETH, SOL) • नेट"
+            title = "सोना-चाँदी • paper • नेट" if kind == "metal" else "आपका हेज बोट (BTC, ETH, SOL) • नेट"
             rows = [ft.Row([self.t(title, 14, c["GOLD"], True), self.t(_m(net), 18, c["GREEN"] if net >= 0 else c["RED"], True)],
                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                    self.t("फ़ंड $%s • खुले %s • बंद सौदे %s • डैशबोर्ड के कुल में सब कॉइन" % (_f(fund, 0), opn, cyc), 12, c["MUTED"])]
+                    self.t("फ़ंड $%s • खुले %s • बंद सौदे %s • ऊपर के कुल में सब कॉइन" % (_f(fund, 0), opn, cyc), 12, c["MUTED"])]
             if po or pn:
                 rows.append(self.t("इसमें नया नियम: नेट %s • खुले %s" % (_m(pn), po), 12, c["MUTED"]))
-            if self.kind == "metal":
+            if kind == "metal":
                 gp = [self.pol_cfg("GOLD", s_) for s_ in ("L", "S")]
                 gl = [self.ccfg(st, "GOLD", "mine", s_) or {} for s_ in ("L", "S")]
                 if all(p.get("on") for p in gp):
@@ -1850,6 +1857,9 @@ class CryptoPanel:
 
     # ---------- settings (built once, saved with one button)
     def settings_fold(self, s):
+        return self.fold("settings", self.t("सामान्य सेटिंग • वॉलेट, फ़ीस और तुलना वाले तरीके", 14, self.c["GOLD"], True), self.settings_parts(s))
+
+    def settings_parts(self, s):
         ft, c = self.ft, self.c
         fld = lambda label, val, w=None: ft.TextField(label=label, value=str(val), dense=True, text_size=13, content_padding=ft.padding.symmetric(horizontal=6, vertical=6),
                                                      border_color=c["BORDER"], color=c["WHITE"], bgcolor=c["PANEL2"], col={"xs": 4})   # B631: 3 boxes per row (ResponsiveRow)
@@ -1899,5 +1909,4 @@ class CryptoPanel:
             dlg.actions = [ft.TextButton("नहीं", on_click=lambda _e: self.page.close(dlg)), ft.TextButton("हाँ", on_click=go)]
             self.page.open(dlg)
         save = ft.ElevatedButton("सेटिंग सहेजें", icon=ft.Icons.SAVE, bgcolor=c["GREEN"], color=c["BG"], height=36, on_click=ask_save)
-        return self.fold("settings", self.t("सामान्य सेटिंग • वॉलेट, फ़ीस और तुलना वाले तरीके", 14, c["GOLD"], True),
-                                [self.box([grid([mode, main]), grid([wallet, stop, fee]), grid(list(coins.values()))])] + blocks + [save])
+        return [self.box([grid([mode, main]), grid([wallet, stop, fee]), grid(list(coins.values()))])] + blocks + [save]

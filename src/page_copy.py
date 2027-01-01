@@ -136,9 +136,9 @@ def panel_of(ft, gw, colors, cache, demo_cache, log=lambda *a: None):
                 got = self.t("यह हिस्सा नहीं बना: " + type(exc).__name__)
             return self.ft.Column([self.t("▸ " + title + (" • " + small if small else ""))] + (got if isinstance(got, list) else [got]))
 
-        def coin_detail(self, r, view, st, boxes=True):
+        def coin_detail(self, r, view, st, boxes=True, last=True):
             """The coin's price, direction and votes stand in the hedge's part; the auto bot's part says only what is its own."""
-            got = lines(OnePanel.coin_detail(self, r, view, st, boxes))
+            got = lines(OnePanel.coin_detail(self, r, view, st, boxes, last))
             if view == "mine":
                 self.told = (r["coin"], set(got))
             elif getattr(self, "told", (None,))[0] == r["coin"]:
@@ -173,6 +173,16 @@ def panel_of(ft, gw, colors, cache, demo_cache, log=lambda *a: None):
 
         def gold_form(self, cfg):
             return self.t("सेटिंग: %s • %s" % ("चालू" if cfg.get("on") else "बंद", sets(cp.GR_FIELDS, cfg)))
+
+        def general_box(self, st):
+            """B735: the general settings as words, in place of the boxes and the save button."""
+            s_ = st.get("settings") or {}
+            out = [self.t("तरीका: %s • मुख्य ट्रैक: %s • कॉइन: %s" % ({"hedge": "हेज (दोनों)", "long": "सिर्फ़ Buy", "short": "सिर्फ़ Sell"}.get(s_.get("mode"), s_.get("mode") or "—"), cp.TRACK_NAMES.get(s_.get("main_track"), s_.get("main_track") or "—"),
+                                                                       ", ".join(k for k, v in (s_.get("coins") or {}).items() if v) or "—")),
+                   self.t(sets((("wallet_side", "वॉलेट $"), ("stop_pct", "स्टॉप %"), ("fee_pct", "फ़ीस %")), s_))]
+            for v in (s_.get("presets") or {}).values():
+                out.append(self.t("तुलना वाला preset %s: %s" % (v.get("name", ""), sets(cp.PRESET_FIELDS, v))))
+            return self.ft.Column(out)
 
     p = Whole(ft, None, gw, dict(colors), lambda: False, log, dict(cache), dict(demo_cache))
     p.demo.told = lambda: None
@@ -225,12 +235,3 @@ def crypto(ft, gw, colors, cache, demo_cache, log=lambda *a: None, only=None):
             return [x for c in p.one_coin(r, st) for x in lines(c)] + demo(k)
         part("%s (%s)" % (name, k) if name != k else k, one)
     return out
-
-
-def demo_page(ft, gw, colors, demo_cache, log=lambda *a: None, last_ok=0.0):
-    """The Demo page (its settings as words)."""
-    from delta_demo_page import DemoPanel
-    p = DemoPanel(ft, None, gw, dict(colors), lambda: False, log, dict(demo_cache))
-    p.settings_box, p.last_ok = lambda st: demo_settings(p, st), last_ok or 0.0
-    p.paint()
-    return lines(p.control)

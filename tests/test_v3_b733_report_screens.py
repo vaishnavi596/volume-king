@@ -95,7 +95,7 @@ class Screens(unittest.TestCase):
     def test_every_line_of_the_crypto_and_demo_pages_has_its_place(self):
         """A new caption on these pages fails here until it has a code in the report (or is left out on purpose in screen_map_b733)."""
         c, dc = {"state": self.ctx["crypto"], "state_ok_at": time.monotonic()}, {"demo_state": self.ctx["demo"], "rules_state": t727.RULES}
-        page = pc.crypto(ft, NoServer(), dict(t727.COLS), c, dc) + pc.demo_page(ft, NoServer(), dict(t727.COLS), dc)
+        page = pc.crypto(ft, NoServer(), dict(t727.COLS), c, dc)
         lost = sorted({x for x in page if x.strip() and not place(x.strip())})
         self.assertEqual(lost, [])
 

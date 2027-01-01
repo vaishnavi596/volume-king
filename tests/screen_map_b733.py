@@ -5,6 +5,15 @@ import re
 
 OUT = "out"
 ROWS = [
+    # B735: the one crypto page: running trades first, and what the old crypto pages had of their own (all figures the report had already)
+    (r"^चल रहे सौदे •|^(BTC|ETH|SOL|सोना|चाँदी) \d+ (हेज|ऑटो|शनि-रवि|रुझान|2 गुना) \||का कुल • पेपर|^कटे और चल रहे|^\d+ खुले, अभी|^(LONG|SHORT) [+\-]?\$[\d.]+( \| (SHORT|पक्का) .*)?$|^(LONG|SHORT) खुला नहीं", "coin L S, DM L S", "new"),
+    (r"^लगी \$\d+ • |^अभी बंद •|^(\d+|—)x • रेंज|^▸ (सौदे का ब्योरा|LONG का नियम|SHORT का नियम|नियम कैसे)", "coin L S, DM L S", "new"),
+    (r"^आपका हेज बोट|^ऑटो बोट \(4|^खुले \d+ • लक्ष्य या|^इसमें नया नियम|^सोना-चाँदी • paper|^▸ लाभ-हानि|^सबसे अच्छा|^हर तरीका", "TK5 7-13", "new"),
+    (r"^OI का 1 घंटे|^नया सौदा क्यों नहीं: चारों", "coin votes", "new"),
+    (r"^ट्रेंड मीटर", "PX MEM", "was"),
+    (r"^⚠ Demo|^(चालू|बंद) • कटे सौदे", "DM", "new"),
+    (r"^▸ (खाते का पैसा|पेपर से तुलना)", "DM DC", "new"),
+    (r"^▸ सामान्य सेटिंग|^तुलना वाला preset|^धीमी चाल|^चाँदी: Delta|^घुसने की फ़ीस", "-", OUT),   # the compared methods' own settings and fixed words; their results are TK5
     # frame of the copy and pure buttons
     (r"^BOT KING • पूरा पेज|^== |^\(इसमें सिर्फ़ भरने|^▸ रिपोर्ट का टेक्स्ट|एक टैप = पूरी कोड|^\[?(LONG|SHORT)\]?$|खोलने पर लोड होगा", "-", OUT),
     (r"^▸ (Demo key|नाम जोड़ें|विवरण|औसत 1/2)|key और secret|Demo खाते की key|नए नियमों के 3 खाते", "-", OUT),

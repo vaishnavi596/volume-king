@@ -9,7 +9,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 import v3_page_nav as N   # noqa: E402
 
 MAIN = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-ORDER = (0, 1, 4, 2, 12, 7, 8, 11, 9, 10)
+ORDER = (0, 1, 4, 2, 12)   # B735: one crypto page
 
 
 class View:
@@ -24,8 +24,8 @@ class Steps(unittest.TestCase):
             self.assertEqual([N.step(ORDER, i, d) for d in (-1, 1)], [0, 0])
 
     def test_the_swipe_order_is_as_before(self):
-        self.assertEqual([N.step(ORDER, i, 1) for i in ORDER], [1, 4, 2, 12, 7, 8, 11, 9, 10, 0])
-        self.assertEqual([N.step(ORDER, i, -1) for i in ORDER], [10, 0, 1, 4, 2, 12, 7, 8, 11, 9])
+        self.assertEqual([N.step(ORDER, i, 1) for i in ORDER], [1, 4, 2, 12, 0])
+        self.assertEqual([N.step(ORDER, i, -1) for i in ORDER], [12, 0, 1, 4, 2])
         self.assertFalse(any(N.linked(ORDER, i) for i in ORDER))
 
 
@@ -72,7 +72,7 @@ class Screen(unittest.TestCase):
         self.assertEqual([c.visible for c in arrows + home], [False] * 3 + [True, False])   # B731: the copy button stands where the empty space was
         v["strip_home"].on_click(None)
         self.assertEqual(v["current"][0], 0)
-        for i in (6, 10, 1):                                   # the phone's own button
+        for i in (6, 12, 1):                                   # the phone's own button
             v["select"](i)
             v["phone_back"]()
             self.assertEqual(v["current"][0], 0)
