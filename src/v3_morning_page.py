@@ -549,6 +549,11 @@ class Page:
                                                        spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER), bgcolor=self.PANEL2, padding=ft.padding.symmetric(horizontal=1, vertical=3), border_radius=8,
                                       border=ft.border.all(1, self.BORDER), expand=True))
         out.append(ft.Row(tiles, spacing=4))
+        return out + self.names5_notes(n5, today)
+
+    def names5_notes(self, n5, today):
+        """B737: what the day's list still has to say beside the names: why it is the old four or short, trades in other names, the next day's names."""
+        names, five_, res, out = list(n5.get("names") or []), bool(n5.get("five")), n5.get("res") or {}, []
         if not five_ and n5.get("why"):
             out.append(self.txt("%s, इसलिए बोट पुराने %d नामों में ही सौदा लेता है" % (n5["why"], len(names)), 11, self.GOLD, True))
         if five_ and len(names) < 5:

@@ -60,6 +60,7 @@ import v3_link_words
 import v3_vote_words   # B720
 import v3_one_way   # B721
 import v3_side_share   # B729
+import names_now   # B737
 import rules_home   # B725
 import liq_card   # B732
 import fold_mark   # B728
@@ -7149,6 +7150,8 @@ def app_main(page:ft.Page):
             ab_status.controls.append(note("बोट की स्थिति आ रही है…"));return
         if not st.get("ok",True) and not st.get("names"):
             ab_status.controls.append(note("स्थिति नहीं मिली"));return
+        old_=names_now.sig(desk_cache.get("bot_now"));desk_cache["bot_now"]=st   # B737: the reasons of the day's names on Home
+        if names_now.sig(st)!=old_:desk_hosts_refresh("positions")
         ab_status.controls.append(txt("आज %s/%s सौदे • %s"%(st.get("trades_today",0),st.get("max_day","?"),"बंद" if not st.get("enabled") else "आज के लिए रुका" if (st.get("hold") or {}).get("held") else "चालू"),12,NAME_COL,True))
         ab_summary[0]=(bool(st.get("enabled")),st.get("trades_today",0),st.get("max_day","?"));ab_strip_set()
         for nm,v in (st.get("names") or {}).items():
@@ -13460,9 +13463,20 @@ console.log('BOT KING Lightweight Charts ready');
         """The auto-bot's one status line; its per-name lines open with the rest of the details (the board already says each name's reason)."""
         vals=[str(c_.value) for c_ in ab_status.controls if hasattr(c_,"value") and c_.value]
         if not vals:return []
-        on=pos_more_on()
-        head=ft.Row([ft.Container(content=txt("🤖 "+vals[0],11,MUTED),expand=True)]+([txt("कम ▴" if on else "हर नाम ▾",13,GOLD,True)] if len(vals)>1 else []),spacing=4)
-        return [ft.Container(content=head,on_click=pos_more_flip)]+([txt(v,11,MUTED) for v in vals[1:6]] if on else [])
+        on=pos_more_on();n5=day_names()
+        rest=[v for v in vals[1:6] if not any(v.startswith(str(n)+":") for n in (n5 or {}).get("names") or [])]   # B737: a name of the day has its reason in its own row
+        head=ft.Row([ft.Container(content=txt("🤖 "+vals[0],11,MUTED),expand=True)]+([txt("कम ▴" if on else "हर नाम ▾",13,GOLD,True)] if rest else []),spacing=4)
+        return [ft.Container(content=head,on_click=pos_more_flip)]+([txt(v,11,MUTED) for v in rest] if on else [])
+    def day_names():
+        """B737: the main bot's list of the day, or None (an older server, or no list): then Home says it the old way."""
+        n5=(desk_cache.get("cards") or {}).get("night5")
+        return n5 if isinstance(n5,dict) and n5.get("names") and rules_home.row_of(rules_data(),"main") else None
+    def names_rows(n5):
+        """B737: one row a name right under the open trades, with its switch."""
+        if not copying():ab_refresh_due()
+        rs_=names_now.rows(n5,desk_cache.get("bot_now"),(desk_cache.get("book") or {}).get("orders"),ist_today())
+        hid=not copying() and bool((prefs.get("fold_open") or {}).get("home_n5off"))
+        return names_now.draw(morning_ui(),rs_,hid,pos_more_on(),lambda e:home_flip("n5off","positions"),pos_more_flip)
     def bot_hold_row():
         """B710 (owner 29 Dec 11:08): the bot's stop for the rest of the day, right under the day's profit; both ways ask once."""
         d_=desk.bot_day_lines((desk_cache.get("book") or {}).get("bot_day"))
@@ -13490,8 +13504,8 @@ console.log('BOT KING Lightweight Charts ready');
         v=rules_data();r_=rules_home.row_of(v,"main")
         if r_:   # B725: rule 1 with its own row, today's names and, under them, everything the card had before
             try:
-                n5=(desk_cache.get("cards") or {}).get("night5")
-                return card(rules_ui().main(r_,v.get("at"),(morning_ui().names5(n5,ist_today())[1:] if isinstance(n5,dict) else [])+[child],first))
+                n5=day_names()
+                return card(rules_ui().main(r_,v.get("at"),(morning_ui().names5_notes(n5,ist_today()) if n5 else [])+[child],list(first)+([names_rows(n5)] if n5 else [])))
             except Exception as exc:log_error("rules_main",exc)
         return card(morning_ui().numbered(1,"आज का हिसाब"),*first,child)   # B712: Home's four numbered parts and three lines
     def desk_positions_build():

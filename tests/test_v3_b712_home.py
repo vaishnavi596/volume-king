@@ -127,7 +127,7 @@ class Wiring(unittest.TestCase):
         ctl = lambda *a, **k: NS(**dict({"value": a[0] if a else None, "visible": True, "expand": None, "controls": []}, **k))
         ft = NS(Switch=ctl, Dropdown=ctl, TextField=ctl, Text=ctl, Column=ctl, Container=ctl, dropdown=NS(Option=lambda x: x), KeyboardType=NS(NUMBER=1), TextOverflow=NS(ELLIPSIS=1))
         env = dict(ft=ft, asyncio=asyncio, time=time, MUTED="m", NAME_COL="n", GREEN="g", RED="r", GOLD="o", WHITE="w", note=lambda *a: a, txt=lambda *a: NS(), log_error=lambda *a: self.fail(a),
-                   page=NS(update=lambda: None, run_task=lambda *a: None), clone_v2_gateway=NS(auto_config=config, auto_status=lambda: {"ok": True, "names": {}}), ab_strip_set=lambda: None)   # B713
+                   page=NS(update=lambda: None, run_task=lambda *a: None), clone_v2_gateway=NS(auto_config=config, auto_status=lambda: {"ok": True, "names": {}}), ab_strip_set=lambda: None, names_now=__import__("names_now"), desk_cache={}, desk_hosts_refresh=lambda *a: None)   # B713, B737
         exec(textwrap.dedent(SRC[SRC.index("    ab_on=ft.Switch("):SRC.index("    ab_last=[0.0]")]), env)
         load, save = lambda: asyncio.run(env["ab_load"]()), lambda: asyncio.run(env["ab_save"]())
         load()
