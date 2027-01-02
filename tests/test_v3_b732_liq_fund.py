@@ -241,7 +241,7 @@ class Home(unittest.TestCase):
         t = card(rb.collect(inp(full(s="L"), full(), [row(b="old", c="GOLD", lv=3, left=2.1, liq=3358.3, pull=3394.5), row(b="old", c="ETH", lv=2)]), NOW))
         self.assertIn("पेपर सोना LONG: liq 3358.30, 2.1% चाल दूर • 3394.50 पर पहले कटेगा", t)
         self.assertNotIn("डालें", t)
-        self.assertNotIn("ETH", t)
+        self.assertIn("पेपर में कम: ETH LONG पुराना $66 (है $80, चाहिए $146)", t, "B740: a short paper side is named, and still asks for nothing")
 
     def test_opened_shows_every_account_and_the_table(self):
         t = card(rb.collect(inp(row(), full(), [row(b="new", c="GOLD", lv=0, short=0)]), NOW), True)

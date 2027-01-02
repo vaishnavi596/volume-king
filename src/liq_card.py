@@ -30,13 +30,22 @@ def pick(f):
     return demo, [r for r in demo if r["lv"]], [r for r in f["rows"] if r["b"] != "demo" and r["lv"] >= (3 if r["b"] == "old" else 1)]
 
 
+def title(demo, short, low):
+    """B740: the top line counts every account that is short, paper too. Before, it looked at the Demo accounts alone and said "सब में पैसा पूरा" over a paper side that was $17 short."""
+    if short:
+        return "%d में पैसा कम" % len(short) if not low else "Demo के %d और पेपर के %d में पैसा कम" % (len(short), len(low))
+    if low:
+        return ("Demo में पूरा, पेपर के %d में कम" if demo else "पेपर के %d में पैसा कम") % len(low)
+    return "सब में पैसा पूरा" if demo else "सिर्फ़ पेपर"
+
+
 def sig(v, opened, coin):
     f = data(v)
     if not f:
         return None
     now = v.get("at") or 0
     keep = [{k: x for k, x in r.items() if k not in ("at", "px")} for r in f["rows"]]
-    return [keep if opened else [keep[i] for i, r in enumerate(f["rows"]) if r["b"] == "demo" or r["lv"] > 1], opened, coin if opened else None, f.get("tab") if opened else None,
+    return [keep if opened else [keep[i] for i, r in enumerate(f["rows"]) if r["b"] == "demo" or r["lv"]], opened, coin if opened else None, f.get("tab") if opened else None,
             [int((now - r["at"]) / 60) for r in f["rows"] if r.get("at") and now - r["at"] > OLD_S][:1]]
 
 
@@ -122,16 +131,17 @@ class Card:
         demo, short, paper = pick(f)
         op = bool(self.a["opened"]())
         worst = max([r["lv"] for r in short] or [0])
-        title = "क्रिप्टो खाते: %s" % ("सब में पैसा पूरा" if demo and not short else "%d में पैसा कम" % len(short) if short else "सिर्फ़ पेपर")
-        head = ft.Container(content=p.pair(p.txt(title, 14, (p.GREEN, p.GOLD, p.GOLD, p.RED)[worst] if demo else p.WHITE, True), fold_mark.button(ft, op, p.GOLD, p.PANEL2, True)), on_click=lambda e: self.a["flip"]())
+        low = [r for r in f["rows"] if r["b"] != "demo" and r["lv"]]
+        head = ft.Container(content=p.pair(p.txt("क्रिप्टो खाते: " + title(demo, short, low), 14, (p.GREEN, p.GOLD, p.GOLD, p.RED)[worst or (1 if low else 0)] if demo or low else p.WHITE, True), fold_mark.button(ft, op, p.GOLD, p.PANEL2, True)), on_click=lambda e: self.a["flip"]())
         out = [head]
         if demo and not short:
             out.append(p.txt(" • ".join("%s $%d/%d" % (name(r), r["have"], round(r["need"])) for r in demo), 11, p.MUTED))
         out += [self.box(r) for r in short[:2]]
         out += [p.txt("%s: $%d डालें (है $%d, चाहिए $%d)" % (name(r), r["add"], r["have"], round(r["need"])), 12, p.GOLD, True) for r in short[2:]]
         out += [self.paper(r) for r in paper[:3]]
-        if len(paper) > 3 and not op:
-            out.append(p.txt("पेपर में %d और, दबाकर देखें" % (len(paper) - 3), 11, p.MUTED))
+        rest = [r for r in low if r not in paper[:3]]
+        if rest and not op:   # B740: the short paper sides that have no line of their own above, named in one line
+            out.append(p.txt("पेपर में कम: " + " • ".join("%s%s $%d (है $%d, चाहिए $%d)" % (name(r), " पुराना" if r["b"] == "old" else "", round(r["short"]), r["have"], round(r["need"])) for r in rest), 11, p.GOLD))
         now = v.get("at") or 0
         late = [now - r["at"] for r in demo or f["rows"] if r.get("at") and now - r["at"] > OLD_S]
         if late:
